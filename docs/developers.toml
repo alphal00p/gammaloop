@@ -25,6 +25,8 @@ id = "gammaloop-architecture"
 # Reviewed 2026-12-15: weighted moment quantities and Neumaier-compensated per-draw bin sums
 # are recorded in architecture-current.typ. Bin sums stay at event precision until the draw is
 # rounded; the residual boundary of combine_same_draw and range-safe fill products are recorded too.
+# Reviewed 2026-12-15: native-precision observable inputs, direct histogram fills, single-pass smooth
+# reference subtraction and loop-rotation orbits are recorded in architecture-current.typ 3.5.
 title = "GammaLoop architecture"
 summary = "Application shell, domain core, state lifecycle, integration and event pipelines, persistence, concurrency, and tests."
 source = "docs/architecture/architecture-current.typ"
@@ -189,7 +191,9 @@ anchor = "pub struct EvaluationResult {"
 # contributions, separate outer weights, and explicit observable accumulation.
 # Reviewed 2026-12-07: direct diagnostic merges and borrowed median/count summaries preserve serialized fields and rendered values.
 # Reviewed 2026-12-09: only a documentation literal gains include_upper_edge; the evaluation result boundary is unchanged.
-digest = "ac8f0a51c8459fb80f4dd1748ea95234a2c370c9"
+# Reviewed 2026-12-15: EvaluationResult reports flux-scaled smooth_bins and privately retains native Quad/Arb
+# observable inputs; prepare_observable_sample is the accumulation boundary in architecture-current.typ 3.5.
+digest = "56fb36e7bd8ffb6a51860c4bc046a301843f84a3"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/integrands/process/mod.rs"
@@ -230,7 +234,9 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-06: metadata shares catalogue inputs, labels and dimension rules; backend-path inspection never activates evaluators.
 # Reviewed 2026-12-08: read-only warm-up validation preserves compatible observable runtime statistics.
 # Reviewed 2026-12-09: fresh integrations reset observable draws and draining pending draws returns the typed ObservableError; warm-up validation is unchanged.
-digest = "46b3bd3cd1c076b8c87bd7c0b21a6ff19298fbb3"
+# Reviewed 2026-12-15: warm-up validates general.loop_rotation; x-space draws expand the rotation orbit in
+# prepare_draw and keep one event group per image; documented in architecture-current.typ 3.5.
+digest = "102a761a6b954f5ed51fc8cd1629b6ab84a1218a"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -248,7 +254,8 @@ anchor = "pub struct GenericEvent<T: FloatLike> {"
 # Reviewed 2026-10-29: sample event weights exclude the outer sampler weight;
 # the architecture note distinguishes them from weighted native event exports.
 # Reviewed 2026-12-05: Diagnostics and serialized fields are unchanged; transient clustering now belongs to standalone processing calls.
-digest = "8f00f2ec308dc2e08765d56e2a1562ce12d62538"
+# No architecture impact 2026-12-15: CutInfo derives PartialEq/Eq so native observable inputs can verify reported events.
+digest = "921b991a2490cbc7c21213408bc9569336a2cdb2"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/runtime.rs"
@@ -263,7 +270,9 @@ anchor = "pub struct EventProcessingRuntime {"
 # Reviewed 2026-11-17: Architecture records sparse sample-level reduction, explicit outer weights and independent-population estimates; raw snapshots remain checkpoints.
 # Reviewed 2026-12-05: The standalone boundary, per-call clustering, and unchanged group-local mitigation are documented.
 # Reviewed 2026-12-07: typed draws, borrowed recovery and independent campaign algebra are documented in section 3.4.
-digest = "d765702a5471c117a6b27c09490d78b66c0655e5"
+# Reviewed 2026-12-15: prepare_sample delegates to prepare_sample_with_direct_fills, which replaces one
+# histogram's event fills by canonical bin weights; documented in architecture-current.typ 3.5.
+digest = "5d9b1b58780b12d7323cdaa2b7b243b3c867b60a"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/binning.rs"
@@ -286,7 +295,8 @@ symbol = "feynkit_observables::EventClassifier"
 anchor = "pub struct EventClassifier<'event, Scalar: ObservableScalar> {"
 # Reviewed 2026-12-08: weight-independent classification shares the compiled histogram program and caches clustering per event.
 # Reviewed 2026-12-15: classification omits entries with a nonfinite coordinate or weight modifier and returns moment modifiers p_i(x) exactly as accumulation multiplies them.
-digest = "344db823a34ad26a2806abaf5e4a7e5f32e1314e"
+# No architecture impact 2026-12-15: adds the DirectHistogramFill value type; classification is unchanged.
+digest = "b74094e7f42eb7eae55c03193ae9cdd5ee83fc47"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/independent/legacy.rs"
@@ -318,7 +328,9 @@ anchor = "pub(crate) struct HistogramObservable {"
 # Reviewed 2026-12-08: group-local cluster averaging and its estimator provenance are documented alongside the legacy rule.
 # Reviewed 2026-12-09: bin coordinates use the shared continuous lookup without the AFB endpoint case; cluster averaging is unchanged.
 # Reviewed 2026-12-15: per-draw bin sums and cluster means use Neumaier compensation at event precision and round once per bin, entries with nonfinite modifiers count as rejected, and moment histograms require entry_selection all.
-digest = "b378be566066a351a5506697b99268d3d6282393"
+# Reviewed 2026-12-15: direct fills share the event-fill phase projection, nonfinite accounting and outer
+# coefficient; misbinning-mitigated histograms reject them.
+digest = "26c44a382fa1303040be25da62582b6bb6689974"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/quantities.rs"
@@ -393,7 +405,8 @@ path = "crates/gammalooprs/src/observables/mod.rs"
 symbol = "gammalooprs::observables::EventProcessingRuntime"
 anchor = "pub struct EventProcessingRuntime {"
 # Reviewed 2026-12-15: re-exports MomentBasisSettings; event processing is unchanged.
-digest = "4f3cd9d83500778f802fb8ecbf8ccc39d2047eeb"
+# Reviewed 2026-12-15: the adapter forwards direct fills and owns the private native-precision observable inputs.
+digest = "eabd05a5b97af79320b24a3ef0588a56db6bf632"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/events.rs"
@@ -479,13 +492,16 @@ anchor = "struct GammaLoopAPI {"
 # Reviewed 2026-12-05: No public event-schema impact: only the removed, nonserialized clustering cache initializer changes.
 # Reviewed 2026-12-06: the independent StateMetadataReader is registered without constructing GammaLoopAPI.
 # Reviewed 2026-12-09: HistogramAccumulator.continuous accepts include_upper_edge and HistogramSnapshot exposes it; the API boundary is otherwise unchanged.
-digest = "2e75c77611a86ee8282f796ca7d00eb8af4f3eb2"
+# Reviewed 2026-12-15: prepare_sample goes through the evaluation result, keeping native precision and smooth bins.
+digest = "81548709b1ae16abc44d6205461826b5087c9dad"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/evaluate_samples.rs"
 symbol = "gammaloop_api::commands::evaluate_samples::EvaluateSamples"
 anchor = "impl<'a> EvaluateSamples<'a> {"
-digest = "b97680d2d0ccf03c8bf53ba477ef0c2430c5cd44"
+# Reviewed 2026-12-15: observable accumulation uses the evaluation result's native inputs and smooth bins;
+# returned outputs carry smooth_bins.
+digest = "0ef66002a6b63c88360fa5e9cdaececa8cf06e15"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/lib.rs"
@@ -848,7 +864,8 @@ anchor = "mod render_ratatui;"
 # Reviewed 2026-12-06: workspace version 4 rejects earlier binary diagnostic-histogram layouts before resume.
 # Reviewed 2026-12-07: workers move into the coordinator before finalization; borrowed publication and direct diagnostics retain checkpoint format, authority ordering, and renderer behavior.
 # Reviewed 2026-12-09: fresh integrations reset observable draws and the workspace manifest moves to version 8; status flow and terminal ownership are unchanged.
-digest = "9634cdc19aab01bf3ae3615cc830155d2d244485"
+# No architecture impact 2026-12-15: dropped events also drop their native observable inputs.
+digest = "ce9b1bd3ef5830c0e66ced8e25fce708afc04048"
 
 [[section.note]]
 id = "uv-renormalization"

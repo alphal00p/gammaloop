@@ -78,6 +78,7 @@ use crate::subtraction::amplitude_counterterm::{
     OverlapStructureWithKinematics,
 };
 use crate::subtraction::overlap::{OverlapInput, SingleGraphOverlapData, find_maximal_overlap};
+use crate::subtraction::smooth_reference::SmoothReferenceError;
 use crate::utils::serde_utils::SmartSerde;
 use crate::utils::symbolica_ext::LOGPRINTOPTS;
 use crate::utils::{
@@ -2086,6 +2087,7 @@ impl GraphTerm for AmplitudeGraphTerm {
                 absolute_integrand_result: None,
                 integrand_result: Complex::new_re(momentum_sample.zero()),
                 event_groups: crate::observables::GenericEventGroupList::default(),
+                smooth_bins: None,
                 event_processing_time: prepared_event.event_processing_time,
                 generated_event_count: prepared_event.generated_event_count,
                 accepted_event_count: prepared_event.accepted_event_count,
@@ -2156,6 +2158,7 @@ impl GraphTerm for AmplitudeGraphTerm {
             absolute_integrand_result: None,
             integrand_result,
             event_groups,
+            smooth_bins: None,
             event_processing_time: prepared_event.event_processing_time,
             generated_event_count,
             accepted_event_count,
@@ -3050,6 +3053,9 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
     fn warm_up(&mut self, model: &Model) -> Result<()> {
         for term in &mut self.data.graph_terms {
             term.multi_channeling_setup.invalidate_sampling();
+        }
+        if self.settings.subtraction.smooth_reference.is_some() {
+            return Err(SmoothReferenceError::NotCrossSection.into());
         }
         validate_process_runtime_settings(
             &self.settings,

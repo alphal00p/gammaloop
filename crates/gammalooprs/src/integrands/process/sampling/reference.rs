@@ -479,6 +479,7 @@ mod tests {
             parameterization_jacobian: Some(one.clone()),
             integrator_weight: one.from_usize(7),
             event_groups: Default::default(),
+            smooth_bins: None,
             evaluation_metadata: EvaluationMetaData::new_empty(),
         };
         let output = reference

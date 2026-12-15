@@ -80,6 +80,10 @@ pub struct SubtractionSettings {
     /// Disable local threshold subtraction while leaving the original integrand unchanged.
     #[serde(skip_serializing_if = "is_false")]
     pub disable_threshold_subtraction: bool,
+    /// Single-pass smooth reference subtraction of every bin of one discrete
+    /// observable; see [`SmoothReferenceSettings`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smooth_reference: Option<SmoothReferenceSettings>,
 }
 
 impl Default for SubtractionSettings {
@@ -91,8 +95,87 @@ impl Default for SubtractionSettings {
             esurface_existence_threshold: DEFAULT_ESURFACE_EXISTENCE_THRESHOLD,
             radial_root_residual_tolerance: 64.0,
             disable_threshold_subtraction: false,
+            smooth_reference: None,
         }
     }
+}
+
+/// Single-pass smooth reference subtraction of a discrete LU observable.
+///
+/// Every bin `alpha` of `observable` defines a weight `O_k^alpha` for the event of
+/// cut group `k`, typically the moments `p_alpha(x)` of a `computation = "moments"`
+/// quantity. Each bin integrates `S^alpha = sum_k O_k^alpha R_k`, written as
+/// `O_ref^alpha sum_k R_k + sum_k (O_k^alpha - O_ref^alpha) R_k` with a reference that is
+/// constant along every LU ray. Thresholds that are cuts cancel exactly in the first
+/// term, so the counterterm of a cut threshold of residue `k` carries the weight
+/// `O_k^alpha(k*) - O_ref^alpha(k*)` at its projected point `k*`, and that of any other
+/// threshold `O_k^alpha(k*)`. Every residue and counterterm is evaluated once and
+/// weighted for all bins together, so a histogram with full covariance records the
+/// draw-level covariance of all bins.
+///
+/// The observable is filled from these per-bin integrands, never from the events.
+/// Events keep their ordinary LU weight with unweighted counterterms, so other
+/// observables are unchanged. The primary integrand is the linear combination
+/// `primary` of the bins. Counterterm weights are constant scalars along the
+/// counterterm maps. For a raised threshold or LU pole, a weight that cannot be
+/// certified constant makes the evaluation fail with an error. Smooth reference
+/// subtraction needs counterterms for thresholds that are cuts, so generate with
+/// `skip_thresholds_that_are_cuts = false`. Active global selectors and histogram
+/// selections of the observable are rejected.
+///
+/// ```toml
+/// [subtraction.smooth_reference]
+/// observable = "top_legendre"
+/// reference = "cut_group"
+/// reference_cut_group = 0
+/// primary = [{ bin_id = 0, coefficient = 1.0 }, { bin_id = 2, coefficient = -0.5 }]
+/// ```
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default, Encode, Decode, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SmoothReferenceSettings {
+    /// Name of a configured discrete observable under `[observables.<name>]`.
+    pub observable: String,
+    /// The smooth reference `O_ref`.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub reference: SmoothReference,
+    /// Cut group whose observable at its own LU root is `O_ref` for
+    /// `reference = "cut_group"`.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub reference_cut_group: usize,
+    /// Bins whose weighted sum is the primary integrand. Empty selects bin
+    /// identifier 0 with coefficient 1.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub primary: Vec<SmoothPrimaryTerm>,
+}
+
+/// One discrete bin of the primary integrand of [`SmoothReferenceSettings`].
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SmoothPrimaryTerm {
+    /// Discrete bin identifier of the smooth observable.
+    pub bin_id: isize,
+    /// Finite coefficient of that bin.
+    pub coefficient: f64,
+}
+
+/// The reference `O_ref(y)` of [`SmoothReferenceSettings`] at a loop point `y`. Every
+/// choice evaluates cuts on their own LU roots `t_c^*(y) y`, so it is constant along
+/// LU rays.
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, eq, eq_int))]
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default, Encode, Decode, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SmoothReference {
+    /// `O_ref = O_c` of the cut group `reference_cut_group`.
+    #[default]
+    CutGroup,
+    /// `O_ref` is the mean of `O_c` over all active cut groups.
+    Mean,
+    /// `O_ref = 0`: every threshold counterterm is weighted by `O_k(k*)`.
+    Zero,
 }
 
 #[derive(Copy, Clone)]
@@ -265,6 +348,10 @@ pub struct GeneralSettings {
     /// Persist every configured additional weight on each generated event.
     #[serde(skip_serializing_if = "is_false")]
     pub store_additional_weights_in_event: bool,
+    /// Average every draw over a cyclic group of loop-momentum rotations; see
+    /// [`LoopRotation`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loop_rotation: Option<LoopRotation>,
 }
 
 impl Default for GeneralSettings {
@@ -285,6 +372,7 @@ impl Default for GeneralSettings {
             disable_flux_factor: false,
             generate_events: false,
             store_additional_weights_in_event: false,
+            loop_rotation: None,
         }
     }
 }
@@ -292,6 +380,61 @@ impl Default for GeneralSettings {
 impl GeneralSettings {
     pub(crate) fn mu_r_sq(&self) -> f64 {
         self.mu_r * self.mu_r
+    }
+}
+
+/// Equal-weight average over the cyclic group `C_N` of active rotations of all loop
+/// momenta about a fixed axis, keeping external momenta fixed.
+///
+/// Image `k = 0, ..., images - 1` rotates every loop 3-momentum by the angle
+/// `2 pi k / images` about `axis` and carries `1 / images` of the sample weight. Each
+/// image is a volume-preserving change of integration variables, so the estimator is
+/// unbiased without assuming any rotational symmetry of the integrand. All images of
+/// one sample are one Monte Carlo draw; each keeps its own observable event group.
+/// The order is at least two: leave the setting unset to evaluate only the sampled
+/// point. Only x-space sampling expands the orbit.
+///
+/// ```toml
+/// [general.loop_rotation]
+/// axis = [1.0, 1.0, 1.0]
+/// images = 3
+/// ```
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Encode, Decode, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LoopRotation {
+    /// Finite nonzero rotation axis; normalization uses the active numeric precision.
+    pub axis: [f64; 3],
+    /// Order `2 <= N <= 256` of the cyclic group, the number of evaluated images.
+    #[schemars(range(min = 2, max = 256))]
+    pub images: usize,
+}
+
+impl LoopRotation {
+    /// Largest supported group order `N`. Every image is a complete evaluation of every
+    /// row of a draw, so the bound keeps a malformed setting from allocating an
+    /// unbounded orbit.
+    pub const MAX_IMAGES: usize = 256;
+
+    /// Check that the setting defines a nontrivial cyclic group of proper rotations.
+    ///
+    /// # Errors
+    /// Returns an error for a zero or nonfinite axis or for an order outside
+    /// `2..=MAX_IMAGES`.
+    pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(
+            self.axis.iter().all(|component| component.is_finite())
+                && self.axis.iter().any(|component| *component != 0.0),
+            "loop rotation requires a finite nonzero axis; got {:?}",
+            self.axis
+        );
+        ensure!(
+            (2..=Self::MAX_IMAGES).contains(&self.images),
+            "loop rotation requires between 2 and {} images; got {}. One image is the sampled point alone: leave `loop_rotation` unset instead",
+            Self::MAX_IMAGES,
+            self.images
+        );
+        Ok(())
     }
 }
 

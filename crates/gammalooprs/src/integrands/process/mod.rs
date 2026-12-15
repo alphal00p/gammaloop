@@ -18,9 +18,10 @@ use crate::model::Model;
 use crate::momentum::sample::{BareMomentumSample, LoopIndex, LoopMomenta, MomentumSample};
 use crate::momentum::{Rotation, ThreeMomentum};
 use crate::observables::{
-    AdditionalWeightKey, EventProcessingRuntime, GenericEvent, HistogramProcessInfo,
-    ObservableAccumulationError, ObservableAccumulatorBundle, ObservableBatchDelta,
-    ObservableBundleDefinition, ObservableError, ObservableFileFormat, ObservableSnapshotBundle,
+    AdditionalWeightKey, EventProcessingRuntime, GenericEvent, GenericEventGroup,
+    HistogramProcessInfo, ObservableAccumulationError, ObservableAccumulatorBundle,
+    ObservableBatchDelta, ObservableBundleDefinition, ObservableError, ObservableFileFormat,
+    ObservableSnapshotBundle,
 };
 use crate::processes::{
     CutGroupId, GraphGenerationStats, GraphGroupSelectionSpec, StandaloneExportSettings,
@@ -62,6 +63,7 @@ pub use discrete_selection::{DiscreteSelectionError, ResolvedDiscreteSelection};
 pub(crate) mod fermi_surface;
 pub mod gammaloop_sample;
 pub mod ir;
+mod loop_rotation;
 pub mod sampling;
 use sampling::SamplingCatalogueInputs;
 use std::path::PathBuf;
@@ -1155,6 +1157,7 @@ impl ProcessIntegrand {
         integral_estimate: Option<(f64, f64)>,
     ) -> Result<RawBatchEvaluationResult> {
         let mut results = Vec::with_capacity(samples.len());
+        let retain = !self.get_settings().observables.is_empty();
         for sample in samples {
             if stop_on_interrupt && crate::is_interrupted() {
                 break;
@@ -1179,7 +1182,7 @@ impl ProcessIntegrand {
             }?;
             let result = match target {
                 EvaluationTarget::Reference(reference) => reference.integration_report(precise)?,
-                EvaluationTarget::Physical(_) => precise.try_into_f64()?,
+                EvaluationTarget::Physical(_) => report_physical_evaluation(retain, precise)?,
                 #[cfg(test)]
                 EvaluationTarget::SamplingLaw(_) => precise.try_into_f64()?,
             };
@@ -1742,7 +1745,7 @@ fn process_evaluation_result_runtime<I: ProcessIntegrandImpl>(
     result: &EvaluationResult,
 ) -> Result<()> {
     if let Some(runtime) = integrand.event_processing_runtime_mut() {
-        runtime.accumulate_sample(&result.event_groups, &result.integrator_weight)?;
+        result.accumulate_observables(runtime, &result.integrator_weight)?;
     }
     Ok(())
 }
@@ -3718,6 +3721,9 @@ pub(crate) fn validate_process_runtime_settings(
     for rotation in &settings.stability.rotation_axis {
         rotation.validate()?;
     }
+    if let Some(loop_rotation) = &settings.general.loop_rotation {
+        loop_rotation.validate()?;
+    }
     for velocity in fixed_on_shell_spatial_velocities {
         let velocity = velocity
             .iter()
@@ -4836,7 +4842,9 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
     .then(|| zero.clone());
     let mut has_sampling_channels = false;
     for (group_index, (group_id, rows)) in gammaloop_sample.groups.iter().enumerate() {
-        let mut grouped_events = crate::observables::GenericEventGroup::default();
+        // Each loop-rotation image of the draw keeps its own event group; all images
+        // together remain one statistical sample.
+        let mut grouped_events = BTreeMap::<usize, GenericEventGroup<T>>::new();
         let mut channel_values = BTreeMap::new();
         for (row_index, row) in rows.iter().enumerate() {
             let canonical_row =
@@ -4864,15 +4872,18 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
                 .or_insert_with(|| Complex::new_re(zero.clone())) +=
                 graph_result.integrand_result.clone();
             if group_id.is_some() {
+                let target_group = grouped_events.entry(row.image).or_default();
                 for mut events in graph_result.event_groups.drain(..) {
-                    grouped_events.append(&mut events);
+                    target_group.append(&mut events);
                 }
             }
             result.merge_in_place(graph_result);
         }
-        if !grouped_events.is_empty() {
-            result.event_groups.push(grouped_events);
-        }
+        result.event_groups.extend(
+            grouped_events
+                .into_values()
+                .filter(|events| !events.is_empty()),
+        );
         for value in channel_values.into_values() {
             if let Some(norm) = &mut channel_norm_sum {
                 *norm += value.re.hypot(&value.im);
@@ -5245,6 +5256,15 @@ impl<'a> EvaluationSource<'a> {
                 _ => unreachable!("prepared sources and Double source policies are excluded"),
             }
         })();
+        // The loop-rotation orbit acts once on every original x-space draw, after its
+        // proposal factors are complete and before physical overlap preparation.
+        let result = result.and_then(|mut sample| {
+            if matches!(self, Self::XSpace(_)) {
+                sample
+                    .expand_loop_orbit(integrand.get_settings().general.loop_rotation.as_ref())?;
+            }
+            Ok(sample)
+        });
         // Canonical roots and foreign inverses never consume native physical
         // retry occurrences. Preserve the discrete decisions and inclusive cost.
         metadata.radial_root_diagnostics = history;
@@ -5449,6 +5469,7 @@ fn build_direct_gamma_sample<T: FloatLike, I: ProcessIntegrandImpl>(
                     channel_id: None,
                     prepared_lu_hosts: vec![],
                     physical_overlaps: None,
+                    image: 0,
                     integrand_prefactor: sample.one(),
                     sample,
                 }],
@@ -5702,6 +5723,7 @@ fn evaluate_from_source_precise_with_estimate<I: ProcessIntegrandImpl>(
                     parameterization_jacobian: Some(weight.one()),
                     integrator_weight: weight,
                     event_groups: Default::default(),
+                    smooth_bins: None,
                     evaluation_metadata,
                 })
             }};
@@ -5951,15 +5973,31 @@ fn evaluate_from_source<I: ProcessIntegrandImpl>(
     use_arb_prec: bool,
     max_eval: Complex<F<f64>>,
 ) -> Result<EvaluationResult> {
-    evaluate_from_source_precise(
-        integrand,
-        EvaluationTarget::Physical(model),
-        source,
-        wgt,
-        use_arb_prec,
-        max_eval,
-    )?
-    .try_into_f64()
+    let retain = !integrand.get_settings().observables.is_empty();
+    report_physical_evaluation(
+        retain,
+        evaluate_from_source_precise(
+            integrand,
+            EvaluationTarget::Physical(model),
+            source,
+            wgt,
+            use_arb_prec,
+            max_eval,
+        )?,
+    )
+}
+
+/// Narrow a physical evaluation, keeping Quad and Arb observable inputs when
+/// observables are configured, so that histograms sum at native precision.
+fn report_physical_evaluation(
+    retain_observables: bool,
+    precise: PreciseEvaluationResult,
+) -> Result<EvaluationResult> {
+    if retain_observables {
+        precise.try_into_f64_retaining_observables()
+    } else {
+        precise.try_into_f64()
+    }
 }
 
 fn stability_iterator_for_source<I: ProcessIntegrandImpl>(
@@ -6062,6 +6100,10 @@ fn finalize_precise_evaluation_result<T: FloatLike>(
         integrator_weight.one(),
     );
     apply_full_event_multiplicative_factor_precise(&mut event_groups, &full_factor);
+    let mut smooth_bins = result.graph_result.smooth_bins;
+    if let Some(bins) = &mut smooth_bins {
+        bins.scale(&full_factor);
+    }
 
     GenericEvaluationResult {
         reference_moments: result.graph_result.reference_moments,
@@ -6075,6 +6117,7 @@ fn finalize_precise_evaluation_result<T: FloatLike>(
         parameterization_jacobian,
         integrator_weight,
         event_groups,
+        smooth_bins,
         evaluation_metadata,
     }
 }

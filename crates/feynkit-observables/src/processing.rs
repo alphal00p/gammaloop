@@ -12,12 +12,13 @@ use crate::quantities::{ObservableCoordinateKind, ObservableDefinition, Observab
 use crate::selectors::ConfiguredSelector;
 use crate::sparse::{BinContribution, HistogramSample};
 use crate::{
-    EntrySelection, EventProcessingSettings, HistogramEstimator, HistogramProcessInfo,
-    HistogramSettings, HistogramStatisticsSnapshot, ObservableBinEntry, ObservableCoordinate,
-    ObservableEntry, ObservableError, ObservableScalar, ObservableSettings, QuantitiesSettings,
-    Result, SelectorsSettings,
+    DirectHistogramFill, EntrySelection, EventProcessingSettings, HistogramEstimator,
+    HistogramProcessInfo, HistogramSettings, HistogramStatisticsSnapshot, ObservableBinEntry,
+    ObservableCoordinate, ObservableEntry, ObservableError, ObservableScalar, ObservableSettings,
+    QuantitiesSettings, Result, SelectorsSettings,
 };
 use serde::Serialize;
+use spenso::algebra::complex::Complex;
 use std::collections::BTreeMap;
 use std::mem;
 
@@ -437,6 +438,44 @@ impl<Scalar: ObservableScalar> DrawFills<Scalar> {
         }
     }
 
+    /// Fill producer-computed bin weights at their precision.
+    fn add_direct_fill(
+        &mut self,
+        observable: &HistogramObservable,
+        fill: &DirectHistogramFill<Scalar>,
+        coefficient: &Scalar,
+    ) -> Result<()> {
+        let n_bins = observable.histogram.n_bins;
+        let unit = Complex::new(coefficient.one(), coefficient.zero());
+        for (position, weight) in &fill.bins {
+            let bin_index = match *position {
+                HistogramBinPosition::Underflow => n_bins,
+                HistogramBinPosition::Overflow => n_bins + 1,
+                HistogramBinPosition::InRange(index) if index < n_bins => index,
+                HistogramBinPosition::InRange(index) => {
+                    return Err(ObservableError::InvalidContribution(format!(
+                        "direct fill of observable '{}' targets bin {index} of {n_bins}",
+                        fill.observable
+                    )));
+                }
+            };
+            let projected_weight =
+                observable
+                    .histogram
+                    .phase
+                    .project_product(weight, &unit, coefficient);
+            if !projected_weight.is_finite() {
+                self.statistics.nan_value_count += 1;
+                continue;
+            }
+            if bin_index < n_bins {
+                self.statistics.in_range_entry_count += 1;
+            }
+            self.add_fill(bin_index, &projected_weight, false);
+        }
+        Ok(())
+    }
+
     /// Average the clusters of the pending event group and fill their bins.
     fn commit_clusters(
         &mut self,
@@ -538,6 +577,29 @@ impl HistogramScratch {
         }
         fills.into_sample(observable_index)
     }
+
+    /// Fill one histogram from producer-computed bin weights instead of events.
+    pub(crate) fn process_direct<Scalar: ObservableScalar>(
+        observable: &HistogramObservable,
+        fill: &DirectHistogramFill<Scalar>,
+        coefficient: &Scalar,
+        observable_index: usize,
+    ) -> Result<HistogramSample> {
+        if matches!(
+            observable.histogram.estimator,
+            HistogramEstimator::ClusterMisbinning { .. }
+        ) {
+            return Err(ObservableError::InvalidContribution(format!(
+                "observable '{}' mitigates misbinning, which direct fills cannot provide",
+                fill.observable
+            )));
+        }
+        let mut fills = DrawFills::new();
+        if coefficient != &coefficient.zero() {
+            fills.add_direct_fill(observable, fill, coefficient)?;
+        }
+        Ok(fills.into_sample(observable_index))
+    }
 }
 
 #[cfg(test)]
@@ -546,7 +608,6 @@ mod tests {
     use crate::{ObservableBundleDefinition, ObservableEntry};
     use numerica::domains::float::{Float, FloatLike};
     use serde_json::json;
-    use spenso::algebra::complex::Complex;
 
     #[test]
     fn classified_entries_preserve_exact_signed_modifiers_and_stable_repeats() {

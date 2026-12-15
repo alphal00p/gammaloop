@@ -43,6 +43,7 @@ pub mod amplitude_counterterm;
 pub mod lu_counterterm;
 pub mod overlap;
 pub mod overlap_subspace;
+pub(crate) mod smooth_reference;
 
 fn evaluate_uv_damper<T: FloatLike>(
     radius: &F<T>,

@@ -14,6 +14,21 @@ pub struct ObservableBinEntry<Scalar: ObservableScalar> {
     pub weight_modifier: Complex<Scalar>,
 }
 
+/// Producer-computed weights of one histogram's bins within one draw, replacing
+/// the event-driven fills of that histogram. Each weight is the complete complex
+/// contribution before the outer sampling coefficient; the histogram's phase
+/// selects its projected component. Weights at one position are summed at the
+/// precision of `Scalar` and rounded to binary64 once, like event fills.
+/// Fills bypass histogram selections and misbinning mitigation. Producers use
+/// them for estimators that are not a sum over weighted events, for example
+/// per-bin subtraction terms. See
+/// [`crate::EventProcessingRuntime::prepare_sample_with_direct_fills`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct DirectHistogramFill<Scalar: ObservableScalar> {
+    pub observable: String,
+    pub bins: Vec<(HistogramBinPosition, Complex<Scalar>)>,
+}
+
 /// A borrowed event prepared for classification against multiple named observables.
 /// Global selectors are evaluated once; jet clustering is cached across selectors
 /// and named observables. This context never modifies accumulated statistics.

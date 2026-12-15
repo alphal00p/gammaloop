@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::result::Result as StdResult;
 
 pub mod events;
+mod native;
 pub use events::{
     AdditionalWeightKey, CutInfo, Event, EventGroup, EventGroupList, GenericAdditionalWeightInfo,
     GenericEvent, GenericEventGroup, GenericEventGroupList,
@@ -18,7 +19,7 @@ pub use events::{
 };
 pub use feynkit_observables::{
     CenteredMoment, ContinuousHistogramConfig, ContinuousHistogramSettings,
-    CountRangeSelectorSettings, CovarianceMode, DiscreteBinDomainSettings,
+    CountRangeSelectorSettings, CovarianceMode, DirectHistogramFill, DiscreteBinDomainSettings,
     DiscreteBinLabelsSettings, DiscreteBinOrdering, DiscreteHistogramSettings,
     DiscreteRangeSelectorSettings, EntrySelection, EventClassifier, EventProcessingSettings,
     FilterQuantity, HistogramAccumulatorState, HistogramBinPosition, HistogramBinSnapshot,
@@ -37,6 +38,8 @@ pub use feynkit_observables::{
     SelectorDefinitionSettings, SelectorReduction, SelectorSettings, SelectorsSettings,
     UncertaintyStatus, ValueRangeSelectorSettings,
 };
+pub use native::SmoothObservableBins;
+pub(crate) use native::{NativeObservableInputs, RetainNativeObservables};
 
 /// Application adapter: resolves model defaults and translates diagnostic events.
 ///
@@ -183,6 +186,36 @@ impl EventProcessingRuntime {
         event_groups: &[GenericEventGroup<Scalar>],
         coefficient: &F<Scalar>,
     ) -> StdResult<ObservableSample, ObservableAccumulationError> {
+        self.prepare_sample_with_direct_fills(event_groups, &[], coefficient)
+    }
+
+    /// Convert events like [`Self::prepare_sample`], except that each histogram
+    /// named by a direct fill takes its bins from that fill instead of the events.
+    ///
+    /// ```
+    /// use gammalooprs::observables::{DirectHistogramFill, EventProcessingRuntime,
+    ///     HistogramBinPosition};
+    /// use gammalooprs::settings::RuntimeSettings;
+    /// use gammalooprs::utils::F;
+    /// use spenso::algebra::complex::Complex;
+    /// let mut worker = EventProcessingRuntime::from_settings(&RuntimeSettings::default())?;
+    /// let fill = DirectHistogramFill {
+    ///     observable: "missing".to_owned(),
+    ///     bins: vec![(HistogramBinPosition::InRange(0), Complex::new(F(1.0), F(0.0)))],
+    /// };
+    /// assert!(worker.prepare_sample_with_direct_fills::<f64>(&[], &[fill], &F(1.0)).is_err());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Rejects nonfinite coefficients, malformed events, unknown or repeated
+    /// direct fills, and invalid observable contributions.
+    pub fn prepare_sample_with_direct_fills<Scalar: FloatLike>(
+        &mut self,
+        event_groups: &[GenericEventGroup<Scalar>],
+        direct_fills: &[DirectHistogramFill<F<Scalar>>],
+        coefficient: &F<Scalar>,
+    ) -> StdResult<ObservableSample, ObservableAccumulationError> {
         if !coefficient.0.is_finite() {
             return Err(ObservableAccumulationError::NonFiniteCoefficient);
         }
@@ -199,7 +232,8 @@ impl EventProcessingRuntime {
                 })
                 .collect::<StdResult<Vec<_>, _>>()?
         };
-        self.inner.prepare_sample(&groups, coefficient)
+        self.inner
+            .prepare_sample_with_direct_fills(&groups, direct_fills, coefficient)
     }
 
     /// Borrow the immutable program; see [`Self::prepare_sample`] for its use.

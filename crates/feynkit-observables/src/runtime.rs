@@ -5,10 +5,10 @@ use crate::events::{PreparedEvent, PreparedEventGroupList};
 use crate::processing::HistogramScratch;
 use crate::sparse::DeltaBuilder;
 use crate::{
-    Event, EventClassifier, EventGroup, EventProcessingSettings, HistogramProcessInfo,
-    ObservableAccumulationError, ObservableAccumulatorBundle, ObservableBatchDelta,
-    ObservableBundleDefinition, ObservableError, ObservableSample, ObservableScalar,
-    ObservableSnapshotBundle, ObservableStorageUsage, Result,
+    DirectHistogramFill, Event, EventClassifier, EventGroup, EventProcessingSettings,
+    HistogramProcessInfo, ObservableAccumulationError, ObservableAccumulatorBundle,
+    ObservableBatchDelta, ObservableBundleDefinition, ObservableError, ObservableSample,
+    ObservableScalar, ObservableSnapshotBundle, ObservableStorageUsage, Result,
 };
 use std::borrow::Cow;
 use std::result::Result as StdResult;
@@ -134,10 +134,62 @@ impl EventProcessingRuntime {
         event_groups: &[EventGroup<Scalar>],
         coefficient: &Scalar,
     ) -> StdResult<ObservableSample, ObservableAccumulationError> {
+        self.prepare_sample_with_direct_fills(event_groups, &[], coefficient)
+    }
+
+    /// Finalize one draw like [`Self::prepare_sample`], except that each histogram
+    /// named by a direct fill takes its bins from that fill instead of the events.
+    /// Other histograms are filled from the events as usual, so no contribution
+    /// is counted twice.
+    ///
+    /// ```
+    /// use feynkit_observables::{DirectHistogramFill, EventProcessingRuntime,
+    ///     EventProcessingSettings, HistogramBinPosition};
+    /// use spenso::algebra::complex::Complex;
+    /// let settings: EventProcessingSettings = serde_json::from_str(r#"{
+    ///   "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
+    ///   "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 2.0, "n_bins": 2}}
+    /// }"#)?;
+    /// let mut worker = EventProcessingRuntime::from_settings(&settings)?;
+    /// let fill = DirectHistogramFill {
+    ///     observable: "x".to_owned(),
+    ///     bins: vec![(HistogramBinPosition::InRange(1), Complex::new(0.5, 3.0))],
+    /// };
+    /// let sample = worker.prepare_sample_with_direct_fills::<f64>(&[], &[fill], &2.0)?;
+    /// assert_eq!(sample.histograms[0].bins[0].index, 1);
+    /// assert_eq!(sample.histograms[0].bins[0].weight, 1.0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Rejects nonfinite coefficients, unknown or repeated observables, bins
+    /// outside the histogram, histograms with misbinning mitigation, and invalid
+    /// numerical contributions.
+    pub fn prepare_sample_with_direct_fills<Scalar: ObservableScalar>(
+        &mut self,
+        event_groups: &[EventGroup<Scalar>],
+        direct_fills: &[DirectHistogramFill<Scalar>],
+        coefficient: &Scalar,
+    ) -> StdResult<ObservableSample, ObservableAccumulationError> {
         if !coefficient.is_finite() {
             return Err(ObservableAccumulationError::NonFiniteCoefficient);
         }
         let compiled = &self.definition.compiled;
+        let mut direct = vec![None; compiled.histograms.len()];
+        for fill in direct_fills {
+            let index = compiled
+                .histograms
+                .keys()
+                .position(|name| name == &fill.observable)
+                .ok_or_else(|| ObservableError::UnknownObservable(fill.observable.clone()))?;
+            if direct[index].replace(fill).is_some() {
+                return Err(ObservableError::InvalidContribution(format!(
+                    "observable '{}' has more than one direct fill",
+                    fill.observable
+                ))
+                .into());
+            }
+        }
         let prepared_groups: PreparedEventGroupList<'_, Scalar> = if coefficient
             == &coefficient.zero()
         {
@@ -163,16 +215,23 @@ impl EventProcessingRuntime {
             .histograms
             .values()
             .zip(&mut self.scratch)
+            .zip(direct)
             .enumerate()
-            .map(|(index, (observable, scratch))| {
-                scratch.process(observable, &prepared_groups, coefficient, index)
+            .map(|(index, ((observable, scratch), direct))| match direct {
+                Some(fill) => {
+                    HistogramScratch::process_direct(observable, fill, coefficient, index)
+                }
+                None => Ok(scratch.process(observable, &prepared_groups, coefficient, index)),
             })
-            .filter(|histogram| {
-                !histogram.bins.is_empty()
-                    || histogram.statistics.nan_value_count != 0
-                    || histogram.statistics.mitigated_cluster_count != 0
+            .filter(|histogram| match histogram {
+                Ok(histogram) => {
+                    !histogram.bins.is_empty()
+                        || histogram.statistics.nan_value_count != 0
+                        || histogram.statistics.mitigated_cluster_count != 0
+                }
+                Err(_) => true,
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>>>()?;
         if histograms
             .iter()
             .flat_map(|histogram| &histogram.bins)

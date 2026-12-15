@@ -33,6 +33,7 @@ fn nonfinite_profile_components_request_retry_without_hiding_invalid_points() {
                     parameterization_jacobian: None,
                     integrator_weight: F(1.0),
                     event_groups: events,
+                    smooth_bins: None,
                     evaluation_metadata: EvaluationMetaData::new_empty(),
                 };
                 let selected = [CutId(0)];
@@ -85,6 +86,7 @@ fn invalid_weights_and_sanitized_zeros_cannot_certify_a_zero_tail() {
             parameterization_jacobian: None,
             integrator_weight: F(weight),
             event_groups: GenericEventGroupList::default(),
+            smooth_bins: None,
             evaluation_metadata: metadata,
         };
         let sample = InspectResult::from_evaluation(result, &one, None);
@@ -132,6 +134,7 @@ fn cut_projection_ignores_unselected_events_and_applies_each_weight_once() {
         parameterization_jacobian: None,
         integrator_weight: F(7.0),
         event_groups: events,
+        smooth_bins: None,
         evaluation_metadata: EvaluationMetaData::new_empty(),
     };
     let selected = InspectResult::from_evaluation(result.clone(), &prefactor, Some(&[CutId(0)]));
@@ -161,6 +164,7 @@ fn cut_projection_preserves_cancellation_before_weighting() {
         parameterization_jacobian: None,
         integrator_weight: F(7.0),
         event_groups: events,
+        smooth_bins: None,
         evaluation_metadata: EvaluationMetaData::new_empty(),
     };
     let selected = InspectResult::from_evaluation(result, &prefactor, Some(&[CutId(0)]));
@@ -192,6 +196,7 @@ fn separated_quad_limbs_preserve_residues_or_request_an_arb_retry() {
             parameterization_jacobian: None,
             integrator_weight: F(QuadFloat::from(DoubleFloat::from(1.0))),
             event_groups: events,
+            smooth_bins: None,
             evaluation_metadata: EvaluationMetaData::new_empty(),
         };
         let selected = InspectResult::from_evaluation(result, &prefactor, Some(&[CutId(0)]));
@@ -213,6 +218,7 @@ fn separated_quad_limbs_preserve_residues_or_request_an_arb_retry() {
                 parameterization_jacobian: None,
                 integrator_weight: one.clone(),
                 event_groups: events,
+                smooth_bins: None,
                 evaluation_metadata: EvaluationMetaData::new_empty(),
             };
             let retried = InspectResult::from_evaluation(arb_result, &prefactor, Some(&[CutId(0)]));
@@ -234,6 +240,7 @@ fn profile_magnitudes_preserve_extreme_double_components() {
             parameterization_jacobian: None,
             integrator_weight: F(1.0),
             event_groups: GenericEventGroupList::default(),
+            smooth_bins: None,
             evaluation_metadata: EvaluationMetaData::new_empty(),
         };
         let sample = InspectResult::from_evaluation(result, &one, None);

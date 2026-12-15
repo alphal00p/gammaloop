@@ -1119,6 +1119,7 @@ fn inspect_json_preserves_retained_events_and_additional_weights() -> Result<()>
             )?,
             integrator_weight: serde_json::from_value(evaluation["integrator_weight"].clone())?,
             event_groups: serde_json::from_value(evaluation["event_groups"].clone())?,
+            smooth_bins: None,
             evaluation_metadata: None,
         };
         assert_evaluation_outputs_match(

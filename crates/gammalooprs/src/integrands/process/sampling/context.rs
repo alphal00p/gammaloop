@@ -545,6 +545,7 @@ mod tests {
                     channel_id: Some(source.source.generating_channel),
                     prepared_lu_hosts: vec![source.clone()],
                     physical_overlaps: None,
+                    image: 0,
                     sample,
                     integrand_prefactor: source_one,
                 }],

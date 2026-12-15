@@ -8,6 +8,7 @@ use crate::momentum::{Rotation, ThreeMomentum};
 use crate::processes::CutGroupId;
 use crate::subtraction::lu_counterterm::LUSharedOverlaps;
 use crate::utils::ArbPrec;
+use std::mem;
 use std::sync::Arc;
 use typed_index_collections::TiVec;
 
@@ -23,10 +24,12 @@ use itertools::Itertools;
 use momtrop::vector::Vector;
 use symbolica::numerical_integration::Sample;
 
+use super::loop_rotation::CyclicLoopRotations;
 use super::{
     ProcessIntegrandImpl, SamplingChannelId, SamplingChannelRuntimeContexts,
     resolve_discrete_selection_for_sampling, sampling::context::PreparedLUHost,
 };
+use crate::settings::runtime::LoopRotation;
 
 // discrete dimensions, continious dimensions
 pub(crate) fn unwrap_sample<T: FloatLike>(sample: &Sample<F<f64>>) -> (Vec<usize>, Vec<F<T>>) {
@@ -88,6 +91,9 @@ pub(crate) struct DiscreteGraphSample<T: FloatLike> {
     /// Tropical compensation historically multiplies only the integrand, while
     /// map/partition factors also multiply events and reference moments.
     pub(crate) integrand_prefactor: F<T>,
+    /// Index `k` of the `general.loop_rotation` image `R_k` evaluated by this row; zero for
+    /// the sampled point. Every image of one draw keeps its own observable event group.
+    pub(crate) image: usize,
 }
 
 impl<T: FloatLike> GammaLoopSample<T> {
@@ -248,6 +254,7 @@ impl<T: FloatLike> GammaLoopSample<T> {
                             physical_overlaps: None,
                             integrand_prefactor: sample.one(),
                             sample,
+                            image: 0,
                         })
                     })
                     .collect::<Result<Vec<_>>>()?;
@@ -293,6 +300,7 @@ impl<T: FloatLike> GammaLoopSample<T> {
                 } else {
                     vec![]
                 },
+                image: 0,
             })
             .collect();
         Ok(Self {
@@ -355,6 +363,7 @@ impl<T: FloatLike> GammaLoopSample<T> {
                 sample.sample.parameterization_branch = native.parameterization_branch;
                 Ok(DiscreteGraphSample {
                     graph_id: row.graph_id, channel_id: row.channel_id, sample,
+                    image: row.image,
                     integrand_prefactor: row.integrand_prefactor.to_arb_exact()?,
                     physical_overlaps: None,
                     prepared_lu_hosts: row.prepared_lu_hosts.iter().map(PreparedLUHost::to_arb_exact).collect::<Result<_>>()?,
@@ -363,6 +372,59 @@ impl<T: FloatLike> GammaLoopSample<T> {
             Ok((group_id, rows))
         }).collect::<Result<_>>()?;
         Ok(GammaLoopSample { groups })
+    }
+
+    /// Replace every row by its orbit under the cyclic group of `general.loop_rotation`.
+    ///
+    /// Image `R_k` rotates all loop 3-momenta of a row, keeping external momenta fixed. Every
+    /// image is an orthogonal change of loop variables, so the row's sampling factor is shared
+    /// equally among its images and the exact integral is preserved without assuming any
+    /// symmetry of the integrand. Rotated rows drop the LU hosts and physical overlaps prepared
+    /// at the proposal point, so physical evaluation solves their LU roots at the moved point.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error, before any row changes, for an invalid rotation or a HyperDual row.
+    pub(crate) fn expand_loop_orbit(&mut self, rotation: Option<&LoopRotation>) -> Result<()> {
+        let Some(rotation) = rotation else {
+            return Ok(());
+        };
+        if let Some(row) = self
+            .groups
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .find(|row| row.sample.sample.dual_loop_moms.is_some())
+        {
+            return Err(eyre!(
+                "loop rotations do not support HyperDual loop momenta (graph {})",
+                row.graph_id
+            ));
+        }
+        let representative = self.one();
+        let rotations = CyclicLoopRotations::new(rotation, &representative)?;
+        let image_count = representative.from_usize(rotations.len());
+        for (_, rows) in &mut self.groups {
+            let mut expanded = Vec::with_capacity(rows.len() * rotations.len());
+            for mut row in mem::take(rows) {
+                row.sample.sample.jacobian /= &image_count;
+                let images = (1..rotations.len())
+                    .map(|image| {
+                        let mut moved = row.clone();
+                        moved.image = image;
+                        for momentum in &mut moved.sample.sample.loop_moms.0 {
+                            *momentum = rotations.rotate(image, momentum);
+                        }
+                        moved.prepared_lu_hosts.clear();
+                        moved.physical_overlaps = None;
+                        moved
+                    })
+                    .collect_vec();
+                expanded.push(row);
+                expanded.extend(images);
+            }
+            *rows = expanded;
+        }
+        Ok(())
     }
 }
 
@@ -473,6 +535,7 @@ impl GammaLoopSample<ArbPrec> {
                             sample,
                             integrand_prefactor,
                             physical_overlaps: row.physical_overlaps.clone(),
+                            image: row.image,
                             prepared_lu_hosts: row
                                 .prepared_lu_hosts
                                 .iter()
@@ -844,6 +907,7 @@ mod tests {
                     integrand_prefactor: low.clone(),
                     prepared_lu_hosts: vec![],
                     physical_overlaps: None,
+                    image: 0,
                 })
                 .collect();
             let draw = GammaLoopSample {
@@ -1006,6 +1070,7 @@ mod tests {
                     channel_id: Some(SamplingChannelId(11)),
                     prepared_lu_hosts: vec![],
                     physical_overlaps: None,
+                    image: 0,
                     integrand_prefactor: sample.one(),
                     sample,
                 }],
@@ -1053,6 +1118,7 @@ mod tests {
                     channel_id: None,
                     prepared_lu_hosts: vec![],
                     physical_overlaps: None,
+                    image: 0,
                     integrand_prefactor: sample.one(),
                     sample,
                 }],
@@ -1109,6 +1175,7 @@ mod tests {
                         channel_id: Some(SamplingChannelId(id)),
                         prepared_lu_hosts: vec![],
                         physical_overlaps: None,
+                        image: 0,
                         integrand_prefactor: sample.one(),
                         sample,
                     })

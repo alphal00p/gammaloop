@@ -5,7 +5,7 @@ use bincode_trait_derive::{Decode, Encode};
 use color_eyre::Result;
 use eyre::{Context, eyre};
 use itertools::Itertools;
-use linnet::half_edge::involution::{EdgeVec, Orientation};
+use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
 use smallvec::{SmallVec, smallvec};
 use spenso::algebra::{algebraic_traits::IsZero, complex::Complex};
 use symbolica::domains::{
@@ -1398,6 +1398,125 @@ pub(crate) struct LUCountertermEvaluation<T: FloatLike> {
     pub components: Option<Vec<GenericThresholdCountertermComponentWeight<T>>>,
 }
 
+/// Identity of one projected counterterm point, shared by all its LU orders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum LUThresholdPieceKey {
+    Left {
+        overlap_group: usize,
+        threshold: LeftThresholdId,
+    },
+    Right {
+        overlap_group: usize,
+        threshold: RightThresholdId,
+    },
+    Iterated {
+        left_overlap_group: usize,
+        left: LeftThresholdId,
+        right_overlap_group: usize,
+        right: RightThresholdId,
+    },
+}
+
+/// One threshold of a projected counterterm point and its radial projection.
+#[derive(Clone, Debug)]
+pub(crate) struct LUThresholdSide {
+    /// Sorted energy edges of the threshold E-surface.
+    pub(crate) energies: Vec<EdgeIndex>,
+    /// The threshold's own parent LMB.
+    pub(crate) parent_lmb: LmbIndex,
+    /// Active loop indices of the projection in that LMB.
+    pub(crate) active: Vec<LoopIndex>,
+    /// Canonical identity-frame centre of each active loop momentum.
+    pub(crate) center: Vec<ThreeMomentum<F<f64>>>,
+}
+
+/// The subtracted total of one projected counterterm point, summed over its LU
+/// orders after pass two. Pass two is linear, so the totals of all points sum
+/// to the ordinary counterterm, and each can be weighted by a constant scalar.
+#[derive(Clone, Debug)]
+pub(crate) struct LUThresholdPieceTotal<T: FloatLike> {
+    pub(crate) key: LUThresholdPieceKey,
+    /// One side for a single threshold; left and right for an iterated one.
+    pub(crate) sides: SmallVec<[LUThresholdSide; 2]>,
+    /// Real projected point in the graph LMB and the probe-rotated frame.
+    pub(crate) projected_point: MomentumSample<T>,
+    /// Largest threshold pole order among the contributing pieces.
+    pub(crate) max_threshold_order: usize,
+    /// Largest LU cut order among the contributing pieces.
+    pub(crate) max_lu_order: usize,
+    pub(crate) total: Complex<F<T>>,
+}
+
+/// Collects [`LUThresholdPieceTotal`]s during [`LUCounterTerm::evaluate`].
+#[derive(Debug)]
+pub(crate) struct LUThresholdPieceCollector<T: FloatLike> {
+    pub(crate) pieces: Vec<LUThresholdPieceTotal<T>>,
+    pass_one: Vec<Option<DualOrNot<Complex<F<T>>>>>,
+}
+
+impl<T: FloatLike> Default for LUThresholdPieceCollector<T> {
+    fn default() -> Self {
+        Self {
+            pieces: Vec::new(),
+            pass_one: Vec::new(),
+        }
+    }
+}
+
+impl<T: FloatLike> LUThresholdPieceCollector<T> {
+    /// Add a pass-one contribution of the current LU order to its point.
+    fn add(
+        &mut self,
+        key: LUThresholdPieceKey,
+        describe: impl FnOnce() -> (SmallVec<[LUThresholdSide; 2]>, MomentumSample<T>),
+        cut_cff_index: &CutCFFIndex,
+        pass_one: DualOrNot<Complex<F<T>>>,
+    ) {
+        let index = match self.pieces.iter().position(|piece| piece.key == key) {
+            Some(index) => index,
+            None => {
+                let (sides, mut projected_point) = describe();
+                projected_point.sample.dual_loop_moms = None;
+                let zero = projected_point.zero();
+                self.pieces.push(LUThresholdPieceTotal {
+                    key,
+                    sides,
+                    projected_point,
+                    max_threshold_order: 0,
+                    max_lu_order: 0,
+                    total: Complex::new_re(zero),
+                });
+                self.pass_one.push(None);
+                self.pieces.len() - 1
+            }
+        };
+        let piece = &mut self.pieces[index];
+        let threshold_order = cut_cff_index
+            .left_threshold_order
+            .into_iter()
+            .chain(cut_cff_index.right_threshold_order)
+            .max()
+            .unwrap_or(1);
+        piece.max_threshold_order = piece.max_threshold_order.max(threshold_order);
+        piece.max_lu_order = piece
+            .max_lu_order
+            .max(cut_cff_index.lu_cut_order.unwrap_or(1));
+        match &mut self.pass_one[index] {
+            Some(sum) => *sum += pass_one,
+            slot => *slot = Some(pass_one),
+        }
+    }
+
+    /// Complete the current LU order of every point through pass two.
+    fn finish_order(&mut self, mut residue: impl FnMut(DualOrNot<Complex<F<T>>>) -> Complex<F<T>>) {
+        for (piece, pass_one) in self.pieces.iter_mut().zip(&mut self.pass_one) {
+            if let Some(pass_one) = pass_one.take() {
+                piece.total += residue(pass_one);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct GlobalOverlapRecord {
     cut_group_id: CutGroupId,
@@ -2011,12 +2130,15 @@ impl LUCounterTerm {
         evaluation_meta_data: &mut EvaluationMetaData,
         record_components: bool,
         shared_overlaps: Option<&LUSharedOverlaps<T>>,
+        mut pieces: Option<&mut LUThresholdPieceCollector<T>>,
     ) -> Result<LUCountertermEvaluation<T>> {
         self.ensure_active_cut_group(cut_group_id)?;
 
         // Metadata alone does not request runtime allocations. Detailed storage is enabled only
         // for an accepted event whose caller explicitly asked for additional weights.
-        let record_components = record_components && self.metadata_registry.is_some();
+        // Collected points replace the detailed decomposition.
+        let record_components =
+            record_components && pieces.is_none() && self.metadata_registry.is_some();
         let additional_params = settings.additional_params::<T>();
 
         let (left_thresholds_typed, right_thresholds_typed) = &self.thresholds[cut_group_id];
@@ -2512,6 +2634,22 @@ impl LUCounterTerm {
                             } else {
                                 helper_evaluation.into_legacy()
                             };
+                            if let Some(pieces) = pieces.as_deref_mut() {
+                                pieces.add(
+                                    LUThresholdPieceKey::Left {
+                                        overlap_group: overlap_group_index,
+                                        threshold: left_threshold_id,
+                                    },
+                                    || {
+                                        (
+                                            smallvec![solution.threshold_side()],
+                                            inverse_transformed_sample.clone(),
+                                        )
+                                    },
+                                    &cut_cff_index,
+                                    negate_dual_or_not_complex(helper_completed_result.clone()),
+                                );
+                            }
                             left_evaluations += helper_completed_result;
                         }
                     }
@@ -2786,6 +2924,22 @@ impl LUCounterTerm {
                             } else {
                                 helper_evaluation.into_legacy()
                             };
+                            if let Some(pieces) = pieces.as_deref_mut() {
+                                pieces.add(
+                                    LUThresholdPieceKey::Right {
+                                        overlap_group: overlap_group_index,
+                                        threshold: right_threshold_id,
+                                    },
+                                    || {
+                                        (
+                                            smallvec![solution.threshold_side()],
+                                            inverse_transformed_sample.clone(),
+                                        )
+                                    },
+                                    &cut_cff_index,
+                                    negate_dual_or_not_complex(helper_completed_result.clone()),
+                                );
+                            }
                             right_evaluations += helper_completed_result;
                         }
                     }
@@ -3217,6 +3371,27 @@ impl LUCounterTerm {
                                             helper_evaluation.into_legacy()
                                         };
 
+                                    if let Some(pieces) = pieces.as_deref_mut() {
+                                        pieces.add(
+                                            LUThresholdPieceKey::Iterated {
+                                                left_overlap_group: left_overlap_group_index,
+                                                left: iterated_index.0,
+                                                right_overlap_group: right_overlap_group_index,
+                                                right: iterated_index.1,
+                                            },
+                                            || {
+                                                (
+                                                    smallvec![
+                                                        left_solution.threshold_side(),
+                                                        right_solution.threshold_side(),
+                                                    ],
+                                                    inverse_transformed_momentum_sample.clone(),
+                                                )
+                                            },
+                                            &cut_cff_index,
+                                            helper_completed_result.clone(),
+                                        );
+                                    }
                                     cartesian_product_result += helper_completed_result;
                                 }
                             }
@@ -3255,6 +3430,18 @@ impl LUCounterTerm {
                     cut_esurface,
                     evaluation_meta_data,
                 );
+                if let Some(pieces) = pieces.as_deref_mut() {
+                    let evaluator = &mut self.evaluators[cut_group_id];
+                    pieces.finish_order(|pass_one| {
+                        evaluator.evaluate_residue_from_esurface(
+                            cut_group_id,
+                            order,
+                            pass_one,
+                            cut_esurface,
+                            evaluation_meta_data,
+                        )
+                    });
+                }
             }
         }
 
@@ -3339,6 +3526,7 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
         for momentum in center.0.iter_mut() {
             *momentum = ThreeMomentum::new(self.e_cm.zero(), self.e_cm.zero(), self.e_cm.zero());
         }
+        let mut canonical_center = Vec::with_capacity(subspace.loopcount());
         let shared_lmb = shared_group.subspace.get_lmb(self.all_lmbs);
         for target_index in subspace.iter_lmb_indices() {
             let edge = subspace.get_lmb(self.all_lmbs).loop_edges[target_index];
@@ -3347,6 +3535,8 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
                 .iter_enumerated()
                 .find_map(|(index, &candidate)| (candidate == edge).then_some(index))
                 .expect("compatible solve group has the same defining edges");
+            canonical_center
+                .push(shared_group.overlap.overlap_groups[*shared_center].center[source_index]);
             center[target_index] = shared_group.overlap.overlap_groups[*shared_center].center
                 [source_index]
                 .map(&|value| F(T::from_f64_exact_binary(value.0)))
@@ -3363,6 +3553,7 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
             counterterm_builder: self,
             subspace,
             center,
+            canonical_center,
             shifted_loop_momenta,
             radius,
             transformed_kinematic_point,
@@ -3378,6 +3569,8 @@ struct OverlapBuilder<'a, T: FloatLike> {
     /// Canonical identity-frame centers are promoted exactly and rotated natively
     /// once; only active coordinates move to this threshold's native parent LMB.
     center: LoopMomenta<F<T>>,
+    /// The canonical identity-frame centre of each active coordinate.
+    canonical_center: Vec<ThreeMomentum<F<f64>>>,
     shifted_loop_momenta: LoopMomenta<F<T>>,
     radius: F<T>,
     transformed_kinematic_point: LUCTKinematicPoint<T>,
@@ -3675,6 +3868,21 @@ struct DualRstarGeometry<T: FloatLike> {
 impl<'a, T: FloatLike> RstarSolution<'a, T> {
     fn subspace(&self) -> &SubspaceData {
         self.esurface_ct_builder.overlap_builder.subspace
+    }
+
+    fn threshold_side(&self) -> LUThresholdSide {
+        let mut energies = self.esurface_ct_builder.esurface.energies.clone();
+        energies.sort();
+        LUThresholdSide {
+            energies,
+            parent_lmb: self.subspace().parent_lmb_index(),
+            active: self.subspace().iter_lmb_indices().collect(),
+            center: self
+                .esurface_ct_builder
+                .overlap_builder
+                .canonical_center
+                .clone(),
+        }
     }
 
     fn max_supported_order(&self) -> usize {

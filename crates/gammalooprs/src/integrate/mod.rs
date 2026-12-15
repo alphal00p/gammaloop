@@ -2160,7 +2160,7 @@ impl CoreIterationState {
                     for result in &mut raw_batch.samples {
                         integrand.process_evaluation_result(result)?;
                         // Slot integration retains moments, not the event payload.
-                        result.event_groups.clear();
+                        result.clear_events();
                     }
                     batch_evaluation_time += evaluation_start.elapsed();
                     total_sample_evaluations += raw_batch.samples.len();

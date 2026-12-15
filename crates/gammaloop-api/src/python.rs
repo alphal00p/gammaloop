@@ -1589,9 +1589,9 @@ impl PyObservableAccumulator {
             ));
         }
         Ok(PyObservableSample {
-            inner: self
+            inner: sample
                 .inner
-                .prepare_sample(&sample.inner.evaluation.event_groups, &F(coefficient))
+                .prepare_observable_sample(&mut self.inner, &F(coefficient))
                 .map_err(to_py_value_error)?,
         })
     }

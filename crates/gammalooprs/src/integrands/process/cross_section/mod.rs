@@ -42,7 +42,7 @@ use crate::momentum::sample::{
 use crate::momentum::{FourMomentum, Rotatable, Rotation, RotationMethod, ThreeMomentum};
 use crate::observables::{
     AdditionalWeightKey, EventProcessingRuntime, GenericEvent, GenericEventGroup,
-    GenericThresholdCountertermEventInfo,
+    GenericThresholdCountertermEventInfo, SmoothObservableBins,
 };
 use crate::processes::{
     CrossSectionGraph, CutGroupData, CutGroupId, CutId, CutThresholdCountertermAssociations,
@@ -56,7 +56,10 @@ use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::subtraction::generate_rstar_t_dependence_evaluator;
 use crate::subtraction::lu_counterterm::{
     LUCTKinematicPoint, LUCounterTerm, LUCounterTermEvaluators, LUCountertermEvaluation,
-    LUSharedOverlaps, LUThresholdHelperEvaluators, LUVariantSubspaces,
+    LUSharedOverlaps, LUThresholdHelperEvaluators, LUThresholdPieceCollector, LUVariantSubspaces,
+};
+use crate::subtraction::smooth_reference::{
+    SmoothReferenceError, SmoothReferencePlan, SmoothWeightClass,
 };
 use crate::utils::hyperdual_utils::{
     DualOrNot, extract_t_derivatives, extract_t_derivatives_complex, shape_from_cut_cff_index,
@@ -103,6 +106,10 @@ pub mod export;
 pub mod load;
 #[cfg(test)]
 mod sampling_state_tests;
+mod smooth;
+#[cfg(test)]
+mod smooth_reference_tests;
+use smooth::SmoothEventContext;
 
 #[allow(clippy::excessive_precision)]
 const PICOBARN_CONVERSION: F<f64> = F(3.89379372171859372125651613062e8);
@@ -547,6 +554,13 @@ impl ProcessIntegrandImpl for CrossSectionIntegrand {
         {
             self.event_processing_runtime.set(runtime);
         }
+        if let Some(plan) =
+            SmoothReferencePlan::compile(&self.settings, self.event_processing_runtime.as_ref())?
+        {
+            for term in &self.data.graph_terms {
+                term.validate_smooth_reference(&plan)?;
+            }
+        }
         self.warm_up_sampling()
     }
 
@@ -665,6 +679,8 @@ struct DeferredCutEvaluation<T: FloatLike> {
     bare_cut_total: Complex<F<T>>,
     threshold_counterterm_weights: Vec<Complex<F<T>>>,
     accepted_event: Option<GenericEvent<T>>,
+    /// Smooth reference observable of this cut group's own event.
+    smooth_bins: Option<Vec<Complex<F<T>>>>,
 }
 
 impl CrossSectionGraphTerm {
@@ -2862,6 +2878,16 @@ impl GraphTerm for CrossSectionGraphTerm {
         let mut deferred_cut_evaluations = Vec::new();
         let mut differential_result = GraphEvaluationResult::zero(momentum_sample.zero());
         let mut accepted_event_group = GenericEventGroup::default();
+        let smooth = SmoothReferencePlan::compile(
+            context.settings,
+            context.event_processing_runtime.as_deref(),
+        )?;
+        if let Some(plan) = &smooth {
+            self.validate_smooth_reference(plan)?;
+        }
+        let mut smooth_totals = smooth
+            .as_ref()
+            .map(|plan| vec![Complex::new_re(momentum_sample.zero()); plan.bin_count]);
 
         crate::debug_tags!(#integration, #sample, #inspect;
             "loop moms: {}",
@@ -3208,6 +3234,15 @@ impl GraphTerm for CrossSectionGraphTerm {
                 .evaluation_metadata
                 .record_threshold_counterterm_error(lu_root_errors.join("\n"));
             differential_result.integrand_result = Complex::new_re(F::from_f64(f64::NAN));
+            if let (Some(plan), Some(totals)) = (&smooth, smooth_totals) {
+                differential_result.smooth_bins = Some(SmoothObservableBins {
+                    observable: plan.settings.observable.clone(),
+                    bins: totals
+                        .into_iter()
+                        .map(|_| Complex::new_re(F::from_f64(f64::NAN)))
+                        .collect(),
+                });
+            }
             return Ok(differential_result);
         }
 
@@ -3228,6 +3263,42 @@ impl GraphTerm for CrossSectionGraphTerm {
             let (ray, solution) = lu_solutions
                 .remove(&cut_group_id)
                 .expect("all active LU cut roots were validated before evaluation");
+            let smooth_bins = match (&smooth, context.event_processing_runtime.as_deref()) {
+                (Some(plan), Some(runtime)) => {
+                    if max_occurrence >= 2
+                        && !self
+                            .cut_group_shift_is_zero(cut_group_id, momentum_sample.external_moms())
+                    {
+                        return Err(SmoothReferenceError::UncertifiedRaisedWeight {
+                            graph: self.graph.name.clone(),
+                            owner: cut_group_id.0,
+                            class: SmoothWeightClass::Residue,
+                            energies: vec![self.cut_esurface[cut_group.cuts[0]].energies.clone()],
+                            threshold_order: 1,
+                            lu_order: max_occurrence,
+                            reason: "the owner's cut edges carry a spatial external shift"
+                                .to_owned(),
+                        }
+                        .into());
+                    }
+                    let events = SmoothEventContext {
+                        plan,
+                        runtime,
+                        model: context.model,
+                        channel_id: context.sampling_channel,
+                        rotation: context.rotation,
+                        masses: &masses,
+                        e_cm: F::from_f64(context.settings.kinematics.e_cm),
+                    };
+                    Some(self.smooth_event_bins(
+                        &events,
+                        &solution,
+                        momentum_sample,
+                        cut_group.cuts[0],
+                    )?)
+                }
+                _ => None,
+            };
 
             let prepared_event = prepare_buffered_event(
                 context.settings,
@@ -3443,6 +3514,7 @@ impl GraphTerm for CrossSectionGraphTerm {
                 bare_cut_total,
                 threshold_counterterm_weights,
                 accepted_event,
+                smooth_bins,
             });
         }
 
@@ -3474,6 +3546,10 @@ impl GraphTerm for CrossSectionGraphTerm {
 
         for deferred in deferred_cut_evaluations {
             let cut_group_id = deferred.cut_group_id;
+            let mut pieces = deferred
+                .smooth_bins
+                .is_some()
+                .then(LUThresholdPieceCollector::default);
             let record_threshold_decomposition = deferred.accepted_event.is_some()
                 && context.settings.general.store_additional_weights_in_event
                 && self.counterterm.metadata_registry.is_some();
@@ -3498,8 +3574,43 @@ impl GraphTerm for CrossSectionGraphTerm {
                         context.evaluation_metadata,
                         record_threshold_decomposition,
                         shared_overlaps[cut_group_id].as_ref(),
+                        pieces.as_mut(),
                     )?
                 };
+            if let (Some(plan), Some(owner_bins), Some(totals), Some(runtime)) = (
+                &smooth,
+                &deferred.smooth_bins,
+                smooth_totals.as_mut(),
+                context.event_processing_runtime.as_deref(),
+            ) {
+                let events = SmoothEventContext {
+                    plan,
+                    runtime,
+                    model: context.model,
+                    channel_id: context.sampling_channel,
+                    rotation: context.rotation,
+                    masses: &masses,
+                    e_cm: F::from_f64(context.settings.kinematics.e_cm),
+                };
+                for (total, bin) in totals.iter_mut().zip(owner_bins) {
+                    *total += bin.clone() * &deferred.bare_cut_total;
+                }
+                for piece in pieces.into_iter().flat_map(|pieces| pieces.pieces) {
+                    if let Some(weights) =
+                        self.smooth_counterterm_weights(&events, cut_group_id, &piece)?
+                    {
+                        for (total, weight) in totals.iter_mut().zip(weights) {
+                            *total += weight * &piece.total;
+                        }
+                    }
+                }
+                let total = &counterterm_evaluation.total;
+                if !(total.re.is_finite() && total.im.is_finite()) {
+                    for bin in totals.iter_mut() {
+                        *bin = Complex::new_re(F::from_f64(f64::NAN));
+                    }
+                }
+            }
             let threshold_decomposition = counterterm_evaluation.components.map(|components| {
                 let mut decomposition = GenericThresholdCountertermEventInfo {
                     original: Complex::new_re(momentum_sample.zero()),
@@ -3633,6 +3744,16 @@ impl GraphTerm for CrossSectionGraphTerm {
         };
 
         let final_result = all_cut_result * flux_factor.clone();
+        if let (Some(plan), Some(mut totals)) = (&smooth, smooth_totals) {
+            let flux = Complex::new_re(flux_factor.clone());
+            for total in &mut totals {
+                *total *= &flux;
+            }
+            differential_result.smooth_bins = Some(SmoothObservableBins {
+                observable: plan.settings.observable.clone(),
+                bins: totals,
+            });
+        }
 
         if context.settings.should_buffer_generated_events() {
             let flux_factor = Complex::new_re(flux_factor);
@@ -3660,7 +3781,10 @@ impl GraphTerm for CrossSectionGraphTerm {
             .red()
         );
 
-        differential_result.integrand_result = final_result;
+        differential_result.integrand_result = match (&smooth, &differential_result.smooth_bins) {
+            (Some(plan), Some(bins)) => plan.primary(&bins.bins),
+            _ => final_result,
+        };
         Ok(differential_result)
     }
     fn name(&self) -> String {

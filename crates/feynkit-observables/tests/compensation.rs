@@ -5,14 +5,15 @@
 
 use feynkit_kinematics::FourMomentum;
 use feynkit_observables::{
-    ContinuousHistogramConfig, DiscreteBinOrdering, Event, EventGroup, EventMetadata,
-    EventProcessingRuntime, EventProcessingSettings, HistogramAccumulatorState,
-    ObservableBundleDefinition, ObservableError, ObservablePhase, ObservableSample,
-    ObservableScalar, ObservableSnapshotBundle,
+    ContinuousHistogramConfig, DirectHistogramFill, DiscreteBinOrdering, Event, EventGroup,
+    EventMetadata, EventProcessingRuntime, EventProcessingSettings, HistogramAccumulatorState,
+    HistogramBinPosition, ObservableBundleDefinition, ObservableError, ObservablePhase,
+    ObservableSample, ObservableScalar, ObservableSnapshotBundle,
 };
 use numerica::domains::float::{DoubleFloat, Float};
 use serde_json::json;
 use spenso::algebra::complex::Complex;
+use std::slice;
 
 fn unit_interval() -> HistogramAccumulatorState {
     HistogramAccumulatorState::continuous(ContinuousHistogramConfig {
@@ -389,5 +390,81 @@ fn fill_products_keep_representable_weights_with_extreme_factors() {
             [(power(weight + coefficient), 1), (first_moment, 1)]
         );
         assert_eq!(sample.histograms()[0].statistics.nan_value_count, 0);
+    }
+}
+
+/// Direct fills replace the events of their histogram only, sum at their own
+/// precision and validate their target.
+fn assert_direct_fills_keep_native_nets<Scalar: ObservableScalar>(one: Scalar) {
+    let settings: EventProcessingSettings = serde_json::from_value(json!({
+        "quantities": {
+            "x": {"type": "particle", "pdgs": [1], "quantity": "Px"},
+            "m": {"type": "particle", "pdgs": [1], "computation": "moments",
+                "quantity": "Px", "moments": {"basis": "monomial", "degree": 1}}
+        },
+        "observables": {
+            "m": {"quantity": "m", "domain": {"type": "moments"}},
+            "x": {"quantity": "x", "x_min": 0.0, "x_max": 1.0, "n_bins": 1}
+        }
+    }))
+    .unwrap();
+    let definition = ObservableBundleDefinition::new(&settings).unwrap();
+    let mut worker = definition.worker();
+    let big = one.from_usize(10).pow(14);
+    let bare = big.clone() + &one + one.clone() / one.from_usize(256);
+    let complex = |re: Scalar| Complex::new(re, one.zero());
+    let fill = DirectHistogramFill {
+        observable: "m".to_owned(),
+        bins: vec![
+            (HistogramBinPosition::InRange(1), complex(bare)),
+            (HistogramBinPosition::InRange(1), complex(-big)),
+            (HistogramBinPosition::Overflow, complex(one.clone())),
+        ],
+    };
+    let events = [vec![px_event(1, one.clone())]];
+    let sample = worker
+        .prepare_sample_with_direct_fills(&events, slice::from_ref(&fill), &one)
+        .unwrap();
+    let bins = |index: usize| {
+        sample.histograms()[index]
+            .bins
+            .iter()
+            .map(|bin| (bin.index, bin.weight, bin.entry_count))
+            .collect::<Vec<_>>()
+    };
+    // Observables are indexed by sorted name: `m` is direct, `x` is event-driven.
+    assert_eq!(bins(0), [(1, 1.003_906_25, 2), (3, 1.0, 1)]);
+    assert_eq!(bins(1), [(0, 1.0, 1)]);
+
+    let out_of_range = DirectHistogramFill {
+        observable: "m".to_owned(),
+        bins: vec![(HistogramBinPosition::InRange(2), complex(one.clone()))],
+    };
+    assert!(
+        worker
+            .prepare_sample_with_direct_fills(&events, &[out_of_range], &one)
+            .is_err()
+    );
+    let unknown = DirectHistogramFill {
+        observable: "missing".to_owned(),
+        bins: vec![],
+    };
+    assert!(
+        worker
+            .prepare_sample_with_direct_fills(&events, &[unknown], &one)
+            .is_err()
+    );
+    assert!(
+        worker
+            .prepare_sample_with_direct_fills(&events, &[fill.clone(), fill], &one)
+            .is_err()
+    );
+}
+
+#[test]
+fn direct_fills_replace_their_histogram_and_keep_native_nets() {
+    assert_direct_fills_keep_native_nets(DoubleFloat::from(1.0));
+    for precision in [113, 192] {
+        assert_direct_fills_keep_native_nets(Float::with_val(precision, 1));
     }
 }

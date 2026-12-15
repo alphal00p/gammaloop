@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
+use std::result::Result as StdResult;
 use std::time::Duration;
 
 use bincode::{Decode, Encode};
@@ -22,10 +23,11 @@ use crate::observables::events::{
     format_complex_generic, format_optional_real_generic, format_real_generic,
 };
 use crate::observables::{
-    AdditionalWeightKey, EventGroupList, GenericEventGroupList, HistogramAccumulatorState,
-    HistogramMedianPosition, HistogramSnapshot, ObservableAccumulationError,
-    ObservableAccumulatorBundle, ObservableError, ObservablePhase, ObservableSnapshotBundle,
-    ObservableValueTransform,
+    AdditionalWeightKey, EventGroupList, EventProcessingRuntime, GenericEventGroupList,
+    HistogramAccumulatorState, HistogramMedianPosition, HistogramSnapshot, NativeObservableInputs,
+    ObservableAccumulationError, ObservableAccumulatorBundle, ObservableError, ObservablePhase,
+    ObservableSample, ObservableSnapshotBundle, ObservableValueTransform, RetainNativeObservables,
+    SmoothObservableBins,
 };
 use crate::settings::runtime::{IntegrationStatisticsSnapshot, Precision};
 use crate::utils::newton_solver::RadialRootDiagnostics;
@@ -46,6 +48,9 @@ pub struct GraphEvaluationResult<T: FloatLike> {
     pub(crate) channel_norm_sum: Option<F<T>>,
     pub reference_moments: Option<ReferenceMoments<T>>,
     pub event_groups: GenericEventGroupList<T>,
+    /// Per-bin integrand of the smooth-reference observable, at the same
+    /// normalization as `integrand_result`.
+    pub(crate) smooth_bins: Option<SmoothObservableBins<T>>,
     pub event_processing_time: Duration,
     pub generated_event_count: usize,
     pub accepted_event_count: usize,
@@ -59,6 +64,7 @@ impl<T: FloatLike> GraphEvaluationResult<T> {
             channel_norm_sum: None,
             reference_moments: None,
             event_groups: GenericEventGroupList::default(),
+            smooth_bins: None,
             event_processing_time: Duration::ZERO,
             generated_event_count: 0,
             accepted_event_count: 0,
@@ -88,6 +94,13 @@ impl<T: FloatLike> GraphEvaluationResult<T> {
                 self.reference_moments = Some(moments);
             }
         }
+        if let Some(bins) = other.smooth_bins {
+            if let Some(current) = &mut self.smooth_bins {
+                current.merge_in_place(bins);
+            } else {
+                self.smooth_bins = Some(bins);
+            }
+        }
         self.event_groups.append(&mut other.event_groups);
         self.event_processing_time += other.event_processing_time;
         self.generated_event_count += other.generated_event_count;
@@ -109,6 +122,9 @@ impl<T: FloatLike> GraphEvaluationResult<T> {
         }
         let factor = Complex::new_re(factor);
         self.integrand_result *= &factor;
+        if let Some(bins) = &mut self.smooth_bins {
+            bins.scale(&factor);
+        }
         crate::integrands::process::apply_full_event_multiplicative_factor_precise(
             &mut self.event_groups,
             &factor,
@@ -133,7 +149,15 @@ pub struct EvaluationResult {
     pub integrator_weight: F<f64>,
     /// All correlated event groups for this input, before the outer integrator weight.
     pub event_groups: EventGroupList,
+    /// Per-bin integrand of the smooth-reference observable, before the outer
+    /// integrator weight. It fills that observable instead of the events.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smooth_bins: Option<SmoothObservableBins<f64>>,
     pub evaluation_metadata: EvaluationMetaData,
+    /// Quad or Arb observable inputs, summed at that precision; see
+    /// [`Self::prepare_observable_sample`].
+    #[serde(skip)]
+    pub(crate) native_observables: Option<NativeObservableInputs>,
 }
 
 #[derive(Clone, Serialize, Debug)]
@@ -145,6 +169,8 @@ pub struct EvaluationResultOutput {
     pub integrator_weight: F<f64>,
     /// All correlated event groups for this input, before the outer integrator weight.
     pub event_groups: EventGroupList,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smooth_bins: Option<SmoothObservableBins<f64>>,
     pub evaluation_metadata: Option<EvaluationMetaData>,
 }
 
@@ -158,6 +184,7 @@ pub struct GenericEvaluationResult<T: FloatLike> {
     pub parameterization_jacobian: Option<F<T>>,
     pub integrator_weight: F<T>,
     pub event_groups: GenericEventGroupList<T>,
+    pub(crate) smooth_bins: Option<SmoothObservableBins<T>>,
     pub evaluation_metadata: EvaluationMetaData,
 }
 
@@ -175,6 +202,29 @@ impl<T: FloatLike> GenericEvaluationResult<T> {
     /// Narrow only the final native map/partition/physics contribution at the
     /// ordinary integration/reporting boundary. Precise APIs retain this value.
     pub(crate) fn try_into_f64(self) -> eyre::Result<EvaluationResult> {
+        Ok(self.split_f64()?.0)
+    }
+
+    /// Narrow like [`Self::try_into_f64`], and keep Quad or Arb observable
+    /// inputs so that histograms sum at their native precision.
+    pub(crate) fn try_into_f64_retaining_observables(self) -> eyre::Result<EvaluationResult>
+    where
+        T: RetainNativeObservables,
+    {
+        let (mut report, event_groups, smooth_bins) = self.split_f64()?;
+        report.native_observables = T::retain(event_groups, smooth_bins);
+        Ok(report)
+    }
+
+    /// The binary64 report and the native observable inputs it rounds.
+    #[allow(clippy::type_complexity)]
+    fn split_f64(
+        self,
+    ) -> eyre::Result<(
+        EvaluationResult,
+        GenericEventGroupList<T>,
+        Option<SmoothObservableBins<T>>,
+    )> {
         use eyre::WrapErr;
 
         let one = self.integrator_weight.one();
@@ -275,7 +325,15 @@ impl<T: FloatLike> GenericEvaluationResult<T> {
                 }
             }
         }
-        Ok(EvaluationResult {
+        if let Some(smooth_bins) = &self.smooth_bins {
+            for (index, bin) in smooth_bins.bins.iter().enumerate() {
+                for (component, value) in [("re", &bin.re), ("im", &bin.im)] {
+                    check(value, Some(&self.integrator_weight))
+                        .wrap_err_with(|| format!("smooth_bins[{index}].{component}"))?;
+                }
+            }
+        }
+        let report = EvaluationResult {
             integrand_result: Complex::new(
                 self.integrand_result.re.into_ff64(),
                 self.integrand_result.im.into_ff64(),
@@ -288,8 +346,11 @@ impl<T: FloatLike> GenericEvaluationResult<T> {
                 .map(|value| value.into_ff64()),
             integrator_weight: self.integrator_weight.into_ff64(),
             event_groups: self.event_groups.to_f64(),
+            smooth_bins: self.smooth_bins.as_ref().map(SmoothObservableBins::to_f64),
             evaluation_metadata: self.evaluation_metadata,
-        })
+            native_observables: None,
+        };
+        Ok((report, self.event_groups, self.smooth_bins))
     }
 
     pub fn into_output(self, minimal_output: bool) -> GenericEvaluationResultOutput<T> {
@@ -324,6 +385,15 @@ impl PreciseEvaluationResult {
             Self::Double(result) => result.try_into_f64(),
             Self::Quad(result) => result.try_into_f64(),
             Self::Arb(result) => result.try_into_f64(),
+        }
+    }
+
+    /// Narrow like [`Self::try_into_f64`], keeping native observable inputs.
+    pub(crate) fn try_into_f64_retaining_observables(self) -> eyre::Result<EvaluationResult> {
+        match self {
+            Self::Double(result) => result.try_into_f64_retaining_observables(),
+            Self::Quad(result) => result.try_into_f64_retaining_observables(),
+            Self::Arb(result) => result.try_into_f64_retaining_observables(),
         }
     }
 
@@ -368,7 +438,9 @@ impl EvaluationResult {
             parameterization_jacobian: None,
             integrator_weight: F(0.0),
             event_groups: EventGroupList::default(),
+            smooth_bins: None,
             evaluation_metadata: EvaluationMetaData::new_empty(),
+            native_observables: None,
         }
     }
 
@@ -379,8 +451,72 @@ impl EvaluationResult {
             parameterization_jacobian: self.parameterization_jacobian,
             integrator_weight: self.integrator_weight,
             event_groups: self.event_groups,
+            smooth_bins: self.smooth_bins,
             evaluation_metadata: (!minimal_output).then_some(self.evaluation_metadata),
         }
+    }
+
+    /// Keep native observable inputs beside the output; see
+    /// [`SampleEvaluationResult::prepare_observable_sample`].
+    pub fn into_sample(mut self, minimal_output: bool) -> SampleEvaluationResult {
+        let native_observables = self.native_observables.take();
+        SampleEvaluationResult {
+            evaluation: self.into_output(minimal_output),
+            native_observables,
+        }
+    }
+
+    /// Prepare this draw's observable contribution with the outer `coefficient`.
+    /// Quad and Arb evaluations sum their events and smooth bins at that
+    /// precision. The smooth-reference observable takes its bins from
+    /// `smooth_bins` instead of the events, so nothing is weighted twice.
+    /// Prefer this over passing `event_groups` to the runtime directly.
+    ///
+    /// ```
+    /// use gammalooprs::integrands::evaluation::EvaluationResult;
+    /// use gammalooprs::observables::EventProcessingRuntime;
+    /// use gammalooprs::utils::F;
+    /// let mut worker = EventProcessingRuntime::default();
+    /// let sample = EvaluationResult::zero().prepare_observable_sample(&mut worker, &F(1.0))?;
+    /// assert!(sample.histograms().is_empty());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Rejects nonfinite coefficients, events changed after a native
+    /// evaluation, and invalid observable contributions.
+    pub fn prepare_observable_sample(
+        &self,
+        runtime: &mut EventProcessingRuntime,
+        coefficient: &F<f64>,
+    ) -> StdResult<ObservableSample, ObservableAccumulationError> {
+        prepare_observable_sample(
+            runtime,
+            &self.event_groups,
+            self.smooth_bins.as_ref(),
+            self.native_observables.as_ref(),
+            coefficient,
+        )
+    }
+
+    /// Drop the retained events and their native observable inputs once they
+    /// have been accumulated. Smooth bins remain part of the report.
+    pub fn clear_events(&mut self) {
+        self.event_groups.clear();
+        self.native_observables = None;
+    }
+
+    /// Accumulate the draw prepared by [`Self::prepare_observable_sample`].
+    ///
+    /// # Errors
+    /// Propagates preparation and accumulation errors.
+    pub fn accumulate_observables(
+        &self,
+        runtime: &mut EventProcessingRuntime,
+        coefficient: &F<f64>,
+    ) -> StdResult<(), ObservableAccumulationError> {
+        let sample = self.prepare_observable_sample(runtime, coefficient)?;
+        Ok(runtime.accumulate_contribution(&sample)?)
     }
 }
 
@@ -567,6 +703,43 @@ impl Display for SampleEvaluationResult {
 #[derive(Clone, Serialize, Debug)]
 pub struct SampleEvaluationResult {
     pub evaluation: EvaluationResultOutput,
+    #[serde(skip)]
+    pub(crate) native_observables: Option<NativeObservableInputs>,
+}
+
+impl SampleEvaluationResult {
+    /// Prepare this draw's observable contribution at its evaluation precision;
+    /// see [`EvaluationResult::prepare_observable_sample`].
+    ///
+    /// # Errors
+    /// Rejects nonfinite coefficients, events changed after a native
+    /// evaluation, and invalid observable contributions.
+    pub fn prepare_observable_sample(
+        &self,
+        runtime: &mut EventProcessingRuntime,
+        coefficient: &F<f64>,
+    ) -> StdResult<ObservableSample, ObservableAccumulationError> {
+        prepare_observable_sample(
+            runtime,
+            &self.evaluation.event_groups,
+            self.evaluation.smooth_bins.as_ref(),
+            self.native_observables.as_ref(),
+            coefficient,
+        )
+    }
+}
+
+fn prepare_observable_sample(
+    runtime: &mut EventProcessingRuntime,
+    event_groups: &EventGroupList,
+    smooth_bins: Option<&SmoothObservableBins<f64>>,
+    native: Option<&NativeObservableInputs>,
+    coefficient: &F<f64>,
+) -> StdResult<ObservableSample, ObservableAccumulationError> {
+    match native {
+        Some(native) => native.prepare(runtime, event_groups, coefficient),
+        None => runtime.prepare_sample_with_smooth_bins(event_groups, smooth_bins, coefficient),
+    }
 }
 
 #[derive(Clone, Debug)]

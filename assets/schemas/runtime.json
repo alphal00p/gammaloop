@@ -579,6 +579,17 @@
           "description": "Load a previously compiled causal-flow function instead of rebuilding it for this run.",
           "type": "boolean"
         },
+        "loop_rotation": {
+          "description": "Average every draw over a cyclic group of loop-momentum rotations; see\n[`LoopRotation`].",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoopRotation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "m_uv": {
           "description": "Ultraviolet reference mass used by local counterterms, in the model's energy units.",
           "type": "number",
@@ -900,6 +911,34 @@
         }
       },
       "additionalProperties": false
+    },
+    "LoopRotation": {
+      "description": "Equal-weight average over the cyclic group `C_N` of active rotations of all loop\nmomenta about a fixed axis, keeping external momenta fixed.\n\nImage `k = 0, ..., images - 1` rotates every loop 3-momentum by the angle\n`2 pi k / images` about `axis` and carries `1 / images` of the sample weight. Each\nimage is a volume-preserving change of integration variables, so the estimator is\nunbiased without assuming any rotational symmetry of the integrand. All images of\none sample are one Monte Carlo draw; each keeps its own observable event group.\nThe order is at least two: leave the setting unset to evaluate only the sampled\npoint. Only x-space sampling expands the orbit.\n\n```toml\n[general.loop_rotation]\naxis = [1.0, 1.0, 1.0]\nimages = 3\n```",
+      "type": "object",
+      "properties": {
+        "axis": {
+          "description": "Finite nonzero rotation axis; normalization uses the active numeric precision.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "images": {
+          "description": "Order `2 <= N <= 256` of the cyclic group, the number of evaluated images.",
+          "type": "integer",
+          "format": "uint",
+          "maximum": 256,
+          "minimum": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "axis",
+        "images"
+      ]
     },
     "MomentBasisSettings": {
       "description": "Polynomials `p_i` of a per-object scalar `x` for `computation = \"moments\"`.\n\nEvery selected object fills discrete bin `i` once for each polynomial, with\nweight modifier `p_i(x)`. One draw therefore records all moments of the same\nevents, so a histogram with full covariance yields their exact draw-level\ncovariance. Use the discrete domain [`DiscreteBinDomainSettings::Moments`].\n\nA single smooth moment, such as the forward-backward numerator weight\n`1.5 cos(theta)`, is one explicit polynomial with ascending coefficients:\n\n```\nuse feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};\nlet settings: EventProcessingSettings = toml::from_str(r#\"\n[quantities.top_afb]\ntype = \"particle\"\npdgs = [6]\ncomputation = \"moments\"\nquantity = \"CosTheta\"\nbeam_pdg = 11\nmoments = { basis = \"polynomials\", coefficients = [[0.0, 1.5]] }\n\n[quantities.top_legendre]\ntype = \"particle\"\npdgs = [6]\ncomputation = \"moments\"\nquantity = \"CosTheta\"\nbeam_pdg = 11\nmoments = { basis = \"legendre\", degree = 2 }\n\n[observables.top_afb]\nquantity = \"top_afb\"\ndomain = { type = \"moments\" }\n\n[observables.top_legendre]\nquantity = \"top_legendre\"\ndomain = { type = \"moments\" }\ncovariance = { type = \"full\" }\n\"#)?;\nlet definition = ObservableBundleDefinition::new(&settings)?;\nassert!(definition.worker().has_observables());\n# Ok::<(), Box<dyn std::error::Error>>(())\n```",
@@ -1982,6 +2021,76 @@
         }
       ]
     },
+    "SmoothPrimaryTerm": {
+      "description": "One discrete bin of the primary integrand of [`SmoothReferenceSettings`].",
+      "type": "object",
+      "properties": {
+        "bin_id": {
+          "description": "Discrete bin identifier of the smooth observable.",
+          "type": "integer",
+          "format": "int"
+        },
+        "coefficient": {
+          "description": "Finite coefficient of that bin.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bin_id",
+        "coefficient"
+      ]
+    },
+    "SmoothReference": {
+      "description": "The reference `O_ref(y)` of [`SmoothReferenceSettings`] at a loop point `y`. Every\nchoice evaluates cuts on their own LU roots `t_c^*(y) y`, so it is constant along\nLU rays.",
+      "oneOf": [
+        {
+          "description": "`O_ref = O_c` of the cut group `reference_cut_group`.",
+          "type": "string",
+          "const": "cut_group"
+        },
+        {
+          "description": "`O_ref` is the mean of `O_c` over all active cut groups.",
+          "type": "string",
+          "const": "mean"
+        },
+        {
+          "description": "`O_ref = 0`: every threshold counterterm is weighted by `O_k(k*)`.",
+          "type": "string",
+          "const": "zero"
+        }
+      ]
+    },
+    "SmoothReferenceSettings": {
+      "description": "Single-pass smooth reference subtraction of a discrete LU observable.\n\nEvery bin `alpha` of `observable` defines a weight `O_k^alpha` for the event of\ncut group `k`, typically the moments `p_alpha(x)` of a `computation = \"moments\"`\nquantity. Each bin integrates `S^alpha = sum_k O_k^alpha R_k`, written as\n`O_ref^alpha sum_k R_k + sum_k (O_k^alpha - O_ref^alpha) R_k` with a reference that is\nconstant along every LU ray. Thresholds that are cuts cancel exactly in the first\nterm, so the counterterm of a cut threshold of residue `k` carries the weight\n`O_k^alpha(k*) - O_ref^alpha(k*)` at its projected point `k*`, and that of any other\nthreshold `O_k^alpha(k*)`. Every residue and counterterm is evaluated once and\nweighted for all bins together, so a histogram with full covariance records the\ndraw-level covariance of all bins.\n\nThe observable is filled from these per-bin integrands, never from the events.\nEvents keep their ordinary LU weight with unweighted counterterms, so other\nobservables are unchanged. The primary integrand is the linear combination\n`primary` of the bins. Counterterm weights are constant scalars along the\ncounterterm maps. For a raised threshold or LU pole, a weight that cannot be\ncertified constant makes the evaluation fail with an error. Smooth reference\nsubtraction needs counterterms for thresholds that are cuts, so generate with\n`skip_thresholds_that_are_cuts = false`. Active global selectors and histogram\nselections of the observable are rejected.\n\n```toml\n[subtraction.smooth_reference]\nobservable = \"top_legendre\"\nreference = \"cut_group\"\nreference_cut_group = 0\nprimary = [{ bin_id = 0, coefficient = 1.0 }, { bin_id = 2, coefficient = -0.5 }]\n```",
+      "type": "object",
+      "properties": {
+        "observable": {
+          "description": "Name of a configured discrete observable under `[observables.<name>]`.",
+          "type": "string",
+          "default": ""
+        },
+        "primary": {
+          "description": "Bins whose weighted sum is the primary integrand. Empty selects bin\nidentifier 0 with coefficient 1.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SmoothPrimaryTerm"
+          }
+        },
+        "reference": {
+          "description": "The smooth reference `O_ref`.",
+          "$ref": "#/$defs/SmoothReference"
+        },
+        "reference_cut_group": {
+          "description": "Cut group whose observable at its own LU root is `O_ref` for\n`reference = \"cut_group\"`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "StabilityLevelSetting": {
       "type": "object",
       "properties": {
@@ -2142,6 +2251,17 @@
           "type": "number",
           "format": "double",
           "minimum": 0.0
+        },
+        "smooth_reference": {
+          "description": "Single-pass smooth reference subtraction of every bin of one discrete\nobservable; see [`SmoothReferenceSettings`].",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SmoothReferenceSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false

@@ -10,6 +10,7 @@ use crate::processes::{
     CrossSectionGraph, ResolvedCutGroupThresholdCounterterms, ResolvedThresholdCountertermVariant,
     ResolvedThresholdCounterterms, ThresholdCountertermVariantStatus,
 };
+use crate::settings::global::RepresentationMode;
 use crate::subtraction::generate_rstar_t_dependence_evaluator;
 use linnet::half_edge::involution::EdgeIndex;
 use symbolica::atom::Atom;
@@ -787,7 +788,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
     let mut counterterm = LUCounterTerm {
         evaluators: ti_vec![LUCounterTermEvaluators {
             integrands: BTreeMap::from([(
-                crate::settings::global::RepresentationMode::Cff,
+                RepresentationMode::Cff,
                 crate::subtraction::lu_counterterm::LUCounterTermRepresentationEvaluators {
                     left_thresholds_evaluator: ti_vec![BTreeMap::new()],
                     right_thresholds_evaluator: ti_vec![BTreeMap::new()],
@@ -833,7 +834,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                 &masses,
                 &rotation,
                 &settings,
-                crate::settings::global::RepresentationMode::Cff,
+                RepresentationMode::Cff,
                 &mut param_builder,
                 SingleOrAllOrientations::Single {
                     orientation: &orientation,
@@ -842,6 +843,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                 &mut EvaluationMetaData::new_empty(),
                 record_components,
                 Some(&shared),
+                None,
             )
             .unwrap()
     });
@@ -866,4 +868,42 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
             sum + component.weighted
         });
     assert!((component_sum - recorded.total).norm_squared().0.sqrt() < 1e-12 * scale);
+
+    // Pass two is linear: the totals of the projected points sum to the counterterm.
+    let mut pieces = LUThresholdPieceCollector::default();
+    let collected = counterterm
+        .evaluate(
+            &runtime_point,
+            CutGroupId(0),
+            &lmbs,
+            &graph,
+            &masses,
+            &rotation,
+            &settings,
+            RepresentationMode::Cff,
+            &mut param_builder,
+            SingleOrAllOrientations::Single {
+                orientation: &orientation,
+                id: OrientationID(0),
+            },
+            &mut EvaluationMetaData::new_empty(),
+            true,
+            Some(&shared),
+            Some(&mut pieces),
+        )
+        .unwrap();
+    assert!(collected.components.is_none());
+    assert!((collected.total - unrecorded.total).norm_squared().0.sqrt() < 1e-12 * scale);
+    assert!(!pieces.pieces.is_empty());
+    let piece_sum = pieces
+        .pieces
+        .iter()
+        .fold(Complex::new_re(F(0.0)), |sum, piece| sum + piece.total);
+    assert!((piece_sum - collected.total).norm_squared().0.sqrt() < 1e-12 * scale);
+    assert!(
+        pieces
+            .pieces
+            .iter()
+            .any(|piece| piece.max_threshold_order == 2)
+    );
 }

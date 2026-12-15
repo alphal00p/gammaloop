@@ -1260,6 +1260,7 @@ mod tests {
                             parameterization_jacobian: None,
                             integrator_weight: one.clone(),
                             event_groups: events,
+                            smooth_bins: None,
                             evaluation_metadata: EvaluationMetaData::new_empty(),
                         };
                         let selected = [CutId(0)];
@@ -1554,6 +1555,7 @@ mod tests {
                     parameterization_jacobian: None,
                     integrator_weight: one.clone(),
                     event_groups: GenericEventGroupList::default(),
+                    smooth_bins: None,
                     evaluation_metadata: EvaluationMetaData::new_empty(),
                 };
                 let mut event = GenericEvent::default();

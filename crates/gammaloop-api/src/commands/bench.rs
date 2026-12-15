@@ -1341,9 +1341,7 @@ mod tests {
         evaluation.evaluation_metadata.integrand_evaluation_time = integrand;
         evaluation.evaluation_metadata.evaluator_evaluation_time = evaluator;
         evaluation.evaluation_metadata.event_processing_time = event_processing;
-        SampleEvaluationResult {
-            evaluation: evaluation.into_output(false),
-        }
+        evaluation.into_sample(false)
     }
 
     fn assert_close(actual: f64, expected: f64) {

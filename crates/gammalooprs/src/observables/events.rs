@@ -16,7 +16,7 @@ use tabled::settings::Style;
 use tabled::settings::style::HorizontalLine;
 use tabled::{Table, Tabled};
 
-#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CutInfo {
     pub particle_pdgs: (SmallVec<[isize; 2]>, SmallVec<[isize; 4]>),
     pub cut_id: usize,
