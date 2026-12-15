@@ -36,7 +36,7 @@ impl<Scalar: ObservableScalar> CompensatedSum<Scalar> {
         } else {
             (value, &self.total)
         };
-        let rounding_error = at_precision(larger.clone() - &total) + smaller;
+        let rounding_error = at_precision(at_precision(larger.clone() - &total) + smaller);
         self.correction = at_precision(self.correction.clone() + rounding_error);
         self.total = total;
     }
@@ -89,5 +89,24 @@ mod tests {
         let net = sum(one.zero(), &[big.clone(), third.clone(), -big]);
         assert_eq!(net, third);
         assert_eq!(net.get_precision(), 192);
+    }
+
+    #[test]
+    fn rounding_error_keeps_working_precision_before_accumulating_into_correction() {
+        let one = Float::with_val(113, 1);
+        let two = one.from_usize(2);
+        let pow112 = two.pow(112);
+        let pow111 = two.pow(111);
+        let tiny = one.clone() / one.from_usize(64);
+        let half = one.clone() / one.from_usize(2);
+        let third_term = pow111.clone() + &half;
+        assert_ne!(third_term, pow111);
+        let expected = one.from_usize(33) / one.from_usize(64);
+        let net = sum(
+            one.zero(),
+            &[pow112.clone(), tiny, third_term, -(pow112 + pow111)],
+        );
+        assert_eq!(net, expected);
+        assert_eq!(net.get_precision(), 113);
     }
 }
