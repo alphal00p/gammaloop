@@ -736,7 +736,7 @@ impl VakintWrapper {
     /// temporary_directory : Optional[str]
     ///     The path to the temporary directory to be used. Default is None, in which case a system temporary directory will be used.
     /// tensor_reduction_method : Optional[str]
-    ///     Keyword-only. Numerator tensor-reduction backend: "feynkit" is the default, native backend and does not require FORM; "alphaloop" explicitly selects the historical FORM projector.
+    ///     Keyword-only. Numerator tensor-reduction backend: "feynkit" is the default, native backend and does not require FORM; "alphaloop" explicitly selects the historical FORM projector; "fastvacuum" reduces vacuum tensor monomials with the exact orbit-Gram projector (FeynKit for the rest) and does not require FORM.
     pub fn new(
         run_time_decimal_precision: Option<u32>,
         evaluation_order: Option<Vec<PyRef<VakintEvaluationMethodWrapper>>>,
