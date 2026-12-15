@@ -1997,6 +1997,10 @@ fn load_state_manifest(save_path: &Path) -> Result<StateManifest> {
     Ok(manifest)
 }
 
+/// Buffer size for reading and writing `symbolica_state.bin`: Symbolica's state
+/// (de)serialisation issues many small reads and writes.
+const SYMBOLICA_STATE_IO_BUFFER: usize = 256 * 1024;
+
 fn save_state_manifest(save_path: &Path) -> Result<()> {
     // Symbolica exports the entire symbol registry, including couplings removed from the
     // active model by restrictions. Its archive cannot serialize their print callbacks.
@@ -4100,11 +4104,12 @@ impl State {
                 model.default_param_card()
             };
 
-            let symbolica_state = symbolica::state::State::import(
-                &mut fs::File::open(save_path.join("symbolica_state.bin"))
+            let mut state_reader = io::BufReader::with_capacity(
+                SYMBOLICA_STATE_IO_BUFFER,
+                fs::File::open(save_path.join("symbolica_state.bin"))
                     .context("Trying to open symbolica state binary")?,
-                None,
-            )?;
+            );
+            let symbolica_state = symbolica::state::State::import(&mut state_reader, None)?;
 
             // Every decoded graph binds to this one shared model.
             let model = Arc::new(model);
@@ -4244,11 +4249,14 @@ impl State {
         }
         fs::create_dir_all(&selected_root_folder)?;
 
-        let mut state_file =
-        // info!("Hi");
-            fs::File::create(selected_root_folder.join("symbolica_state.bin"))?;
-
-        symbolica::state::State::export(&mut state_file)?;
+        {
+            let mut state_file = io::BufWriter::with_capacity(
+                SYMBOLICA_STATE_IO_BUFFER,
+                fs::File::create(selected_root_folder.join("symbolica_state.bin"))?,
+            );
+            symbolica::state::State::export(&mut state_file)?;
+            io::Write::flush(&mut state_file)?;
+        }
         self.process_list
             .save(&selected_root_folder, override_state_file)?;
         self.save_generation_summaries(&selected_root_folder)?;
