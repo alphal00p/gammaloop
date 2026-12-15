@@ -423,6 +423,40 @@ as well as the interior; a smooth sliver removes the abrupt boundary but is not 
 variance optimization. Do not infer higher-power moving-boundary correctness from a
 simple-cut check.
 
+A threshold can be classified as able to become pinched: its boundary masses match those of
+the cut, so a strictly existing threshold reaches a pinch where the massless edges between
+the cut and the threshold become soft. With `skip_thresholds_that_are_cuts = false` these
+include the thresholds that coincide with another physical cut, such as the `t t~` threshold
+of a vertex-corrected two-body cut. Their counterterm residue grows near the soft pinch and
+can spoil the cancellation between cuts there. The runtime soft-pinch damper multiplies the
+local envelope by `a^p / (a^p + c*(delta^2)^q)`:
+
+// docs-example: syntax
+```toml
+[subtraction.local_ct_settings.soft_pinch_damping]
+enabled = true
+scale_power = 4   # p
+radial_power = 1  # q
+multiplier = 1.0  # c
+minimum_edge_energy = false
+```
+
+Here `a` is the sum of the tagged massless edge energies at the radial root and `delta`
+is the signed radial displacement, both divided by `E_cm`. The experimental option
+`minimum_edge_energy = true` takes the smallest of those energies. It lets the scale vanish
+when one edge becomes soft while another stays hard. Thresholds with one tagged edge give
+the same scale either way. Thresholds without tagged edges receive no damping.
+
+The factor is one at the pole and even in `delta` because the scale is frozen at the
+non-dual root along the radial line. The damped counterterm keeps its zero principal-value
+integral and the integrated counterterm is unchanged. At intersecting thresholds the minimum
+can give different envelopes to terms that cancel each other. Check the joint soft and
+threshold limits before relying on this option for integration.
+
+On a soft ray with `a ~ delta ~ lambda` the default powers suppress the local
+counterterm by `lambda^2`. Other thresholds are unaffected. The soft edges are recorded at
+generation, so states generated before this metadata existed must be regenerated.
+
 The integrated counterterm's normalized radial profile is
 `h(r/r_star)/r_star`. Its `subtraction.integrated_ct_settings.range` and nested
 `h_function_settings` are distinct from both the local envelope and the LU Cutkosky

@@ -7,6 +7,37 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+=== Fixed
+
+- The default Dirac scheme no longer moves `gamma5` through gammas of symbolic or
+  unknown Lorentz dimension to cancel a pair of `gamma5` in a trace, which applied
+  the naive anticommuting prescription without being asked. The pair is reduced
+  only when one of the two arcs between the `gamma5` holds four-dimensional gammas
+  alone; otherwise the trace stays unevaluated.
+- `simplify_algebra` now keeps its input when a complete epsilon simplification
+  round rewrites no row, preventing an oscillation between epsilon monomial
+  regrouping and colour distribution when both families are enabled together.
+
+=== Added
+
+- `GammaScheme` selects the dimensional scheme of `gamma5` and of mixed-dimension
+  words through `GammaSimplifySettings::scheme` or `with_scheme`. The default is
+  `GammaScheme::FourDimensional`; `GammaScheme::AnticommutingGamma5Pairs` restores
+  the naive anticommuting result for traces with an even number of `gamma5`.
+- `GammaScheme::Ndr` applies anticommutation on open words and retains ambiguous odd
+  axial traces. `Larin` provides bare axial-current and pseudoscalar insertions.
+  `Kks` evaluates ordered axial traces at a caller-specified reading point.
+- The BMHV scheme of the gamma algebra, `GammaScheme::Bmhv(BmhvSpaces)`: barred
+  (`mink(4)`), hatted (`mink(dh)`) and full (`mink(d)`) Minkowski slots, canonical
+  BMHV words, trace factorisation, the embedding tensors `spenso::PiBar` /
+  `spenso::PiHat`, the barred Levi-Civita tensor,
+  `BmhvSpaces::declare_four_dimensional`, `BmhvSpaces::physical_projection`, and
+  `BmhvSpaces::embed_in_full_space`. Every gamma matrix of the scheme lives in
+  `4 + dh` dimensions, so the evanescent tag `dh` does not depend on how a word is
+  written. BMHV rewrites count toward the shared pass budget and honor the epsilon
+  switch. Momentum embedding keeps scalar-function arguments and denominator powers
+  scoped and reports a compact subspace vector in an unsupported tensor port.
+
 == #link("https://github.com/alphal00p/spenso/compare/idenso-v0.2.4...idenso-v0.2.5")[0.2.5] - 2026-01-08
 
 === Fixed

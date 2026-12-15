@@ -679,6 +679,10 @@
           "description": "Construct local counterterms by Taylor-expanding 4D integrands before CFF projection.\nRequires an explicit sum over all generated orientations.",
           "type": "boolean"
         },
+        "lorentz_scheme": {
+          "description": "Dirac scheme of analytically integrated UV subgraphs: `conventional`\nrefuses gamma5 inside them, `ndr` admits gamma5 on open fermion lines of\none- to three-loop subgraphs, and `bmhv` admits one-loop non-singlet\naxial-vector insertions.",
+          "$ref": "#/$defs/UvLorentzScheme"
+        },
         "on_shell_subtraction_velocity": {
           "description": "Fixed future-directed unit four-velocity of the OS subtraction point,\nwith metric (+---). Exact rational components keep p_OS = mass * velocity\nsymbolic under enclosing Taylor operators; this never follows a loop momentum.",
           "type": "array",
@@ -721,6 +725,26 @@
         "none",
         "beyond_quadratic",
         "all"
+      ]
+    },
+    "UvLorentzScheme": {
+      "description": "Lorentz and Dirac scheme of analytically integrated UV subgraphs.\n\n```\nuse gammalooprs::uv::{UVgenerationSettings, lorentz::UvLorentzScheme};\n\nassert_eq!(UVgenerationSettings::default().lorentz_scheme, UvLorentzScheme::Conventional);\nlet bmhv: UvLorentzScheme = serde_json::from_str(r#\"\"bmhv\"\"#)?;\nassert_eq!(bmhv, UvLorentzScheme::Bmhv);\nlet ndr: UvLorentzScheme = serde_json::from_str(r#\"\"ndr\"\"#)?;\nassert_eq!(ndr, UvLorentzScheme::Ndr);\n# Ok::<(), serde_json::Error>(())\n```",
+      "oneOf": [
+        {
+          "description": "One `d`-dimensional Lorentz space; `gamma5` and chiral projectors are\nrefused inside an integrated UV subgraph.",
+          "type": "string",
+          "const": "conventional"
+        },
+        {
+          "description": "Anticommuting `gamma5` for chiral factors on open fermion lines of\none- to three-loop subgraphs; closed chiral fermion loops are refused.",
+          "type": "string",
+          "const": "ndr"
+        },
+        {
+          "description": "BMHV for one-loop non-singlet axial insertions, with the finite\nnon-singlet axial renormalization; other chiral subgraphs are refused.",
+          "type": "string",
+          "const": "bmhv"
+        }
       ]
     },
     "VakintSettings": {

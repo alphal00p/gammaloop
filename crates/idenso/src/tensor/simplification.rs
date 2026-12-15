@@ -5,20 +5,20 @@
 use super::inference::{FactorIndexKeys, TensorInferenceError};
 use super::planning::PlanningNetwork;
 use super::{ContractSettings, SymbolicTensor};
-use crate::epsilon::EPSILON_SYMBOL;
+use crate::color::ColorSimplifySettings;
+use crate::dirac::{BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings};
+use crate::epsilon::{EPSILON_SYMBOL, EpsilonSimplifierPass};
 use crate::representations::Bispinor;
-use crate::{
-    color::ColorSimplifySettings, dirac::GammaSimplifySettings, epsilon::EpsilonSimplifierPass,
-};
 use spenso::network::library::symbolic::ETS;
 use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::partial::PartialStructure;
-use spenso::structure::representation::{LibraryRep, RepName};
+use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use spenso::structure::{Canonicalized, TensorStructure};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use symbolica::atom::{Atom, AtomView};
 
+mod larin_powers;
 pub(crate) mod observation;
 use observation::{DomainObservations, SettledRegions};
 
@@ -207,6 +207,8 @@ const GAMMA: u8 = 2;
 pub(crate) const COLOR: u8 = 4;
 const EPSILON: u8 = 8;
 const DOTS: u8 = 16;
+const BMHV: u8 = 32;
+const LARIN_POWER: u8 = 64;
 
 impl ReductionRequest<'_> {
     fn policy(self) -> ReductionPolicy {
@@ -274,7 +276,20 @@ impl DomainPlan {
     }
 
     fn local_candidates(&self) -> u8 {
+        // All scheme rules need a Minkowski port. A kernel can publish an
+        // incomplete inventory, in which case the BMHV pass must inspect it.
+        let bmhv = self.pending & BMHV != 0
+            && (!self.observed.candidates.traversal_complete
+                || self
+                    .observed
+                    .representations
+                    .contains(&LibraryRep::from(Minkowski {})));
         self.observed.identity_candidates()
+            | (u8::from(bmhv) * BMHV)
+            | (u8::from(
+                self.observed.candidates.brackets
+                    && self.observed.identity_candidates() & (GAMMA | EPSILON) != 0,
+            ) * LARIN_POWER)
             | STRUCTURE
             | if self.observed.needs_dot_normalization() {
                 DOTS
@@ -309,6 +324,8 @@ impl SymbolicTensor<PartialStructure> {
     /// their required contractions, including under [`AlgebraContraction::Minimal`].
     /// Colour rounds isolate independent product factors and return the full
     /// tensor. The shared planner reports completion relative to this policy.
+    /// With BMHV enabled, tensor-level splitting precedes ordinary Dirac reduction.
+    /// Each change to the expression counts toward the shared pass budget.
     pub fn simplify_algebra(
         &self,
         settings: &AlgebraSettings,
@@ -368,7 +385,16 @@ impl SymbolicTensor<PartialStructure> {
             result.work.get_mut().record.as_mut().unwrap().status = ReductionStatus::Complete;
             return Ok(result);
         }
-        let enabled = request.enabled();
+        let bmhv = match request {
+            ReductionRequest::Algebra(settings) => BmhvSpaces::of(settings),
+            ReductionRequest::Contract(_) => None,
+        };
+        let larin_powers = matches!(request, ReductionRequest::Algebra(settings)
+            if settings.gamma.is_some_and(|gamma| gamma.scheme == GammaScheme::Larin
+                && gamma.output == GammaOutput::Reduced && gamma.evaluate_traces));
+        let enabled = request.enabled()
+            | (u8::from(bmhv.is_some()) * BMHV)
+            | (u8::from(larin_powers) * LARIN_POWER);
         // Identity prerequisites are independent of the additional structural
         // filter. Both requests use the same contractor with different scope.
         let prerequisite_settings = ContractSettings {
@@ -426,6 +452,30 @@ impl SymbolicTensor<PartialStructure> {
                     plan.status = ReductionStatus::Complete;
                 }
             }
+            let exhausted = request.budget().is_some_and(|limit| plan.changes >= limit);
+            // A Minkowski port only makes a region a BMHV candidate. At the
+            // pass limit, confirm that there is a rewrite before declaring a
+            // scalar or a same-space metric polynomial capped. Other pending
+            // identity/structural work already requires a pass.
+            if exhausted
+                && eligible & BMHV != 0
+                && eligible & !(BMHV | DOTS) == 0
+                && let (Some(spaces), ReductionRequest::Algebra(settings)) = (bmhv, request)
+                && spaces.tensor_step(&plan.value, settings)? == plan.value
+            {
+                plan.pending &= !BMHV;
+                eligible &= !BMHV;
+            }
+            if exhausted
+                && eligible & LARIN_POWER != 0
+                && eligible & !(LARIN_POWER | DOTS) == 0
+                && let ReductionRequest::Algebra(settings) = request
+                && plan.value.reduce_larin_power_scope(settings, true)?.1
+                    == ReductionStatus::Complete
+            {
+                plan.pending &= !LARIN_POWER;
+                eligible &= !LARIN_POWER;
+            }
             // Exact notation work can discharge a no-op without charging budget.
             let dot_result = if eligible == DOTS {
                 let value = plan.value.to_dots()?;
@@ -440,18 +490,21 @@ impl SymbolicTensor<PartialStructure> {
             if eligible == 0 {
                 break;
             }
-            if request.budget().is_some_and(|limit| plan.changes >= limit) {
+            if exhausted {
                 plan.status = ReductionStatus::Capped;
                 break;
             }
             // Prefer an eligible identity before optional notation can hide it.
             // Recompute costs only when the region's observations have changed.
-            let operation = [STRUCTURE, GAMMA, COLOR, EPSILON, DOTS]
+            let operation = [BMHV, LARIN_POWER, STRUCTURE, GAMMA, COLOR, EPSILON, DOTS]
                 .into_iter()
                 .filter(|operation| eligible & operation != 0)
                 .min_by_key(|operation| {
                     let counts = &plan.observed.candidates.counts;
                     match *operation {
+                        // Split full words before a generic trace or contraction
+                        // can eliminate their evanescent dimension.
+                        BMHV | LARIN_POWER => 0,
                         STRUCTURE => usize::MAX - 1,
                         GAMMA => (1 + counts[8..17].iter().sum::<usize>())
                             .saturating_mul(plan.observed.identity_branch_cost(GAMMA)),
@@ -485,7 +538,15 @@ impl SymbolicTensor<PartialStructure> {
                     (value, status)
                 }
                 ReductionRequest::Algebra(settings) => {
-                    if operation == DOTS {
+                    if operation == BMHV {
+                        let spaces = bmhv.expect("only the BMHV scheme enables this domain");
+                        (
+                            spaces.tensor_step(&before, settings)?,
+                            ReductionStatus::Complete,
+                        )
+                    } else if operation == LARIN_POWER {
+                        before.reduce_larin_power_scope(settings, false)?
+                    } else if operation == DOTS {
                         (
                             dot_result.expect("dot notation follows eligible identities"),
                             ReductionStatus::Complete,
@@ -576,6 +637,7 @@ impl SymbolicTensor<PartialStructure> {
                                 }] += 1;
                                 calls.set(counts);
                             });
+                            let rewrote = std::cell::Cell::new(false);
                             let value = match operation {
                                 GAMMA => input.simplify_gamma_parts(settings.gamma.unwrap(), settings.collect_coefficients, plan.settled.entry(GAMMA).or_default(), settings.max_passes.map(|limit| limit.saturating_sub(plan.changes)))?,
                                 COLOR => {
@@ -596,11 +658,26 @@ impl SymbolicTensor<PartialStructure> {
                                         let expression = EpsilonSimplifierPass::step(selected.expression.as_view());
                                         let rewritten = selected.with_identity_result(expression, None)?;
                                         if rewritten == selected { return Ok(rewritten); }
+                                        rewrote.set(true);
                                         let (mut value, status, _) = rewritten.contract_domain(prerequisite_settings)?;
                                         value.work.get_mut().frontier = status;
                                         Ok(value)
                                     }))?,
                                 _ => unreachable!("only enabled identities enter the algebra queue"),
+                            };
+                            // The monomial collection regroups the sum around its
+                            // epsilon factors. Without a rewritten row that regrouping
+                            // is the whole change, and another family can undo it
+                            // (colour distributes the collected coefficients again),
+                            // so the two would requeue each other forever. Such a
+                            // round is a no-op: keep its input.
+                            let value = if operation == EPSILON
+                                && !rewrote.get()
+                                && value.work.frontier() == ReductionStatus::Complete
+                            {
+                                before.clone()
+                            } else {
+                                value
                             };
                             let status = value.work.frontier();
                             (value, status)
@@ -671,8 +748,10 @@ impl SymbolicTensor<PartialStructure> {
                 // Preserve work not yet visited. A disjoint intrinsic rewrite
                 // does not unset another family's settled inputs; structural
                 // output and newly affected identities still need consideration.
-                plan.pending |=
-                    enabled & dirty.map_or(enabled, |families| STRUCTURE | DOTS | families);
+                plan.pending |= enabled
+                    & dirty.map_or(enabled, |families| {
+                        BMHV | LARIN_POWER | STRUCTURE | DOTS | families
+                    });
                 if colour_settled {
                     plan.pending &= !COLOR;
                 }
@@ -1368,6 +1447,55 @@ mod tests {
                 result.explicit_index_occurrences().is_ok(),
                 "{name}: the result remains validated"
             );
+        }
+    }
+
+    #[test]
+    fn colour_and_epsilon_rounds_without_identities_reach_a_fixed_point() {
+        crate::test_support::test_initialize();
+        let _ = *crate::epsilon::EPSILON_SYMBOL;
+        // No colour or epsilon identity applies to these three terms. The
+        // epsilon round still collects the sum around its epsilon factor,
+        // and the colour round distributes it again: each round changed
+        // the expression, requeued the other family and never settled.
+        let epsilon = "epsilon(test::{spenso::rank1,spenso::tensor}::q(mink(4)),mink(4,i),mink(4,j),mink(4,k))";
+        let symmetric_trace =
+            "trace(cof(3),sym(t(coad(8,a),in,out),t(coad(8,b),in,out),t(coad(8,c),in,out)))";
+        let links = "test::{spenso::tensor}::x(mink(d,a),mink(4,k))*test::{spenso::tensor}::x(mink(d,b),mink(4,j))*test::{spenso::tensor}::x(mink(d,c),mink(4,i))";
+        let source = format!(
+            "f(coad(8,a),coad(8,b),coad(8,c))*{epsilon}*{links}\
+             +2*{symmetric_trace}*g(mink(4,i),mink(4,j))*test::{{spenso::rank1,spenso::tensor}}::q(mink(4,k))*{links}\
+             +3*{symmetric_trace}*{epsilon}*{links}"
+        );
+        let input = SymbolicTensor::<PartialStructure>::infer(symbolica::parse!(
+            &source,
+            default_namespace = "spenso"
+        ))
+        .unwrap();
+        let settings = |color: Option<ColorSimplifySettings>, epsilon: bool| AlgebraSettings {
+            color,
+            epsilon,
+            // Bounds the test only; the reduction settles in a few rounds.
+            max_passes: Some(64),
+            ..Default::default()
+        };
+        let color = Some(ColorSimplifySettings::default());
+        let both = input.simplify_algebra(&settings(color, true)).unwrap();
+        assert_eq!(both.reduction_status(), ReductionStatus::Complete);
+        for sequential in [
+            input
+                .simplify_algebra(&settings(None, true))
+                .unwrap()
+                .simplify_algebra(&settings(color, false))
+                .unwrap(),
+            input
+                .simplify_algebra(&settings(color, false))
+                .unwrap()
+                .simplify_algebra(&settings(None, true))
+                .unwrap(),
+        ] {
+            assert_eq!(sequential.reduction_status(), ReductionStatus::Complete);
+            assert_eq!(both.expression, sequential.expression);
         }
     }
 }

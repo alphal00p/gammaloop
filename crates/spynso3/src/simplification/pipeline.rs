@@ -2,11 +2,81 @@
 use crate::{metadata::SpensoRepresentationName, structure::SpensoRepresentation};
 use idenso::{
     color::ColorSimplifySettings,
-    dirac::{GammaChainOrdering, GammaOutput, GammaSimplifySettings},
+    dirac::{BmhvSpaces, GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings},
     tensor::simplification::{AlgebraContraction, AlgebraSettings},
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 use spenso::structure::representation::LibraryRep;
+use symbolica::{
+    api::python::PythonExpression,
+    atom::{AtomView, Symbol},
+};
+
+pub(crate) fn single_symbol(value: &PythonExpression, keyword: &str) -> PyResult<Symbol> {
+    match value.expr.as_view() {
+        AtomView::Var(variable) => Ok(variable.get_symbol()),
+        _ => Err(PyValueError::new_err(format!(
+            "{keyword} must be a single symbol"
+        ))),
+    }
+}
+
+pub(crate) fn bmhv_spaces_from_args(
+    dimension: &PythonExpression,
+    hat_dimension: &PythonExpression,
+    dimension_name: &str,
+    hat_dimension_name: &str,
+) -> PyResult<BmhvSpaces> {
+    BmhvSpaces::new(
+        single_symbol(dimension, dimension_name)?,
+        single_symbol(hat_dimension, hat_dimension_name)?,
+    )
+    .map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
+fn gamma_scheme_settings(
+    gamma_scheme: Option<&str>,
+    bmhv_dimension: Option<&PythonExpression>,
+    bmhv_hat_dimension: Option<&PythonExpression>,
+    bmhv_four_dimensional_present: bool,
+) -> PyResult<Option<GammaScheme>> {
+    let reject_bmhv_keywords = || -> PyResult<()> {
+        if bmhv_dimension.is_some() || bmhv_hat_dimension.is_some() {
+            return Err(PyValueError::new_err(
+                "bmhv_dimension and bmhv_hat_dimension require gamma_scheme='bmhv'",
+            ));
+        }
+        if bmhv_four_dimensional_present {
+            return Err(PyValueError::new_err(
+                "bmhv_four_dimensional requires gamma_scheme='bmhv'",
+            ));
+        }
+        Ok(())
+    };
+    if gamma_scheme == Some("bmhv") {
+        return match (bmhv_dimension, bmhv_hat_dimension) {
+            (Some(full), Some(hat)) => {
+                bmhv_spaces_from_args(full, hat, "bmhv_dimension", "bmhv_hat_dimension")
+                    .map(|spaces| Some(GammaScheme::Bmhv(spaces)))
+            }
+            _ => Err(PyValueError::new_err(
+                "gamma_scheme='bmhv' requires bmhv_dimension and bmhv_hat_dimension",
+            )),
+        };
+    }
+    reject_bmhv_keywords()?;
+    match gamma_scheme {
+        None => Ok(None),
+        Some("four_dimensional") => Ok(Some(GammaScheme::FourDimensional)),
+        Some("anticommuting_gamma5_pairs") => Ok(Some(GammaScheme::AnticommutingGamma5Pairs)),
+        Some("ndr") => Ok(Some(GammaScheme::Ndr)),
+        Some("larin") => Ok(Some(GammaScheme::Larin)),
+        Some("kks") => Ok(Some(GammaScheme::Kks)),
+        Some(_) => Err(PyValueError::new_err(
+            "gamma_scheme must be 'four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', or 'kks'",
+        )),
+    }
+}
 
 pub(crate) fn contraction_representations(
     values: Option<Vec<Bound<'_, PyAny>>>,
@@ -43,6 +113,10 @@ pub(crate) fn algebra_settings(
     gamma0: Option<bool>,
     gamma_conjugate: Option<bool>,
     gamma_expand_three_gamma_epsilon: Option<bool>,
+    gamma_scheme: Option<&str>,
+    bmhv_dimension: Option<&PythonExpression>,
+    bmhv_hat_dimension: Option<&PythonExpression>,
+    bmhv_four_dimensional_present: bool,
     color_evaluate_traces: Option<bool>,
     color_expand_fierz: Option<bool>,
     color_substitute_cof_dimension_invariants: Option<bool>,
@@ -84,6 +158,10 @@ pub(crate) fn algebra_settings(
                     "gamma_expand_three_gamma_epsilon",
                     gamma_expand_three_gamma_epsilon.is_some(),
                 ),
+                ("gamma_scheme", gamma_scheme.is_some()),
+                ("bmhv_dimension", bmhv_dimension.is_some()),
+                ("bmhv_hat_dimension", bmhv_hat_dimension.is_some()),
+                ("bmhv_four_dimensional", bmhv_four_dimensional_present),
             ],
         ),
         (
@@ -147,6 +225,14 @@ pub(crate) fn algebra_settings(
     }
     if let Some(value) = gamma_expand_three_gamma_epsilon {
         gamma_settings.expand_three_gamma_epsilon = value;
+    }
+    if let Some(scheme) = gamma_scheme_settings(
+        gamma_scheme,
+        bmhv_dimension,
+        bmhv_hat_dimension,
+        bmhv_four_dimensional_present,
+    )? {
+        gamma_settings.scheme = scheme;
     }
     let mut color_settings = ColorSimplifySettings::default();
     if let Some(value) = color_evaluate_traces {

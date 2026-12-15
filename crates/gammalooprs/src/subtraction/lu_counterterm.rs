@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use crate::cff::{Esurface, EsurfaceID, OrientationID};
+use crate::settings::runtime::SoftPinchDampingSettings;
 use bincode_trait_derive::{Decode, Encode};
 use color_eyre::Result;
 use eyre::{Context, eyre};
@@ -64,7 +65,8 @@ use crate::{
     },
     subtraction::{
         RstarTDependenceEvaluator, RstarTDependenceInput, evaluate_integrated_ct_normalisation,
-        evaluate_integrated_ct_normalisation_dual, evaluate_uv_damper, evaluate_uv_damper_dual,
+        evaluate_integrated_ct_normalisation_dual, evaluate_local_ct_envelopes,
+        evaluate_local_ct_envelopes_dual,
         overlap_subspace::{self, OverlapGroup, OverlapInput, OverlapKinematics, OverlapStructure},
     },
     utils::{
@@ -1367,6 +1369,11 @@ type CutThresholds = (
     TiVec<RightThresholdId, Esurface>,
 );
 
+pub(crate) type CutSoftPinchEdges = (
+    TiVec<LeftThresholdId, Vec<EdgeIndex>>,
+    TiVec<RightThresholdId, Vec<EdgeIndex>>,
+);
+
 #[derive(Clone, Encode, Decode)]
 #[trait_decode(trait = GammaLoopContext)]
 pub(crate) struct LUVariantSubspaces {
@@ -1381,6 +1388,8 @@ pub(crate) struct LUVariantSubspaces {
 pub(crate) struct LUCounterTerm {
     pub evaluators: TiVec<CutGroupId, LUCounterTermEvaluators>,
     pub thresholds: TiVec<CutGroupId, CutThresholds>,
+    /// Massless edges whose soft limit pinches each threshold; empty when it cannot become pinched.
+    pub soft_pinch_edges: TiVec<CutGroupId, CutSoftPinchEdges>,
     pub subspaces: TiVec<CutGroupId, (SubspaceData, SubspaceData)>,
     /// Present only when directives require per-variant projected E-surface instances.
     pub variant_subspaces: Option<TiVec<CutGroupId, LUVariantSubspaces>>,
@@ -2142,6 +2151,7 @@ impl LUCounterTerm {
         let additional_params = settings.additional_params::<T>();
 
         let (left_thresholds_typed, right_thresholds_typed) = &self.thresholds[cut_group_id];
+        let (left_soft_pinch_edges, right_soft_pinch_edges) = &self.soft_pinch_edges[cut_group_id];
 
         let left_thresholds = TiVec::from_ref(&left_thresholds_typed.raw);
         let right_thresholds = TiVec::from_ref(&right_thresholds_typed.raw);
@@ -2223,6 +2233,7 @@ impl LUCounterTerm {
             all_lmbs,
             left_subspace,
             left_threshold_subspaces,
+            &left_soft_pinch_edges.raw,
             probe_rotation,
             cut_group_id,
             &shared.left_groups,
@@ -2286,6 +2297,7 @@ impl LUCounterTerm {
             all_lmbs,
             right_subspace,
             right_threshold_subspaces,
+            &right_soft_pinch_edges.raw,
             probe_rotation,
             cut_group_id,
             &shared.right_groups,
@@ -3459,6 +3471,8 @@ struct CounterTermBuilder<'a, T: FloatLike> {
     graph: &'a Graph,
     subspace: &'a SubspaceData,
     threshold_subspaces: Option<&'a [SubspaceData]>,
+    /// Soft-pinch edges of each threshold, indexed like `esurface_collection`.
+    soft_pinch_edges: &'a [Vec<EdgeIndex>],
     all_lmbs: &'a TiVec<LmbIndex, LoopMomentumBasis>,
     settings: &'a RuntimeSettings,
     esurface_collection: &'a EsurfaceCollection,
@@ -3480,6 +3494,7 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
         all_lmbs: &'a TiVec<LmbIndex, LoopMomentumBasis>,
         subspace: &'a SubspaceData,
         threshold_subspaces: Option<&'a [SubspaceData]>,
+        soft_pinch_edges: &'a [Vec<EdgeIndex>],
         probe_rotation: &'a Rotation,
         cut_group_id: CutGroupId,
         shared_groups: &'a [(Arc<ThresholdSolveGroup<T>>, usize)],
@@ -3495,6 +3510,7 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
             all_lmbs,
             subspace,
             threshold_subspaces,
+            soft_pinch_edges,
             probe_rotation,
             cut_group_id,
             shared_groups,
@@ -3849,6 +3865,44 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
     }
 }
 
+/// Energies of a threshold's soft-pinch edges at its non-dual radial root.
+#[derive(Clone, Debug, PartialEq)]
+struct SoftPinchEdgeEnergies<T: FloatLike> {
+    sum: F<T>,
+    /// The smallest energy equals `sum` for a single edge. Any NaN propagates.
+    minimum: F<T>,
+}
+
+impl<T: FloatLike> SoftPinchEdgeEnergies<T> {
+    /// Both scales vanish without edges, as for thresholds that cannot become pinched.
+    fn new(zero: F<T>, energies: impl IntoIterator<Item = F<T>>) -> Self {
+        let mut sum = zero.clone();
+        let mut minimum: Option<F<T>> = None;
+        for energy in energies {
+            if minimum
+                .as_ref()
+                .is_none_or(|minimum| !minimum.is_nan() && (energy.is_nan() || energy < *minimum))
+            {
+                minimum = Some(energy.clone());
+            }
+            sum += energy;
+        }
+        Self {
+            sum,
+            minimum: minimum.unwrap_or(zero),
+        }
+    }
+
+    /// The soft scale `a` of the soft-pinch damper selected by `settings`.
+    fn damping_scale(self, settings: &SoftPinchDampingSettings) -> F<T> {
+        if settings.minimum_edge_energy {
+            self.minimum
+        } else {
+            self.sum
+        }
+    }
+}
+
 struct RstarSolution<'a, T: FloatLike> {
     esurface_ct_builder: EsurfaceCTBuilder<'a, T>,
     solution: NewtonIterationResult<T>,
@@ -3901,6 +3955,43 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             .shifted_loop_momenta
             .rescale(&self.alpha, subspace.as_subspace_simple())
             + &self.esurface_ct_builder.overlap_builder.center
+    }
+
+    /// Damping scale from this threshold's soft-pinch edge energies at the non-dual radial root.
+    ///
+    /// The root depends only on the radial direction, so the scale is constant along the
+    /// radial line. Freezing it also for dual geometries keeps every damped envelope even.
+    fn soft_pinch_scale(&self) -> Option<F<T>> {
+        let builder = self.esurface_ct_builder.overlap_builder.counterterm_builder;
+        let soft_pinch_damping = &builder
+            .settings
+            .subtraction
+            .local_ct_settings
+            .soft_pinch_damping;
+        if !soft_pinch_damping.enabled {
+            return None;
+        }
+        let edges = &builder.soft_pinch_edges[self.esurface_ct_builder.esurface_id.0];
+        if edges.is_empty() {
+            return None;
+        }
+        let lmb = self.subspace().get_lmb(builder.all_lmbs);
+        let loop_moms = self.base_rstar_loop_momenta();
+        let external_moms = self
+            .esurface_ct_builder
+            .overlap_builder
+            .transformed_kinematic_point
+            .representative_sample()
+            .external_moms();
+        let energies = SoftPinchEdgeEnergies::new(
+            builder.e_cm.zero(),
+            edges.iter().map(|edge| {
+                lmb.edge_signatures[*edge]
+                    .compute_three_momentum_from_four(&loop_moms, external_moms)
+                    .norm()
+            }),
+        );
+        Some(energies.damping_scale(soft_pinch_damping))
     }
 
     fn truncated_alpha_solution(&self, order: usize) -> HyperDual<F<T>> {
@@ -4198,31 +4289,26 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 .overlap_builder
                 .counterterm_builder
                 .e_cm;
-            let uv_localisation_settings = &self
-                .esurface_ct_builder
-                .overlap_builder
-                .counterterm_builder
-                .settings
-                .subtraction
-                .local_ct_settings
-                .uv_localisation;
+            let (uv_damp_plus, uv_damp_minus) = evaluate_local_ct_envelopes(
+                &radius,
+                &radius_star,
+                e_cm,
+                &self
+                    .esurface_ct_builder
+                    .overlap_builder
+                    .counterterm_builder
+                    .settings
+                    .subtraction
+                    .local_ct_settings,
+                self.soft_pinch_scale().as_ref(),
+            );
 
             let threshold_params = ThresholdParams {
                 radius: DualOrNot::NonDual(radius.clone()),
                 radius_star: DualOrNot::NonDual(radius_star.clone()),
                 esurface_derivative: DualOrNot::NonDual(esurface_derivative.clone()),
-                uv_damp_plus: DualOrNot::NonDual(evaluate_uv_damper(
-                    &radius,
-                    &radius_star,
-                    e_cm,
-                    uv_localisation_settings,
-                )),
-                uv_damp_minus: DualOrNot::NonDual(evaluate_uv_damper(
-                    &-radius.clone(),
-                    &radius_star,
-                    e_cm,
-                    uv_localisation_settings,
-                )),
+                uv_damp_plus: DualOrNot::NonDual(uv_damp_plus),
+                uv_damp_minus: DualOrNot::NonDual(uv_damp_minus),
                 h_function: DualOrNot::NonDual(evaluate_integrated_ct_normalisation(
                     &radius,
                     &radius_star,
@@ -4270,31 +4356,26 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             .overlap_builder
             .counterterm_builder
             .e_cm;
-        let uv_localisation_settings = &self
-            .esurface_ct_builder
-            .overlap_builder
-            .counterterm_builder
-            .settings
-            .subtraction
-            .local_ct_settings
-            .uv_localisation;
+        let (uv_damp_plus, uv_damp_minus) = evaluate_local_ct_envelopes_dual(
+            &geometry.radius,
+            &geometry.radius_star,
+            e_cm,
+            &self
+                .esurface_ct_builder
+                .overlap_builder
+                .counterterm_builder
+                .settings
+                .subtraction
+                .local_ct_settings,
+            self.soft_pinch_scale().as_ref(),
+        );
 
         let threshold_params = ThresholdParams {
             radius: DualOrNot::Dual(geometry.radius.clone()),
             radius_star: DualOrNot::Dual(geometry.radius_star.clone()),
             esurface_derivative: DualOrNot::Dual(geometry.esurface_derivative.clone()),
-            uv_damp_plus: DualOrNot::Dual(evaluate_uv_damper_dual(
-                &geometry.radius,
-                &geometry.radius_star,
-                e_cm,
-                uv_localisation_settings,
-            )),
-            uv_damp_minus: DualOrNot::Dual(evaluate_uv_damper_dual(
-                &-geometry.radius.clone(),
-                &geometry.radius_star,
-                e_cm,
-                uv_localisation_settings,
-            )),
+            uv_damp_plus: DualOrNot::Dual(uv_damp_plus),
+            uv_damp_minus: DualOrNot::Dual(uv_damp_minus),
             h_function: DualOrNot::Dual(evaluate_integrated_ct_normalisation_dual(
                 &geometry.radius,
                 &geometry.radius_star,
@@ -4351,31 +4432,26 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             .overlap_builder
             .counterterm_builder
             .e_cm;
-        let uv_localisation_settings = &self
-            .esurface_ct_builder
-            .overlap_builder
-            .counterterm_builder
-            .settings
-            .subtraction
-            .local_ct_settings
-            .uv_localisation;
+        let (uv_damp_plus, uv_damp_minus) = evaluate_local_ct_envelopes_dual(
+            &geometry.radius,
+            &geometry.radius_star,
+            e_cm,
+            &self
+                .esurface_ct_builder
+                .overlap_builder
+                .counterterm_builder
+                .settings
+                .subtraction
+                .local_ct_settings,
+            self.soft_pinch_scale().as_ref(),
+        );
 
         let threshold_params = ThresholdParams {
             radius: DualOrNot::Dual(geometry.radius.clone()),
             radius_star: DualOrNot::Dual(geometry.radius_star.clone()),
             esurface_derivative: DualOrNot::Dual(geometry.esurface_derivative.clone()),
-            uv_damp_plus: DualOrNot::Dual(evaluate_uv_damper_dual(
-                &geometry.radius,
-                &geometry.radius_star,
-                e_cm,
-                uv_localisation_settings,
-            )),
-            uv_damp_minus: DualOrNot::Dual(evaluate_uv_damper_dual(
-                &-geometry.radius.clone(),
-                &geometry.radius_star,
-                e_cm,
-                uv_localisation_settings,
-            )),
+            uv_damp_plus: DualOrNot::Dual(uv_damp_plus),
+            uv_damp_minus: DualOrNot::Dual(uv_damp_minus),
             h_function: DualOrNot::Dual(evaluate_integrated_ct_normalisation_dual(
                 &geometry.radius,
                 &geometry.radius_star,
@@ -4549,7 +4625,7 @@ mod tests {
     use super::{
         IteratedMultiplierCoefficients, IteratedMultiplierComponent, LUCounterTerm,
         PairMultiplierCoefficient, PendingLUCountertermComponent, SingleMultiplierCoefficients,
-        SingleMultiplierComponent, extend_extracted_eta_params,
+        SingleMultiplierComponent, SoftPinchEdgeEnergies, extend_extracted_eta_params,
         extract_zero_threshold_coefficient_t_dual, iterated_multiplier_context,
         single_multiplier_context, weight_iterated_multiplier_pieces,
         weight_single_multiplier_pieces,
@@ -4557,6 +4633,7 @@ mod tests {
     use crate::cff::CutCFFIndex;
     use crate::observables::events::ThresholdCountertermComponentOccurrence;
     use crate::processes::{CutGroupId, IteratedThresholdPieces, SingleThresholdPieces};
+    use crate::settings::runtime::SoftPinchDampingSettings;
     use crate::utils::{
         ArbPrec, F, FloatLike, f128,
         hyperdual_utils::{DualOrNot, new_from_values, shape_from_cut_cff_index},
@@ -4570,6 +4647,7 @@ mod tests {
         let counterterm = LUCounterTerm {
             evaluators: TiVec::new(),
             thresholds: TiVec::new(),
+            soft_pinch_edges: TiVec::new(),
             subspaces: TiVec::new(),
             variant_subspaces: None,
             metadata_registry: None,
@@ -4584,6 +4662,48 @@ mod tests {
             .ensure_active_cut_group(CutGroupId(0))
             .unwrap_err();
         assert!(error.to_string().contains("generation marked it inactive"));
+    }
+
+    fn soft_pinch_edge_energies(values: &[f64]) -> SoftPinchEdgeEnergies<f64> {
+        SoftPinchEdgeEnergies::new(F(0.0), values.iter().copied().map(F))
+    }
+
+    #[test]
+    fn soft_pinch_damping_scale_is_the_sum_unless_the_minimum_is_requested() {
+        let summed = SoftPinchDampingSettings {
+            enabled: true,
+            ..Default::default()
+        };
+        let minimum = SoftPinchDampingSettings {
+            minimum_edge_energy: true,
+            ..summed.clone()
+        };
+        let scales = |values: &[f64]| {
+            let energies = soft_pinch_edge_energies(values);
+            (
+                energies.clone().damping_scale(&summed),
+                energies.damping_scale(&minimum),
+            )
+        };
+
+        // Thresholds without soft-pinch edges keep a vanishing scale in both modes.
+        assert_eq!(scales(&[]), (F(0.0), F(0.0)));
+        // A single edge has no smaller partner, so both modes agree exactly.
+        assert_eq!(scales(&[0.25]), (F(0.25), F(0.25)));
+        // Fully soft: both scales vanish with the edges and the minimum is the softer one.
+        assert_eq!(scales(&[3.0e-6, 1.0e-6]), (F(3.0e-6 + 1.0e-6), F(1.0e-6)));
+        // One soft and one hard edge: only the minimum follows the soft edge to zero.
+        assert_eq!(scales(&[40.0, 1.0e-6]), (F(40.0 + 1.0e-6), F(1.0e-6)));
+        assert_eq!(scales(&[1.0e-6, 40.0]), (F(1.0e-6 + 40.0), F(1.0e-6)));
+    }
+
+    #[test]
+    fn soft_pinch_minimum_edge_energy_keeps_a_nan_energy() {
+        for values in [[f64::NAN, 1.0], [1.0, f64::NAN]] {
+            let energies = soft_pinch_edge_energies(&values);
+            assert!(energies.minimum.is_nan(), "{values:?}");
+            assert!(energies.sum.is_nan(), "{values:?}");
+        }
     }
 
     #[test]

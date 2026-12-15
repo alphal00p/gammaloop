@@ -9,6 +9,9 @@ mod epem_a_ddx;
 #[path = "test_nlo_acceptance/epem_a_ttx.rs"]
 mod epem_a_ttx;
 
+#[path = "test_nlo_acceptance/epem_az_ttx_afb.rs"]
+mod epem_az_ttx_afb;
+
 #[path = "test_nlo_acceptance/gamma_star_ddx.rs"]
 mod gamma_star_ddx;
 

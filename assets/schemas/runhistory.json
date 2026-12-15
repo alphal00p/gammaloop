@@ -2947,6 +2947,10 @@
     "LocalCounterTermSettings": {
       "type": "object",
       "properties": {
+        "soft_pinch_damping": {
+          "description": "Soft-pinch damping of local counterterms for thresholds that can become pinched.",
+          "$ref": "#/$defs/SoftPinchDampingSettings"
+        },
         "uv_localisation": {
           "description": "Widths and override controls for ultraviolet-counterterm localization dampers.",
           "$ref": "#/$defs/UVLocalisationSettings"
@@ -5752,6 +5756,38 @@
       },
       "additionalProperties": false
     },
+    "SoftPinchDampingSettings": {
+      "description": "Damps a local threshold counterterm by `a^p / (a^p + c * (delta_r^2)^q)` near a soft pinch.\n\nApplies only to thresholds classified as able to become pinched, whose pinch requires\nmassless edges inside the cut/threshold sandwich to become soft. `a` is their summed\nenergy at the radial root, or optionally their smallest energy, and `delta_r = r - r_star`,\nboth divided by `E_cm`. Since `a` is constant along the radial line, the factor is even in\n`delta_r` and one at the pole. The local counterterm preserves the radial principal value\nand the integrated counterterm is unchanged.\n\nThe sum vanishes only when every tagged edge becomes soft. The minimum follows a single\nsoft edge even when other edges stay hard. Check the resulting envelopes at intersecting\nthresholds before using this choice for integration.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Apply the damping factor; disabled leaves local counterterms unchanged.",
+          "type": "boolean"
+        },
+        "minimum_edge_energy": {
+          "description": "Use the smallest soft-pinch edge energy at the radial root as `a`, instead of their sum.",
+          "type": "boolean"
+        },
+        "multiplier": {
+          "description": "Positive coefficient `c` of the radial term.",
+          "type": "number",
+          "format": "double"
+        },
+        "radial_power": {
+          "description": "Power `q` of the normalized squared radial displacement `delta_r^2`.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "scale_power": {
+          "description": "Power `p` of the normalized soft scale `a`.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "SpecArgs": {
       "type": "object",
       "properties": {
@@ -6493,6 +6529,10 @@
           "description": "Construct local counterterms by Taylor-expanding 4D integrands before CFF projection.\nRequires an explicit sum over all generated orientations.",
           "type": "boolean"
         },
+        "lorentz_scheme": {
+          "description": "Dirac scheme of analytically integrated UV subgraphs: `conventional`\nrefuses gamma5 inside them, `ndr` admits gamma5 on open fermion lines of\none- to three-loop subgraphs, and `bmhv` admits one-loop non-singlet\naxial-vector insertions.",
+          "$ref": "#/$defs/UvLorentzScheme"
+        },
         "on_shell_subtraction_velocity": {
           "description": "Fixed future-directed unit four-velocity of the OS subtraction point,\nwith metric (+---). Exact rational components keep p_OS = mass * velocity\nsymbolic under enclosing Taylor operators; this never follows a loop momentum.",
           "type": "array",
@@ -6658,6 +6698,26 @@
         "none",
         "beyond_quadratic",
         "all"
+      ]
+    },
+    "UvLorentzScheme": {
+      "description": "Lorentz and Dirac scheme of analytically integrated UV subgraphs.\n\n```\nuse gammalooprs::uv::{UVgenerationSettings, lorentz::UvLorentzScheme};\n\nassert_eq!(UVgenerationSettings::default().lorentz_scheme, UvLorentzScheme::Conventional);\nlet bmhv: UvLorentzScheme = serde_json::from_str(r#\"\"bmhv\"\"#)?;\nassert_eq!(bmhv, UvLorentzScheme::Bmhv);\nlet ndr: UvLorentzScheme = serde_json::from_str(r#\"\"ndr\"\"#)?;\nassert_eq!(ndr, UvLorentzScheme::Ndr);\n# Ok::<(), serde_json::Error>(())\n```",
+      "oneOf": [
+        {
+          "description": "One `d`-dimensional Lorentz space; `gamma5` and chiral projectors are\nrefused inside an integrated UV subgraph.",
+          "type": "string",
+          "const": "conventional"
+        },
+        {
+          "description": "Anticommuting `gamma5` for chiral factors on open fermion lines of\none- to three-loop subgraphs; closed chiral fermion loops are refused.",
+          "type": "string",
+          "const": "ndr"
+        },
+        {
+          "description": "BMHV for one-loop non-singlet axial insertions, with the finite\nnon-singlet axial renormalization; other chiral subgraphs are refused.",
+          "type": "string",
+          "const": "bmhv"
+        }
       ]
     },
     "VakintSettings": {

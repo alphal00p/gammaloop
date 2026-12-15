@@ -29,6 +29,7 @@ class ExpandedTraceTests(unittest.TestCase):
             "gamma0": False,
             "gamma_conjugate": False,
             "gamma_expand_three_gamma_epsilon": False,
+            "gamma_scheme": "four_dimensional",
         }
         with self.assertRaises(TypeError):
             self.trace_word(4, ["a", "b"]).simplify_algebra(
@@ -79,6 +80,35 @@ class ExpandedTraceTests(unittest.TestCase):
         for value in [source, joined]:
             self.assertFalse(hasattr(value, "collect_gamma_chains"))
             self.assertFalse(hasattr(value, "collect_chains"))
+
+    def test_gamma5_pairs_cross_symbolic_dimensions_only_on_request(self):
+        rep = sp.Representation.mink(self.dimension)
+        gamma = sp.TensorExpression.dirac_gamma(self.dimension)
+        gamma5 = sp.TensorExpression.gamma5(4)
+        trace = sp.trace(
+            self.spin,
+            gamma5(sp.AUTO, sp.AUTO),
+            gamma(sp.AUTO, sp.AUTO, rep("mu")),
+            gamma5(sp.AUTO, sp.AUTO),
+            gamma(sp.AUTO, sp.AUTO, rep("nu")),
+        )
+        ordinary = -self.trace_word(self.dimension, ["mu", "nu"])
+
+        def reduce(word, **scheme):
+            return (
+                word.simplify_algebra(gamma=True, epsilon=True, **scheme)
+                .contract(collect_chains=False, collect_traces=False)
+                .expand()
+            )
+
+        # Moving gamma5 through gammas of dimension D chooses a prescription.
+        for scheme in [{}, {"gamma_scheme": "four_dimensional"}]:
+            with self.subTest(**scheme):
+                self.assertEqual(reduce(trace, **scheme), trace)
+        self.assertEqual(
+            reduce(trace, gamma_scheme="anticommuting_gamma5_pairs"),
+            reduce(ordinary),
+        )
 
     def test_explicit_expansion_distributes_spectators_and_preserves_interface(self):
         for dimension in [4, self.dimension]:

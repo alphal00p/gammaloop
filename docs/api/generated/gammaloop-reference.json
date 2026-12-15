@@ -17986,6 +17986,18 @@
       "possible_values": []
     },
     {
+      "path": "cli.global.generation.uv.lorentz_scheme",
+      "value_type": "string",
+      "description": "Dirac scheme of analytically integrated UV subgraphs: `conventional`\nrefuses gamma5 inside them, `ndr` admits gamma5 on open fermion lines of\none- to three-loop subgraphs, and `bmhv` admits one-loop non-singlet\naxial-vector insertions.",
+      "required": false,
+      "default": "conventional",
+      "possible_values": [
+        "bmhv",
+        "conventional",
+        "ndr"
+      ]
+    },
+    {
       "path": "cli.global.generation.uv.on_shell_subtraction_velocity",
       "value_type": "array<string>",
       "description": "Fixed future-directed unit four-velocity of the OS subtraction point,\nwith metric (+---). Exact rational components keep p_OS = mass * velocity\nsymbolic under enclosing Taylor operators; this never follows a loop momentum.",
@@ -18492,6 +18504,22 @@
       "description": "Load a previously compiled causal-flow function instead of rebuilding it for this run.",
       "required": false,
       "default": false,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.general.loop_rotation.axis",
+      "value_type": "array<number>",
+      "description": "Finite nonzero rotation axis; normalization uses the active numeric precision.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.general.loop_rotation.images",
+      "value_type": "integer",
+      "description": "Order `2 <= N <= 256` of the cyclic group, the number of evaluated images.",
+      "required": false,
+      "default": null,
       "possible_values": []
     },
     {
@@ -19271,6 +19299,46 @@
       ]
     },
     {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.enabled",
+      "value_type": "boolean",
+      "description": "Apply the damping factor; disabled leaves local counterterms unchanged.",
+      "required": false,
+      "default": false,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.minimum_edge_energy",
+      "value_type": "boolean",
+      "description": "Use the smallest soft-pinch edge energy at the radial root as `a`, instead of their sum.",
+      "required": false,
+      "default": false,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.multiplier",
+      "value_type": "number",
+      "description": "Positive coefficient `c` of the radial term.",
+      "required": false,
+      "default": 1.0,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.radial_power",
+      "value_type": "integer",
+      "description": "Power `q` of the normalized squared radial displacement `delta_r^2`.",
+      "required": false,
+      "default": 1,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.scale_power",
+      "value_type": "integer",
+      "description": "Power `p` of the normalized soft scale `a`.",
+      "required": false,
+      "default": 4,
+      "possible_values": []
+    },
+    {
       "path": "runtime.subtraction.local_ct_settings.uv_localisation.dynamic_width",
       "value_type": "boolean",
       "description": "Derive the localization width dynamically from the sampled ultraviolet configuration.",
@@ -19348,6 +19416,58 @@
       "description": "Multiplier of `epsilon(T) * E_cm` used as the direct residual limit for\nthreshold-counterterm radial roots at numerical precision `T`. A residual-limited\nhigher-precision root may instead be accepted against the corresponding lower-precision\nlimit after satisfying the cross-precision consistency checks.",
       "required": false,
       "default": 64.0,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.smooth_reference.observable",
+      "value_type": "string",
+      "description": "Name of a configured discrete observable under `[observables.<name>]`.",
+      "required": false,
+      "default": "",
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.smooth_reference.primary",
+      "value_type": "array<SmoothPrimaryTerm>",
+      "description": "Bins whose weighted sum is the primary integrand. Empty selects bin\nidentifier 0 with coefficient 1.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.smooth_reference.primary[].bin_id",
+      "value_type": "integer",
+      "description": "Discrete bin identifier of the smooth observable.",
+      "required": true,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.smooth_reference.primary[].coefficient",
+      "value_type": "number",
+      "description": "Finite coefficient of that bin.",
+      "required": true,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.smooth_reference.reference",
+      "value_type": "string",
+      "description": "The smooth reference `O_ref`.",
+      "required": false,
+      "default": null,
+      "possible_values": [
+        "cut_group",
+        "mean",
+        "zero"
+      ]
+    },
+    {
+      "path": "runtime.subtraction.smooth_reference.reference_cut_group",
+      "value_type": "integer",
+      "description": "Cut group whose observable at its own LU root is `O_ref` for\n`reference = \"cut_group\"`.",
+      "required": false,
+      "default": null,
       "possible_values": []
     }
   ]

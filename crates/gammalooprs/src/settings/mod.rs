@@ -147,7 +147,7 @@ mod tests {
             global::{GammaloopCompileOptions, GenerationSettings, ThresholdSubtractionSettings},
             runtime::{
                 DiscreteGraphSamplingSettings, DiscreteGraphSamplingType,
-                GammaloopTropicalSamplingSettings, SamplingChannelWeight,
+                GammaloopTropicalSamplingSettings, SamplingChannelWeight, SoftPinchDampingSettings,
                 kinematic::{Externals, improvement::PhaseSpaceImprovementSettings},
             },
         },
@@ -715,6 +715,35 @@ mod tests {
     fn test_local_counter_term_settings_serialize_deserialize() {
         use crate::settings::runtime::LocalCounterTermSettings;
         generic_test_settings::<LocalCounterTermSettings>();
+    }
+
+    #[test]
+    fn test_soft_pinch_damping_settings_serialize_deserialize() {
+        generic_test_settings::<SoftPinchDampingSettings>();
+    }
+
+    #[test]
+    fn soft_pinch_damping_minimum_edge_energy_is_opt_in_and_round_trips() {
+        let without_field: SoftPinchDampingSettings =
+            toml::from_str("enabled = true\nscale_power = 4\n").unwrap();
+        assert_eq!(
+            without_field,
+            SoftPinchDampingSettings {
+                enabled: true,
+                ..Default::default()
+            }
+        );
+        assert!(!without_field.minimum_edge_energy);
+
+        let settings = SoftPinchDampingSettings {
+            enabled: true,
+            minimum_edge_energy: true,
+            ..Default::default()
+        };
+        let serialized = toml::to_string_pretty(&settings).unwrap();
+        assert_eq!(serialized, "enabled = true\nminimum_edge_energy = true\n");
+        let deserialized: SoftPinchDampingSettings = toml::from_str(&serialized).unwrap();
+        assert_eq!(deserialized, settings);
     }
 
     #[test]
