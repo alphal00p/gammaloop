@@ -408,8 +408,11 @@ impl CrossSectionIntegrand {
 
     pub(crate) fn load(path: impl AsRef<Path>, context: GammaLoopContextContainer) -> Result<Self> {
         let binary = fs::read(path.as_ref().join("integrand.bin"))?;
-        let (data, _): (CrossSectionIntegrandData, _) =
+        let (data, consumed): (CrossSectionIntegrandData, _) =
             bincode::decode_from_slice_with_context(&binary, bincode::config::standard(), context)?;
+        if consumed != binary.len() {
+            return Err(eyre!("Trailing data in saved cross-section integrand"));
+        }
 
         let settings = SmartSerde::from_file(
             path.as_ref().join("settings.toml"),

@@ -1367,8 +1367,11 @@ impl CrossSection {
 
     pub(crate) fn load(path: impl AsRef<Path>, context: GammaLoopContextContainer) -> Result<Self> {
         let binary = fs::read(path.as_ref().join("cs.bin"))?;
-        let (mut cs, _): (Self, _) =
+        let (mut cs, consumed): (Self, _) =
             bincode::decode_from_slice_with_context(&binary, bincode::config::standard(), context)?;
+        if consumed != binary.len() {
+            return Err(eyre::eyre!("Trailing data in saved cross section"));
+        }
 
         if path.as_ref().join("integrand").exists() {
             let integrand = CrossSectionIntegrand::load(path.as_ref().join("integrand"), context)?;

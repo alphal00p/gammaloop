@@ -6148,9 +6148,14 @@ fn finalize_precise_evaluation_result<T: FloatLike>(
         parameterization_jacobian.clone(),
         integrator_weight.one(),
     );
-    apply_full_event_multiplicative_factor_precise(&mut event_groups, &full_factor);
-    // A nonfinite smooth bin invalidates the sample like its primary integrand,
-    // so no bin of a NaN sample reaches the observables.
+    // A nonfinite integrand or smooth bin invalidates the sample, so neither
+    // smooth bins nor event groups reach the observables (preventing fallback
+    // from smooth_bins=None to unsubtracted events).
+    if evaluation_metadata.is_nan {
+        event_groups.clear();
+    } else {
+        apply_full_event_multiplicative_factor_precise(&mut event_groups, &full_factor);
+    }
     let mut smooth_bins = result
         .graph_result
         .smooth_bins
@@ -10349,5 +10354,142 @@ pub(crate) mod tests {
             (integral - 1.0).abs() < 5.0e-2,
             "process sampling bridge Gaussian integral = {integral}"
         );
+    }
+
+    #[test]
+    fn finalized_nan_smooth_sample_clears_event_groups_and_fills_no_bins() {
+        use super::PreciseStabilityLevelResult;
+        use crate::integrands::evaluation::{EvaluationMetaData, GraphEvaluationResult};
+        use crate::momentum::{Energy, FourMomentum};
+        use crate::observables::SmoothObservableBins;
+        use crate::observables::events::{GenericEvent, GenericEventGroup, GenericEventGroupList};
+        use smallvec::smallvec;
+        use spenso::algebra::complex::Complex;
+        use std::time::Duration;
+
+        let settings: RuntimeSettings = toml::from_str(
+            r#"
+[quantities.legendre]
+type = "particle"
+pdgs = [6]
+computation = "moments"
+quantity = "CosTheta"
+beam_pdg = 11
+moments = { basis = "legendre", degree = 2 }
+
+[observables.legendre]
+quantity = "legendre"
+domain = { type = "moments" }
+
+[quantities.top_cos]
+type = "particle"
+pdgs = [6]
+quantity = "CosTheta"
+beam_pdg = 11
+
+[observables.top_cos]
+quantity = "top_cos"
+x_min = -1.0
+x_max = 1.0
+n_bins = 8
+"#,
+        )
+        .unwrap();
+
+        let p4 = |e: f64, x: f64, y: f64, z: f64| {
+            FourMomentum::new(Energy::new(F(e)), ThreeMomentum::new(F(x), F(y), F(z)))
+        };
+        let mut event = GenericEvent::<f64> {
+            kinematic_configuration: (
+                smallvec![p4(250.0, 0.0, 0.0, 250.0), p4(250.0, 0.0, 0.0, -250.0)],
+                smallvec![p4(250.0, 150.0, 0.0, 120.0), p4(250.0, -150.0, 0.0, -120.0)],
+            ),
+            weight: Complex::new(F(2.5), F(0.0)),
+            ..Default::default()
+        };
+        event.cut_info.particle_pdgs = (smallvec![11, -11], smallvec![6, -6]);
+
+        let make_result = |non_primary_bin: f64| PreciseStabilityLevelResult {
+            result: Complex::new(F(1.0), F(0.0)),
+            graph_result: GraphEvaluationResult {
+                integrand_result: Complex::new(F(1.0), F(0.0)),
+                absolute_integrand_result: None,
+                channel_norm_sum: None,
+                reference_moments: None,
+                smooth_bins: Some(SmoothObservableBins {
+                    observable: "legendre".into(),
+                    bins: vec![
+                        Complex::new(F(1.0), F(0.0)),
+                        Complex::new(F(non_primary_bin), F(0.0)),
+                        Complex::new(F(0.25), F(0.0)),
+                    ],
+                }),
+                event_groups: GenericEventGroupList(vec![GenericEventGroup(vec![event.clone()])]),
+                event_processing_time: Duration::ZERO,
+                generated_event_count: 1,
+                accepted_event_count: 1,
+            },
+            stability_level_used: Precision::Double,
+            representation: RepresentationMode::Cff,
+            estimated_relative_accuracy: None,
+            sample_count: 1,
+            total_time: Duration::ZERO,
+            parameterization_jacobian: Some(F(1.0)),
+            is_stable: true,
+            rotated_results: Vec::new(),
+        };
+
+        // Control: finite sample populates both the smooth moments and the continuous histogram.
+        let mut finite_runtime = EventProcessingRuntime::from_settings(&settings).unwrap();
+        let finite = super::finalize_precise_evaluation_result(
+            make_result(0.5),
+            F(1.0),
+            EvaluationMetaData::new_empty(),
+        )
+        .try_into_f64_retaining_observables()
+        .unwrap();
+        assert!(!finite.evaluation_metadata.is_nan);
+        assert!(finite.smooth_bins.is_some());
+        assert_eq!(finite.event_groups.len(), 1);
+        finite
+            .accumulate_observables(&mut finite_runtime, &F(1.0))
+            .unwrap();
+        finite_runtime.update_results().unwrap();
+        assert!(
+            finite_runtime
+                .snapshot_bundle()
+                .unwrap()
+                .histograms
+                .values()
+                .all(|h| h.bins.iter().any(|bin| bin.sum_weights != 0.0))
+        );
+
+        // Regression: a nonfinite non-primary smooth bin invalidates the sample and must clear
+        // event_groups so prepare_observable_sample cannot fall back to unsubtracted events or
+        // leak into coexisting histograms.
+        let mut nan_runtime = EventProcessingRuntime::from_settings(&settings).unwrap();
+        let invalidated = super::finalize_precise_evaluation_result(
+            make_result(f64::INFINITY),
+            F(1.0),
+            EvaluationMetaData::new_empty(),
+        )
+        .try_into_f64_retaining_observables()
+        .unwrap();
+        assert!(invalidated.evaluation_metadata.is_nan);
+        assert!(invalidated.smooth_bins.is_none());
+        assert!(invalidated.event_groups.is_empty());
+        invalidated
+            .accumulate_observables(&mut nan_runtime, &F(1.0))
+            .unwrap();
+        nan_runtime.update_results().unwrap();
+        for (name, histogram) in nan_runtime.snapshot_bundle().unwrap().histograms {
+            assert!(
+                histogram
+                    .bins
+                    .iter()
+                    .all(|bin| bin.sum_weights == 0.0 && bin.entry_count == 0),
+                "invalidated smooth sample must fill zero bins in {name}"
+            );
+        }
     }
 }
