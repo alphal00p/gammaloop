@@ -2649,6 +2649,7 @@ impl GraphTerm for CrossSectionGraphTerm {
         );
         self.multi_channeling_setup.master_edge_masses.invalidate();
         self.multi_channeling_setup.invalidate_sampling();
+        self.counterterm.threshold_plan.invalidate();
         self.graph.validate_real_masses(model)?;
         self.estimated_scale = Some(
             self.graph

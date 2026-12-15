@@ -400,6 +400,13 @@ mod tests {
     }
 
     #[test]
+    fn certified_f64_rejects_a_negative_error() {
+        let one = F::<SamplingFloat>::default().one();
+        let error = -one.from_i64(2).powi(-200);
+        assert_eq!(one.certified_f64(&error), None);
+    }
+
+    #[test]
     fn complex_phases_compare_across_zero() {
         let tolerance = F(1e-10);
         let real = Complex::new(F(2.0), F(0.0));
@@ -3373,12 +3380,16 @@ impl<T: FloatLike> F<T> {
     ///
     /// Directed arithmetic encloses the ball, and rounding to nearest is monotone, so all values
     /// between two endpoints which round alike round alike. An enclosure which contains or
-    /// touches zero is rejected, because its members do not determine the sign of a zero.
+    /// touches zero is rejected, because its members do not determine the sign of a zero. A
+    /// negative or NaN `absolute_error` describes no ball and is rejected as well.
     pub(crate) fn certified_f64(&self, absolute_error: &F<T>) -> Option<F<f64>> {
         const ENCLOSURE_PRECISION: u32 = 320;
 
         let (value_lower, value_upper) = self.0.mpfr_enclosure(ENCLOSURE_PRECISION);
-        let (_, error) = absolute_error.0.mpfr_enclosure(ENCLOSURE_PRECISION);
+        let (error_lower, error) = absolute_error.0.mpfr_enclosure(ENCLOSURE_PRECISION);
+        if error_lower.is_nan() || error_lower < 0 {
+            return None;
+        }
         let lower =
             Float::with_val_round(ENCLOSURE_PRECISION, &value_lower - &error, Round::Down).0;
         let upper = Float::with_val_round(ENCLOSURE_PRECISION, &value_upper + &error, Round::Up).0;
