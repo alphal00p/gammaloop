@@ -5,9 +5,9 @@
 //! quantities at the fixed sampling precision together with a bound on their distance from the
 //! full pass. It returns nothing when any decision or rounding could differ.
 //!
-//! The certificate locates the root accepted by the full pass. It does not establish that the full
-//! pass would reach its residual tolerance, so a point on which that solver fails to converge can
-//! still be accepted here.
+//! The certificate establishes that the full pass accepts every cut root, and then locates those
+//! roots. `EsurfaceRay::certified_root_error` states the certified domain. Outside it the full
+//! pass decides, including whether the point has a canonical root at all.
 
 use crate::cff::esurface::KinematicErrorBall;
 use crate::graph::FeynmanGraph;
@@ -115,9 +115,15 @@ impl CrossSectionGraphTerm {
                 )
                 .ok()?;
             let scale = fixed_scale.clone().max(&loop_scale * &solution.solution);
-            let residual_error =
-                e_cm.from_usize(surface.growth_bound(momentum_terms)) * &scale * &roundoff;
-            let root_error = ray.certified_root_error(&solution, &residual_error)?;
+            let magnitude = e_cm.from_usize(surface.growth_bound(momentum_terms)) * &scale;
+            let residual_error = &magnitude * &roundoff;
+            let root_error =
+                ray.certified_root_error(&solution, &e_cm, &magnitude, &residual_error, |edge| {
+                    lmb.edge_signatures[edge]
+                        .internal
+                        .iter()
+                        .any(|sign| sign.is_sign())
+                })?;
             representatives.push((
                 cut_group_id,
                 sample.rescaled_loop_momenta(&solution.solution, Subspace::None),
@@ -213,9 +219,11 @@ pub(crate) mod shadow {
     use super::*;
     use crate::DependentMomentaConstructor;
     use crate::integrands::evaluation::EvaluationMetaData;
+    use crate::integrands::process::GraphTerm;
     use crate::momentum::sample::LoopMomenta;
     use crate::momentum::{Rotation, RotationMethod, ThreeMomentum};
     use crate::settings::global::RepresentationMode;
+    use crate::subtraction::lu_counterterm::CanonicalPrecision;
     use std::time::{Duration, Instant};
 
     /// Both canonical passes at one point, rendered without losing any `f64` bit.
@@ -227,6 +235,45 @@ pub(crate) mod shadow {
         pub(crate) full_time: Duration,
     }
 
+    /// The exact binary64 point, promoted as production promotes explicit momentum input.
+    fn canonical_sample(
+        loop_momenta: &[ThreeMomentum<F<f64>>],
+        settings: &RuntimeSettings,
+    ) -> Result<MomentumSample<ArbPrec>> {
+        MomentumSample::new(
+            loop_momenta
+                .iter()
+                .map(|p| p.map_ref(&|x| F(ArbPrec::from_f64_exact_binary(x.0))))
+                .collect::<LoopMomenta<_>>(),
+            0,
+            &settings.kinematics.externals,
+            0,
+            F::default().one(),
+            DependentMomentaConstructor::CrossSection,
+            None,
+        )
+    }
+
+    fn with_context<R>(
+        model: &Model,
+        settings: &RuntimeSettings,
+        evaluate: impl FnOnce(GraphTermEvaluationContext<'_, '_, ArbPrec>) -> R,
+    ) -> R {
+        evaluate(GraphTermEvaluationContext {
+            representation: RepresentationMode::Cff,
+            model,
+            settings,
+            event_processing_runtime: None,
+            rotation: &Rotation::new(RotationMethod::Identity),
+            evaluation_metadata: &mut EvaluationMetaData::new_empty(),
+            sampling_channel: None,
+            graph_id: 0,
+            prepared_lu_hosts: &[],
+            canonical_sample: None,
+            sampling_accuracy_budget: 1.0e-6,
+        })
+    }
+
     impl CrossSectionGraphTerm {
         pub(crate) fn shadow_canonical_geometry(
             &mut self,
@@ -234,38 +281,14 @@ pub(crate) mod shadow {
             model: &Model,
             settings: &RuntimeSettings,
         ) -> Result<ShadowGeometry> {
-            let sample = MomentumSample::<ArbPrec>::new(
-                loop_momenta
-                    .iter()
-                    .map(|p| p.map_ref(&|x| F::from_ff64(*x)))
-                    .collect::<LoopMomenta<_>>(),
-                0,
-                &settings.kinematics.externals,
-                0,
-                F::default().one(),
-                DependentMomentaConstructor::CrossSection,
-                None,
-            )?;
+            let sample = canonical_sample(loop_momenta, settings)?;
             let started = Instant::now();
             let guarded = self.guarded_canonical_geometry(&sample, model, settings);
             let guarded_time = started.elapsed();
             let started = Instant::now();
-            let full = self.full_canonical_geometry(
-                &sample,
-                &mut GraphTermEvaluationContext {
-                    representation: RepresentationMode::Cff,
-                    model,
-                    settings,
-                    event_processing_runtime: None,
-                    rotation: &Rotation::new(RotationMethod::Identity),
-                    evaluation_metadata: &mut EvaluationMetaData::new_empty(),
-                    sampling_channel: None,
-                    graph_id: 0,
-                    prepared_lu_hosts: &[],
-                    canonical_sample: None,
-                    sampling_accuracy_budget: 1.0e-6,
-                },
-            );
+            let full = with_context(model, settings, |mut context| {
+                self.full_canonical_geometry(&sample, &mut context)
+            });
             let full_time = started.elapsed();
             Ok(ShadowGeometry {
                 guarded: guarded.map(|geometry| format!("{geometry:?}")),
@@ -274,26 +297,21 @@ pub(crate) mod shadow {
                 full_time,
             })
         }
-    }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn certified_rounding_rejects_a_ball_across_a_rounding_boundary() {
-        let one = F::<SamplingFloat>::default().one();
-        let two = one.from_i64(2);
-        let midpoint = &one + two.powi(-53);
-        let error = two.powi(-200);
-        assert_eq!(midpoint.certified_f64(&error), None);
-        assert_eq!(one.certified_f64(&error), Some(F(1.0)));
-        assert_eq!(
-            (&midpoint + two.powi(-190)).certified_f64(&error),
-            Some(F(1.0 + f64::EPSILON)),
-        );
-        // A vanishing coordinate has no certified sign.
-        assert_eq!(one.zero().certified_f64(&error), None);
+        /// Request guarded overlaps exactly as an evaluation which starts at `f64` does, and
+        /// return the precision which established them.
+        pub(crate) fn precision_of_guarded_request(
+            &mut self,
+            loop_momenta: &[ThreeMomentum<F<f64>>],
+            model: &Model,
+            settings: &RuntimeSettings,
+        ) -> Result<CanonicalPrecision> {
+            let sample = canonical_sample(loop_momenta, settings)?;
+            let overlaps = with_context(model, settings, |context| {
+                self.prepare_physical_overlaps(&sample, CanonicalPrecision::Guarded, context)
+            })?
+            .expect("a cross section owns physical overlaps");
+            Ok(overlaps.precision())
+        }
     }
 }

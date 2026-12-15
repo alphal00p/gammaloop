@@ -282,8 +282,12 @@ macro_rules! debug_tags {
 const MAX_DIMENSION: usize = MAX_LOOP * 3;
 
 pub(crate) const ESURFACE_SHIFT_THRESHOLD: f64 = 1.0e-13;
+/// Decimal exponent of [`ESURFACE_SHIFT_THRESHOLD`], for precision-native evaluation.
+pub(crate) const ESURFACE_SHIFT_THRESHOLD_EXPONENT: i32 = -13;
 /// Default dimensionless tolerance for E-surface invariant-mass-squared margins.
 pub const DEFAULT_ESURFACE_EXISTENCE_THRESHOLD: f64 = 1.0e-7;
+/// Decimal exponent of [`DEFAULT_ESURFACE_EXISTENCE_THRESHOLD`], for precision-native evaluation.
+pub(crate) const DEFAULT_ESURFACE_EXISTENCE_THRESHOLD_EXPONENT: i32 = -7;
 
 pub const LEFT: usize = 0;
 pub const RIGHT: usize = 1;
@@ -311,6 +315,89 @@ mod tests {
     };
     use rug::Float;
     use symbolica::domains::float::DoubleFloat;
+
+    #[test]
+    fn certified_f64_rejects_a_ball_across_either_midpoint_parity() {
+        let one = F::<SamplingFloat>::default().one();
+        let two = one.from_i64(2);
+        let ulp = f64::EPSILON;
+        let smallest = f64::from_bits(1);
+        // `exponent` is the binary order of the midpoint between two adjacent binary64 values.
+        for (midpoint, exponent, below, above) in [
+            // Ties round to even: down at the first midpoint above one and up at the second.
+            (&one + two.powi(-53), 0, 1.0, 1.0 + ulp),
+            (
+                &one + one.from_i64(3) * two.powi(-53),
+                0,
+                1.0 + ulp,
+                1.0 + 2.0 * ulp,
+            ),
+            // The same parities between subnormal values. The first rounds down to zero.
+            (two.powi(-1075), -1075, 0.0, smallest),
+            (
+                one.from_i64(3) * two.powi(-1075),
+                -1074,
+                smallest,
+                2.0 * smallest,
+            ),
+            // Values from here upward round to infinity, which is never certified.
+            (
+                two.powi(1024) - two.powi(970),
+                1023,
+                f64::MAX,
+                f64::INFINITY,
+            ),
+        ] {
+            for sign in [1_i32, -1] {
+                for (side, neighbor) in [(-1, below), (1, above)] {
+                    let signed = |value: &F<SamplingFloat>| value * one.from_i64(sign.into());
+                    let gap = two.powi(exponent - 240);
+                    let value = signed(&(&midpoint + &gap * one.from_i64(side)));
+                    // These excesses need 300 and 480 bits. The nearest 256-bit sum of center and
+                    // error is the midpoint itself, whose tie hides the crossing.
+                    for excess in [-60, -240] {
+                        let crossing = &gap + &gap * two.powi(excess);
+                        assert_eq!(value.certified_f64(&crossing), None, "{value}");
+                    }
+                    let contained = &gap - &gap * two.powi(-60);
+                    let expected = f64::from(sign) * neighbor;
+                    assert_eq!(
+                        value
+                            .certified_f64(&contained)
+                            .map(|rounded| rounded.0.to_bits()),
+                        expected.is_finite().then(|| expected.to_bits()),
+                        "{value}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn certified_f64_requires_a_determined_sign_and_a_finite_value() {
+        let one = F::<SamplingFloat>::default().one();
+        let two = one.from_i64(2);
+        let zero = one.zero();
+        // Neither a ball around zero nor an exact zero of either sign determines the sign.
+        for error in [zero.clone(), two.powi(-2000), one.clone()] {
+            assert_eq!(zero.certified_f64(&error), None);
+            assert_eq!((-zero.clone()).certified_f64(&error), None);
+        }
+        let tiny = two.powi(-1200);
+        assert_eq!(tiny.certified_f64(&tiny), None);
+        for (value, expected) in [(tiny.clone(), 0.0_f64), (-tiny.clone(), -0.0)] {
+            let rounded = value.certified_f64(&two.powi(-1300)).unwrap();
+            assert_eq!(rounded.0.to_bits(), expected.to_bits());
+        }
+        assert_eq!(one.certified_f64(&two.powi(-200)), Some(F(1.0)));
+        assert_eq!(two.powi(1024).certified_f64(&one), None);
+        let infinity = F(SamplingFloat::from_f64_exact_binary(f64::INFINITY));
+        let nan = F(SamplingFloat::from_f64_exact_binary(f64::NAN));
+        for invalid in [infinity, nan] {
+            assert_eq!(invalid.certified_f64(&zero), None);
+            assert_eq!(one.certified_f64(&invalid), None);
+        }
+    }
 
     #[test]
     fn complex_phases_compare_across_zero() {
@@ -3281,10 +3368,24 @@ impl<T: FloatLike> F<T> {
         if self < other { other } else { self }
     }
 
-    /// Round to `f64` only if every value within `absolute_error` has the same representation.
+    /// Round to `f64` only if every real value within `absolute_error` has the same
+    /// representation, including its sign.
+    ///
+    /// Directed arithmetic encloses the ball, and rounding to nearest is monotone, so all values
+    /// between two endpoints which round alike round alike. An enclosure which contains or
+    /// touches zero is rejected, because its members do not determine the sign of a zero.
     pub(crate) fn certified_f64(&self, absolute_error: &F<T>) -> Option<F<f64>> {
-        let lower = (self - absolute_error).into_f64();
-        let upper = (self + absolute_error).into_f64();
+        const ENCLOSURE_PRECISION: u32 = 320;
+
+        let (value_lower, value_upper) = self.0.mpfr_enclosure(ENCLOSURE_PRECISION);
+        let (_, error) = absolute_error.0.mpfr_enclosure(ENCLOSURE_PRECISION);
+        let lower =
+            Float::with_val_round(ENCLOSURE_PRECISION, &value_lower - &error, Round::Down).0;
+        let upper = Float::with_val_round(ENCLOSURE_PRECISION, &value_upper + &error, Round::Up).0;
+        if !(lower > 0 || upper < 0) {
+            return None;
+        }
+        let (lower, upper) = (lower.to_f64(), upper.to_f64());
         (lower.is_finite() && lower.to_bits() == upper.to_bits()).then_some(F(lower))
     }
 

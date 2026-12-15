@@ -1,11 +1,10 @@
-use std::{
-    borrow::Cow,
-    cell::OnceCell,
-    collections::{BTreeMap, BTreeSet},
-    fmt::{self, Display, Formatter},
-    path::Path,
-    sync::{Arc, OnceLock},
-};
+use std::borrow::Cow;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{self, Display, Formatter};
+use std::path::Path;
+use std::slice;
+use std::sync::{Arc, OnceLock};
 
 use crate::cff::{Esurface, EsurfaceID, OrientationID};
 use bincode_trait_derive::{Decode, Encode};
@@ -888,7 +887,7 @@ fn compute_shift_part_from_dual_momenta_in_subspace<T: FloatLike>(
         .collect::<TiVec<ExternalIndex, _>>();
 
     let remaining_shift = subspace
-        .does_not_contain(&esurface.energies, graph)
+        .does_not_contain_with_multiplicity(&esurface.energies, graph)
         .map(|index| {
             let signature = &lmb.edge_signatures[index];
             let momentum = signature
@@ -946,7 +945,7 @@ fn compute_self_and_r_derivative_subspace_dual<T: FloatLike>(
     let lmb = subspace.get_lmb(all_lmbs);
     let zero = new_constant(radius, &radius.values[0].zero());
     let (derivative, energy_sum) = subspace
-        .contains(&esurface.energies, graph)
+        .contains_with_multiplicity(&esurface.energies, graph)
         .map(|index| {
             let signature = &lmb.edge_signatures[index];
             let momentum = signature
@@ -1382,7 +1381,13 @@ pub(crate) struct LUCounterTerm {
     pub active_right_thresholds: TiVec<CutGroupId, TiVec<RightThresholdId, bool>>,
     pub active_iterated_thresholds: TiVec<CutGroupId, IteratedCtCollection<bool>>,
     pub rstar_dependence_calculator: TiVec<CutGroupId, RstarTDependenceEvaluator>,
-    /// Derived from the static fields above when a point first needs threshold geometry.
+    /// Derived when a point first needs threshold geometry, from the thresholds, subspaces,
+    /// activity flags, variant groups and evaluator orders above, together with the owning graph
+    /// term's graph and momentum bases. Generation and loading fix all of these for the lifetime
+    /// of the term, and no model parameter or runtime setting enters, so evaluation never
+    /// invalidates the plan. It is not persisted, and every warm-up clears it with the other
+    /// runtime caches. Code which replaces any of these inputs must warm up the term again
+    /// before its next evaluation.
     pub threshold_plan: RuntimeCache<ThresholdPlan>,
 }
 
@@ -1397,7 +1402,8 @@ struct PlannedThreshold {
     existence: EsurfaceSubspacePlan,
 }
 
-/// The graph's active thresholds per cut group, left before right in local order.
+/// The graph's active thresholds per cut group, left before right in local order. See
+/// [`LUCounterTerm::threshold_plan`] for its lifetime.
 #[derive(Clone, Debug)]
 pub(crate) struct ThresholdPlan(TiVec<CutGroupId, Vec<PlannedThreshold>>);
 
@@ -1710,6 +1716,21 @@ impl<T: FloatLike> LUCTKinematicPoint<T> {
 
     pub fn cut_esurface_for_order(&self, order: usize) -> &DualOrNot<F<T>> {
         &self.lu_cut_esurface_values[order]
+    }
+
+    /// The first LU order whose cut derivatives cannot normalize a residue: one of them is not
+    /// finite, or the leading one vanishes. The undifferentiated surface value is not used there.
+    fn first_invalid_cut_packet(&self) -> Option<usize> {
+        (0..self.lu_cut_parameter_cache.len()).find(|&order| {
+            let derivatives = match self.cut_esurface_for_order(order) {
+                DualOrNot::NonDual(derivative) => slice::from_ref(derivative),
+                DualOrNot::Dual(surface) => &surface.values[1..],
+            };
+            derivatives[0].is_zero()
+                || derivatives
+                    .iter()
+                    .any(|value| value.is_nan() || value.is_infinite())
+        })
     }
 
     pub fn non_dual_cut_esurface_value(&self) -> F<T> {
@@ -2626,8 +2647,22 @@ impl LUCounterTerm {
                 cut_group_id.0,
             ));
         }
-        // An accepted cut without an existing threshold has no residue to evaluate.
+        // An accepted cut without an existing threshold has a zero residue, unless its own LU
+        // derivative packet is invalid. The residue would divide by that packet, so an invalid
+        // one fails here as well instead of passing for an absent counterterm.
         if left_overlap_solutions.is_empty() && right_overlap_solutions.is_empty() {
+            if let Some(order) = kinematic_point.first_invalid_cut_packet() {
+                evaluation_meta_data.record_threshold_counterterm_error(format!(
+                    "LU graph '{}' cut group {} has an invalid cut derivative packet at order {}",
+                    graph.name,
+                    cut_group_id.0,
+                    order + 1,
+                ));
+                return Ok(LUCountertermEvaluation {
+                    total: Complex::new_re(F::from_f64(f64::NAN)),
+                    components: None,
+                });
+            }
             return Ok(LUCountertermEvaluation {
                 total: total_result,
                 components: completed_components,

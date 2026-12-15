@@ -4,7 +4,7 @@ use crate::cff::esurface::RaisedEsurfaceGroup;
 use crate::dot;
 use crate::graph::lmb::LMBext;
 use crate::initialisation::test_initialise;
-use crate::momentum::sample::BareMomentumSample;
+use crate::momentum::sample::{BareMomentumSample, ExternalThreeMomenta};
 use crate::momentum::{FourMomentum, RotationMethod};
 use crate::processes::{
     CrossSectionGraph, ResolvedCutGroupThresholdCounterterms, ResolvedThresholdCountertermVariant,
@@ -12,13 +12,13 @@ use crate::processes::{
     build_derivative_structure, params_for_derivative_order,
 };
 use crate::subtraction::generate_rstar_t_dependence_evaluator;
+use crate::utils::DEFAULT_ESURFACE_EXISTENCE_THRESHOLD;
 use linnet::half_edge::involution::EdgeIndex;
 use symbolica::atom::Atom;
 
-#[test]
-fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
-    test_initialise().unwrap();
-    let graph: Graph = dot!(digraph shared_weights {
+/// Two loop edges and one dependent edge between the two vertices of a forward amplitude.
+fn sunset_graph() -> Graph {
+    dot!(digraph shared_weights {
             graph [projector=1]
         ext [style=invis]
         edge [num=1 mass=0]
@@ -29,7 +29,66 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
         a->b [particle=H id=3 lmb_id=1]
         ext->b:1 [particle=H id=4]
     })
-    .unwrap();
+    .unwrap()
+}
+
+/// One left threshold of order two and one right threshold of order one in a single cut group.
+fn metadata_registry(
+    graph: &Graph,
+    lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+    left: &SubspaceData,
+    right: &SubspaceData,
+) -> ThresholdCountertermMetadataRegistry {
+    let resolved = ResolvedThresholdCounterterms {
+        legacy_equivalent: true,
+        variants: [
+            (ThresholdCountertermSide::Left, left, 2),
+            (ThresholdCountertermSide::Right, right, 1),
+        ]
+        .into_iter()
+        .map(
+            |(side, subspace, order)| ResolvedThresholdCountertermVariant {
+                name: format!("{side:?}"),
+                group_id: None,
+                cut_group_id: Some(CutGroupId(0)),
+                associations: vec![],
+                side,
+                threshold_esurface_ids: vec![EsurfaceID(0)],
+                raised_esurface_group: RaisedEsurfaceGroup {
+                    esurface_ids: vec![EsurfaceID(0)],
+                    max_occurence: order,
+                },
+                requested_subspace: None,
+                requested_parent_lmb: None,
+                resolved_parent_lmb: subspace.get_lmb(lmbs).loop_edges.clone().into(),
+                subspace: subspace.clone(),
+                subspace_loop_count: 1,
+                multiplier: None,
+            },
+        )
+        .collect(),
+        cross_section_cut_groups: ti_vec![ResolvedCutGroupThresholdCounterterms {
+            left: vec![ThresholdCountertermVariantId(0)],
+            right: vec![ThresholdCountertermVariantId(1)],
+        }],
+    };
+    ThresholdCountertermMetadataRegistry::build(
+        &graph.name,
+        &resolved,
+        lmbs,
+        &[ThresholdCountertermVariantStatus {
+            generated: true,
+            active: true,
+        }; 2],
+        vec![],
+    )
+    .unwrap()
+}
+
+#[test]
+fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
+    test_initialise().unwrap();
+    let graph = sunset_graph();
     let mut alternate = graph.loop_momentum_basis.clone();
     alternate.swap_loops(LoopIndex(0), LoopIndex(1));
     let lmbs = ti_vec![graph.loop_momentum_basis.clone(), alternate];
@@ -715,50 +774,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
         right_threshold_order: Some(1),
         lu_cut_order: Some(1),
     };
-    let resolved = ResolvedThresholdCounterterms {
-        legacy_equivalent: true,
-        variants: [
-            (ThresholdCountertermSide::Left, &subspaces[1], 2),
-            (ThresholdCountertermSide::Right, &right_subspace, 1),
-        ]
-        .into_iter()
-        .map(
-            |(side, subspace, order)| ResolvedThresholdCountertermVariant {
-                name: format!("{side:?}"),
-                group_id: None,
-                cut_group_id: Some(CutGroupId(0)),
-                associations: vec![],
-                side,
-                threshold_esurface_ids: vec![EsurfaceID(0)],
-                raised_esurface_group: RaisedEsurfaceGroup {
-                    esurface_ids: vec![EsurfaceID(0)],
-                    max_occurence: order,
-                },
-                requested_subspace: None,
-                requested_parent_lmb: None,
-                resolved_parent_lmb: subspace.get_lmb(&lmbs).loop_edges.clone().into(),
-                subspace: subspace.clone(),
-                subspace_loop_count: 1,
-                multiplier: None,
-            },
-        )
-        .collect(),
-        cross_section_cut_groups: ti_vec![ResolvedCutGroupThresholdCounterterms {
-            left: vec![ThresholdCountertermVariantId(0)],
-            right: vec![ThresholdCountertermVariantId(1)],
-        }],
-    };
-    let metadata_registry = ThresholdCountertermMetadataRegistry::build(
-        &graph.name,
-        &resolved,
-        &lmbs,
-        &[ThresholdCountertermVariantStatus {
-            generated: true,
-            active: true,
-        }; 2],
-        vec![],
-    )
-    .unwrap();
+    let metadata_registry = metadata_registry(&graph, &lmbs, &subspaces[1], &right_subspace);
     let mut param_builder = graph.param_builder.clone();
     param_builder.initialize_duals(2);
     let evaluator_settings = GlobalSettings::default().generation.evaluator;
@@ -966,4 +982,367 @@ fn threshold_counterterm_programs_share_identical_helper_programs() {
             pass_two_parameters
         )
     );
+}
+
+/// An energy which occurs twice counts twice in the shift, mass sum, radial value and derivative,
+/// while its boundary edge carries momentum once. The reference evaluates every occurrence from
+/// closed-form edge momenta, independently of the planned partition.
+#[test]
+fn repeated_energies_match_an_occurrence_by_occurrence_reference() {
+    test_initialise().unwrap();
+    let graph = sunset_graph();
+    let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
+    let lmb = &lmbs[LmbIndex::from(0)];
+    let [active, fixed] = [0, 1].map(|index| lmb.loop_edges[LoopIndex(index)]);
+    let dependent = graph
+        .iter_loop_edges()
+        .map(|(_, edge, _)| edge)
+        .find(|edge| ![active, fixed].contains(edge))
+        .unwrap();
+    let subspace = SubspaceData::new_from_parent_basis_edges(
+        &[active],
+        &graph.full_filter(),
+        LmbIndex::from(0),
+        &graph,
+        &lmbs,
+    )
+    .unwrap();
+    let vector = |x: f64, y: f64, z: f64| ThreeMomentum::new(F(x), F(y), F(z));
+    let e_cm = F(10.0);
+    let tolerance = F(DEFAULT_ESURFACE_EXISTENCE_THRESHOLD);
+    let total = vector(1.0, 0.0, 0.0);
+    let externals: ExternalFourMomenta<F<f64>> = [
+        FourMomentum::from_args(F(10.0), total.px, total.py, total.pz),
+        FourMomentum::from_args(F(-10.0), -total.px, -total.py, -total.pz),
+    ]
+    .into_iter()
+    .collect();
+    let signature = &lmb.edge_signatures[dependent];
+    // The dependent line carries a1 k1 + a2 k2 + P up to a common external sign.
+    let [a1, a2] = [0, 1].map(|index| F(f64::from(signature.internal[LoopIndex(index)] as i8)));
+    let external_momenta = externals
+        .iter()
+        .map(|p| p.spatial)
+        .collect::<ExternalThreeMomenta<_>>();
+    let external_part = signature.compute_momentum(
+        &LoopMomenta::from_iter([vector(0.0, 0.0, 0.0); 2]),
+        &external_momenta,
+    );
+    let dependent_momentum =
+        |k1: &ThreeMomentum<F<f64>>, k2: &ThreeMomentum<F<f64>>| k1 * a1 + k2 * a2 + external_part;
+    let close = |actual: F<f64>, expected: F<f64>| {
+        (actual - expected).abs() <= F(1.0e-12) * (F(1.0) + expected.abs())
+    };
+
+    let mut configurations = Vec::new();
+    for (active_occurrences, fixed_occurrences) in [(1, 1), (1, 2), (2, 1), (2, 2), (1, 3)] {
+        let mut energies = vec![active; active_occurrences];
+        energies.extend(vec![fixed; fixed_occurrences]);
+        // Occurrences of one edge need not be adjacent.
+        energies.insert(1, dependent);
+        let surface = Esurface {
+            energies,
+            external_shift: vec![(lmb.ext_edges[ExternalIndex(0)], -1)],
+            vertex_set: VertexSet::dummy(),
+        };
+        for (fixed_mass, light_mass, k2) in [
+            // The fixed energy is 6: one occurrence shifts the surface to -4, and two to +2.
+            (6.0, 0.0, vector(0.0, 0.0, 0.0)),
+            (0.0, 0.0, vector(2.0, 4.0, 4.0)),
+            (0.5, 1.75, vector(0.75, -0.25, 0.5)),
+        ] {
+            let masses = graph.underlying.new_edgevec(|_, edge, _| {
+                F(match edge {
+                    _ if edge == fixed => fixed_mass,
+                    _ if edge == active => light_mass,
+                    _ if edge == dependent => 0.5 * light_mass,
+                    _ => 0.0,
+                })
+            });
+            let energy = |momentum: &ThreeMomentum<F<f64>>, edge: EdgeIndex| {
+                (momentum.norm_squared() + masses[edge] * masses[edge]).sqrt()
+            };
+            let mut shift = -F(10.0);
+            let mut mass_sum = F(0.0);
+            for &edge in &surface.energies {
+                if edge == fixed {
+                    shift += energy(&k2, fixed);
+                } else {
+                    mass_sum += masses[edge];
+                }
+            }
+            // Conservation fixes a1 q_active - q_dependent, up to an overall sign.
+            let recoil = k2 * a2 + external_part;
+            let margin = shift * shift - recoil.norm_squared() - mass_sum * mass_sum;
+            let is_existing = shift < F(0.0) && margin > tolerance * e_cm * e_cm;
+
+            let displacement = LoopMomenta::from_iter([vector(0.6, -0.48, 0.64), k2]);
+            let center = LoopMomenta::from_iter([vector(0.2, 0.1, -0.3), vector(0.0, 0.0, 0.0)]);
+            assert!(close(
+                surface.compute_shift_part_from_momenta_in_subspace(
+                    &displacement,
+                    &externals,
+                    &subspace,
+                    &lmbs,
+                    &graph,
+                    &masses,
+                ),
+                shift
+            ));
+            let classification = surface
+                .classify_existence_subspace(
+                    &displacement,
+                    &externals,
+                    &subspace,
+                    &lmbs,
+                    &graph,
+                    &masses,
+                    &e_cm,
+                    &tolerance,
+                )
+                .unwrap();
+            let normalized = *classification.normalized_margin().unwrap();
+            assert!(
+                close(normalized, margin / (e_cm * e_cm)),
+                "{:?}: {normalized} instead of {}",
+                surface.energies,
+                margin / (e_cm * e_cm)
+            );
+            assert_eq!(classification.is_existing(), is_existing);
+            let certified = surface
+                .subspace_plan(&subspace, &lmbs, &graph)
+                .certified_existence(
+                    &surface,
+                    &displacement,
+                    &externals,
+                    lmb,
+                    &masses,
+                    &e_cm,
+                    &tolerance,
+                    &KinematicErrorBall {
+                        scale: F(10.0),
+                        relative_error: F(1.0e-15),
+                    },
+                );
+            assert_eq!(certified, Some(is_existing));
+            configurations.push((shift, is_existing));
+
+            // Every radial energy here has the same speed, and only the dependent one is offset.
+            let speed = displacement[LoopIndex(0)].norm_squared().sqrt();
+            let radial_count = F((active_occurrences + 1) as f64);
+            let guess = (displacement[LoopIndex(0)] * recoil).abs() / (speed * speed)
+                + shift.abs() / (radial_count * speed);
+            let (positive, negative) = surface.get_radius_guess_subspace(
+                &displacement,
+                &externals,
+                &subspace,
+                &lmbs,
+                &graph,
+                &masses,
+            );
+            assert!(close(positive, guess) && close(negative, -guess));
+
+            for radius in [F(0.0), F(0.75), F(3.5)] {
+                let k1 = displacement[LoopIndex(0)] * radius + center[LoopIndex(0)];
+                let mut value = -F(10.0);
+                let mut derivative = F(0.0);
+                for &edge in &surface.energies {
+                    let velocity = displacement[LoopIndex(0)];
+                    let (momentum, velocity) = if edge == active {
+                        (k1, velocity)
+                    } else if edge == dependent {
+                        (dependent_momentum(&k1, &k2), velocity * a1)
+                    } else {
+                        (k2, vector(0.0, 0.0, 0.0))
+                    };
+                    value += energy(&momentum, edge);
+                    // A fixed line at rest has no radial derivative.
+                    if edge != fixed {
+                        derivative += momentum * velocity / energy(&momentum, edge);
+                    }
+                }
+                let primal = surface.compute_self_and_r_derivative_subspace(
+                    &radius,
+                    &displacement,
+                    &center,
+                    &externals,
+                    &masses,
+                    &subspace,
+                    &lmbs,
+                    &graph,
+                );
+                assert!(close(primal.0, value) && close(primal.1, derivative));
+                let shape = HyperDual::new(simple_n_deriv_shape(1));
+                let dual = compute_self_and_r_derivative_subspace_dual(
+                    &surface,
+                    &shape.variable(0, radius),
+                    &dualize_loop_momenta(&shape, &displacement),
+                    &dualize_loop_momenta(&shape, &center),
+                    &dualize_external_momenta(&shape, &externals),
+                    &masses,
+                    &subspace,
+                    &lmbs,
+                    &graph,
+                );
+                assert!(close(dual.0.values[0], value) && close(dual.0.values[1], derivative));
+                assert!(close(dual.1.values[0], derivative));
+            }
+        }
+    }
+    // Repeating the fixed energy of the first configuration removes its threshold.
+    assert_eq!(configurations[0], (F(-4.0), true));
+    assert_eq!(configurations[3], (F(2.0), false));
+}
+
+/// A raised cut whose configured thresholds do not exist at this point has an exactly zero
+/// counterterm. An invalid LU derivative packet must still fail, with or without components.
+#[test]
+fn empty_overlaps_keep_the_raised_cut_packet_validation() {
+    test_initialise().unwrap();
+    let graph = sunset_graph();
+    let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
+    let lmb = &lmbs[LmbIndex::from(0)];
+    let edges = [0, 1].map(|index| lmb.loop_edges[LoopIndex(index)]);
+    let [left, right] = edges.map(|edge| {
+        SubspaceData::new_from_parent_basis_edges(
+            &[edge],
+            &graph.full_filter(),
+            LmbIndex::from(0),
+            &graph,
+            &lmbs,
+        )
+        .unwrap()
+    });
+    let [left_threshold, right_threshold] = edges.map(|edge| Esurface {
+        energies: vec![edge],
+        external_shift: vec![(lmb.ext_edges[ExternalIndex(0)], -1)],
+        vertex_set: VertexSet::dummy(),
+    });
+    let evaluator_settings = GlobalSettings::default().generation.evaluator;
+    let mut counterterm = LUCounterTerm {
+        evaluators: ti_vec![LUCounterTermEvaluators {
+            integrands: BTreeMap::new(),
+            threshold_helpers: LUThresholdHelperEvaluators {
+                left_thresholds: ti_vec![BTreeMap::new()],
+                right_thresholds: ti_vec![BTreeMap::new()],
+                iterated: IteratedCtCollection::new(vec![BTreeMap::new()], 1, 1),
+            },
+            threshold_multipliers: None,
+            residue_from_e_surface_evaluators: [1, 2]
+                .map(|order| build_derivative_structure(order, -1, &evaluator_settings))
+                .into(),
+        }],
+        thresholds: ti_vec![(ti_vec![left_threshold], ti_vec![right_threshold])],
+        metadata_registry: Some(metadata_registry(&graph, &lmbs, &left, &right)),
+        subspaces: ti_vec![(left, right)],
+        variant_subspaces: None,
+        active_cut_groups: ti_vec![true],
+        active_left_thresholds: ti_vec![ti_vec![true]],
+        active_right_thresholds: ti_vec![ti_vec![true]],
+        active_iterated_thresholds: ti_vec![IteratedCtCollection::new(vec![true], 1, 1)],
+        rstar_dependence_calculator: ti_vec![generate_rstar_t_dependence_evaluator(0).unwrap()],
+        threshold_plan: RuntimeCache::default(),
+    };
+    let zero = ThreeMomentum::new(F(0.0), F(0.0), F(0.0));
+    let sample = MomentumSample {
+        sample: BareMomentumSample {
+            loop_moms: LoopMomenta::from_iter([zero; 2]),
+            dual_loop_moms: None,
+            loop_mom_cache_id: 0,
+            loop_mom_base_cache_id: 0,
+            external_moms: [1.0, -1.0]
+                .map(|energy| FourMomentum::from_args(F(energy), F(0.0), F(0.0), F(0.0)))
+                .into_iter()
+                .collect(),
+            external_mom_cache_id: 0,
+            external_mom_base_cache_id: 0,
+            external_rotations: Vec::new(),
+            jacobian: F(1.0),
+            orientation: None,
+            parameterization_branch: None,
+        },
+    };
+    let shared = LUSharedOverlaps {
+        left: OverlapStructure::new_empty(),
+        right: OverlapStructure::new_empty(),
+        left_groups: Vec::new(),
+        right_groups: Vec::new(),
+    };
+    let masses = graph.underlying.new_edgevec(|_, _, _| F(0.0));
+    let orientation = graph.underlying.new_edgevec(|_, _, _| Orientation::Default);
+    let mut param_builder = graph.param_builder.clone();
+    // The leading derivative of each order, then the second derivative of the raised order.
+    for (packet, is_valid) in [
+        ([2.0, 2.0, 0.5], true),
+        ([2.0, 2.0, 0.0], true),
+        ([0.0, 2.0, 0.5], false),
+        ([f64::NAN, 2.0, 0.5], false),
+        ([2.0, 0.0, 0.5], false),
+        ([2.0, f64::NAN, 0.5], false),
+        ([2.0, 2.0, f64::NAN], false),
+        ([2.0, 2.0, f64::INFINITY], false),
+    ] {
+        let [simple, leading, second] = packet.map(F);
+        let params = LUParams {
+            tstar: DualOrNot::NonDual(F(1.0)),
+            h_function: DualOrNot::NonDual(F(1.0)),
+        };
+        let point = LUCTKinematicPoint {
+            unrescaled_sample: sample.clone(),
+            dualized_momentum_sample_cache: vec![sample.clone(); 2],
+            lu_cut_parameter_cache: vec![params; 2],
+            lu_cut_esurface_values: vec![
+                DualOrNot::NonDual(simple),
+                DualOrNot::Dual(HyperDual::from_values(
+                    simple_n_deriv_shape(2),
+                    vec![F(0.0), leading, second],
+                )),
+            ],
+        };
+        // The complete residue of a vanishing threshold sum is the reference for the shortcut.
+        let residue = (0..2).fold(Complex::new_re(F(0.0)), |sum, order| {
+            sum + counterterm.evaluators[CutGroupId(0)].evaluate_residue_from_esurface(
+                CutGroupId(0),
+                order,
+                zero_dual_or_not_complex(order, &F(0.0)),
+                point.cut_esurface_for_order(order),
+                &mut EvaluationMetaData::new_empty(),
+            )
+        });
+        assert_eq!(residue.re.0 == 0.0, is_valid, "{packet:?}: {residue}");
+        for record_components in [false, true] {
+            let mut metadata = EvaluationMetaData::new_empty();
+            let evaluation = counterterm
+                .evaluate(
+                    &point,
+                    CutGroupId(0),
+                    &lmbs,
+                    &graph,
+                    &masses,
+                    &Rotation::new(RotationMethod::Identity),
+                    &RuntimeSettings::default(),
+                    RepresentationMode::Cff,
+                    &mut param_builder,
+                    SingleOrAllOrientations::Single {
+                        orientation: &orientation,
+                        id: OrientationID(0),
+                    },
+                    &mut metadata,
+                    record_components,
+                    Some(&shared),
+                )
+                .unwrap();
+            assert_eq!(metadata.threshold_counterterm_error.is_none(), is_valid);
+            if is_valid {
+                assert_eq!(evaluation.total, Complex::new_re(F(0.0)));
+                assert_eq!(
+                    evaluation.components.map(|components| components.len()),
+                    record_components.then_some(0)
+                );
+            } else {
+                assert!(evaluation.total.re.is_nan());
+                assert!(evaluation.components.is_none());
+            }
+        }
+    }
 }

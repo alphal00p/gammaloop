@@ -446,6 +446,7 @@ impl CrossSectionIntegrand {
         self.event_processing_runtime.invalidate();
         for term in &mut self.data.graph_terms {
             term.multi_channeling_setup.invalidate_sampling();
+            term.counterterm.threshold_plan.invalidate();
         }
     }
 }

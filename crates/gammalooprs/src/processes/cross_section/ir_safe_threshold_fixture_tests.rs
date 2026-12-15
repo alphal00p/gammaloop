@@ -15,6 +15,7 @@ use crate::graph::feynman_graph::FeynmanGraph;
 use crate::graph::threshold_counterterms::ThresholdCountertermSpec;
 use crate::initialisation::test_initialise;
 use crate::integrands::process::cross_section::CrossSectionIntegrand;
+use crate::integrands::process::dispatch_probe::{self, NativeDispatch};
 use crate::integrands::process::{
     ProcessIntegrand, ProcessIntegrandImpl, evaluate_profile_momentum_point_precise,
 };
@@ -26,7 +27,7 @@ use crate::processes::threshold_counterterms::{
 };
 use crate::processes::{CrossSection, DotExportSettings, ProcessDefinition};
 use crate::settings::global::{GenerationSettings, OrientationPattern};
-use crate::settings::runtime::StabilityLevelSetting;
+use crate::settings::runtime::{Precision, StabilityLevelSetting};
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::utils::fitting::{constant_dropped_fit_points, log_log_slope_constant_dropped};
 use crate::utils::{ArbPrec, F, load_generic_model};
@@ -1982,8 +1983,8 @@ fn assert_guarded_geometry_shadows_full(
     );
 }
 
-/// Escalation from an `f64` level, which uses guarded geometry, must reproduce an evaluation which
-/// never had a guarded authority.
+/// Escalation from an `f64` level, which uses guarded geometry, must replace that geometry before
+/// every higher native dispatch and reproduce an evaluation which never had a guarded authority.
 fn assert_escalation_uses_canonical_geometry(
     name: &str,
     integrand: &mut CrossSectionIntegrand,
@@ -1991,45 +1992,60 @@ fn assert_escalation_uses_canonical_geometry(
     point: &[ThreeMomentum<F<f64>>],
 ) {
     let configured = integrand.settings.stability.levels.clone();
-    // Distinct rotated f64 results cannot agree below the f64 resolution.
-    let never_accepted = StabilityLevelSetting {
-        required_precision_for_re: 1.0e-18,
-        required_precision_for_im: 1.0e-18,
-        ..StabilityLevelSetting::default_double()
+    // Distinct rotated results cannot agree below the resolution of their own precision.
+    let never_accepted = |level: StabilityLevelSetting, accuracy: f64| StabilityLevelSetting {
+        required_precision_for_re: accuracy,
+        required_precision_for_im: accuracy,
+        ..level
     };
-    let [escalated, direct] = [
-        vec![never_accepted, StabilityLevelSetting::default_quad()],
-        vec![StabilityLevelSetting::default_quad()],
-    ]
-    .map(|levels| {
-        let level_count = levels.len();
-        integrand.settings.stability.levels = levels;
-        let result = evaluate_profile_momentum_point_precise(
-            integrand,
-            model,
-            0,
-            None,
-            point.to_vec(),
-            None,
-            false,
-            &F::<ArbPrec>::default().one(),
-        )
-        .unwrap()
-        .try_into_f64()
-        .unwrap();
-        let stability_results = &result.evaluation_metadata.stability_results;
-        assert_eq!(stability_results.len(), level_count);
-        assert!(
-            stability_results
+    let double = never_accepted(StabilityLevelSetting::default_double(), 1.0e-18);
+    let quad = never_accepted(StabilityLevelSetting::default_quad(), 1.0e-40);
+    for (escalating, last) in [
+        (vec![double], StabilityLevelSetting::default_quad()),
+        (vec![double, quad], StabilityLevelSetting::default_arb()),
+        (vec![double], StabilityLevelSetting::default_arb()),
+    ] {
+        let escalated_levels = escalating.into_iter().chain([last]).collect::<Vec<_>>();
+        let [escalated, direct] = [escalated_levels, vec![last]].map(|levels| {
+            integrand.settings.stability.levels = levels.clone();
+            let (result, dispatches) = dispatch_probe::observe(|| {
+                evaluate_profile_momentum_point_precise(
+                    integrand,
+                    model,
+                    0,
+                    None,
+                    point.to_vec(),
+                    None,
+                    false,
+                    &F::<ArbPrec>::default().one(),
+                )
+                .unwrap()
+                .try_into_f64()
+                .unwrap()
+            });
+            // Only the f64 attempt reads the guarded authority, and it must actually do so here.
+            let expected = levels
                 .iter()
-                .all(|level| level.estimated_relative_accuracy.is_some()),
-            "{name}: every level must be evaluated"
-        );
-        assert!(!result.evaluation_metadata.is_nan);
-        result.integrand_result
-    });
+                .map(|level| NativeDispatch {
+                    precision: level.precision,
+                    has_guarded_overlaps: level.precision == Precision::Double,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(dispatches, expected, "{name}: wrong overlap authority");
+            let stability_results = &result.evaluation_metadata.stability_results;
+            assert_eq!(stability_results.len(), levels.len());
+            assert!(
+                stability_results
+                    .iter()
+                    .all(|level| level.estimated_relative_accuracy.is_some()),
+                "{name}: every level must be evaluated"
+            );
+            assert!(!result.evaluation_metadata.is_nan);
+            result.integrand_result
+        });
+        assert_eq!(escalated, direct, "{name}: escalation changed the result");
+    }
     integrand.settings.stability.levels = configured;
-    assert_eq!(escalated, direct, "{name}: escalation changed the result");
 }
 
 #[test]

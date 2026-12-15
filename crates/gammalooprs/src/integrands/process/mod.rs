@@ -5707,6 +5707,13 @@ fn evaluate_from_source_precise_with_estimate<I: ProcessIntegrandImpl>(
                 )
             };
         }
+        #[cfg(test)]
+        dispatch_probe::record(
+            stability_level.precision,
+            source
+                .canonical_sample()
+                .is_some_and(GammaLoopSample::has_guarded_overlaps),
+        );
         let result_of_level = match stability_level.precision {
             Precision::Double => evaluate_native_level!(f64, Double),
             Precision::Quad => evaluate_native_level!(f128, Quad),
@@ -6067,6 +6074,42 @@ fn evaluate_momentum_configuration_precise<I: ProcessIntegrandImpl>(
         use_arb_prec,
         max_eval,
     )
+}
+
+/// Observes which overlap authority each native dispatch of one evaluation reads.
+#[cfg(test)]
+pub(crate) mod dispatch_probe {
+    use super::Precision;
+    use std::cell::RefCell;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct NativeDispatch {
+        pub(crate) precision: Precision,
+        pub(crate) has_guarded_overlaps: bool,
+    }
+
+    thread_local! {
+        static DISPATCHES: RefCell<Option<Vec<NativeDispatch>>> = const { RefCell::new(None) };
+    }
+
+    /// Run `evaluation` and return every native dispatch it made on this thread, in order.
+    pub(crate) fn observe<R>(evaluation: impl FnOnce() -> R) -> (R, Vec<NativeDispatch>) {
+        DISPATCHES.set(Some(Vec::new()));
+        let result = evaluation();
+        let dispatches = DISPATCHES.take().expect("this observation is not nested");
+        (result, dispatches)
+    }
+
+    pub(super) fn record(precision: Precision, has_guarded_overlaps: bool) {
+        DISPATCHES.with_borrow_mut(|dispatches| {
+            if let Some(dispatches) = dispatches {
+                dispatches.push(NativeDispatch {
+                    precision,
+                    has_guarded_overlaps,
+                });
+            }
+        });
+    }
 }
 
 #[cfg(test)]
