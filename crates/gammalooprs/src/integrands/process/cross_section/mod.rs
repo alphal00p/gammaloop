@@ -1078,10 +1078,7 @@ impl CrossSectionGraphTerm {
                             &settings.generation.evaluator,
                         )
                         .with_context(|| {
-                            format!(
-                                "Failed to create evaluator for graph{}",
-                                graph.graph.debug_dot()
-                            )
+                            format!("Failed to create evaluator for graph{}", graph.debug_dot())
                         })?;
                     if crate::is_interrupted() {
                         return Err(eyre!("Generation interrupted by user"));

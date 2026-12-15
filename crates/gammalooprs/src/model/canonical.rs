@@ -216,6 +216,9 @@ impl From<&InputParamCard<F<f64>>> for feynkit_model::ParameterCard {
 pub struct UFOSymbol(pub Symbol);
 
 impl UFOSymbol {
+    /// The namespace of model parameter and coupling symbols.
+    pub const NAMESPACE: &'static str = "UFO";
+
     pub fn zero() -> Self {
         Self(symbol!("UFO::ZERO"))
     }
@@ -504,8 +507,10 @@ impl ModelGammaLoopExt for Model {
     }
 
     fn contains_symbol(&self, symbol: &UFOSymbol) -> bool {
-        self.parameter(symbol.namespaceless_string()).is_ok()
-            || self.coupling(symbol.namespaceless_string()).is_ok()
+        // A graph-local parameter shadows a model name from its own namespace.
+        symbol.0.get_namespace() == UFOSymbol::NAMESPACE
+            && (self.parameter(symbol.namespaceless_string()).is_ok()
+                || self.coupling(symbol.namespaceless_string()).is_ok())
     }
 
     fn get_symbol_value(&self, symbol: UFOSymbol) -> Option<Complex<F<f64>>> {
@@ -813,9 +818,14 @@ pub trait ParticleGammaLoopExt {
     fn random_helicity(&self, seed: u64) -> Helicity;
     fn spin_reps(&self) -> IndexLess<LibraryRep, Aind>;
     fn color_reps(&self, flow: Flow) -> IndexLess;
+    /// The completeness relation replacing the paired wavefunctions of the external `edge`,
+    /// whose effective `mass`, such as a DOT `mass` override, replaces the particle's model
+    /// mass: it selects the massless or massive relation, the averaged state count and
+    /// whether a light-like axial gauge applies.
     fn polarization_sum(
         &self,
         model: &Model,
+        mass: Atom,
         edge: EdgeIndex,
         average: bool,
         gauge: VectorPolarizationSumGauge,
@@ -888,11 +898,13 @@ impl ParticleGammaLoopExt for Particle {
     fn polarization_sum(
         &self,
         model: &Model,
+        mass: Atom,
         edge: EdgeIndex,
         average: bool,
         gauge: VectorPolarizationSumGauge,
     ) -> Result<Option<Replacement>, Report> {
         let sum = SpinSum::new(self, model)?
+            .with_mass(mass)?
             .averaged(average)
             .covariant(gauge == VectorPolarizationSumGauge::Feynman);
 
@@ -909,7 +921,7 @@ impl ParticleGammaLoopExt for Particle {
             3 => {
                 let reference = match gauge {
                     VectorPolarizationSumGauge::Feynman => None,
-                    VectorPolarizationSumGauge::LightLikeAxial if !self.is_massless(model) => None,
+                    VectorPolarizationSumGauge::LightLikeAxial if !sum.is_massless() => None,
                     VectorPolarizationSumGauge::LightLikeAxial => {
                         let temporal_component = GS.emr_mom(edge, GS.cind(0));
                         let n_a = temporal_component.clone() * GS.energy_delta(W_.a_)

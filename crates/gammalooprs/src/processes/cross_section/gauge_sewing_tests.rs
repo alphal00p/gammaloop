@@ -748,6 +748,7 @@ fn massive_tau_covariant_cuts_satisfy_the_brst_quartet_identity() -> Result<()> 
                 let particle = data.data.particle().resolve(&model);
                 let Some(sum) = particle.polarization_sum(
                     &model,
+                    data.data.particle.mass_atom(&model),
                     edge,
                     false,
                     VectorPolarizationSumGauge::Feynman,

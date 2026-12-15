@@ -10,11 +10,9 @@ use spenso::structure::{
     representation::{Minkowski, RepName},
     slot::{DummyAind, ParseableAind},
 };
-use symbolica::{
-    atom::{Atom, AtomCore},
-    function,
-    id::Replacement,
-};
+use symbolica::atom::{Atom, AtomCore};
+use symbolica::id::Replacement;
+use symbolica::{function, symbol};
 use thiserror::Error;
 
 /// Invalid or unsupported external-state polarization sum.
@@ -78,10 +76,7 @@ impl SpinSum {
         let massless = particle.is_massless(model);
         Ok(Self {
             spin: particle.spin,
-            mass: particle
-                .symbolic_mass(model)
-                .replace(symbolica::symbol!("UFO::ZERO"))
-                .with(Atom::Zero),
+            mass: Self::normalized_mass(particle.symbolic_mass(model)),
             massless,
             antiparticle: particle.is_antiparticle(),
             average: false,
@@ -90,24 +85,77 @@ impl SpinSum {
         })
     }
 
+    /// Use `mass` in place of the particle's model mass, such as the mass override of an
+    /// external leg's edge. A zero mass, written as `0` or as the model's `UFO::ZERO`,
+    /// selects the massless completeness relation and its state count.
+    ///
+    /// ```
+    /// use feynkit_amplitude::SpinSum;
+    /// use feynkit_model::Model;
+    /// use symbolica::atom::Atom;
+    /// use symbolica::parse;
+    /// let model = Model::standard_model();
+    /// let z = model.particle_by_pdg(23)?;
+    /// // In four dimensions a massless Z boson averages over two states instead of three.
+    /// let massive = SpinSum::new(z, &model)?.averaged(true);
+    /// assert_eq!(massive.averaging_factor(), Atom::num(1) / Atom::num(3));
+    /// let massless = SpinSum::new(z, &model)?.with_mass(parse!("UFO::ZERO"))?.averaged(true);
+    /// assert!(massless.is_massless());
+    /// assert_eq!(massless.averaging_factor(), Atom::num(1) / Atom::num(2));
+    /// // A dimension already chosen must still admit the massless states.
+    /// let two = SpinSum::new(z, &model)?.with_dimension(&Atom::num(2))?;
+    /// assert!(two.with_mass(Atom::Zero).is_err());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns [`SpinSumError::InvalidDimension`] when the chosen Lorentz dimension is
+    /// below the minimum for a particle of this mass, such as two dimensions for a
+    /// massless vector.
+    pub fn with_mass(mut self, mass: Atom) -> Result<Self, SpinSumError> {
+        self.mass = Self::normalized_mass(mass);
+        self.massless = self.mass.is_zero();
+        self.check_dimension(self.dimension)?;
+        Ok(self)
+    }
+
+    /// Whether the completeness relation is massless: the particle's model mass or the
+    /// mass chosen with [`Self::with_mass`], whose example shows it, is zero.
+    pub fn is_massless(&self) -> bool {
+        self.massless
+    }
+
     /// Choose an integer, symbolic or composite Lorentz dimension using Spenso's dimension type.
     ///
     /// Dirac spinor slots retain dimension four. Vector state counts become
     /// `D - 2` for massless particles and `D - 1` for massive particles.
     pub fn with_dimension(mut self, dimension: &Atom) -> Result<Self, SpinSumError> {
         let dimension = Dimension::try_from(dimension.as_view())?;
+        self.check_dimension(dimension)?;
+        self.dimension = dimension;
+        Ok(self)
+    }
+
+    /// Refuse a concrete Lorentz `dimension` that leaves no physical state for a
+    /// particle of this spin and mass.
+    fn check_dimension(&self, dimension: Dimension) -> Result<(), SpinSumError> {
         let minimum = match (self.spin, self.massless) {
             (3, true) => 3,
             (3, false) => 2,
             _ => 1,
         };
-        if let Dimension::Concrete(dimension) = dimension
-            && dimension < minimum
-        {
-            return Err(SpinSumError::InvalidDimension { dimension, minimum });
+        match dimension {
+            Dimension::Concrete(dimension) if dimension < minimum => {
+                Err(SpinSumError::InvalidDimension { dimension, minimum })
+            }
+            _ => Ok(()),
         }
-        self.dimension = dimension;
-        Ok(self)
+    }
+
+    /// `mass` with the model's `ZERO` parameter written as `0`, as
+    /// [`Particle::symbolic_mass`] writes a massless particle's mass.
+    fn normalized_mass(mass: Atom) -> Atom {
+        mass.replace(symbol!("UFO::ZERO")).with(Atom::Zero)
     }
 
     /// Divide by the number of physical states in the chosen dimension.
@@ -338,15 +386,16 @@ impl SpinSum {
 mod tests {
     use super::*;
     use idenso::tensor::{ContractSettings, SymbolicTensor};
+    use spenso::vector_symbol;
     use symbolica::parse;
 
     #[test]
     fn polarized_density_has_one_state_and_shared_wavefunction_replacement() {
         let model =
             Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
-        let p = spenso::vector_symbol!("polarized::p").to_atom();
-        let spin = spenso::vector_symbol!("polarized::s").to_atom();
-        let opposite = spenso::vector_symbol!("polarized::opposite").to_atom();
+        let p = vector_symbol!("polarized::p").to_atom();
+        let spin = vector_symbol!("polarized::s").to_atom();
+        let opposite = vector_symbol!("polarized::opposite").to_atom();
         let a = parse!("polarized::a");
         let b = parse!("polarized::b");
         let rep = Bispinor {}.new_rep(4);
@@ -580,8 +629,8 @@ mod tests {
     fn vector_projectors_are_transverse_and_count_physical_states() {
         let model =
             Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
-        let p = spenso::vector_symbol!("spin_test::p").to_atom();
-        let n = spenso::vector_symbol!("spin_test::n").to_atom();
+        let p = vector_symbol!("spin_test::p").to_atom();
+        let n = vector_symbol!("spin_test::n").to_atom();
         let mu = parse!("mu");
         let nu = parse!("nu");
         let rep = Minkowski {}.new_rep(4);
@@ -655,8 +704,8 @@ mod tests {
     fn dimensional_vector_sums_count_states_and_sew_matching_slots() {
         let model =
             Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
-        let p = spenso::vector_symbol!("dimension_spin::p").to_atom();
-        let n = spenso::vector_symbol!("dimension_spin::n").to_atom();
+        let p = vector_symbol!("dimension_spin::p").to_atom();
+        let n = vector_symbol!("dimension_spin::n").to_atom();
         let mu = parse!("mu");
         let nu = parse!("nu");
         for dimension in [Atom::num(4), Atom::num(6), parse!("dimension_spin::D")] {
@@ -750,8 +799,8 @@ mod tests {
 
     #[test]
     fn dimensional_spin_sums_reject_invalid_dimensions_and_polarized_dirac_states() {
-        let momentum = spenso::vector_symbol!("dimension_spin_rejection::p").to_atom();
-        let spin = spenso::vector_symbol!("dimension_spin_rejection::s").to_atom();
+        let momentum = vector_symbol!("dimension_spin_rejection::p").to_atom();
+        let spin = vector_symbol!("dimension_spin_rejection::s").to_atom();
         let model =
             Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
         let photon = model
@@ -815,7 +864,7 @@ mod tests {
 
     #[test]
     fn spinor_trace_and_scalar_sum() {
-        let momentum = spenso::vector_symbol!("spinor_trace_test::p").to_atom();
+        let momentum = vector_symbol!("spinor_trace_test::p").to_atom();
         let model =
             Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
         for (pdg, expected) in [(13, 4), (-13, -4)] {
@@ -856,6 +905,117 @@ mod tests {
                 .expression(&momentum, [parse!("i"), parse!("j")], None, None)
                 .unwrap(),
             Atom::one()
+        );
+    }
+
+    #[test]
+    fn mass_overrides_select_the_relation_and_keep_a_valid_dimension() {
+        let model =
+            Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
+        let particle = |pdg| {
+            model
+                .particle_by_id(model.particle_id_by_pdg(pdg).unwrap())
+                .unwrap()
+        };
+        let [photon, z, neutrino] = [22, 23, 12].map(particle);
+        let sum = |particle, mass: Atom| {
+            SpinSum::new(particle, &model)
+                .unwrap()
+                .with_mass(mass)
+                .unwrap()
+        };
+        let p = vector_symbol!("mass_override::p").to_atom();
+        let n = vector_symbol!("mass_override::n").to_atom();
+        let lorentz = [parse!("mu"), parse!("nu")];
+        let spinor = [parse!("i"), parse!("j")];
+        let dimension = parse!("mass_override::d");
+
+        // A mass changing the state count must keep the chosen dimension valid.
+        assert!(matches!(
+            SpinSum::new(z, &model)
+                .unwrap()
+                .with_dimension(&Atom::num(2))
+                .unwrap()
+                .with_mass(Atom::Zero),
+            Err(SpinSumError::InvalidDimension {
+                dimension: 2,
+                minimum: 3
+            })
+        ));
+        // A massive vector keeps one physical state in two dimensions.
+        assert!(
+            SpinSum::new(z, &model)
+                .unwrap()
+                .with_dimension(&Atom::num(2))
+                .unwrap()
+                .with_mass(parse!("UFO::MW"))
+                .is_ok()
+        );
+
+        // The model's `ZERO` and `0` are the same mass.
+        for averaged in [false, true] {
+            let [zero, literal] = [parse!("UFO::ZERO"), Atom::Zero].map(|mass| {
+                let sum = sum(z, mass)
+                    .with_dimension(&dimension)
+                    .unwrap()
+                    .averaged(averaged);
+                assert!(sum.is_massless());
+                (
+                    sum.averaging_factor(),
+                    sum.expression(&p, lorentz.clone(), Some(&n), None).unwrap(),
+                )
+            });
+            assert_eq!(zero, literal);
+        }
+
+        // A massless Z boson averages over `D - 2` states and takes the photon's axial
+        // relation, without the model mass.
+        let massless_z = sum(z, Atom::Zero).with_dimension(&dimension).unwrap();
+        assert_eq!(
+            massless_z.averaged(true).averaging_factor(),
+            Atom::num(1) / (dimension.clone() - Atom::num(2))
+        );
+        assert_eq!(
+            SpinSum::new(z, &model)
+                .unwrap()
+                .with_dimension(&dimension)
+                .unwrap()
+                .averaged(true)
+                .averaging_factor(),
+            Atom::num(1) / (dimension.clone() - Atom::num(1))
+        );
+        for averaged in [false, true] {
+            let axial = |sum: SpinSum| {
+                sum.averaged(averaged)
+                    .expression(&p, lorentz.clone(), Some(&n), None)
+                    .unwrap()
+            };
+            let massless = axial(sum(z, Atom::Zero).with_dimension(&dimension).unwrap());
+            assert_eq!(
+                massless,
+                axial(
+                    SpinSum::new(photon, &model)
+                        .unwrap()
+                        .with_dimension(&dimension)
+                        .unwrap()
+                )
+            );
+            assert!(!massless.contains(z.symbolic_mass(&model).as_view()));
+        }
+
+        // A massless fermion given a mass gains the mass term of its completeness relation.
+        let massless = SpinSum::new(neutrino, &model)
+            .unwrap()
+            .expression(&p, spinor.clone(), None, None)
+            .unwrap();
+        let massive = sum(neutrino, Atom::num(1))
+            .expression(&p, spinor.clone(), None, None)
+            .unwrap();
+        assert!(!sum(neutrino, Atom::num(1)).is_massless());
+        assert!(
+            (massive - massless - Bispinor {}.new_rep(4).id(&spinor[0], &spinor[1]))
+                .expand()
+                .is_zero()
         );
     }
 }

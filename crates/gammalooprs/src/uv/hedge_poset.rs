@@ -3494,7 +3494,10 @@ mod tests {
             &GenerationSettings::default(),
         )?;
 
-        println!("{}", dt.dot_serialize(&DotExportSettings::default()));
+        println!(
+            "{}",
+            dt.dot_serialize(&DotExportSettings::default()).unwrap()
+        );
 
         insta::assert_snapshot!(
             f.graph.n_live(),

@@ -289,11 +289,16 @@ fn optional_names_and_derived_values_round_trip_at_serialization_boundaries() {
             ),
             Err(DiagramError::NumeratorFragmentMismatch)
         ));
+        let mut bad_numerator = diagram.to_dot_graph().unwrap();
+        let numerator = bad_numerator
+            .global_data
+            .statements
+            .get_mut(DotKeys::NUMERATOR)
+            .unwrap();
+        assert_eq!(numerator, "6");
+        *numerator = "7".into();
         assert!(matches!(
-            FeynmanDiagram::from_dot(
-                diagram.model_arc(),
-                &dot.replacen("numerator=\"6\"", "numerator=\"7\"", 1)
-            ),
+            DotDiagram::from_dot_graph(diagram.model_arc(), bad_numerator),
             Err(DiagramError::NumeratorFragmentMismatch)
         ));
         let mut bad_id = diagram.serde_view().unwrap();

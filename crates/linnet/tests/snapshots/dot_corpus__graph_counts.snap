@@ -710,6 +710,8 @@ tests/resources/graphs/cube.dot 16/20/40
 tests/resources/graphs/decagon_ltd.dot 10/20/30
 tests/resources/graphs/dgse.dot 5/9/15
 tests/resources/graphs/dgse_local_ir_offshell.dot 5/9/15
+tests/resources/graphs/dot_roundtrip/epem_ddx4g_gl0102.dot 11/17/34
+tests/resources/graphs/dot_roundtrip/epem_z_bbx_nnlo_gl108_from_v4.dot 8/12/24
 tests/resources/graphs/dotted_bubble.dot 3/4/8
 tests/resources/graphs/dotted_bubble_amp.dot 3/5/8
 tests/resources/graphs/dotted_bubble_scalar_compact.dot 3/5/8

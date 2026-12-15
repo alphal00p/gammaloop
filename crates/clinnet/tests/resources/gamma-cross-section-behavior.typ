@@ -1,11 +1,11 @@
-#import "crates/linnest/typst/src/lib.typ": graph, layout, draw
+#import "crates/linnest/typst/src/lib.typ": graph, layout, draw, subgraph
 #import "crates/linnest/typst/src/render/layout.typ" as renderer
 #import "gamma-physics-edge-style.typ" as physics
 #import "gamma-layout-core.typ": autogen-external-edge-fields, bind-layout
 #set page(width: auto, height: auto, margin: 0pt)
 
-// This tests the renderer's compact DOT contract. The physics corpus uses
-// annotated FeynKit DOT, whose external-state metadata belongs to its own parser.
+// This tests the renderer's compact DOT contract with dangling cut pairs. The end of
+// the file covers unsplit forward-scattering graphs, compact and annotated.
 #let input = ```dot
 digraph {
   ext0 [style=invis, is_cut=10];
@@ -21,7 +21,7 @@ digraph {
 ```.text
 #let original = graph.parse(input).first()
 #let gamma-layout = bind-layout(
-  graph: graph, renderer: renderer, physics: physics,
+  graph: graph, subgraph: subgraph, renderer: renderer, physics: physics,
   edge-style: (default-edge: physics.default-edge, map: physics.default-map),
 )
 
@@ -138,3 +138,50 @@ digraph {
     )
   }
 }
+
+// Forward scattering from the unsplit graph: a sewn initial-state edge tagged
+// by `is_cut` (compact DOT) or by a non-null `external` (annotated FeynKit DOT,
+// here `epemttbar.dot` with connections 0 and 1) opens into a left leg at its
+// sink and a right leg at its source that share one Y group.
+#let forward = ```dot
+digraph {
+  a; b;
+  b -> a [id=0, particle="e-", is_cut=5];
+  a -> b [id=1, particle="e-"];
+  a -> b [id=2, particle="photon"];
+}
+```.text
+#let _tag(edge) = {
+  let data = edge.at("data", default: none)
+  if type(data) == dictionary and "is_cut" in data { str(data.is_cut) }
+  else { edge.statements.at("is_cut", default: none) }
+}
+#let assert-opened(connections) = (g, _) => {
+  let legs = graph.edges(g).filter(edge => edge.source == none or edge.sink == none)
+  assert(legs.len() == 2 * connections, message: repr(legs.len()))
+  for leg in legs.filter(edge => edge.source == none) {
+    let partners = legs.filter(other => other.edge != leg.edge and _tag(other) == _tag(leg))
+    assert(partners.len() == 1, message: repr(_tag(leg)))
+    let right = partners.first()
+    assert(right.sink == none and right.source != none)
+    assert(right.pos.y == leg.pos.y)
+    assert(leg.pos.x < right.pos.x)
+  }
+  ()
+}
+#for (input, connections) in ((forward, 1), (read("epemttbar.dot"), 2)) {
+  context gamma-layout(input, auto-mode: true,
+    layout-passes: ((solver: (seed: 42), labels: (steps: 2)),),
+    diagram-options: (title: none, draw-after: assert-opened(connections)),
+  )
+}
+// `split-initial-state: false` keeps the graph sewn.
+#context gamma-layout(forward, auto-mode: true, split-initial-state: false,
+  layout-passes: ((solver: (seed: 42), labels: (steps: 2)),),
+  diagram-options: (title: none, draw-after: (g, _) => {
+    let edges = graph.edges(g)
+    assert(edges.len() == 3)
+    assert(edges.all(edge => edge.source != none and edge.sink != none))
+    ()
+  }),
+)

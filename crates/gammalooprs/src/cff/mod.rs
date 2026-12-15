@@ -2904,14 +2904,14 @@ mod tests {
                 node [num=1]
                 incoming [style=invis]
                 outgoing [style=invis]
-                incoming -> v1 [id=0 sink="{ufo_order:0}"]
-                v1 -> v2 [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-                v1 -> v3 [id=2 source="{ufo_order:2}" sink="{ufo_order:0}"]
-                v2 -> v3 [id=3 source="{ufo_order:1}" sink="{ufo_order:1}"]
-                v2 -> v4 [id=4 source="{ufo_order:2}" sink="{ufo_order:0}"]
-                v4 -> v5 [id=5 source="{ufo_order:1}" sink="{ufo_order:0}"]
-                v3 -> v5 [id=6 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:1}"]
-                v5 -> outgoing [id=7 source="{ufo_order:2}"]
+                incoming -> v1 [id=0]
+                v1 -> v2 [id=1 lmb_id=0]
+                v1 -> v3 [id=2]
+                v2 -> v3 [id=3]
+                v2 -> v4 [id=4]
+                v4 -> v5 [id=5]
+                v3 -> v5 [id=6 lmb_id=1]
+                v5 -> outgoing [id=7]
             }, "scalars")?;
 
         let q4 = GS.emr_mom(EdgeIndex(4), GS.cind(0));
@@ -3067,14 +3067,14 @@ mod tests {
                 node [num=1]
                 incoming [style=invis]
                 outgoing [style=invis]
-                incoming -> v1 [id=0 sink="{ufo_order:0}"]
-                v1 -> v2 [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-                v1 -> v3 [id=2 source="{ufo_order:2}" sink="{ufo_order:0}"]
-                v2 -> v3 [id=3 source="{ufo_order:1}" sink="{ufo_order:1}"]
-                v2 -> v4 [id=4 source="{ufo_order:2}" sink="{ufo_order:0}"]
-                v4 -> v5 [id=5 source="{ufo_order:1}" sink="{ufo_order:0}"]
-                v3 -> v5 [id=6 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:1}"]
-                v5 -> outgoing [id=7 source="{ufo_order:2}"]
+                incoming -> v1 [id=0]
+                v1 -> v2 [id=1 lmb_id=0]
+                v1 -> v3 [id=2]
+                v2 -> v3 [id=3]
+                v2 -> v4 [id=4]
+                v4 -> v5 [id=5]
+                v3 -> v5 [id=6 lmb_id=1]
+                v5 -> outgoing [id=7]
             }, "scalars")?;
         let q1 = GS.emr_mom(EdgeIndex(1), GS.cind(0));
         let q4 = GS.emr_mom(EdgeIndex(4), GS.cind(0));
@@ -3241,10 +3241,10 @@ mod tests {
                 node [num=1]
                 incoming [style=invis]
                 outgoing [style=invis]
-                incoming -> a [id=0 sink="{ufo_order:0}"]
-                a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-                a -> b [id=2 particle="scalar_2" source="{ufo_order:2}" sink="{ufo_order:1}"]
-                b -> outgoing [id=3 source="{ufo_order:2}"]
+                incoming -> a [id=0]
+                a -> b [id=1 lmb_id=0]
+                a -> b [id=2 particle="scalar_2"]
+                b -> outgoing [id=3]
             }, "scalars")?;
         for numerator in [Atom::one(), GS.emr_mom(EdgeIndex(1), GS.cind(0)).pow(2)] {
             let mut generated = Vec::new();
@@ -3365,14 +3365,14 @@ mod tests {
                 node [num=1]
                 incoming [style=invis]
                 outgoing [style=invis]
-                incoming -> a [id=0 sink="{ufo_order:0}"]
-                a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-                a -> b [id=2 particle="scalar_2" source="{ufo_order:2}" sink="{ufo_order:1}"]
-                b -> c [id=3 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:0}"]
-                b -> c [id=4 particle="scalar_2" source="{ufo_order:3}" sink="{ufo_order:1}"]
-                c -> d [id=5 lmb_id=2 source="{ufo_order:2}" sink="{ufo_order:0}"]
-                c -> d [id=6 particle="scalar_2" source="{ufo_order:3}" sink="{ufo_order:1}"]
-                d -> outgoing [id=7 source="{ufo_order:2}"]
+                incoming -> a [id=0]
+                a -> b [id=1 lmb_id=0]
+                a -> b [id=2 particle="scalar_2"]
+                b -> c [id=3 lmb_id=1]
+                b -> c [id=4 particle="scalar_2"]
+                c -> d [id=5 lmb_id=2]
+                c -> d [id=6 particle="scalar_2"]
+                d -> outgoing [id=7]
             }, "scalars")?;
         let numerator = [1, 3, 5].into_iter().fold(Atom::one(), |sum, edge| {
             sum + GS.emr_mom(EdgeIndex(edge), GS.cind(0)).pow(2)
@@ -3532,12 +3532,12 @@ mod tests {
                 node [num=1]
                 incoming [style=invis]
                 outgoing [style=invis]
-                incoming -> a [id=0 sink="{ufo_order:0}"]
-                a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
-                a -> b [id=2 particle="scalar_2" source="{ufo_order:2}" sink="{ufo_order:1}"]
-                b -> c [id=3 source="{ufo_order:2}" sink="{ufo_order:0}"]
-                a -> c [id=4 lmb_id=1 particle="scalar_2" source="{ufo_order:3}" sink="{ufo_order:1}"]
-                c -> outgoing [id=5 source="{ufo_order:2}"]
+                incoming -> a [id=0]
+                a -> b [id=1 lmb_id=0]
+                a -> b [id=2 particle="scalar_2"]
+                b -> c [id=3]
+                a -> c [id=4 lmb_id=1 particle="scalar_2"]
+                c -> outgoing [id=5]
             }, "scalars")?;
         let numerator = Atom::one()
             + GS.emr_mom(EdgeIndex(1), GS.cind(0)).pow(2)

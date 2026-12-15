@@ -7012,10 +7012,10 @@ mod tests {
             edge [particle=H num=1]
             node [num=1]
             ext [style=invis]
-            ext -> a:0 [id=0 sink="{ufo_order:0}"]
-            a:1 -> ext [id=1 source="{ufo_order:1}"]
-            a -> a [id=2 lmb_id=0 mass=2 source="{ufo_order:2}" sink="{ufo_order:3}"]
-            a -> a [id=3 lmb_id=1 mass=3 source="{ufo_order:4}" sink="{ufo_order:5}"]
+            ext -> a:0 [id=0]
+            a:1 -> ext [id=1]
+            a -> a [id=2 lmb_id=0 mass=2]
+            a -> a [id=3 lmb_id=1 mass=3]
         })?;
         let given = root_node(&graph);
         let settings = UVgenerationSettings {
@@ -10640,12 +10640,12 @@ mod tests {
                 edge [particle="scalar_1" num=1]
                 node [num=1]
 
-                v2 -> v3 [id=0 is_cut=0]
-                v0 -> v1 [id=1 lmb_id=0 num="Q(1,spenso::mink(4,1))"]
-                v0 -> v1 [id=2]
-                v3 -> v0 [id=3 lmb_id=1 num="Q(3,spenso::mink(4,1))"]
-                v1 -> v2 [id=4]
-                v2 -> v3 [id=5]
+                v2:11 -> v3:0 [id=0 is_cut=0]
+                v0:1 -> v1:2 [id=1 lmb_id=0 num="Q(1,spenso::mink(4,1))"]
+                v0:3 -> v1:4 [id=2]
+                v3:5 -> v0:6 [id=3 lmb_id=1 num="Q(3,spenso::mink(4,1))"]
+                v1:7 -> v2:8 [id=4]
+                v2:9 -> v3:10 [id=5]
             },
             "scalars"
         )?;
@@ -12037,10 +12037,10 @@ mod tests {
             projector=1
             edge [num=1 mass=1]
             node [num=1]
-            a -> b [particle=H id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-            a -> b [particle=H id=1 source="{ufo_order:1}" sink="{ufo_order:1}"]
-            b -> c [particle=H id=2 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:0}"]
-            c -> a [particle=H id=3 source="{ufo_order:1}" sink="{ufo_order:2}"]
+            a -> b [particle=H id=0 lmb_id=0]
+            a -> b [particle=H id=1]
+            b -> c [particle=H id=2 lmb_id=1]
+            c -> a [particle=H id=3]
         })?;
         let [a, b, c, d, u, v]: [Atom; 6] =
             array::from_fn(|i| coad!(8, Atom::from(Aind::Normal(90 + i))));

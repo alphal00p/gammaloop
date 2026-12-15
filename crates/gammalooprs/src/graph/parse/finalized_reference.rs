@@ -7,12 +7,18 @@
 //! The staged frame migration is certified against the preserved approved input
 //! in docs/architecture/evidence/generation-integration/runtime-admission.json.
 
+use std::iter;
+use std::sync::Arc;
+
 use crate::debug_tags;
 use crate::graph::Graph;
+use crate::graph::autogen::Autogen;
+use crate::graph::parse::serialization::tests::assert_levels_round_trip;
+use crate::model::Model;
 use crate::uv::UltravioletGraph;
 use feynkit_generator::{
-    Cuts, GenerationType, Loops, Naming, NumeratorOptions, Process, Request, Restrict, Run,
-    TopologyRules,
+    Bridges, BuiltDiagramSet, Cuts, GenerationType, Loops, Naming, NumeratorOptions, Process,
+    Request, Restrict, Run, Symmetrize, TopologyRules,
 };
 use feynkit_graph::DiagramSpectatorCut;
 use linnet::half_edge::involution::Hedge;
@@ -27,7 +33,7 @@ fn selection(selected: &SuBitGraph) -> Vec<usize> {
 
 /// The runtime frame of `graph`. A selection-only graph also records its spectator cuts; the
 /// stored reference has none, so the key is omitted for every other graph.
-fn snapshot(graph: &Graph, model: &crate::model::Model) -> Value {
+fn snapshot(graph: &Graph, model: &Model) -> Value {
     let mut snapshot = physical_snapshot(graph, model);
     if !graph.finalized_spectator_cuts.is_empty() {
         snapshot["spectator_cuts"] = serde_json::to_value(&graph.finalized_spectator_cuts).unwrap();
@@ -35,7 +41,7 @@ fn snapshot(graph: &Graph, model: &crate::model::Model) -> Value {
     snapshot
 }
 
-fn physical_snapshot(graph: &Graph, model: &crate::model::Model) -> Value {
+fn physical_snapshot(graph: &Graph, model: &Model) -> Value {
     let edges = graph.underlying.iter_edges().map(|(pair, edge, data)| {
         let signature = &graph.loop_momentum_basis.edge_signatures[edge];
         json!({
@@ -110,7 +116,7 @@ fn finalized_graph_matches_gammaloop_reference() {
     ];
     let mut result = serde_json::Map::new();
     for (name, model, generation_type, process, loops) in cases {
-        let model = std::sync::Arc::new(crate::utils::load_generic_model(model));
+        let model = Arc::new(crate::utils::load_generic_model(model));
         let request = match generation_type {
             GenerationType::Amplitude => Request::amplitude(process, Loops::total(loops..=loops)),
             GenerationType::CrossSection => {
@@ -123,15 +129,7 @@ fn finalized_graph_matches_gammaloop_reference() {
                 .with_self_loops(false)
                 .with_max_vertices(2),
         );
-        let run = Run::default().threads(1);
-        let generated = request
-            .generate(model.clone(), &run)
-            .unwrap()
-            .build(
-                &NumeratorOptions::default().with_naming(Naming::prefix("D")),
-                &run,
-            )
-            .unwrap();
+        let generated = generate(request, &model);
         assert!(!generated.is_empty(), "{name}");
         let snapshots = generated
             .iter()
@@ -193,28 +191,23 @@ fn finalized_snapshot_round_trips_selection_only_spectator_cuts() {
     use symbolica::state::State;
 
     crate::initialisation::test_initialise().unwrap();
-    let model = std::sync::Arc::new(crate::utils::load_generic_model("scalars"));
+    let model = Arc::new(crate::utils::load_generic_model("scalars"));
     // A one-loop forward graph with three final-state scalars has no spectator-free cut, so a
     // spectator range selects it only through a spectator cut and it is finalized as a
     // selection-only diagram.
-    let run = Run::default().threads(1);
-    let generated = Request::cross_section(
-        Process::new(
-            ["scalar_0", "scalar_0"],
-            ["scalar_0", "scalar_0", "scalar_0"],
-        ),
-        Loops::forward(1..=1),
-    )
-    .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=1))
-    .with_topology(TopologyRules::new().with_max_vertices(4))
-    .with_restrict(Restrict::new().only_vertices(["V_3_SCALAR_000"]))
-    .generate(model.clone(), &run)
-    .unwrap()
-    .build(
-        &NumeratorOptions::default().with_naming(Naming::prefix("D")),
-        &run,
-    )
-    .unwrap();
+    let generated = generate(
+        Request::cross_section(
+            Process::new(
+                ["scalar_0", "scalar_0"],
+                ["scalar_0", "scalar_0", "scalar_0"],
+            ),
+            Loops::forward(1..=1),
+        )
+        .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=1))
+        .with_topology(TopologyRules::new().with_max_vertices(4))
+        .with_restrict(Restrict::new().only_vertices(["V_3_SCALAR_000"])),
+        &model,
+    );
     let selection_only = generated
         .iter()
         .filter(|diagram| diagram.is_selection_only())
@@ -236,7 +229,7 @@ fn finalized_snapshot_round_trips_selection_only_spectator_cuts() {
         assert_eq!(restored, graph.finalized_spectator_cuts);
 
         // `save dot` writes the canonical form, and `import graphs` restores the state.
-        let dot = graph.dot_serialize(&DotExportSettings::default());
+        let dot = graph.dot_serialize(&DotExportSettings::default()).unwrap();
         assert!(dot.contains("spectator_cuts"), "{dot}");
         let imported = Graph::from_dot(&dot, &model).unwrap().remove(0);
         assert!(imported.finalized_cuts.is_empty());
@@ -244,7 +237,12 @@ fn finalized_snapshot_round_trips_selection_only_spectator_cuts() {
             imported.finalized_spectator_cuts,
             graph.finalized_spectator_cuts
         );
-        assert_eq!(imported.dot_serialize(&DotExportSettings::default()), dot);
+        assert_eq!(
+            imported
+                .dot_serialize(&DotExportSettings::default())
+                .unwrap(),
+            dot
+        );
 
         // Saved states keep it too.
         let bytes = bincode::encode_to_vec(&graph, bincode::config::standard()).unwrap();
@@ -261,4 +259,68 @@ fn finalized_snapshot_round_trips_selection_only_spectator_cuts() {
             graph.finalized_spectator_cuts
         );
     }
+}
+
+/// The finalized diagrams of `request`, built as the reference builds them: on one thread,
+/// with diagrams named `D...`.
+fn generate(request: Request, model: &Arc<Model>) -> BuiltDiagramSet {
+    let run = Run::default().threads(1);
+    request
+        .generate(Arc::clone(model), &run)
+        .unwrap()
+        .build(
+            &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+            &run,
+        )
+        .unwrap()
+}
+
+/// The four `save dot` level identities on generated graphs: an export at either level
+/// imports to a graph whose full and short exports are unchanged. Vertex names that sort
+/// unlike the vertex indices (`v10 < v2` from eleven vertices on, or production names starting
+/// at `v4`) once paired one vertex's runtime attributes with another's.
+#[test]
+fn generated_graphs_keep_their_dot_exports_at_both_levels() {
+    crate::initialisation::test_initialise().unwrap();
+    let model = Arc::new(crate::utils::load_generic_model("scalars"));
+    // A `scalar_1` loop emitting nine `scalar_0`, on its single one-particle-irreducible
+    // diagram with these vertices once the emissions are symmetrized.
+    let polygon = Process::new(
+        ["scalar_1"],
+        iter::once("scalar_1").chain(iter::repeat_n("scalar_0", 9)),
+    )
+    .amplitude(Loops::total(1..=1))
+    .with_restrict(Restrict::new().only_vertices(["V_3_SCALAR_011"]))
+    .with_topology(TopologyRules::new().with_bridges(Bridges::OnePI))
+    .with_symmetrize(Symmetrize::FINAL);
+    let phi_3_4 = Restrict::new().only_vertices(["V_3_SCALAR_111", "V_4_SCALAR_1111"]);
+    let two_loop = [
+        Process::new(["scalar_1"], ["scalar_1"])
+            .amplitude(Loops::total(2..=2))
+            .with_restrict(phi_3_4.clone()),
+        Process::new(["scalar_1"], ["scalar_1", "scalar_1"])
+            .cross_section(Loops::forward(2..=2))
+            .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=0))
+            .with_restrict(phi_3_4),
+    ];
+    for request in two_loop {
+        let generated = generate(request, &model);
+        assert!(!generated.is_empty());
+        for diagram in generated.iter() {
+            assert_levels_round_trip(&Graph::from_feynkit(diagram, None, true).unwrap(), &model);
+        }
+    }
+
+    let generated = generate(polygon, &model);
+    let [diagram] = generated.iter().collect::<Vec<_>>()[..] else {
+        panic!("the polygon has one diagram");
+    };
+    let mut graph = Graph::from_feynkit(diagram, None, true).unwrap();
+    assert_eq!(graph.underlying.iter_nodes().count(), 11);
+    assert_levels_round_trip(&graph, &model);
+    // Production exports named their vertices from `v4`.
+    for (node, _, vertex) in graph.underlying.iter_nodes_mut() {
+        vertex.name = Autogen::explicit(format!("v{}", node.0 + 4));
+    }
+    assert_levels_round_trip(&graph, &model);
 }

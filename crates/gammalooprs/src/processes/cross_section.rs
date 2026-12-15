@@ -947,7 +947,7 @@ impl CrossSection {
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
-    ) -> Result<(), std::fmt::Error> {
+    ) -> Result<()> {
         for graph in &self.supergraphs {
             graph.write_dot_fmt(writer, settings)?;
             writeln!(writer)?;
@@ -1608,12 +1608,16 @@ impl CrossSectionGraph {
             //println!("{extid},{hel:?}");
             let eid = self.graph.loop_momentum_basis.ext_edges[ExternalIndex(extid)];
 
-            let p = self.graph.underlying[eid].particle();
+            let edge = &self.graph.underlying[eid];
+            let p = edge.particle();
+            // A DOT `mass` override of the sewn edge replaces the particle's model mass.
+            let mass = edge.particle.mass_atom(model);
 
             match hel {
                 Helicity::Summed => {
                     let Some(p) = p.resolve(model).polarization_sum(
                         model,
+                        mass,
                         eid,
                         false,
                         generation_settings.vector_polarization_sum_gauge,
@@ -1631,6 +1635,7 @@ impl CrossSectionGraph {
                 Helicity::SummedAveraged => {
                     let Some(p) = p.resolve(model).polarization_sum(
                         model,
+                        mass,
                         eid,
                         true,
                         generation_settings.vector_polarization_sum_gauge,
@@ -1800,9 +1805,16 @@ impl CrossSectionGraph {
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
-    ) -> Result<(), std::fmt::Error> {
+    ) -> Result<()> {
         self.graph_for_dot_export(settings)
             .dot_serialize_fmt(writer, settings)
+    }
+
+    /// [`Graph::debug_dot`] of this supergraph with its owned cuts reattached, as
+    /// `save dot` writes it, for error messages.
+    pub(crate) fn debug_dot(&self) -> String {
+        self.graph_for_dot_export(&DotExportSettings::default())
+            .debug_dot()
     }
 
     fn graph_for_dot_export(&self, settings: &DotExportSettings) -> Graph {
@@ -5033,8 +5045,8 @@ mod tests {
                 node [num=1];
                 edge [particle="scalar_0", num="1𝑖"];
                 ext [style=invis];
-                ext -> left [is_cut=0];
-                right -> ext [is_cut=0];
+                ext -> left [is_cut=0, num=1];
+                right -> ext [is_cut=0, num=1];
                 left -> right;
             }, "scalars"
         )

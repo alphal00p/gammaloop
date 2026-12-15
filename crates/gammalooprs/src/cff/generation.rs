@@ -2186,9 +2186,9 @@ mod tests {
             graph [projector=1]
             edge [particle=H num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-            b -> c [id=1 source="{ufo_order:1}" sink="{ufo_order:0}"]
-            c -> a [id=2 source="{ufo_order:1}" sink="{ufo_order:1}"]
+            a -> b [id=0 lmb_id=0]
+            b -> c [id=1]
+            c -> a [id=2]
         })?;
         let options = Generate3DExpressionOptions {
             representation: RepresentationMode::Ltd,
@@ -2220,8 +2220,8 @@ mod tests {
             graph [projector=1]
             edge [particle=H num=1 mass=1]
             node [num=1]
-            a -> b [id=0 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:0}"]
-            b -> a [id=1 mass=2 source="{ufo_order:1}" sink="{ufo_order:1}"]
+            a -> b [id=0 lmb_id=0]
+            b -> a [id=1 mass=2]
         })?;
         let denominators = [EdgeIndex(0), EdgeIndex(1)].map(|source_edge| FourDDenominator {
             source_edge,
@@ -2284,8 +2284,8 @@ mod tests {
             graph [projector="1"]
             edge [particle=H num=1 mass=1]
             node [num=1]
-            a -> b [source="{ufo_order:0}" sink="{ufo_order:0}" id=0 lmb_id=0]
-            b -> a [source="{ufo_order:1}" sink="{ufo_order:1}" id=1]
+            a -> b [ id=0 lmb_id=0]
+            b -> a [ id=1]
         })?;
         let owners = [EdgeIndex(0), EdgeIndex(1)];
         let denominators = owners.map(|source_edge| {
