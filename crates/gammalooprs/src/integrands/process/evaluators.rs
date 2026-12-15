@@ -224,6 +224,18 @@ pub(crate) struct PreparedNumeratorFamilyCache {
     misses: usize,
 }
 
+impl PreparedNumeratorFamilyCache {
+    /// Number of family preparations served by an already contracted body.
+    pub(crate) fn hits(&self) -> usize {
+        self.hits
+    }
+
+    /// Number of family preparations that contracted a new body.
+    pub(crate) fn misses(&self) -> usize {
+        self.misses
+    }
+}
+
 fn cache_formal_var(position: usize) -> Symbol {
     static CACHE_FORMAL_VARS: std::sync::Mutex<Vec<Symbol>> = std::sync::Mutex::new(Vec::new());
     let mut vars = CACHE_FORMAL_VARS.lock().unwrap();
