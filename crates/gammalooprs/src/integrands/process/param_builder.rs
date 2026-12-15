@@ -1679,10 +1679,16 @@ impl<T: FloatLike> ParamBuilder<T> {
         Ok(())
     }
 
-    /// Fill the model-dependent parameter slots of a builder that backs no
-    /// evaluator, such as a fresh builder or a scratch copy, without the
-    /// real-parameter guard of [`Self::update_model_values`].
-    pub(crate) fn initialize_model_values(&mut self, model: &Model) -> Result<()> {
+    /// Fill the model-dependent parameter slots without the real-parameter guard
+    /// of [`Self::update_model_values`].
+    ///
+    /// Use this only for a builder whose values feed no evaluator compiled with
+    /// real model inputs: a fresh builder, a scratch copy, bare-graph
+    /// validation, or mass evaluators that accept complex values. A builder
+    /// that backs such compiled evaluators must use
+    /// [`Self::update_model_values`], which rejects a real parameter turning
+    /// complex.
+    pub fn initialize_model_values(&mut self, model: &Model) -> Result<()> {
         let required_values = self.required_model_values(model)?;
         self.overwrite_model_values(required_values);
         Ok(())

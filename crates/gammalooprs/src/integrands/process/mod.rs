@@ -2406,7 +2406,7 @@ impl LmbMultiChannelingSetup {
         parameters.numerator_sampling_scale_value(Complex::new_re(F(settings
             .general
             .numerator_sampling_scale)));
-        parameters.update_model_values(model)?;
+        parameters.initialize_model_values(model)?;
         self.master_edge_masses
             .set(self.graph.new_edgevec(|edge, _, _| {
                 edge.mass_value(model, &self.graph.param_builder)

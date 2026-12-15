@@ -1237,7 +1237,7 @@ mod tests {
             MediumMode::ZeroTemperatureEquilibrium,
         ] {
             graph.set_medium_mode(mode)?;
-            graph.param_builder.update_model_values(&model)?;
+            graph.param_builder.initialize_model_values(&model)?;
             for beta in [1.0, 0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
                 let result = graph.validate_medium_parameters(&model, beta);
                 assert_eq!(result.is_ok(), !mode.is_finite_temperature() || beta == 1.0);
@@ -1250,7 +1250,7 @@ mod tests {
                     ("muG", Complex::new_re(F(mu))),
                     ("minus_muG", Complex::new_re(F(-mu))),
                 ])?;
-                graph.param_builder.update_model_values(&model)?;
+                graph.param_builder.initialize_model_values(&model)?;
                 let result = graph.validate_medium_parameters(&model, 1.0);
                 assert_eq!(result.is_ok(), mode == MediumMode::Vacuum || mu.abs() < 2.0);
                 if let Err(error) = result {
@@ -1296,7 +1296,7 @@ mod tests {
             (Complex::new_re(F(2.0)), Complex::new(F(0.0), F(1.0)), false),
         ] {
             model.set_fixture_values([("MT", mass), ("muG", mu), ("minus_muG", -mu)])?;
-            graph.param_builder.update_model_values(&model)?;
+            graph.param_builder.initialize_model_values(&model)?;
             assert_eq!(
                 graph.validate_medium_parameters(&model, 1.0).is_ok(),
                 valid,
@@ -1365,7 +1365,7 @@ mod tests {
                         MediumMode::ZeroTemperatureEquilibrium,
                     ] {
                         graph.set_medium_mode(mode)?;
-                        graph.param_builder.update_model_values(&model)?;
+                        graph.param_builder.initialize_model_values(&model)?;
                         let result = graph.validate_medium_parameters(&model, 1.0);
                         assert_eq!(
                             result.is_ok(),
@@ -1384,7 +1384,7 @@ mod tests {
             if anti_parameter == Some("muB") {
                 // The unused antiparticle label must still have a finite real value.
                 model.set_fixture_values([("muB", Complex::new(F(0.0), F(0.5)))])?;
-                graphs[0].param_builder.update_model_values(&model)?;
+                graphs[0].param_builder.initialize_model_values(&model)?;
                 let error = graphs[0]
                     .validate_medium_parameters(&model, 1.0)
                     .unwrap_err();
@@ -1433,7 +1433,7 @@ mod tests {
                     MediumMode::ZeroTemperatureEquilibrium,
                 ] {
                     graph.set_medium_mode(mode)?;
-                    graph.param_builder.update_model_values(&model)?;
+                    graph.param_builder.initialize_model_values(&model)?;
                     let result = graph.validate_medium_parameters(&model, 1.0);
                     assert_eq!(
                         result.is_ok(),
@@ -1489,7 +1489,7 @@ mod tests {
             for (name, mass) in ["MT", "MW"].into_iter().zip(masses) {
                 model.set_fixture_values([(name, Complex::new_re(F(mass)))])?;
             }
-            graph.param_builder.update_model_values(model)
+            graph.param_builder.initialize_model_values(model)
         };
         let degenerate = |result: eyre::Result<()>| {
             result
@@ -1616,7 +1616,7 @@ mod tests {
                     MediumMode::ZeroTemperatureEquilibrium,
                 ] {
                     graph.set_medium_mode(mode)?;
-                    graph.param_builder.update_model_values(&model)?;
+                    graph.param_builder.initialize_model_values(&model)?;
                     let result = graph.validate_medium_parameters(&model, 1.0);
                     // Vacuum has no thermal occupations; absent and literal-zero
                     // potentials have no zero-temperature occupation step.

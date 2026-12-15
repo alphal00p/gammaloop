@@ -854,6 +854,7 @@ impl<'a> FamilyCallSurvey<'a> {
                                 call.iter().skip(tag_count).map(|a| a.to_owned()).collect(),
                             );
                         }
+                        self.blocked_from_bridge_split.extend(&called);
                         called.insert(family);
                     }
                 } else if !is_structural_function(view) {

@@ -1359,6 +1359,31 @@ impl GraphTerm for AmplitudeGraphTerm {
             .numerator_sampling_scale_value(Complex::new_re(F(settings
                 .general
                 .numerator_sampling_scale)));
+        if matches!(&settings.sampling,
+            SamplingSettings::DiscreteGraphs(discrete)
+                if matches!(discrete.sampling_type, DiscreteGraphSamplingType::TropicalSampling(_)))
+        {
+            // Tropical compensation previously used get_energy_cache, which
+            // rejects complex masses on paired edges. Preserve that contract
+            // before caching only the real parts for canonical preparation.
+            // Check a scratch copy first so this error precedes the evaluator
+            // guard against real model parameters becoming complex.
+            let mut parameters = self.graph.param_builder.clone();
+            parameters.initialize_model_values(model)?;
+            for (pair, edge_id, edge) in self.graph.iter_edges() {
+                if pair.is_paired()
+                    && let Some(mass) = edge.data.mass_value::<f64>(model, &parameters)
+                    && mass.im != mass.im.zero()
+                {
+                    return Err(eyre!(
+                        "tropical sampling graph '{}' requires real masses; edge {} has mass {}",
+                        self.graph.name,
+                        edge_id,
+                        mass
+                    ));
+                }
+            }
+        }
         self.graph.param_builder.update_model_values(model)?;
         self.graph
             .validate_medium_parameters(model, settings.general.inverse_temperature)?;
@@ -1388,27 +1413,6 @@ impl GraphTerm for AmplitudeGraphTerm {
         self.multi_channeling_setup
             .warm_up_masses(settings, model)?;
 
-        if matches!(&settings.sampling,
-            SamplingSettings::DiscreteGraphs(discrete)
-                if matches!(discrete.sampling_type, DiscreteGraphSamplingType::TropicalSampling(_)))
-        {
-            // Tropical compensation previously used get_energy_cache, which
-            // rejects complex masses on paired edges. Preserve that contract
-            // before caching only the real parts for canonical preparation.
-            for (pair, edge_id, edge) in self.graph.iter_edges() {
-                if pair.is_paired()
-                    && let Some(mass) = edge.data.mass_value::<f64>(model, &self.param_builder)
-                    && mass.im != mass.im.zero()
-                {
-                    return Err(eyre!(
-                        "tropical sampling graph '{}' requires real masses; edge {} has mass {}",
-                        self.graph.name,
-                        edge_id,
-                        mass
-                    ));
-                }
-            }
-        }
         let masses = self
             .graph
             .new_edgevec(|e, _, _| e.mass_value(model, &self.param_builder).map(|c| c.re));
