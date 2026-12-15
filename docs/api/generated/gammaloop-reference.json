@@ -17986,6 +17986,17 @@
       "possible_values": []
     },
     {
+      "path": "cli.global.generation.uv.lorentz_scheme",
+      "value_type": "string",
+      "description": "Dirac scheme of analytically integrated UV subgraphs: `conventional`\nrefuses gamma5 inside them, `bmhv` admits one-loop non-singlet axial insertions.",
+      "required": false,
+      "default": "conventional",
+      "possible_values": [
+        "bmhv",
+        "conventional"
+      ]
+    },
+    {
       "path": "cli.global.generation.uv.on_shell_subtraction_velocity",
       "value_type": "array<string>",
       "description": "Fixed future-directed unit four-velocity of the OS subtraction point,\nwith metric (+---). Exact rational components keep p_OS = mass * velocity\nsymbolic under enclosing Taylor operators; this never follows a loop momentum.",
