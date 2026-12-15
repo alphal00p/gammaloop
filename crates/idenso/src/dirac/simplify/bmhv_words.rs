@@ -426,7 +426,16 @@ impl BmhvSpaces {
         let mut changed = distributed;
         let mut result = Atom::Zero;
         for term in terms {
-            for split in self.split_full(term, dummies, &mut changed) {
+            // A trace term whose split has no leaf that survives `build` is
+            // dropped before the `2^n` barred-hatted split is materialised.
+            let prune = trace.then(|| Self::is_axial(&term.letters));
+            if let Some(axial) = prune
+                && !self.trace_feasible(&term.letters, axial)
+            {
+                changed = true;
+                continue;
+            }
+            for split in self.split_full(term, dummies, &mut changed, prune) {
                 let Some(ordered) = Self::order(split, &mut changed) else {
                     changed = true;
                     continue;
@@ -527,12 +536,77 @@ impl BmhvSpaces {
         })
     }
 
+    /// Whether the chiral letters of a word multiply to `gamma5` after
+    /// [`Self::order`]: an odd number of `gamma5` and no projector (a
+    /// projector never multiplies to `gamma5`). This is the axial trace of
+    /// [`Self::build`].
+    fn is_axial(letters: &[Letter]) -> bool {
+        let mut count = 0usize;
+        for letter in letters {
+            match letter {
+                Letter::Chiral(Chirality::Gamma5) => count += 1,
+                Letter::Chiral(_) => return false,
+                _ => {}
+            }
+        }
+        count % 2 == 1
+    }
+
+    /// Whether some leaf of the barred-hatted split of `letters` can survive
+    /// [`Self::build`] as a trace: an even number of hatted letters, an even
+    /// number of barred gammas and, for an axial trace, at least four barred
+    /// gammas. A free full letter (an uncontracted index or a slashed vector)
+    /// lands in either subspace; a contracted pair of full letters moves into
+    /// one subspace together and never changes a parity. `false` means that
+    /// every leaf vanishes, so the split need not be materialised.
+    fn trace_feasible(&self, letters: &[Letter], axial: bool) -> bool {
+        let mut bars = 0usize;
+        let mut hats = 0usize;
+        let mut free = 0usize;
+        let mut pairs = 0usize;
+        let mut paired = vec![false; letters.len()];
+        for (position, letter) in letters.iter().enumerate() {
+            match letter.space() {
+                Some(LorentzSpace::Bar) => bars += 1,
+                Some(LorentzSpace::Hat) => hats += 1,
+                Some(LorentzSpace::Full) if !paired[position] => {
+                    // The partner rule of `split_full`: another letter with
+                    // the same full slot.
+                    let partner = letter.slot().and_then(|slot| {
+                        letters
+                            .iter()
+                            .enumerate()
+                            .position(|(other, l)| other != position && l.slot() == Some(slot))
+                    });
+                    if let Some(partner) = partner {
+                        paired[partner] = true;
+                        pairs += 1;
+                    } else {
+                        free += 1;
+                    }
+                }
+                Some(LorentzSpace::Full) | None => {}
+            }
+        }
+        // Some `h <= free` free letters become hatted, with `hats + h` and
+        // `bars + free - h` both even.
+        if (bars + hats + free) % 2 == 1 || (free == 0 && hats % 2 == 1) {
+            return false;
+        }
+        // The smallest such `h` leaves the most barred gammas.
+        let fewest_hatted = hats % 2;
+        !axial || bars + (free - fewest_hatted) + 2 * pairs >= 4
+    }
+
     /// Step 1: split every full letter into its barred and hatted parts.
+    /// With `prune` (a trace, `Some(axial)`), a part without a surviving leaf
+    /// in [`Self::build`] is dropped before it is split further.
     fn split_full(
         &self,
         term: Term,
         dummies: &ParseState<AbstractIndex>,
         changed: &mut bool,
+        prune: Option<bool>,
     ) -> Vec<Term> {
         let Some(position) = term
             .letters
@@ -585,7 +659,8 @@ impl BmhvSpaces {
         });
         parts
             .into_iter()
-            .flat_map(|part| self.split_full(part, dummies, changed))
+            .filter(|part| prune.is_none_or(|axial| self.trace_feasible(&part.letters, axial)))
+            .flat_map(|part| self.split_full(part, dummies, changed, prune))
             .collect()
     }
 
@@ -668,5 +743,224 @@ impl BmhvSpaces {
             * word.build(barred.into_iter().map(Letter::atom).collect())
             * word.build(hats.into_iter().map(Letter::atom).collect())
             / Atom::num(4)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use spenso::{
+        network::tags::SPENSO_TAG,
+        structure::representation::{LibraryRep, Minkowski, RepName},
+    };
+    use symbolica::{atom::Atom, symbol};
+
+    use super::*;
+    use crate::{representations::Bispinor, test_support::test_initialize};
+
+    #[derive(Debug, Clone, Copy)]
+    enum Kind {
+        /// A full gamma matrix with a free index; with `pair`, the first two
+        /// of these share their index (a contracted pair).
+        FullSlot,
+        FullSlash,
+        Bar,
+        Hat,
+        Temporal,
+        Chiral(Chirality),
+    }
+
+    const KINDS: [Kind; 8] = [
+        Kind::FullSlot,
+        Kind::FullSlash,
+        Kind::Bar,
+        Kind::Hat,
+        Kind::Temporal,
+        Kind::Chiral(Chirality::Gamma5),
+        Kind::Chiral(Chirality::Plus),
+        Kind::Chiral(Chirality::Minus),
+    ];
+
+    fn spaces() -> BmhvSpaces {
+        BmhvSpaces::new(
+            symbol!("bmhv_words_test::d"),
+            symbol!("bmhv_words_test::dh"),
+        )
+        .unwrap()
+    }
+
+    fn letters(spaces: &BmhvSpaces, kinds: &[Kind], pair: bool) -> Vec<Letter> {
+        let mut full_slots = 0;
+        kinds
+            .iter()
+            .enumerate()
+            .map(|(position, kind)| {
+                let index = |name: &str| Atom::var(symbol!(&format!("bmhv_words_test::{name}")));
+                let gamma = |space: LorentzSpace, name: String| Letter::Gamma {
+                    space,
+                    argument: spaces.slot(space, index(&name)),
+                };
+                match kind {
+                    Kind::FullSlot => {
+                        full_slots += 1;
+                        if pair && full_slots <= 2 {
+                            gamma(LorentzSpace::Full, "c".into())
+                        } else {
+                            gamma(LorentzSpace::Full, format!("m{position}"))
+                        }
+                    }
+                    Kind::FullSlash => {
+                        let vector = FunctionBuilder::new(
+                            SPENSO_TAG
+                                .rank_one_tensor_symbol(&format!("bmhv_words_test::p{position}")),
+                        )
+                        .add_arg(
+                            LibraryRep::from(Minkowski {})
+                                .to_symbolic([spaces.dimension(LorentzSpace::Full)]),
+                        )
+                        .finish();
+                        Letter::Gamma {
+                            space: LorentzSpace::Full,
+                            argument: vector,
+                        }
+                    }
+                    Kind::Bar => gamma(LorentzSpace::Bar, format!("b{position}")),
+                    Kind::Hat => gamma(LorentzSpace::Hat, format!("h{position}")),
+                    Kind::Temporal => Letter::Temporal,
+                    Kind::Chiral(chirality) => Letter::Chiral(*chirality),
+                }
+            })
+            .collect()
+    }
+
+    /// The traces of the leaves that `build` keeps, and whether a leaf was
+    /// dropped by `order` (a vanishing product of projectors).
+    fn surviving(
+        spaces: &BmhvSpaces,
+        letters: &[Letter],
+        prune: Option<bool>,
+    ) -> (Vec<Atom>, bool) {
+        let rep = Bispinor {}.new_rep(4).to_symbolic([]);
+        let word = DiracWord::Trace(rep.as_view());
+        let term = Term {
+            coefficient: Atom::one(),
+            tensors: Atom::one(),
+            letters: letters.to_vec(),
+        };
+        let dummies = ParseState::<AbstractIndex>::default();
+        let mut changed = false;
+        let mut dropped = false;
+        let mut kept = Vec::new();
+        for leaf in spaces.split_full(term, &dummies, &mut changed, prune) {
+            match BmhvSpaces::order(leaf, &mut changed) {
+                Some(ordered) => {
+                    let value = BmhvSpaces::build(word, ordered);
+                    if !value.is_zero() {
+                        kept.push(value);
+                    }
+                }
+                None => dropped = true,
+            }
+        }
+        (kept, dropped)
+    }
+
+    fn check(spaces: &BmhvSpaces, kinds: &[Kind]) {
+        for pair in [false, true] {
+            if pair && kinds.iter().filter(|k| matches!(k, Kind::FullSlot)).count() < 2 {
+                continue;
+            }
+            let letters = letters(spaces, kinds, pair);
+            let axial = BmhvSpaces::is_axial(&letters);
+            let feasible = spaces.trace_feasible(&letters, axial);
+            let (all, dropped) = surviving(spaces, &letters, None);
+            // Sound: an infeasible word has no surviving leaf.
+            assert!(
+                feasible || all.is_empty(),
+                "{kinds:?} (pair {pair}) pruned with {} surviving leaves",
+                all.len()
+            );
+            // Exact unless a projector product vanishes inside `order`.
+            if !dropped {
+                assert_eq!(
+                    feasible,
+                    !all.is_empty(),
+                    "{kinds:?} (pair {pair}): feasibility"
+                );
+            }
+            // Pruning inside the split keeps every surviving leaf.
+            let (pruned, _) = surviving(spaces, &letters, Some(axial));
+            assert_eq!(pruned.len(), all.len(), "{kinds:?} (pair {pair})");
+        }
+    }
+
+    /// The parity rule of `trace_feasible` against the leaves of the full
+    /// barred-hatted split: every word of at most four letters, and a
+    /// deterministic sample of longer words without projectors.
+    #[test]
+    fn trace_pruning_matches_the_surviving_leaves_of_the_split() {
+        test_initialize();
+        let spaces = spaces();
+        let mut words: Vec<Vec<Kind>> = vec![vec![]];
+        for _ in 0..4 {
+            words = words
+                .iter()
+                .flat_map(|word| {
+                    KINDS.iter().map(move |kind| {
+                        let mut word = word.clone();
+                        word.push(*kind);
+                        word
+                    })
+                })
+                .collect();
+            for word in &words {
+                check(&spaces, word);
+            }
+        }
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        for length in 5..=7 {
+            for _ in 0..150 {
+                let word: Vec<_> = (0..length)
+                    .map(|_| {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        KINDS[(seed % 6) as usize]
+                    })
+                    .collect();
+                check(&spaces, &word);
+            }
+        }
+    }
+
+    /// An axial trace with too few barred gammas in every leaf, and an odd
+    /// trace, are dropped before the split; a feasible one is kept.
+    #[test]
+    fn infeasible_axial_traces_are_dropped_before_the_split() {
+        test_initialize();
+        let spaces = spaces();
+        use Kind::*;
+        let g5 = Chiral(Chirality::Gamma5);
+        for (kinds, expected) in [
+            (vec![g5, FullSlot, FullSlot, Hat, Hat], false),
+            (vec![g5, FullSlot, FullSlot, FullSlot], false),
+            (vec![g5, Bar, Bar, FullSlot, FullSlash], true),
+            (vec![FullSlot, Hat], true),
+            (vec![FullSlot, Hat, Hat], false),
+        ] {
+            let letters = letters(&spaces, &kinds, false);
+            let axial = BmhvSpaces::is_axial(&letters);
+            assert_eq!(
+                spaces.trace_feasible(&letters, axial),
+                expected,
+                "{kinds:?}"
+            );
+        }
+        // A contracted full pair moves into one subspace together.
+        let paired = letters(&spaces, &[g5, Bar, Bar, FullSlot, FullSlot], true);
+        assert!(spaces.trace_feasible(&paired, true));
+        let paired = letters(&spaces, &[g5, Bar, FullSlot, FullSlot, FullSlash], true);
+        assert!(spaces.trace_feasible(&paired, true));
+        let paired = letters(&spaces, &[g5, Hat, FullSlot, FullSlot, FullSlash], true);
+        assert!(!spaces.trace_feasible(&paired, true));
     }
 }
