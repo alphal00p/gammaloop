@@ -7,13 +7,14 @@ use spenso::{
         abstract_index::AbstractIndex,
         dimension::Dimension,
         representation::{LibraryRep, RepName, Representation},
-        slot::Slot,
+        slot::{Slot, SlotMatch, SlotMatcher},
     },
     tensor_symbol,
 };
 use symbolica::{
     atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol},
     coefficient::CoefficientView,
+    domains::integer::Integer,
 };
 
 #[cfg(test)]
@@ -202,10 +203,16 @@ impl EpsilonSimplifierPass {
             return None;
         }
 
-        Some(
-            Self::metric_determinant(&epsilon_args, &epsilon_args)
-                * Self::power(base, exponent - 2),
-        )
+        // For exponent 2 both copies are consumed and their common slots are
+        // dummies of the pair. For higher exponents the remaining copies still carry
+        // the same slots, so they are not free to be summed here.
+        let determinant = if exponent == 2 {
+            Self::reduced_pair(&epsilon_args, &epsilon_args, &representation, &[])
+        } else {
+            None
+        }
+        .unwrap_or_else(|| Self::metric_determinant(&epsilon_args, &epsilon_args));
+        Some(determinant * Self::power(base, exponent - 2))
     }
 
     /// Applies the epsilon-pair contraction:
@@ -241,11 +248,16 @@ impl EpsilonSimplifierPass {
                     continue;
                 }
 
-                let determinant = Self::metric_determinant(&left_args, &right_args);
-                let spectators =
-                    Atom::mul_many(product.iter().enumerate().filter_map(|(index, factor)| {
+                let others: Vec<AtomView<'_>> = product
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, factor)| {
                         (index != left_index && index != right_index).then_some(factor)
-                    }));
+                    })
+                    .collect();
+                let determinant = Self::reduced_pair(&left_args, &right_args, &left_rep, &others)
+                    .unwrap_or_else(|| Self::metric_determinant(&left_args, &right_args));
+                let spectators = Atom::mul_many(others);
                 return Some(spectators * determinant);
             }
         }
@@ -275,6 +287,112 @@ impl EpsilonSimplifierPass {
     /// Emits the determinant `det(g(left_i,right_j))`.
     fn metric_determinant(left: &[Atom], right: &[Atom]) -> Atom {
         Self::determinant(right.len(), |i, j| ETS.metric_literal(&left[i], &right[j]))
+    }
+
+    /// Contracts the slots shared by two epsilons in closed form instead of
+    /// expanding the full `n x n` metric determinant.
+    ///
+    /// For a self-dual representation of concrete dimension `n` (the number of
+    /// epsilon arguments), let `k` explicit abstract slots appear exactly once
+    /// in `left`, exactly once in `right` and nowhere in `others`. Moving these
+    /// slots to the front of both argument lists (in the same order) costs the
+    /// permutation signs `σ_L` and `σ_R`, and summing them over the `n` basis
+    /// directions gives
+    ///
+    /// `ε(left) ε(right) = σ_L σ_R k! det_{n-k} g(left', right')`,
+    ///
+    /// where `left'` and `right'` are the remaining `n - k` arguments in their
+    /// original relative order. This is exactly what the full determinant
+    /// reduces to after the metric contractions `g(μ,μ) = n` and
+    /// `g(μ,ν) g(ν,ρ) = g(μ,ρ)`, but it emits `(n-k)!` terms instead of `n!`
+    /// (for `n = 4`: 6, 2, 1 and 1 terms for `k = 1, 2, 3, 4`).
+    ///
+    /// Returns `None` whenever the shortcut does not apply, in which case the
+    /// caller falls back to the full determinant.
+    fn reduced_pair(
+        left: &[Atom],
+        right: &[Atom],
+        representation: &Representation<LibraryRep>,
+        others: &[AtomView<'_>],
+    ) -> Option<Atom> {
+        let n = left.len();
+        if right.len() != n
+            || !representation.rep.is_self_dual()
+            || representation.dim != Dimension::Concrete(n)
+        {
+            return None;
+        }
+        // Only abstract index labels are summed over the `n` basis directions.
+        // Concrete component markers (`cind`/`find`) and compact vectors are
+        // fixed arguments and stay in the determinant.
+        let mut matcher = SlotMatcher::default();
+        let mut is_abstract_slot = |argument: &Atom| {
+            matches!(
+                matcher.classify(argument.as_view()),
+                SlotMatch::Explicit(slot) if !slot.is_concrete_index()
+            ) && Slot::<LibraryRep, AbstractIndex>::try_from(argument.as_view()).is_ok()
+        };
+        let shared: Vec<usize> = (0..n)
+            .filter(|&i| right.contains(&left[i]) && is_abstract_slot(&left[i]))
+            .collect();
+        if shared.is_empty() {
+            return None;
+        }
+        // A shared slot must be a dummy of exactly this pair.
+        for &i in &shared {
+            let label = left[i].as_view();
+            if left.iter().filter(|a| a.as_view() == label).count() != 1
+                || right.iter().filter(|a| a.as_view() == label).count() != 1
+                || others.iter().any(|other| Self::occurs(*other, label))
+            {
+                return None;
+            }
+        }
+
+        let left_rest: Vec<usize> = (0..n).filter(|i| !shared.contains(i)).collect();
+        let right_at: Vec<usize> = shared
+            .iter()
+            .map(|&i| right.iter().position(|a| *a == left[i]))
+            .collect::<Option<_>>()?;
+        let right_rest: Vec<usize> = (0..n).filter(|j| !right_at.contains(j)).collect();
+        let order_left: Vec<usize> = shared.iter().chain(&left_rest).copied().collect();
+        let order_right: Vec<usize> = right_at.iter().chain(&right_rest).copied().collect();
+        let sign = Self::parity(&order_left) * Self::parity(&order_right);
+
+        // Arbitrary-precision factorial: `k!` overflows `i64` from `k = 21` on.
+        let mut factor = Integer::one();
+        for k in 2..=(shared.len() as u64) {
+            factor *= Integer::from(k);
+        }
+        if sign < 0 {
+            factor = -factor;
+        }
+
+        let left_rest: Vec<Atom> = left_rest.iter().map(|&i| left[i].clone()).collect();
+        let right_rest: Vec<Atom> = right_rest.iter().map(|&j| right[j].clone()).collect();
+        Some(Atom::num(factor) * Self::metric_determinant(&left_rest, &right_rest))
+    }
+
+    /// Sign of the permutation `order`, as `(-1)^inversions`.
+    fn parity(order: &[usize]) -> i64 {
+        let mut inversions = 0usize;
+        for i in 0..order.len() {
+            for j in i + 1..order.len() {
+                if order[i] > order[j] {
+                    inversions += 1;
+                }
+            }
+        }
+        if inversions % 2 == 0 { 1 } else { -1 }
+    }
+
+    fn occurs(view: AtomView<'_>, needle: AtomView<'_>) -> bool {
+        let mut found = false;
+        view.visitor(&mut |node| {
+            found |= node == needle;
+            !found
+        });
+        found
     }
 
     /// Sums `sign(π) Π_i entry(i, π(i))` over all permutations `π`.
@@ -376,7 +494,7 @@ mod test {
     };
     use symbolica::{
         atom::{Atom, AtomCore, AtomView, FunctionBuilder},
-        parse,
+        parse, symbol,
     };
     use symbolica_utils::AtomPrintExt;
 
@@ -386,7 +504,11 @@ mod test {
         test_support::test_initialize,
     };
 
-    use super::{EPSILON_SYMBOL, EpsilonSimplifier, contract_epsilon4, epsilon4};
+    use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
+
+    use super::{
+        EPSILON_SYMBOL, EpsilonSimplifier, EpsilonSimplifierPass, contract_epsilon4, epsilon4,
+    };
 
     #[test]
     fn color_epsilon_dual_pair_contracts_to_positive_norm() {
@@ -665,5 +787,205 @@ mod test {
         let expected = (scalar + determinant).pow(Atom::num(2));
         assert_eq!(input.simplify_epsilon(), expected);
         assert_eq!(expected.simplify_epsilon(), expected);
+    }
+
+    fn parse_slots(slots: &[&str]) -> Vec<Atom> {
+        slots
+            .iter()
+            .map(|slot| parse!(slot, default_namespace = "spenso"))
+            .collect()
+    }
+
+    fn simplify_metrics(atom: Atom) -> Atom {
+        SymbolicTensor::<PartialStructure>::infer(atom)
+            .unwrap()
+            .simplify_algebra(&AlgebraSettings::hep())
+            .unwrap()
+            .into_expression()
+            .expand()
+    }
+
+    #[test]
+    fn reduced_pair_matches_full_determinant_for_one_to_four_shared_slots() {
+        test_initialize();
+        let rep = LibraryRep::from(Minkowski {}).new_rep(4);
+        let cases = [
+            // One shared slot at different positions (odd relative permutation).
+            (
+                ["mink(4,x)", "mink(4,a)", "mink(4,b)", "mink(4,c)"],
+                ["mink(4,d)", "mink(4,x)", "mink(4,e)", "mink(4,f)"],
+                6,
+            ),
+            // Two shared slots in swapped order.
+            (
+                ["mink(4,x)", "mink(4,y)", "mink(4,a)", "mink(4,b)"],
+                ["mink(4,y)", "mink(4,c)", "mink(4,x)", "mink(4,d)"],
+                2,
+            ),
+            // Three shared slots, cyclically permuted.
+            (
+                ["mink(4,x)", "mink(4,y)", "mink(4,z)", "mink(4,a)"],
+                ["mink(4,z)", "mink(4,x)", "mink(4,b)", "mink(4,y)"],
+                1,
+            ),
+            // Full contraction with an odd permutation: -4! = -24.
+            (
+                ["mink(4,w)", "mink(4,x)", "mink(4,y)", "mink(4,z)"],
+                ["mink(4,x)", "mink(4,w)", "mink(4,z)", "mink(4,y)"],
+                1,
+            ),
+        ];
+        for (left, right, terms) in cases {
+            let left = parse_slots(&left);
+            let right = parse_slots(&right);
+            let reduced = EpsilonSimplifierPass::reduced_pair(&left, &right, &rep, &[])
+                .expect("shared abstract slots must take the reduced path");
+            let reduced_terms = match reduced.expand().as_view() {
+                AtomView::Add(sum) => sum.get_nargs(),
+                _ => 1,
+            };
+            assert_eq!(reduced_terms, terms, "{left:?} vs {right:?}");
+            let full = EpsilonSimplifierPass::metric_determinant(&left, &right);
+            assert_eq!(
+                simplify_metrics(reduced),
+                simplify_metrics(full),
+                "{left:?} vs {right:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reduced_pair_signs_and_factorials_are_exact() {
+        test_initialize();
+        let rep4 = LibraryRep::from(Minkowski {}).new_rep(4);
+        let slots = parse_slots(&["mink(4,w)", "mink(4,x)", "mink(4,y)", "mink(4,z)"]);
+        let swapped = parse_slots(&["mink(4,x)", "mink(4,w)", "mink(4,y)", "mink(4,z)"]);
+        assert_eq!(
+            EpsilonSimplifierPass::reduced_pair(&slots, &slots, &rep4, &[]),
+            Some(Atom::num(24))
+        );
+        assert_eq!(
+            EpsilonSimplifierPass::reduced_pair(&slots, &swapped, &rep4, &[]),
+            Some(Atom::num(-24))
+        );
+
+        // 21! = 51090942171709440000 exceeds i64::MAX and must stay exact.
+        let rep21 = LibraryRep::from(Minkowski {}).new_rep(21);
+        let slots21: Vec<Atom> = (0..21)
+            .map(|i| parse!(&format!("mink(21,idx_{i})"), default_namespace = "spenso"))
+            .collect();
+        let mut reversed21 = slots21.clone();
+        reversed21.reverse();
+        assert_eq!(
+            EpsilonSimplifierPass::reduced_pair(&slots21, &slots21, &rep21, &[]),
+            Some(parse!("51090942171709440000"))
+        );
+        // Reversing 21 entries is a permutation with 210 inversions (even).
+        assert_eq!(
+            EpsilonSimplifierPass::reduced_pair(&slots21, &reversed21, &rep21, &[]),
+            Some(parse!("51090942171709440000"))
+        );
+    }
+
+    #[test]
+    fn reduced_pair_declines_when_shared_slots_are_not_pair_dummies() {
+        test_initialize();
+        let rep4 = LibraryRep::from(Minkowski {}).new_rep(4);
+        let rest = ["mink(4,a)", "mink(4,b)", "mink(4,c)"];
+        let other = ["mink(4,d)", "mink(4,e)", "mink(4,f)"];
+        let with = |first: &str, rest: &[&str; 3]| {
+            let mut slots = vec![first];
+            slots.extend(rest);
+            parse_slots(&slots)
+        };
+
+        // Concrete component markers are fixed components, not dummies.
+        let left = with("mink(4,cind(0))", &rest);
+        let right = with("mink(4,cind(0))", &other);
+        assert!(EpsilonSimplifierPass::reduced_pair(&left, &right, &rep4, &[]).is_none());
+
+        // Compact vectors shared by both epsilons are not summed.
+        let left = with("p(mink(4))", &rest);
+        let right = with("p(mink(4))", &other);
+        assert!(EpsilonSimplifierPass::reduced_pair(&left, &right, &rep4, &[]).is_none());
+
+        // A shared slot that also occurs in a spectator is not a pair dummy.
+        let left = with("mink(4,x)", &rest);
+        let right = with("mink(4,x)", &other);
+        let spectator = parse!("q(mink(4,x))", default_namespace = "spenso");
+        assert!(
+            EpsilonSimplifierPass::reduced_pair(&left, &right, &rep4, &[spectator.as_view()])
+                .is_none()
+        );
+        let unrelated = parse!("q(mink(4,a))", default_namespace = "spenso");
+        assert!(
+            EpsilonSimplifierPass::reduced_pair(&left, &right, &rep4, &[unrelated.as_view()])
+                .is_some()
+        );
+
+        // The closed form needs the dimension to equal the epsilon rank.
+        let rep_d = LibraryRep::from(Minkowski {}).new_rep(symbol!("spenso::D"));
+        let left = parse_slots(&["mink(D,x)", "mink(D,a)", "mink(D,b)", "mink(D,c)"]);
+        let right = parse_slots(&["mink(D,x)", "mink(D,d)", "mink(D,e)", "mink(D,f)"]);
+        assert!(EpsilonSimplifierPass::reduced_pair(&left, &right, &rep_d, &[]).is_none());
+        let rep5 = LibraryRep::from(Minkowski {}).new_rep(5);
+        let left = parse_slots(&["mink(5,x)", "mink(5,a)", "mink(5,b)", "mink(5,c)"]);
+        let right = parse_slots(&["mink(5,x)", "mink(5,d)", "mink(5,e)", "mink(5,f)"]);
+        assert!(EpsilonSimplifierPass::reduced_pair(&left, &right, &rep5, &[]).is_none());
+    }
+
+    #[test]
+    fn contracted_epsilon_pairs_match_the_full_determinant_end_to_end() {
+        test_initialize();
+        let scalar =
+            |name: &str| Atom::var(symbol!(&format!("idenso::epsilon_reduced_{name}"); Scalar));
+        let (u, v, w) = (scalar("u"), scalar("v"), scalar("w"));
+        for (left, right, spectator) in [
+            (
+                ["mink(4,x)", "mink(4,a)", "mink(4,b)", "mink(4,c)"],
+                ["mink(4,d)", "mink(4,x)", "mink(4,e)", "mink(4,f)"],
+                Atom::num(1),
+            ),
+            (
+                ["mink(4,x)", "mink(4,y)", "mink(4,a)", "mink(4,b)"],
+                ["mink(4,y)", "mink(4,c)", "mink(4,x)", "mink(4,d)"],
+                parse!("g(mink(4,a),mink(4,c))", default_namespace = "spenso"),
+            ),
+            // Identical epsilons merge into a square and take the power path.
+            (
+                ["mink(4,x)", "mink(4,a)", "mink(4,b)", "mink(4,c)"],
+                ["mink(4,x)", "mink(4,a)", "mink(4,b)", "mink(4,c)"],
+                w.clone(),
+            ),
+        ] {
+            let left = parse_slots(&left);
+            let right = parse_slots(&right);
+            let epsilon = |slots: &[Atom]| {
+                FunctionBuilder::new(*EPSILON_SYMBOL)
+                    .add_args(slots)
+                    .finish()
+            };
+            let input = &spectator * epsilon(&left) * epsilon(&right);
+            let full = &spectator * EpsilonSimplifierPass::metric_determinant(&left, &right);
+            assert_eq!(
+                simplify_metrics(input.simplify_epsilon()),
+                simplify_metrics(full),
+                "{input}"
+            );
+        }
+
+        // Three shared slots around compact vectors: reordering the right
+        // epsilon to `(x, y, z, q)` is an odd permutation, so the pair is
+        // `-3! g(p, q)`, with the scalar spectator kept as a factor.
+        let p = p!(mink!(4));
+        let q = q!(mink!(4));
+        let spectator = (&u + &v).pow(Atom::num(3));
+        let input = &spectator
+            * eps!(mink!(4, x), mink!(4, y), mink!(4, z), &p)
+            * eps!(mink!(4, z), mink!(4, x), &q, mink!(4, y));
+        assert_eq!(
+            input.simplify_epsilon().expand(),
+            (Atom::num(-6) * &spectator * g!(p, q)).expand()
+        );
     }
 }
