@@ -1646,7 +1646,7 @@ anchor = "pub struct AlgebraSettings {"
 # A complete epsilon round that rewrites no row preserves the planner input.
 # Larin reduction of a closed, bracketed power base uses the same planner and
 # spends at most one change from a bounded outer pass.
-digest = "16452c7fe4d18dc4a237476e47f608f1f65e3863"
+digest = "1f5ce38ad588ee19590aebf627187a836d827f3c"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"

@@ -5,10 +5,10 @@
 use super::inference::{FactorIndexKeys, TensorInferenceError};
 use super::planning::PlanningNetwork;
 use super::{ContractSettings, SymbolicTensor};
-use crate::representations::Bispinor;
 use crate::color::ColorSimplifySettings;
 use crate::dirac::{BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings};
 use crate::epsilon::{EPSILON_SYMBOL, EpsilonSimplifierPass};
+use crate::representations::Bispinor;
 use spenso::network::library::symbolic::ETS;
 use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::partial::PartialStructure;

@@ -44,6 +44,13 @@ pub struct BmhvEmbeddings {
     pub hat: Symbol,
 }
 
+impl BmhvEmbeddings {
+    /// Whether `head` is one of the two embedding tensors.
+    pub(crate) fn contains(head: Symbol) -> bool {
+        head == BMHV.bar || head == BMHV.hat
+    }
+}
+
 spenso::symbolica_init_lazy_static! {
     /// The embedding tensors `spenso::PiBar` and `spenso::PiHat`, defined once for
     /// every user of the scheme. Their first port is full, their second barred or
@@ -899,7 +906,29 @@ impl BmhvSpaces {
             }
         };
         let expression = tensor.expression.replace_map(|node, _, out| {
-            if let AtomView::Pow(power) = node
+            if let AtomView::Fun(product) = node
+                && [ETS.metric, SPENSO_TAG.dot].contains(&product.get_symbol())
+                && product.get_nargs() == 2
+                && product
+                    .iter()
+                    .all(|vector| self.vector_space(vector).is_some())
+            {
+                // Both operands of a scalar product move to their common
+                // subspace at once: an interface never mixes their spaces.
+                let operands = product
+                    .iter()
+                    .map(|vector| declare(vector).unwrap_or_else(|| vector.to_owned()))
+                    .collect::<Vec<_>>();
+                **out = if operands.iter().any(Atom::is_zero) {
+                    Atom::Zero
+                } else {
+                    let declared = FunctionBuilder::new(product.get_symbol())
+                        .add_args(&operands)
+                        .finish();
+                    self.compact_scalar_product(product.get_symbol(), declared.as_view())
+                        .unwrap_or(declared)
+                };
+            } else if let AtomView::Pow(power) = node
                 && let (base, exponent) = power.get_base_exp()
                 && let Ok(exponent @ 2..) = i64::try_from(exponent)
                 && declare(base).is_some()
