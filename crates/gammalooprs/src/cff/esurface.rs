@@ -1,5 +1,6 @@
 use linnet::half_edge::involution::{Flow, HedgePair};
 use linnet::half_edge::subgraph::{Inclusion, ModifySubSet, SuBitGraph};
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::fmt::Display;
 use std::mem;
@@ -42,7 +43,7 @@ use crate::momentum::sample::{
     ExternalFourMomenta, ExternalIndex, ExternalThreeMomenta, LoopIndex, LoopMomenta, SubspaceData,
 };
 use crate::momentum::{Rotatable, Rotation, ThreeMomentum};
-use crate::utils::hyperdual_utils::new_constant;
+use crate::utils::hyperdual_utils::{max_total_degree, new_constant};
 use crate::utils::newton_solver::{
     NewtonIterationResult, RadialRootDiagnostics, RadialRootIdentity, SafeguardedNewtonError,
 };
@@ -1703,22 +1704,99 @@ impl Esurface {
             .reduce(|acc, x| acc + x)
             .unwrap_or_else(|| dual_loop_moms[LoopIndex(0)].px.zero());
 
-        let shift_part = self
-            .external_shift
+        let shift_part = self.dual_shift(&energy_sum, dual_external_moms, lmb);
+        energy_sum + shift_part
+    }
+
+    /// The external energy shift as a hyper-dual number with the shape of `reference`.
+    fn dual_shift<T: FloatLike>(
+        &self,
+        reference: &HyperDual<F<T>>,
+        dual_external_moms: &ExternalFourMomenta<HyperDual<F<T>>>,
+        lmb: &LoopMomentumBasis,
+    ) -> HyperDual<F<T>> {
+        self.external_shift
             .iter()
             .map(|(index, sign)| {
                 let external_signature = &lmb.edge_signatures[*index].external;
-                let sign = energy_sum.values[0].from_i64(*sign);
-                new_constant(&energy_sum, &sign)
+                let sign = reference.values[0].from_i64(*sign);
+                new_constant(reference, &sign)
                     * external_signature
                         .try_apply(&dual_external_moms.raw)
                         .map(|mom| mom.temporal.value)
-                        .unwrap_or_else(|| energy_sum.zero())
+                        .unwrap_or_else(|| reference.zero())
             })
             .reduce(|acc, x| acc + x)
-            .unwrap_or_else(|| energy_sum.zero());
+            .unwrap_or_else(|| reference.zero())
+    }
 
-        energy_sum + shift_part
+    /// The jet of the LU scaling `tau` with `E(tau * k) = 0` for the loop momenta `k`, given its
+    /// value `scalar_tau` from [`Self::solve_lu_cut`].
+    ///
+    /// With `q_e = tau v_e + b_e` the spatial momentum of edge `e`, `v_e` its loop and `b_e` its
+    /// external part, the root of `F(tau) = sum_e sqrt(q_e^2 + m_e^2) + S` is lifted by Newton
+    /// steps on jets. Every step doubles the number of exact total orders, so
+    /// `floor(log2(D)) + 1` steps reach the largest total order `D` of the shape.
+    ///
+    /// Returns `None` where the root has no finite jet, as for a tangential ray `F' <= 0` or a
+    /// vanishing massless momentum.
+    pub(crate) fn lift_lu_cut_dual<T: FloatLike>(
+        &self,
+        scalar_tau: &F<T>,
+        dual_loop_moms: &LoopMomenta<HyperDual<F<T>>>,
+        dual_external_moms: &ExternalFourMomenta<HyperDual<F<T>>>,
+        masses: &EdgeVec<F<T>>,
+        lmb: &LoopMomentumBasis,
+    ) -> Option<HyperDual<F<T>>> {
+        let reference = &dual_loop_moms[LoopIndex(0)].px;
+        let zero = reference.zero();
+        let no_momentum = || ThreeMomentum::new(zero.clone(), zero.clone(), zero.clone());
+        let spatial_externals = dual_external_moms
+            .iter()
+            .map(|momentum| momentum.spatial.clone())
+            .collect_vec();
+        let edges = self
+            .energies
+            .iter()
+            .map(|&edge| {
+                let signature = &lmb.edge_signatures[edge];
+                let loop_part = signature
+                    .internal
+                    .try_apply(&dual_loop_moms.0)
+                    .unwrap_or_else(no_momentum);
+                let external_part = signature
+                    .external
+                    .try_apply(&spatial_externals)
+                    .unwrap_or_else(no_momentum);
+                let mass = &masses[edge];
+                (
+                    loop_part,
+                    external_part,
+                    new_constant(reference, &(mass * mass)),
+                )
+            })
+            .collect_vec();
+        let shift = self.dual_shift(reference, dual_external_moms, lmb);
+        let mut tau = new_constant(reference, scalar_tau);
+        let steps = usize::BITS - max_total_degree(&tau).leading_zeros();
+        for _ in 0..steps {
+            let mut value = shift.clone();
+            let mut derivative = zero.clone();
+            for (loop_part, external_part, mass_squared) in &edges {
+                let momentum = loop_part * &tau + external_part;
+                let energy = (momentum.norm_squared() + mass_squared).sqrt();
+                derivative += momentum * loop_part / &energy;
+                value += energy;
+            }
+            if derivative.values[0].partial_cmp(&scalar_tau.zero()) != Some(Ordering::Greater) {
+                return None;
+            }
+            tau -= value / derivative;
+        }
+        tau.values
+            .iter()
+            .all(|coefficient| !coefficient.is_nan() && !coefficient.is_infinite())
+            .then_some(tau)
     }
 
     /// Compute the value of the esurface from the momenta, needed to check if an arbitrary point
@@ -2828,6 +2906,8 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use symbolica::atom::{Atom, AtomCore};
+    use symbolica::domains::dual::{DualNumberStructure, HyperDual};
+    use symbolica::domains::float::RealLike;
     use symbolica::parse;
 
     use crate::cff::VertexSet;
@@ -2840,6 +2920,7 @@ mod tests {
     use crate::momentum::sample::{ExternalFourMomenta, LoopMomenta, SubspaceData};
     use crate::momentum::signature::LoopExtSignature;
     use crate::momentum::{FourMomentum, ThreeMomentum};
+    use crate::utils::hyperdual_utils::{mixed_derivative_shape, new_constant};
     use crate::utils::newton_solver::{
         RadialRootDiagnostics, RadialRootIdentity, SafeguardedNewtonError,
         safeguarded_newton_iteration_and_derivative,
@@ -3621,6 +3702,103 @@ mod tests {
         check::<f64>();
         check::<QuadFloat>();
         check::<ArbPrec>();
+    }
+
+    #[test]
+    fn lu_root_jets_stay_on_the_esurface_through_every_order() {
+        test_initialise().unwrap();
+        let graph: Graph = dot!(digraph lu_root_jet {
+ graph [projector=1]
+            ext [style=invis]
+            node [num=1]
+            edge [num=1 mass=0]
+            ext -> a:0 [particle=H id=0]
+            a -> b [particle=H id=1 lmb_id=0]
+            a -> b [particle=H id=2 lmb_id=1]
+            a -> b [particle=H id=3]
+            b:1 -> ext [particle=H id=4]
+        }, &crate::utils::load_generic_model("sm"))
+        .unwrap();
+        let lmb = &graph.loop_momentum_basis;
+        let surface = Esurface {
+            energies: vec![EdgeIndex(1), EdgeIndex(2), EdgeIndex(3)],
+            external_shift: vec![(EdgeIndex(0), -1)],
+            vertex_set: VertexSet::dummy(),
+        };
+        let number = F::<QuadFloat>::from_f64;
+        let masses = graph
+            .underlying
+            .new_edgevec_from_iter([0.0, 173.0, 173.0, 125.0, 0.0].map(number))
+            .unwrap();
+        // A boosted initial state, so the root is no ratio of energies.
+        let incoming =
+            FourMomentum::from_args(number(1000.0), number(30.0), number(0.0), number(-200.0));
+        let externals = ExternalFourMomenta::from_iter([incoming; 2]);
+
+        // Mixed jets of total order four, beyond the two Newton steps that order two needs.
+        let shape = HyperDual::new(mixed_derivative_shape(&[2, 2]));
+        let constant = |value: f64| new_constant(&shape, &number(value));
+        let (t, r) = (
+            shape.variable(0, number(1.0)),
+            shape.variable(1, number(0.0)),
+        );
+        let momentum = |start: [f64; 3], slope: [f64; 3]| {
+            let [px, py, pz] = [0, 1, 2].map(|axis| {
+                constant(start[axis]) * &t
+                    + constant(slope[axis]) * &r * &t
+                    + constant(0.3 * slope[axis]) * &r
+            });
+            ThreeMomentum::new(px, py, pz)
+        };
+        let loops = LoopMomenta::from_iter([
+            momentum([120.0, -40.0, 75.0], [13.0, 21.0, -8.0]),
+            momentum([-60.0, 90.0, 35.0], [-17.0, 5.0, 11.0]),
+        ]);
+        let values = LoopMomenta::from_iter(
+            loops
+                .iter()
+                .map(|momentum| momentum.map_ref(&|component| component.values[0])),
+        );
+        let (_, solution) = surface
+            .solve_lu_cut(
+                &values,
+                &externals,
+                &masses,
+                lmb,
+                &number(1000.0),
+                &mut RadialRootDiagnostics::default(),
+                &RadialRootIdentity::new("lu root jet".to_string()),
+            )
+            .unwrap();
+        let dual_externals = ExternalFourMomenta::from_iter(
+            externals
+                .iter()
+                .map(|momentum| momentum.map_ref(&|component| new_constant(&shape, component))),
+        );
+        let lift = |loops: &LoopMomenta<_>| {
+            surface.lift_lu_cut_dual(&solution.solution, loops, &dual_externals, &masses, lmb)
+        };
+        let root = lift(&loops).unwrap();
+        // The primal Newton step refines the scalar root by at most its rounding error.
+        let refinement = root.values[0] - solution.solution;
+        assert!(refinement.0.to_f64().abs() < 1e-30);
+        assert!(root.values[1..].iter().all(|value| value.0.to_f64() != 0.0));
+        let residual = surface.compute_from_dual_momenta(
+            lmb,
+            &masses,
+            &loops.rescale(&root, None),
+            &dual_externals,
+        );
+        for (order, coefficient) in residual.get_shape().iter().zip(&residual.values) {
+            let coefficient = coefficient.0.to_f64();
+            assert!(coefficient.abs() < 1e-24, "{order:?}: {coefficient:e}");
+        }
+
+        // Loop momenta that do not depend on the LU scaling leave no isolated root.
+        let zero = || constant(0.0);
+        let at_rest =
+            LoopMomenta::from_iter([0, 1].map(|_| ThreeMomentum::new(zero(), zero(), zero())));
+        assert!(lift(&at_rest).is_none());
     }
 
     #[test]

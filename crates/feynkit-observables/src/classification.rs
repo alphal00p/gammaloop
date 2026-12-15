@@ -1,11 +1,10 @@
 //! Weight-independent event classification with definition-scoped clustering reuse.
 
+use crate::boundaries::{BoundaryDistanceDescriptor, BoundaryMargin};
 use crate::definition::CompiledBundle;
 use crate::events::PreparedEvent;
 use crate::processing::HistogramObservable;
 use crate::{Event, HistogramBinPosition, ObservableError, ObservableScalar, Result};
-use numerica::domains::integer::Integer;
-use numerica::domains::rational::Rational;
 use spenso::algebra::complex::Complex;
 
 /// A selected quantity entry's bin and its unprojected, precision-generic modifier.
@@ -33,132 +32,31 @@ pub struct ObservableClassificationWithMargin<Scalar: ObservableScalar> {
     pub boundary_distances: Vec<Scalar>,
 }
 
-/// Nonnegative distances to every applicable sharp boundary of one classification.
+/// The common classification of one event by the global selectors and several named observables.
+/// See [`EventClassifier::classify_partition_with_margin`].
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct BoundaryMargin<Scalar> {
-    distances: Vec<Scalar>,
+pub struct PartitionClassification<Scalar: ObservableScalar> {
+    /// Whether the event passed the global selectors.
+    pub passes_global_selectors: bool,
+    /// For every requested observable, in the requested order, the result of
+    /// [`EventClassifier::classify`]: `None` where a global or local selector rejects the event.
+    pub entries: Vec<Option<Vec<ObservableBinEntry<Scalar>>>>,
+    /// Every individual dimensionless distance to an applicable sharp boundary, each boundary of
+    /// a selector once however many observables apply it.
+    pub boundary_distances: Vec<Scalar>,
+    /// What every distance of `boundary_distances` is measured from, in the same order.
+    pub boundaries: Vec<BoundaryDistanceDescriptor>,
+    /// Whether a selector or observable coordinate of the event is not finite. Such an entry has
+    /// no bin and no distances, so the other fields describe an event without it; a caller that
+    /// relies on the classification must reject the event.
+    pub has_nonfinite_coordinate: bool,
 }
 
-impl<Scalar> Default for BoundaryMargin<Scalar> {
-    fn default() -> Self {
-        Self {
-            distances: Vec::new(),
-        }
-    }
-}
-
-impl<Scalar: ObservableScalar> BoundaryMargin<Scalar> {
-    /// The distance `|value - bound| / scale` at the precision of a finite `value`, from a
-    /// finite `bound` and in units of a positive finite `scale`. A value on its bound has
-    /// distance zero, and a distance beyond the range of `Scalar` is infinite.
-    ///
-    /// Binary64 settings can overflow the lifted difference, for example `1e308 - (-1e308)`
-    /// to a selector bound or flow-bin edge, which double-double scalars return as NaN.
-    /// The value is then halved, and the bound and scale exactly in rationals.
-    pub(crate) fn distance(value: &Scalar, bound: &Rational, scale: &Rational) -> Scalar {
-        let difference = value.clone() - value.from_rational(bound);
-        if difference.is_finite() {
-            return Self::normalized(difference, scale);
-        }
-        let two = Rational::from(2);
-        let half_difference =
-            value.clone() / &value.from_usize(2) - value.from_rational(&(bound / &two));
-        Self::normalized(half_difference, &(scale / &two))
-    }
-
-    /// `|difference| / scale` for a finite `difference` and a positive `scale`.
-    ///
-    /// The lifted width of a narrow binary64 range can round to zero, as `2^-1075` does, or
-    /// have a reciprocal beyond the binary64 range, which double-double division computes
-    /// first. A scale beyond `2^±512` is therefore brought into range by a power of two,
-    /// applied in steps of at most `2^512` that binary64 represents:
-    ///
-    /// - A scale within `2^±512` divides the difference directly.
-    /// - A scale below `2^-512` is brought into `(1/4, 1)`, and the difference is multiplied
-    ///   up by the same power of two before the division. Multiplying up is exact, and a
-    ///   scaled difference that overflows has a larger quotient, which is infinite too.
-    /// - A scale above `2^512` is brought into `(1, 4)` and divides the difference first, so
-    ///   the quotient stays below the difference and cannot overflow. The quotient is then
-    ///   multiplied down by the same power of two, ending with a step of `2^-512`. A distance
-    ///   that does not round to zero is at least `2^-1075`, so it exceeds `2^-563` before
-    ///   that last step: every earlier step is exact, and only the last one rounds into the
-    ///   subnormal range. Multiplying the difference down before the division would round
-    ///   twice in that range, taking `5 * 2^-54 / 2^1023` to zero instead of `2^-1074`.
-    fn normalized(difference: Scalar, scale: &Rational) -> Scalar {
-        const MAX_STEP: i64 = 512;
-        if difference.is_zero() {
-            return difference.zero();
-        }
-        let power_of_two = |exponent: i64| {
-            let power = Rational::from(2).pow(exponent.unsigned_abs());
-            if exponent < 0 { power.inv() } else { power }
-        };
-        let shifted = |value: Scalar, exponent: i64| {
-            let factor = value.from_rational(&power_of_two(exponent));
-            value * &factor
-        };
-        // The scale lies in (2^(exponent - 1), 2^(exponent + 1)).
-        let bits = |integer: &Integer| integer.significant_bits() as i64;
-        let exponent = bits(scale.numerator_ref()) - bits(scale.denominator_ref());
-        let difference = difference.norm();
-        let distance = if exponent > MAX_STEP {
-            let down_shift = exponent - 1;
-            let scaled_scale = difference.from_rational(&(scale * &power_of_two(-down_shift)));
-            let mut quotient = difference / &scaled_scale;
-            let mut remaining = down_shift;
-            while remaining > MAX_STEP {
-                let step = (remaining - MAX_STEP).min(MAX_STEP);
-                quotient = shifted(quotient, -step);
-                remaining -= step;
-            }
-            shifted(quotient, -remaining)
-        } else if exponent < -MAX_STEP {
-            let up_shift = -exponent - 1;
-            let scaled_scale = difference.from_rational(&(scale * &power_of_two(up_shift)));
-            let mut difference = difference;
-            let mut remaining = up_shift;
-            while remaining > 0 {
-                let step = remaining.min(MAX_STEP);
-                difference = shifted(difference, step);
-                remaining -= step;
-            }
-            difference / &scaled_scale
-        } else {
-            let scale = difference.from_rational(scale);
-            difference / &scale
-        };
-        if distance.is_finite() {
-            distance
-        } else {
-            // Double-double arithmetic returns NaN on overflow, while every scalar type
-            // returns negative infinity for the logarithm of zero.
-            -distance.zero().log()
-        }
-    }
-
-    pub(crate) fn include(&mut self, distances: impl IntoIterator<Item = Scalar>) {
-        self.distances.extend(distances);
-    }
-
-    pub(crate) fn minimum(&self) -> Option<Scalar> {
-        let mut smallest: Option<&Scalar> = None;
-        for distance in &self.distances {
-            if smallest.is_none_or(|current| distance < current) {
-                smallest = Some(distance);
-            }
-        }
-        smallest.cloned()
-    }
-
-    pub(crate) fn distances(&self) -> &[Scalar] {
-        &self.distances
-    }
-
-    pub(crate) fn into_parts(self) -> (Option<Scalar>, Vec<Scalar>) {
-        let minimum = self.minimum();
-        (minimum, self.distances)
-    }
-}
+/// The entries of several observables, in the requested order, and their common boundaries.
+type ClassifiedObservables<Scalar> = (
+    Vec<Option<Vec<ObservableBinEntry<Scalar>>>>,
+    BoundaryMargin<Scalar>,
+);
 
 /// A borrowed event prepared for classification against multiple named observables.
 /// Global selectors are evaluated once; jet clustering is cached across selectors
@@ -367,20 +265,107 @@ impl<'event, Scalar: ObservableScalar> EventClassifier<'event, Scalar> {
         &mut self,
         name: &str,
     ) -> Result<ObservableClassificationWithMargin<Scalar>> {
-        let observable = self.prepared_observable(name)?;
-        let mut margin = self.ensure_global_selector_margin().clone();
-        let entries = observable.classify_event_with_margin(
-            &self.prepared,
-            self.passes_global_selectors,
-            &self.compiled.global_selector_names,
-            &mut margin,
-        );
-        let (minimum, boundary_distances) = margin.into_parts();
+        let (mut entries, margin) = self.classify_with_boundaries(&[name])?;
         Ok(ObservableClassificationWithMargin {
-            entries,
-            margin: minimum,
-            boundary_distances,
+            entries: entries.pop().expect("one entry list per requested name"),
+            margin: margin.minimum(),
+            boundary_distances: margin.into_parts().0,
         })
+    }
+
+    /// Classify several named observables as one partition of events, as
+    /// [`Self::classify_with_margin`] does each of them.
+    ///
+    /// Every sharp boundary contributes one distance: the bounds of the global selectors first,
+    /// then for each observable those of its local selectors that no earlier observable applied
+    /// and the edges of its bins. Products over the distances therefore count a shared selector
+    /// once. Each distance carries a [`BoundaryDistanceDescriptor`].
+    ///
+    /// Unlike [`Self::classify`], which omits entries with nonfinite coordinates, the result
+    /// flags them, because an event with an undefined coordinate belongs to no cell of the
+    /// partition.
+    ///
+    /// ```
+    /// use feynkit_kinematics::FourMomentum;
+    /// use feynkit_observables::{Event, EventMetadata, EventProcessingRuntime,
+    ///     EventProcessingSettings};
+    /// use spenso::algebra::complex::Complex;
+    /// let settings: EventProcessingSettings = serde_json::from_str(r#"{
+    ///   "quantities": {
+    ///     "pt": {"type": "particle", "pdgs": [1], "quantity": "PT"},
+    ///     "count": {"type": "integral"}
+    ///   },
+    ///   "selectors": {"hard": {"quantity": "pt", "selector": "value_range", "min": 10.0,
+    ///     "active": false}},
+    ///   "observables": {
+    ///     "first": {"quantity": "count", "selections": ["hard"], "domain": {"type": "single_bin"}},
+    ///     "second": {"quantity": "count", "selections": ["hard"], "domain": {"type": "single_bin"}}
+    ///   }
+    /// }"#)?;
+    /// let runtime = EventProcessingRuntime::from_settings(&settings)?;
+    /// let event = Event::new(vec![], vec![FourMomentum::from_args(13.0, 12.0, 0.0, 5.0)],
+    ///     vec![], vec![1], Complex::new(1.0, 0.0), EventMetadata::default())?;
+    /// let partition = runtime.event_classifier(&event)
+    ///     .classify_partition_with_margin(&["first", "second"])?;
+    /// assert_eq!(partition.entries.len(), 2);
+    /// // The shared selector pT >= 10 is one boundary.
+    /// assert_eq!(partition.boundary_distances, [0.2]);
+    /// assert!(!partition.has_nonfinite_coordinate);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns [`ObservableError::UnknownObservable`] for an unconfigured name,
+    /// even if global selectors rejected the event.
+    pub fn classify_partition_with_margin(
+        &mut self,
+        names: &[impl AsRef<str>],
+    ) -> Result<PartitionClassification<Scalar>> {
+        let (entries, margin) = self.classify_with_boundaries(names)?;
+        let has_nonfinite_coordinate = margin.has_nonfinite_coordinate();
+        let (boundary_distances, boundaries) = margin.into_parts();
+        Ok(PartitionClassification {
+            passes_global_selectors: self.passes_global_selectors,
+            entries,
+            boundary_distances,
+            boundaries,
+            has_nonfinite_coordinate,
+        })
+    }
+
+    /// The entries of every named observable and the boundaries of their common classification.
+    fn classify_with_boundaries(
+        &mut self,
+        names: &[impl AsRef<str>],
+    ) -> Result<ClassifiedObservables<Scalar>> {
+        let mut margin = self.ensure_global_selector_margin().clone();
+        let mut recorded_selectors: Vec<&str> = self
+            .compiled
+            .global_selector_names
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let mut entries: Vec<Option<Vec<ObservableBinEntry<Scalar>>>> =
+            Vec::with_capacity(names.len());
+        for (index, name) in names.iter().enumerate() {
+            let name = name.as_ref();
+            // A repeated observable has the boundaries already recorded.
+            if let Some(earlier) = names[..index]
+                .iter()
+                .position(|other| other.as_ref() == name)
+            {
+                entries.push(entries[earlier].clone());
+                continue;
+            }
+            let observable = self.prepared_observable(name)?;
+            entries.push(observable.classify_event_with_margin(
+                &self.prepared,
+                self.passes_global_selectors,
+                &mut recorded_selectors,
+                &mut margin,
+            ));
+        }
+        Ok((entries, margin))
     }
 }
 

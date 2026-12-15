@@ -2805,6 +2805,23 @@ impl Rotation {
             || matches!(self.method, RotationMethod::AxisAngle { cos_theta, .. } if cos_theta == 1.0)
     }
 
+    /// [`Self::inverse_rotate_three`] on a hyper-dual momentum. The fixed rotation is linear, so
+    /// every Taylor coefficient is rotated like a momentum of its own.
+    pub(crate) fn inverse_rotate_three_dual<T: FloatLike>(
+        &self,
+        momentum: &ThreeMomentum<HyperDual<F<T>>>,
+    ) -> ThreeMomentum<HyperDual<F<T>>> {
+        let mut result = momentum.clone();
+        for slot in 0..momentum.px.values.len() {
+            let coefficient = momentum.map_ref(&|component| component.values[slot].clone());
+            let rotated = self.inverse_rotate_three(&coefficient);
+            result.px.values[slot] = rotated.px;
+            result.py.values[slot] = rotated.py;
+            result.pz.values[slot] = rotated.pz;
+        }
+        result
+    }
+
     pub(crate) fn inverse_rotate_three<T: FloatLike>(
         &self,
         momentum: &ThreeMomentum<F<T>>,
@@ -4245,6 +4262,24 @@ helicities = [1, "minus", "zero", "summed", "summed_averaged"]
         ]) {
             for (actual, numerator) in component.values.into_iter().zip(expected) {
                 assert!((actual - one.from_i64(numerator) / one.from_i64(9)).norm() < tolerance);
+            }
+        }
+        for rotation in [
+            rotation,
+            Rotation::new(RotationMethod::Identity),
+            Rotation::new(RotationMethod::Pi2X),
+            Rotation::new(RotationMethod::Pi2Y),
+            Rotation::new(RotationMethod::Pi2Z),
+        ] {
+            let restored = rotation.inverse_rotate_three_dual(&jet.rotate(&rotation));
+            for (component, expected) in [
+                (restored.px, &jet.px),
+                (restored.py, &jet.py),
+                (restored.pz, &jet.pz),
+            ] {
+                for (actual, expected) in component.values.iter().zip(&expected.values) {
+                    assert!((actual - expected).norm() < tolerance);
+                }
             }
         }
     }

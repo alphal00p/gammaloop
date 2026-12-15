@@ -4,8 +4,8 @@
 use feynkit_kinematics::FourMomentum;
 use feynkit_observables::HistogramBinPosition::{InRange, Overflow};
 use feynkit_observables::{
-    Event, EventMetadata, EventProcessingRuntime, EventProcessingSettings, HistogramBinPosition,
-    ObservableScalar,
+    BoundaryDistanceDescriptor, BoundaryQuantity, Event, EventMetadata, EventProcessingRuntime,
+    EventProcessingSettings, FilterQuantity, HistogramBinPosition, ObservableScalar,
 };
 use numerica::domains::float::{DoubleFloat, Float, FloatLike, Real, RealLike};
 use numerica::domains::rational::Rational;
@@ -568,4 +568,107 @@ fn moments_have_selector_margins_but_no_bin_edges() {
     assert_margin(Some(cos_theta.abs()), 0.25);
     assert_eq!(entries[0].weight_modifier.re, 1.0);
     assert_eq!(entries[2].weight_modifier.re, cos_theta * cos_theta);
+}
+
+/// Two observables applying one local selector on `cos`, which is no global selector.
+fn shared_selector_runtime() -> EventProcessingRuntime {
+    compile(json!({
+        "quantities": {
+            "cos": {"type": "particle", "pdgs": [TOP], "quantity": "CosTheta", "beam_pdg": 11},
+            "px": {"type": "particle", "pdgs": [TOP], "quantity": "Px"},
+            "pz": {"type": "particle", "pdgs": [TOP], "quantity": "Pz"}
+        },
+        "selectors": {
+            "forward": {"quantity": "cos", "selector": "value_range", "min": 0.0, "active": false}
+        },
+        "observables": {
+            "px": {"quantity": "px", "selections": ["forward"], "x_min": 0.0, "x_max": 1.0,
+                "n_bins": 2},
+            "pz": {"quantity": "pz", "selections": ["forward"], "x_min": 0.0, "x_max": 1.0,
+                "n_bins": 1}
+        }
+    }))
+}
+
+#[test]
+fn partition_boundaries_count_a_shared_local_selector_once() {
+    let runtime = shared_selector_runtime();
+    let event = top_event(0.6, 0.8, false);
+    let mut classifier = runtime.event_classifier(&event);
+    // Each observable alone has the selector bound and the two edges of its bin.
+    for name in ["px", "pz"] {
+        let alone = classifier.classify_with_margin(name).unwrap();
+        assert_eq!(alone.boundary_distances.len(), 3);
+    }
+    let partition = classifier
+        .classify_partition_with_margin(&["px", "pz"])
+        .unwrap();
+    assert!(partition.passes_global_selectors && !partition.has_nonfinite_coordinate);
+    assert_eq!(partition.entries.len(), 2);
+    assert_eq!(partition.boundary_distances.len(), 5);
+    assert_eq!(partition.boundaries.len(), 5);
+    let on_cos = |boundary: &&BoundaryDistanceDescriptor| {
+        matches!(
+            &boundary.quantity,
+            BoundaryQuantity::Object {
+                quantity: FilterQuantity::CosThetaP,
+                ..
+            }
+        )
+    };
+    let selectors: Vec<_> = partition.boundaries.iter().filter(on_cos).collect();
+    assert_eq!(selectors.len(), 1, "the shared selector is one boundary");
+
+    // Every descriptor reproduces its distance from the momenta of the event.
+    for (distance, boundary) in partition
+        .boundary_distances
+        .iter()
+        .zip(&partition.boundaries)
+    {
+        let BoundaryQuantity::Object {
+            quantity,
+            constituents,
+            beam,
+        } = &boundary.quantity
+        else {
+            panic!("no observable is a pair quantity");
+        };
+        assert_eq!(constituents, &[0]);
+        let value = match quantity {
+            FilterQuantity::CosThetaP => {
+                assert_eq!(
+                    *beam,
+                    Some(1),
+                    "the electron is the second incoming particle"
+                );
+                0.8
+            }
+            FilterQuantity::Px => 0.6,
+            FilterQuantity::Pz => 0.8,
+            other => panic!("unexpected boundary quantity {other:?}"),
+        };
+        let expected =
+            f64::from(boundary.sign) * (value - boundary.bound.to_f64()) / boundary.scale.to_f64();
+        assert!((distance - expected).abs() < 1e-12, "{boundary:?}");
+    }
+
+    // Naming an observable twice adds no boundary.
+    let repeated = classifier
+        .classify_partition_with_margin(&["px", "pz", "px"])
+        .unwrap();
+    assert_eq!(repeated.boundary_distances, partition.boundary_distances);
+    assert_eq!(repeated.entries.len(), 3);
+}
+
+#[test]
+fn nonfinite_coordinates_flag_the_partition() {
+    let runtime = shared_selector_runtime();
+    // The direction of a top at rest, and with it cos theta, is undefined.
+    for event in [top_event(f64::NAN, 0.8, false), top_event(0.0, 0.0, false)] {
+        let partition = runtime
+            .event_classifier(&event)
+            .classify_partition_with_margin(&["px", "pz"])
+            .unwrap();
+        assert!(partition.has_nonfinite_coordinate, "{event:?}");
+    }
 }

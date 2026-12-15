@@ -1,9 +1,9 @@
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{collections::BTreeMap, ops::ControlFlow, path::Path, sync::Arc};
 
 use crate::cff::{Esurface, EsurfaceID, OrientationID};
 use bincode_trait_derive::{Decode, Encode};
 use color_eyre::Result;
-use eyre::{Context, eyre};
+use eyre::{Context, Report, eyre};
 use itertools::Itertools;
 use linnet::half_edge::involution::{EdgeVec, Orientation};
 use smallvec::{SmallVec, smallvec};
@@ -62,6 +62,7 @@ use crate::{
         GlobalSettings, RuntimeSettings,
         global::{FrozenCompilationMode, RepresentationMode},
     },
+    subtraction::observable_sector::SectorWeightError,
     subtraction::{
         RstarTDependenceEvaluator, RstarTDependenceInput, evaluate_integrated_ct_normalisation,
         evaluate_integrated_ct_normalisation_dual, evaluate_uv_damper, evaluate_uv_damper_dual,
@@ -112,6 +113,84 @@ fn multiply_dual_or_not_complex<T: FloatLike>(
             DualOrNot::Dual(lhs_dual * rhs.clone())
         }
     }
+}
+
+/// The weight of one threshold counterterm of a residue, decided at its projected point.
+#[derive(Debug)]
+pub(crate) enum SectorCountertermWeight<T: FloatLike> {
+    /// The counterterm vanishes and is not evaluated.
+    Skipped,
+    /// The counterterm is multiplied by a real weight, with its jet for raised poles.
+    Weighted(DualOrNot<F<T>>),
+    /// The weight is not a number; the reason is recorded and the counterterm sum becomes NaN.
+    NotANumber(SectorWeightError),
+}
+
+impl<T: FloatLike> SectorCountertermWeight<T> {
+    /// Multiply a counterterm by the weight.
+    fn apply(&self, value: DualOrNot<Complex<F<T>>>) -> DualOrNot<Complex<F<T>>> {
+        match self {
+            Self::Weighted(DualOrNot::NonDual(weight)) => multiply_dual_or_not_complex(
+                value,
+                &DualOrNot::NonDual(Complex::new_re(weight.clone())),
+            ),
+            Self::Weighted(DualOrNot::Dual(weight)) => multiply_dual_or_not_complex(
+                value,
+                &DualOrNot::Dual(real_dual_to_complex(weight.clone())),
+            ),
+            Self::Skipped | Self::NotANumber(_) => value,
+        }
+    }
+}
+
+/// Resolve the observable-sector weight of one counterterm: `Continue` with the weight to
+/// apply (`None` without sector weights), `Break(false)` to skip a vanishing counterterm and
+/// `Break(true)` after recording a NaN weight, which turns the counterterm sum into NaN.
+fn sector_weight_decision<T: FloatLike>(
+    weight: Option<SectorCountertermWeight<T>>,
+    evaluation_meta_data: &mut EvaluationMetaData,
+    describe: impl FnOnce() -> String,
+) -> ControlFlow<bool, Option<SectorCountertermWeight<T>>> {
+    match weight {
+        Some(SectorCountertermWeight::Skipped) => ControlFlow::Break(false),
+        Some(SectorCountertermWeight::NotANumber(reason)) => {
+            // The metadata keeps text, so the typed error and its sources are rendered here.
+            evaluation_meta_data.record_threshold_counterterm_error(format!(
+                "{}: observable-sector weight failed: {:#}",
+                describe(),
+                Report::new(reason),
+            ));
+            ControlFlow::Break(true)
+        }
+        weight => ControlFlow::Continue(weight),
+    }
+}
+
+/// Per-residue weights of the threshold counterterms of one LU cut group, each evaluated at the
+/// counterterm's projected point in the graph's loop-momentum basis.
+pub(crate) trait ThresholdCountertermWeights<T: FloatLike> {
+    /// Whether the single counterterm of `threshold` on `side` can have a non-zero weight.
+    fn is_subtracted(&self, side: ThresholdCountertermSide, threshold: usize) -> bool;
+
+    /// The weight of the single counterterm of `threshold` on `side` at its projected point.
+    fn weight(
+        &mut self,
+        side: ThresholdCountertermSide,
+        threshold: usize,
+        star: &MomentumSample<T>,
+    ) -> Result<SectorCountertermWeight<T>>;
+
+    /// Whether the iterated counterterm of `(left_threshold, right_threshold)` can have a
+    /// non-zero weight.
+    fn is_iterated_subtracted(&self, left_threshold: usize, right_threshold: usize) -> bool;
+
+    /// The weight of the iterated counterterm at its merged projected point.
+    fn iterated_weight(
+        &mut self,
+        left_threshold: usize,
+        right_threshold: usize,
+        star: &MomentumSample<T>,
+    ) -> Result<SectorCountertermWeight<T>>;
 }
 
 struct ThresholdHelperEvaluation<T, P> {
@@ -807,7 +886,7 @@ fn real_dual_to_complex<T: FloatLike>(dual: HyperDual<F<T>>) -> HyperDual<Comple
     HyperDual::from_values(shape, values)
 }
 
-fn dualize_external_momenta<T: FloatLike>(
+pub(crate) fn dualize_external_momenta<T: FloatLike>(
     shape: &HyperDual<F<T>>,
     external_moms: &ExternalFourMomenta<F<T>>,
 ) -> ExternalFourMomenta<HyperDual<F<T>>> {
@@ -2011,6 +2090,7 @@ impl LUCounterTerm {
         evaluation_meta_data: &mut EvaluationMetaData,
         record_components: bool,
         shared_overlaps: Option<&LUSharedOverlaps<T>>,
+        mut threshold_weights: Option<&mut dyn ThresholdCountertermWeights<T>>,
     ) -> Result<LUCountertermEvaluation<T>> {
         self.ensure_active_cut_group(cut_group_id)?;
 
@@ -2224,6 +2304,27 @@ impl LUCounterTerm {
             });
         }
 
+        // Without observable-sector weights, the variants generated only for observable
+        // sectors take no part in the static subtraction.
+        let sector_only = |variant_ids: Option<&[ThresholdCountertermVariantId]>, count: usize| {
+            (0..count)
+                .map(|threshold| {
+                    variant_ids
+                        .zip(self.metadata_registry.as_ref())
+                        .is_some_and(|(variant_ids, registry)| {
+                            registry.is_observable_sector_only_variant(variant_ids[threshold])
+                        })
+                })
+                .collect_vec()
+        };
+        let left_sector_only = sector_only(
+            variant_subspaces.map(|subspaces| subspaces.left_variant_ids.raw.as_slice()),
+            left_thresholds.len(),
+        );
+        let right_sector_only = sector_only(
+            variant_subspaces.map(|subspaces| subspaces.right_variant_ids.raw.as_slice()),
+            right_thresholds.len(),
+        );
         let zero = kinematic_point.representative_sample().zero();
         let mut total_result = Complex::new_re(zero.clone());
         let mut completed_components = record_components.then(Vec::new);
@@ -2252,6 +2353,14 @@ impl LUCounterTerm {
                     let left_threshold_id =
                         LeftThresholdId::from(representative_sample.get_esurface_id().0);
                     self.ensure_active_left_threshold(cut_group_id, left_threshold_id)?;
+                    let needed = match threshold_weights.as_deref() {
+                        Some(weights) => weights
+                            .is_subtracted(ThresholdCountertermSide::Left, left_threshold_id.0),
+                        None => !left_sector_only[left_threshold_id.0],
+                    };
+                    if !needed {
+                        continue;
+                    }
 
                     let matching_cut_indices = self.evaluators[cut_group_id].integrands
                         [&representation]
@@ -2286,6 +2395,34 @@ impl LUCounterTerm {
                             left_threshold_params.radius_star,
                         );
                         let inverse_transformed_sample = sample.get_inverse_transformed_sample();
+                        let sector_weight = match sector_weight_decision(
+                            threshold_weights
+                                .as_deref_mut()
+                                .map(|weights| {
+                                    weights.weight(
+                                        ThresholdCountertermSide::Left,
+                                        left_threshold_id.0,
+                                        &inverse_transformed_sample,
+                                    )
+                                })
+                                .transpose()?,
+                            evaluation_meta_data,
+                            || {
+                                format!(
+                                    "LU graph '{}' cut group {} left threshold {}",
+                                    graph.name, cut_group_id.0, left_threshold_id.0,
+                                )
+                            },
+                        ) {
+                            ControlFlow::Continue(weight) => weight,
+                            ControlFlow::Break(false) => continue,
+                            ControlFlow::Break(true) => {
+                                return Ok(LUCountertermEvaluation {
+                                    total: Complex::new_re(F::from_f64(f64::NAN)),
+                                    components: None,
+                                });
+                            }
+                        };
                         let detailed_variant_id = detailed_variant_ids
                             .as_ref()
                             .map(|(left, _)| left[left_threshold_id.0]);
@@ -2431,6 +2568,10 @@ impl LUCounterTerm {
                             result_of_this_ct,
                             &sample.value_of_multi_channeling_factor,
                         );
+                        let result_of_this_ct = match &sector_weight {
+                            Some(weight) => weight.apply(result_of_this_ct),
+                            None => result_of_this_ct,
+                        };
 
                         debug!(
                             "result of left threshold evaluator {:?}: {}",
@@ -2527,6 +2668,14 @@ impl LUCounterTerm {
                     let right_threshold_id =
                         RightThresholdId::from(representative_sample.get_esurface_id().0);
                     self.ensure_active_right_threshold(cut_group_id, right_threshold_id)?;
+                    let needed = match threshold_weights.as_deref() {
+                        Some(weights) => weights
+                            .is_subtracted(ThresholdCountertermSide::Right, right_threshold_id.0),
+                        None => !right_sector_only[right_threshold_id.0],
+                    };
+                    if !needed {
+                        continue;
+                    }
 
                     let matching_cut_indices = self.evaluators[cut_group_id].integrands
                         [&representation]
@@ -2560,6 +2709,34 @@ impl LUCounterTerm {
                             right_threshold_params.radius_star,
                         );
                         let inverse_transformed_sample = sample.get_inverse_transformed_sample();
+                        let sector_weight = match sector_weight_decision(
+                            threshold_weights
+                                .as_deref_mut()
+                                .map(|weights| {
+                                    weights.weight(
+                                        ThresholdCountertermSide::Right,
+                                        right_threshold_id.0,
+                                        &inverse_transformed_sample,
+                                    )
+                                })
+                                .transpose()?,
+                            evaluation_meta_data,
+                            || {
+                                format!(
+                                    "LU graph '{}' cut group {} right threshold {}",
+                                    graph.name, cut_group_id.0, right_threshold_id.0,
+                                )
+                            },
+                        ) {
+                            ControlFlow::Continue(weight) => weight,
+                            ControlFlow::Break(false) => continue,
+                            ControlFlow::Break(true) => {
+                                return Ok(LUCountertermEvaluation {
+                                    total: Complex::new_re(F::from_f64(f64::NAN)),
+                                    components: None,
+                                });
+                            }
+                        };
                         let detailed_variant_id = detailed_variant_ids
                             .as_ref()
                             .map(|(_, right)| right[right_threshold_id.0]);
@@ -2705,6 +2882,10 @@ impl LUCounterTerm {
                             result_of_this_ct,
                             &sample.value_of_multi_channeling_factor,
                         );
+                        let result_of_this_ct = match &sector_weight {
+                            Some(weight) => weight.apply(result_of_this_ct),
+                            None => result_of_this_ct,
+                        };
 
                         debug!(
                             "result of right threshold evaluator {:?}: {}",
@@ -2814,6 +2995,17 @@ impl LUCounterTerm {
                                 ),
                             );
                             self.ensure_active_iterated_threshold(cut_group_id, iterated_index)?;
+                            let needed = match threshold_weights.as_deref() {
+                                Some(weights) => weights
+                                    .is_iterated_subtracted(iterated_index.0.0, iterated_index.1.0),
+                                None => {
+                                    !left_sector_only[iterated_index.0.0]
+                                        && !right_sector_only[iterated_index.1.0]
+                                }
+                            };
+                            if !needed {
+                                continue;
+                            }
 
                             let matching_cut_indices = self.evaluators[cut_group_id].integrands
                                 [&representation]
@@ -2861,6 +3053,34 @@ impl LUCounterTerm {
                                         &sample_right,
                                         &cut_cff_index,
                                     );
+                                let sector_weight = match sector_weight_decision(
+                                    threshold_weights
+                                        .as_deref_mut()
+                                        .map(|weights| {
+                                            weights.iterated_weight(
+                                                iterated_index.0.0,
+                                                iterated_index.1.0,
+                                                &inverse_transformed_momentum_sample,
+                                            )
+                                        })
+                                        .transpose()?,
+                                    evaluation_meta_data,
+                                    || {
+                                        format!(
+                                            "LU graph '{}' cut group {} iterated thresholds {:?}",
+                                            graph.name, cut_group_id.0, iterated_index,
+                                        )
+                                    },
+                                ) {
+                                    ControlFlow::Continue(weight) => weight,
+                                    ControlFlow::Break(false) => continue,
+                                    ControlFlow::Break(true) => {
+                                        return Ok(LUCountertermEvaluation {
+                                            total: Complex::new_re(F::from_f64(f64::NAN)),
+                                            components: None,
+                                        });
+                                    }
+                                };
                                 let detailed_pair_variant_ids =
                                     detailed_variant_ids.as_ref().map(|(left, right)| {
                                         (left[iterated_index.0.0], right[iterated_index.1.0])
@@ -3123,6 +3343,10 @@ impl LUCounterTerm {
                                     result_of_this_ct,
                                     &multi_channeling_factor,
                                 );
+                                let result_of_this_ct = match &sector_weight {
+                                    Some(weight) => weight.apply(result_of_this_ct),
+                                    None => result_of_this_ct,
+                                };
                                 let helper_evaluation = evaluate_threshold_helper_iterated(
                                     ThresholdHelperEvaluationContext {
                                         helper: self.evaluators[cut_group_id]

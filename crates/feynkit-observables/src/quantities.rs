@@ -1,6 +1,7 @@
 //! Precision-generic quantities, entries, and their compiled evaluation.
 
 use crate::binning;
+use crate::boundaries::BoundaryQuantity;
 use crate::clustering_registry::{ClusteringHandle, CompiledClusteringRegistry};
 use crate::events::{Event, PreparedEvent};
 use crate::settings::QuantitySourceKind;
@@ -135,6 +136,43 @@ impl<Scalar: ObservableScalar> ObservableEntry<Scalar> {
 
 pub(crate) type ObservableEntries<Scalar> = SmallVec<[ObservableEntry<Scalar>; 8]>;
 
+/// The momenta one entry is computed from, as positions in the momentum list of its source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntrySource {
+    /// A categorical or event-wide entry without momenta of its own.
+    Event,
+    Momentum(usize),
+    Pair(usize, usize),
+}
+
+/// Quantity entries with the momenta each of them is computed from, in the same order.
+pub(crate) struct SourcedEntries<Scalar: ObservableScalar> {
+    pub(crate) entries: ObservableEntries<Scalar>,
+    pub(crate) sources: SmallVec<[EntrySource; 8]>,
+}
+
+impl<Scalar: ObservableScalar> SourcedEntries<Scalar> {
+    /// Entries that no momentum determines.
+    fn event_wide(entries: ObservableEntries<Scalar>) -> Self {
+        Self {
+            sources: entries.iter().map(|_| EntrySource::Event).collect(),
+            entries,
+        }
+    }
+
+    fn sorted(
+        mut entries: SmallVec<[SortableObservableEntry<Scalar>; 8]>,
+        order: QuantityOrder,
+    ) -> Self {
+        sort_observable_entries(&mut entries, order);
+        let sources = entries.iter().map(|entry| entry.source).collect();
+        Self {
+            entries: entries.into_iter().map(|entry| entry.entry).collect(),
+            sources,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub(crate) struct IntegralDefinition;
 
@@ -230,17 +268,17 @@ impl BeamReference {
         }
     }
 
-    fn find<'a, Scalar: ObservableScalar>(
+    /// The position of the beam among the incoming momenta of `event`.
+    fn position<Scalar: ObservableScalar>(
         self,
-        event: &'a PreparedEvent<'_, Scalar>,
-    ) -> Option<&'a FourMomentum<Scalar>> {
+        event: &PreparedEvent<'_, Scalar>,
+    ) -> Option<usize> {
         match self {
-            Self::IncomingSlot(slot) => event.incoming().get(slot),
+            Self::IncomingSlot(slot) => (slot < event.incoming().len()).then_some(slot),
             Self::Pdg(pdg) => event
                 .incoming_pdgs()
                 .iter()
-                .zip(event.incoming())
-                .find_map(|(candidate, momentum)| (*candidate == pdg).then_some(momentum)),
+                .position(|&candidate| candidate == pdg),
         }
     }
 }
@@ -261,7 +299,10 @@ impl ScalarProjection {
         momenta: &[&FourMomentum<Scalar>],
         event: &PreparedEvent<'_, Scalar>,
     ) -> SmallVec<[Scalar; 8]> {
-        let incoming_beam = self.beam.and_then(|beam| beam.find(event));
+        let incoming_beam = self
+            .beam
+            .and_then(|beam| beam.position(event))
+            .map(|position| &event.incoming()[position]);
         let mut keyed = momenta
             .iter()
             .filter_map(|momentum| {
@@ -432,19 +473,35 @@ impl ResolvedQuantityComputation {
         &self,
         momenta: &[&FourMomentum<Scalar>],
         event: &PreparedEvent<'_, Scalar>,
-    ) -> ObservableEntries<Scalar> {
+    ) -> SourcedEntries<Scalar> {
         match self {
-            ResolvedQuantityComputation::Scalar(projection) => projection
-                .project(momenta, event)
-                .into_iter()
-                .map(ObservableEntry::unit_continuous)
-                .collect(),
+            ResolvedQuantityComputation::Scalar(projection) => {
+                let incoming_beam = projection
+                    .beam
+                    .and_then(|beam| beam.position(event))
+                    .map(|position| &event.incoming()[position]);
+                let entries = momenta
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, momentum)| {
+                        projection
+                            .quantity
+                            .project_momentum(momentum, incoming_beam)
+                            .map(|value| SortableObservableEntry {
+                                sort_key: projection.ordering.scalar_sort_key(momentum, &value),
+                                entry: ObservableEntry::unit_continuous(value),
+                                source: EntrySource::Momentum(index),
+                            })
+                    })
+                    .collect();
+                SourcedEntries::sorted(entries, projection.order)
+            }
             ResolvedQuantityComputation::Count => {
                 let reference = event_representative_one(event);
-                smallvec![ObservableEntry::unit_discrete(
+                SourcedEntries::event_wide(smallvec![ObservableEntry::unit_discrete(
                     momenta.len() as isize,
                     &reference,
-                )]
+                )])
             }
             ResolvedQuantityComputation::Pair {
                 quantity,
@@ -452,19 +509,19 @@ impl ResolvedQuantityComputation {
                 order,
             } => match pairing {
                 PairingMode::AllPairs => {
-                    let mut keyed = SmallVec::<[(Scalar, Scalar); 8]>::new();
+                    let mut entries = SmallVec::<[SortableObservableEntry<Scalar>; 8]>::new();
                     for left_index in 0..momenta.len() {
                         for right_index in left_index + 1..momenta.len() {
                             let value =
                                 quantity.project_momenta(momenta[left_index], momenta[right_index]);
-                            keyed.push((value.clone(), value));
+                            entries.push(SortableObservableEntry {
+                                sort_key: value.clone(),
+                                entry: ObservableEntry::unit_continuous(value),
+                                source: EntrySource::Pair(left_index, right_index),
+                            });
                         }
                     }
-                    sort_by_keys(&mut keyed, *order);
-                    keyed
-                        .into_iter()
-                        .map(|(_, value)| ObservableEntry::unit_continuous(value))
-                        .collect()
+                    SourcedEntries::sorted(entries, *order)
                 }
             },
             ResolvedQuantityComputation::Moments { projection, basis } => {
@@ -472,7 +529,7 @@ impl ResolvedQuantityComputation {
                 for value in projection.project(momenta, event) {
                     basis.push_entries(&value, &mut entries);
                 }
-                entries
+                SourcedEntries::event_wide(entries)
             }
         }
     }
@@ -532,6 +589,32 @@ impl QuantitySourceDefinition {
                 .collect(),
         }
     }
+
+    /// The outgoing positions of the constituents of the momentum at `index` of
+    /// [`Self::collect_momenta`].
+    fn constituents<Scalar: ObservableScalar>(
+        &self,
+        event: &PreparedEvent<'_, Scalar>,
+        index: usize,
+    ) -> Vec<usize> {
+        match self {
+            QuantitySourceDefinition::Particle { pdgs } => event
+                .outgoing_pdgs()
+                .iter()
+                .enumerate()
+                .filter(|(_, pdg)| pdgs.contains(pdg))
+                .map(|(position, _)| position)
+                .skip(index)
+                .take(1)
+                .collect(),
+            QuantitySourceDefinition::Jet { clustering_handle } => event
+                .cached_clustering(*clustering_handle)
+                .expect("jet quantity requires precomputed clustering")
+                .jets[index]
+                .constituent_indices()
+                .to_vec(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -571,9 +654,38 @@ impl ObjectQuantityDefinition {
     fn process_event<Scalar: ObservableScalar>(
         &self,
         event: &PreparedEvent<'_, Scalar>,
-    ) -> ObservableEntries<Scalar> {
+    ) -> SourcedEntries<Scalar> {
         let momenta = self.source.collect_momenta(event);
         self.computation.process_momenta(&momenta, event)
+    }
+
+    /// The quantity of the entry computed from `source`, absent for categorical entries.
+    fn boundary_quantity<Scalar: ObservableScalar>(
+        &self,
+        event: &PreparedEvent<'_, Scalar>,
+        source: EntrySource,
+    ) -> Option<BoundaryQuantity> {
+        match (&self.computation, source) {
+            (ResolvedQuantityComputation::Scalar(projection), EntrySource::Momentum(index)) => {
+                Some(BoundaryQuantity::Object {
+                    quantity: projection.quantity,
+                    constituents: self.source.constituents(event, index),
+                    beam: projection.beam.and_then(|beam| beam.position(event)),
+                })
+            }
+            (
+                ResolvedQuantityComputation::Pair { quantity, .. },
+                EntrySource::Pair(left, right),
+            ) => Some(BoundaryQuantity::Pair {
+                quantity: *quantity,
+                left: self.source.constituents(event, left),
+                right: self.source.constituents(event, right),
+            }),
+            (_, EntrySource::Event) => None,
+            (computation, source) => {
+                unreachable!("{source:?} is no entry source of {computation:?}")
+            }
+        }
     }
 
     fn required_clustering_handle(&self) -> Option<ClusteringHandle> {
@@ -677,10 +789,37 @@ impl ObservableDefinition {
         &self,
         event: &PreparedEvent<'_, Scalar>,
     ) -> ObservableEntries<Scalar> {
+        self.process_event_with_sources(event).entries
+    }
+
+    /// As [`Self::process_event`], with the momenta of every entry.
+    pub(crate) fn process_event_with_sources<Scalar: ObservableScalar>(
+        &self,
+        event: &PreparedEvent<'_, Scalar>,
+    ) -> SourcedEntries<Scalar> {
         match self {
-            ObservableDefinition::Integral(definition) => definition.process_event(event),
+            ObservableDefinition::Integral(definition) => {
+                SourcedEntries::event_wide(definition.process_event(event))
+            }
             ObservableDefinition::ObjectQuantity(definition) => definition.process_event(event),
-            ObservableDefinition::Metadata(definition) => definition.process_event(event),
+            ObservableDefinition::Metadata(definition) => {
+                SourcedEntries::event_wide(definition.process_event(event))
+            }
+        }
+    }
+
+    /// The continuous quantity of the entry computed from `source`, absent for categorical
+    /// entries, which have no continuous boundary.
+    pub(crate) fn boundary_quantity<Scalar: ObservableScalar>(
+        &self,
+        event: &PreparedEvent<'_, Scalar>,
+        source: EntrySource,
+    ) -> Option<BoundaryQuantity> {
+        match self {
+            ObservableDefinition::ObjectQuantity(definition) => {
+                definition.boundary_quantity(event, source)
+            }
+            ObservableDefinition::Integral(_) | ObservableDefinition::Metadata(_) => None,
         }
     }
 
@@ -744,6 +883,20 @@ fn sort_by_keys<Scalar: ObservableScalar, Value>(
     order: QuantityOrder,
 ) {
     keyed.sort_by(|(lhs, _), (rhs, _)| compare_sort_keys(lhs, rhs, order));
+}
+
+#[derive(Debug, Clone)]
+struct SortableObservableEntry<Scalar: ObservableScalar> {
+    sort_key: Scalar,
+    entry: ObservableEntry<Scalar>,
+    source: EntrySource,
+}
+
+fn sort_observable_entries<Scalar: ObservableScalar>(
+    entries: &mut SmallVec<[SortableObservableEntry<Scalar>; 8]>,
+    order: QuantityOrder,
+) {
+    entries.sort_by(|lhs, rhs| compare_sort_keys(&lhs.sort_key, &rhs.sort_key, order));
 }
 
 /// Order comparable keys in the requested direction, followed by incomparable
