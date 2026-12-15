@@ -618,6 +618,10 @@
           "format": "double",
           "minimum": 0.0
         },
+        "generate_observable_sector_variants": {
+          "description": "Emit the reduced-graph (`G^o_{K_b}`) threshold-counterterm variants required by\nobservable-sectored threshold subtraction. Requires `skip_thresholds_that_are_cuts =\nfalse`; the variants are evaluated only when `subtraction.observable_sectors` is enabled.",
+          "type": "boolean"
+        },
         "skip_thresholds_that_are_cuts": {
           "description": "Omit threshold counterterms whose E-surface coincides with a physical cut.",
           "type": "boolean"

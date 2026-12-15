@@ -1,13 +1,13 @@
 //! Histogram domains, bin lookup, and categorical layout resolution.
 
-use crate::classification::BoundaryMargin;
+use crate::boundaries::{BoundaryMargin, BoundaryQuantity};
 use crate::quantities::ValueDomain;
 use crate::{
     DiscreteBinDomainSettings, DiscreteBinLabelsSettings, DiscreteBinOrdering,
     DiscreteHistogramSettings, DiscreteRangeSelectorSettings, HistogramBinSnapshot,
     HistogramProcessInfo, HistogramSnapshotKind, ObservableBinAccumulator, ObservableError,
-    ObservableScalar, QuantitiesSettings, QuantitySettings, Result, SelectorDefinitionSettings,
-    SelectorSettings, SelectorsSettings,
+    ObservableScalar, ObservableValueTransform, QuantitiesSettings, QuantitySettings, Result,
+    SelectorDefinitionSettings, SelectorSettings, SelectorsSettings,
 };
 use numerica::domains::rational::Rational;
 use std::alloc::Layout;
@@ -138,9 +138,10 @@ impl ContinuousBinning {
         Some(HistogramBinPosition::InRange(index))
     }
 
-    /// Record the normalized distances from `value`, classified at `position`, to every edge of
-    /// its bin that separates values attainable in `domain`, in units of the uniform bin width.
-    /// Flow bins have the single edge `minimum` or `maximum`.
+    /// Record the normalized distances from `value`, the `value_transform` of `quantity`
+    /// classified at `position`, to every edge of its bin that separates values attainable in
+    /// `domain`, in units of the uniform bin width. Flow bins have the single edge `minimum` or
+    /// `maximum`.
     ///
     /// Classification compares the binary64 rounding of `value` with the published edges;
     /// the distances use `value` itself and the exact published edges.
@@ -148,6 +149,8 @@ impl ContinuousBinning {
         self,
         value: &Scalar,
         position: HistogramBinPosition,
+        quantity: &BoundaryQuantity,
+        value_transform: ObservableValueTransform,
         domain: ValueDomain,
         margin: &mut BoundaryMargin<Scalar>,
     ) {
@@ -157,19 +160,15 @@ impl ContinuousBinning {
             HistogramBinPosition::Overflow => self.count..=self.count,
         };
         // Edges are finite binary64 settings, so their rational values are exact.
-        let lift = |edge: f64| {
-            value.from_rational(&Rational::try_from(edge).expect("histogram edges are finite"))
-        };
-        let width = (lift(self.maximum) - lift(self.minimum)) / value.from_usize(self.count);
-        margin.include(
-            edges
-                .map(|index| (index, self.edge(index)))
-                .filter(|&(index, edge)| {
-                    // Only a closed upper edge classifies its own value with the bin below it.
-                    domain.separates(edge, index == self.count && self.include_upper_edge)
-                })
-                .map(|(_, edge)| (value.clone() - lift(edge)).norm() / &width),
-        );
+        let exact = |edge: f64| Rational::try_from(edge).expect("histogram edges are finite");
+        let width = (exact(self.maximum) - exact(self.minimum)) / Rational::from(self.count);
+        for index in edges {
+            let edge = self.edge(index);
+            // Only a closed upper edge classifies its own value with the bin below it.
+            if domain.separates(edge, index == self.count && self.include_upper_edge) {
+                margin.include(value, quantity, value_transform, exact(edge), width.clone());
+            }
+        }
     }
 }
 

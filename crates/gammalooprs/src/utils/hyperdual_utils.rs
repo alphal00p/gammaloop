@@ -27,6 +27,18 @@ pub(crate) fn simple_n_deriv_shape(num_derivatives: usize) -> Vec<Vec<usize>> {
     mixed_derivative_shape(&[num_derivatives])
 }
 
+/// The largest total derivative order among the coefficients of `dual`.
+pub(crate) fn max_total_degree<T>(dual: &HyperDual<T>) -> usize
+where
+    HyperDual<T>: DualNumberStructure,
+{
+    dual.get_shape()
+        .into_iter()
+        .map(|orders| orders.iter().sum())
+        .max()
+        .unwrap_or(0)
+}
+
 /// Retain every mixed Taylor coefficient up to each axis's requested order.
 /// Linear coefficients follow axis order; higher degrees use lexicographic order,
 /// preserving the existing LU and threshold evaluator layouts. Zero-order axes

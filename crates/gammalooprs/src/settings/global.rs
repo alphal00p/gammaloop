@@ -702,6 +702,11 @@ pub struct ThresholdSubtractionSettings {
     /// Simplify existence tests by assuming all external-state energies are positive.
     #[serde(skip_serializing_if = "is_true")]
     pub assume_positive_external_energies: bool,
+    /// Emit the reduced-graph (`G^o_{K_b}`) threshold-counterterm variants required by
+    /// observable-sectored threshold subtraction. Requires `skip_thresholds_that_are_cuts =
+    /// false`; the variants are evaluated only when `subtraction.observable_sectors` is enabled.
+    #[serde(skip_serializing_if = "is_false")]
+    pub generate_observable_sector_variants: bool,
 }
 
 impl Default for ThresholdSubtractionSettings {
@@ -713,6 +718,7 @@ impl Default for ThresholdSubtractionSettings {
             skip_thresholds_that_are_cuts: true,
             disable_integrated_ct: false,
             assume_positive_external_energies: true,
+            generate_observable_sector_variants: false,
         }
     }
 }

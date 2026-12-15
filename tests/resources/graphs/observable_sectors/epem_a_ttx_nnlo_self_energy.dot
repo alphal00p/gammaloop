@@ -1,0 +1,22 @@
+digraph gamma_ttx_nnlo_self_energy {
+  // NNLO gamma* -> t t~ (g)(g) with a 1-loop self-energy insertion on the left
+  // top line and a 1-loop vertex gluon on the right (GL107 topology).
+  // Cuts {2, 7} and {4, 7} share the exact same E-surface and form a merged
+  // 2-cut group with a raised order-2 LU pole, while {5, 6} is a non-pinched
+  // hard threshold requiring 1-loop reduced-graph G^o_{K_b} variants.
+  final_state = "t,t~|t,t~,g|t,t~,g,g"
+  projector = "spenso::g(spenso::mink(4,gammalooprs::hedge(0)),spenso::mink(4,gammalooprs::hedge(1)))"
+  ext [style=invis]
+
+  ext -> photon_left:0 [id=0 particle=a is_cut="1"]
+  photon_right:1 -> ext [id=1 particle=a is_cut="1"]
+
+  photon_left:2 -> b_in:3 [id=2 particle=t]
+  b_in:4 -> b_out:5 [id=3 particle=t]
+  b_in:6 -> b_out:7 [id=8 dir=none particle=g lmb_id=0]
+  b_out:8 -> g_upper:9 [id=4 particle=t]
+  g_upper:10 -> photon_right:11 [id=5 particle=t]
+  photon_right:12 -> g_lower:13 [id=6 particle=t]
+  g_lower:14 -> photon_left:15 [id=7 particle=t lmb_id=2]
+  g_lower:16 -> g_upper:17 [id=9 dir=none particle=g lmb_id=1]
+}
