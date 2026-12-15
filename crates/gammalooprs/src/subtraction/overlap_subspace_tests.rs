@@ -233,13 +233,22 @@ fn shared_propagator_cones_respect_mass_and_multiplicity() {
     let energy = 4.0;
     let mut settings = RuntimeSettings::default();
     settings.kinematics.e_cm = energy;
-    let thresholds: EsurfaceCollection = vec![Esurface {
-        energies: vec![EdgeIndex::from(3), EdgeIndex::from(4)],
-        external_shift: vec![(EdgeIndex::from(0), -1), (EdgeIndex::from(1), -1)],
-        vertex_set: VertexSet::dummy(),
-    }]
-    .into();
-    let existing: ExistingThresholds = thresholds.keys().collect();
+    let surface = |energies: &[usize]| -> EsurfaceCollection {
+        vec![Esurface {
+            energies: energies.iter().copied().map(EdgeIndex::from).collect(),
+            external_shift: vec![(EdgeIndex::from(0), -1), (EdgeIndex::from(1), -1)],
+            vertex_set: VertexSet::dummy(),
+        }]
+        .into()
+    };
+    let masses = |edge_masses: &[(usize, f64)]| {
+        graph.underlying.new_edgevec(|_, edge, _| {
+            F(edge_masses
+                .iter()
+                .find_map(|&(mass_edge, mass)| (mass_edge == usize::from(edge)).then_some(mass))
+                .unwrap_or(0.0))
+        })
+    };
     let loop_moms = LoopMomenta::from_iter([ThreeMomentum::new(F(0.0), F(0.0), F(0.0))]);
     let externals: ExternalFourMomenta<_> = [
         FourMomentum::from_args(F(energy / 2.0), F(0.0), F(0.0), F(energy / 2.0)),
@@ -247,7 +256,9 @@ fn shared_propagator_cones_respect_mass_and_multiplicity() {
     ]
     .into_iter()
     .collect();
-    let solve = |mass_3: f64, mass_4: f64| {
+    let solve = |energies: &[usize], edge_masses: &[(usize, f64)]| {
+        let thresholds = surface(energies);
+        let existing: ExistingThresholds = thresholds.keys().collect();
         let input = OverlapInput {
             graph: &graph,
             settings: &settings,
@@ -255,13 +266,7 @@ fn shared_propagator_cones_respect_mass_and_multiplicity() {
             threshold_subspaces: None,
             lmbs: &lmbs,
             thresholds: &thresholds,
-            edge_masses: graph.underlying.new_edgevec(|_, edge, _| {
-                F(match usize::from(edge) {
-                    3 => mass_3,
-                    4 => mass_4,
-                    _ => 0.0,
-                })
-            }),
+            edge_masses: masses(edge_masses),
             surface_kinematics: None,
         };
         find_center(
@@ -276,10 +281,38 @@ fn shared_propagator_cones_respect_mass_and_multiplicity() {
     };
     // E3 + E4 >= m3 + m4 > E_cm: no interior. A cone reused across masses would bound the pair by
     // 2 E(k; 0.5), and a single coefficient for a reused cone by one energy; both admit k = 0.
-    assert!(solve(0.5, 3.8).is_none());
+    assert!(solve(&[3, 4], &[(3, 0.5), (4, 3.8)]).is_none());
     // Equal masses share one cone, which must be counted twice: 2 m = 6 > E_cm.
-    assert!(solve(3.0, 3.0).is_none());
+    assert!(solve(&[3, 4], &[(3, 3.0), (4, 3.0)]).is_none());
     // Below threshold both configurations have a strictly interior center.
-    assert!(solve(0.5, 1.0).is_some());
-    assert!(solve(1.5, 1.5).is_some());
+    assert!(solve(&[3, 4], &[(3, 0.5), (4, 1.0)]).is_some());
+    assert!(solve(&[3, 4], &[(3, 1.5), (4, 1.5)]).is_some());
+
+    // A repeated active energy counts once per occurrence: 2 E3 >= 6 > E_cm.
+    assert!(solve(&[3, 3], &[(3, 3.0)]).is_none());
+    assert!(solve(&[3, 3], &[(3, 1.5)]).is_some());
+
+    // Edge 6 lies outside the subspace and carries no spatial momentum, so its fixed energy is
+    // its mass and a repeated occurrence adds it again to the shift.
+    assert_eq!(
+        subspace
+            .contains(&[EdgeIndex::from(6)], &graph)
+            .collect_vec(),
+        Vec::<EdgeIndex>::new()
+    );
+    let shift = |energies: &[usize], mass_6: f64| {
+        surface(energies)[EsurfaceID::from(0)].compute_shift_part_from_momenta_in_subspace(
+            &loop_moms,
+            &externals,
+            &subspace,
+            &lmbs,
+            &graph,
+            &masses(&[(6, mass_6)]),
+        )
+    };
+    assert_eq!(shift(&[3, 6], 2.5), F(2.5 - energy));
+    assert_eq!(shift(&[3, 6, 6], 2.5), F(2.0 * 2.5 - energy));
+    // E3 + 2 E6 >= 2 m6 = 5 > E_cm, while a single fixed occurrence would leave 1.5 for E3.
+    assert!(solve(&[3, 6, 6], &[(6, 2.5)]).is_none());
+    assert!(solve(&[3, 6, 6], &[(6, 1.5)]).is_some());
 }

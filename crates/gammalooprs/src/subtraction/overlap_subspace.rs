@@ -654,7 +654,10 @@ fn construct_problem(
 
         let mut esurface_constraint_indices: Vec<usize> = Vec::with_capacity(6);
 
-        for edge_id in threshold_subspace.contains(&esurface.energies, overlap_input.graph) {
+        // A repeated energy contributes one coefficient per occurrence to the esurface row.
+        for edge_id in
+            threshold_subspace.contains_with_multiplicity(&esurface.energies, overlap_input.graph)
+        {
             if let Some(edge_position) = propagator_constraints.iter().position(|constraint| {
                 overlap_input.surface_kinematics.is_none()
                     && constraint.mass == edge_masses[edge_id]
