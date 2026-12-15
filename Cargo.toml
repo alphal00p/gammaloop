@@ -155,3 +155,18 @@ inherits = "release"
 opt-level = 3
 debug = true
 lto = "fat"
+
+# Timing/benchmarking profile: release-speed code (O3) with thin LTO and parallel
+# codegen, so it links much faster than the fat-LTO `release`/`profiling`
+# profiles and produces a far smaller binary than `dev-optim`. It turns off
+# debug assertions and overflow checks, so keep using `dev-optim` for
+# verification runs.
+[profile.perf]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+debug = false
+strip = "symbols"
+debug-assertions = false
+overflow-checks = false
