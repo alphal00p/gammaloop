@@ -147,9 +147,12 @@ covariance = { type = "full" }
 ```
 
 Moment quantities fill every moment of each object, so their histograms keep
-`entry_selection = "all"` and selectors reject them. Fills of one draw are summed per bin with
-Neumaier compensation across cuts, groups and `combine_same_draw` parts, so large cancelling
-bare and counterterm weights keep their small net.
+`entry_selection = "all"` and selectors reject them. Fills of one draw are summed per bin across
+cuts and groups at the precision of their events, with Neumaier compensation, and rounded to
+binary64 once, so large cancelling bare and counterterm weights keep their small net.
+`combine_same_draw` compensates the sum of its parts too, but each part was already rounded:
+the fills $[2^53, 1]$ and $[-2^53]$ give one in a single draw and zero as two parts. Keep
+cancelling fills in the same `prepare_sample` call.
 
 *Behavior change for existing cards.* A positive finite `misbinning_max_normalized_distance`
 now selects connected-cluster averaging. Previously a distance-only card selected opposite-sign
@@ -499,7 +502,8 @@ one correlated draw, call `definition.combine_same_draw(parts)` on their prepare
 then accumulate that result once. This sums bin weights before squaring or forming cross moments;
 each group's weights and mitigation have already been applied. Even an empty collection represents one
 empty draw when accumulated. Inputs are validated without first squaring them, so individually
-large, cancelling contributions do not prematurely overflow their second moments.
+large, cancelling contributions do not prematurely overflow their second moments. Combination
+fails if a bin sum, including its compensation, overflows binary64.
 
 Each part must contain complete event groups. Clusters that straddle two parts cannot
 be reconstructed from binned contributions. The caller establishes draw identity and prevents duplicates;

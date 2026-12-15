@@ -1841,7 +1841,9 @@ unchanged. Status rendering does not construct histogram snapshots merely to ins
 
 `ObservableBundleDefinition::combine_same_draw` assembles prepared, fully weighted contributions
 before the shared moment kernel. It validates contributions without squaring partial weights;
-inputs must belong to one draw and contain complete mitigation groups.
+inputs must belong to one draw and contain complete mitigation groups. It compensates the sum of
+the parts' binary64 bin weights, which cannot recover residuals lost when each part was rounded;
+cancelling fills therefore belong in one prepared part. An overflowing compensated sum is rejected.
 Only the final assembled sample advances the attempt count.
 Binary sample and delta transport share one versioned codec across Rust and both Python hosts;
 decoding rejects wrong payload kinds, unsupported versions, truncation, and trailing bytes.
@@ -1938,8 +1940,10 @@ Histogram accumulation is based on:
 
 Each Monte Carlo sample contributes exactly one statistical sample to a
 histogram. Contributions from all retained event groups are summed first
-per bin with Neumaier compensation, which also combines same-draw parts, so cancelling
-bare and counterterm fills keep their net; untouched bins are handled implicitly through the
+per bin at the precision of their events, with Neumaier compensation, and rounded to binary64
+once, so cancelling bare and counterterm fills keep their net. Each fill multiplies its
+smallest and largest factors first, so weight, modifier and coefficient cannot underflow or
+overflow before their product does. Untouched bins are handled implicitly through the
 histogram-level `sample_count` rather than explicit zero fills.
 Centered moments are authoritative for uncertainty queries, parallel merging and checked
 removal; raw sums are retained for reporting and validated for consistency. Integral

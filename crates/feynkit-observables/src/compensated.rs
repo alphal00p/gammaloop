@@ -1,61 +1,93 @@
-//! Neumaier-compensated binary64 summation of correlated fills.
+//! Neumaier-compensated summation of correlated fills at their own precision.
 
-/// Opposite-sign fills of one draw can cancel far below their binary64 rounding
-/// error, for example bare and counterterm weights across cuts and groups. The
-/// plain recursive sum is kept with the rounding errors of its additions, which
-/// are recovered through the larger-magnitude addend of each addition.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct CompensatedSum {
-    total: f64,
-    correction: f64,
+use crate::ObservableScalar;
+
+/// Opposite-sign fills of one draw can cancel far below their rounding error, for
+/// example bare and counterterm weights across cuts and groups. The plain recursive
+/// sum is kept with the rounding errors of its additions, which are recovered
+/// through the larger-magnitude addend of each addition.
+///
+/// Scalars that loosely track their precision shorten every cancelling result.
+/// Both parts therefore return to the widest precision seen after each operation.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct CompensatedSum<Scalar> {
+    total: Scalar,
+    correction: Scalar,
 }
 
-impl CompensatedSum {
-    pub(crate) fn add(&mut self, value: f64) {
-        let total = self.total + value;
-        self.correction += if self.total.abs() >= value.abs() {
-            (self.total - total) + value
-        } else {
-            (value - total) + self.total
+impl<Scalar: ObservableScalar> CompensatedSum<Scalar> {
+    /// An empty sum at the precision of `zero`.
+    pub(crate) fn new(zero: Scalar) -> Self {
+        Self {
+            correction: zero.clone(),
+            total: zero,
+        }
+    }
+
+    pub(crate) fn add(&mut self, value: &Scalar) {
+        let precision = self.total.get_precision().max(value.get_precision());
+        let at_precision = |mut scalar: Scalar| {
+            scalar.set_precision(precision);
+            scalar
         };
+        let total = at_precision(self.total.clone() + value);
+        let (larger, smaller) = if self.total.norm() >= value.norm() {
+            (&self.total, value)
+        } else {
+            (value, &self.total)
+        };
+        let rounding_error = at_precision(larger.clone() - &total) + smaller;
+        self.correction = at_precision(self.correction.clone() + rounding_error);
         self.total = total;
     }
 
     /// The compensated sum rounded once. A nonfinite recursive sum is returned
     /// unchanged, so an overflow stays infinite instead of becoming NaN through
-    /// its correction.
-    pub(crate) fn value(self) -> f64 {
+    /// its correction. A finite recursive sum can still round to infinity here.
+    pub(crate) fn value(&self) -> Scalar {
         if self.total.is_finite() {
-            self.total + self.correction
+            self.total.clone() + &self.correction
         } else {
-            self.total
+            self.total.clone()
         }
-    }
-}
-
-impl FromIterator<f64> for CompensatedSum {
-    fn from_iter<Values: IntoIterator<Item = f64>>(values: Values) -> Self {
-        let mut sum = Self::default();
-        for value in values {
-            sum.add(value);
-        }
-        sum
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::CompensatedSum;
+    use crate::ObservableScalar;
+    use numerica::domains::float::{Float, FloatLike, SingleFloat};
+
+    fn sum<Scalar: ObservableScalar>(zero: Scalar, values: &[Scalar]) -> Scalar {
+        let mut sum = CompensatedSum::new(zero);
+        for value in values {
+            sum.add(value);
+        }
+        sum.value()
+    }
 
     #[test]
     fn cancelling_terms_keep_their_net_and_overflow_stays_infinite() {
         let big = 2.0_f64.powi(53);
         assert_eq!([big, 1.0, -big].into_iter().sum::<f64>(), 0.0);
-        let sum = [big, 1.0, -big].into_iter().collect::<CompensatedSum>();
-        assert_eq!(sum.value(), 1.0);
-        let overflowing = [f64::MAX, f64::MAX, -f64::MAX]
-            .into_iter()
-            .collect::<CompensatedSum>();
-        assert_eq!(overflowing.value(), f64::INFINITY);
+        assert_eq!(sum(0.0, &[big, 1.0, -big]), 1.0);
+        assert_eq!(sum(0.0, &[f64::MAX, f64::MAX, -f64::MAX]), f64::INFINITY);
+        // The recursive sum stays finite, but its correction reaches the halfway
+        // point above the largest binary64 number.
+        let step = 2.0_f64.powi(969);
+        assert_eq!([f64::MAX, step, step].into_iter().sum::<f64>(), f64::MAX);
+        assert_eq!(sum(0.0, &[f64::MAX, step, step]), f64::INFINITY);
+    }
+
+    #[test]
+    fn precision_tracking_scalars_keep_nets_below_their_own_precision() {
+        let one = Float::with_val(192, 1);
+        let big = one.from_usize(2).pow(192);
+        let third = one.clone() / one.from_usize(3);
+        assert!((big.clone() + &third - &big).is_zero());
+        let net = sum(one.zero(), &[big.clone(), third.clone(), -big]);
+        assert_eq!(net, third);
+        assert_eq!(net.get_precision(), 192);
     }
 }

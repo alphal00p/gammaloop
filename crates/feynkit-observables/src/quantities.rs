@@ -1,5 +1,6 @@
 //! Precision-generic quantities, entries, and their compiled evaluation.
 
+use crate::binning;
 use crate::clustering_registry::{ClusteringHandle, CompiledClusteringRegistry};
 use crate::events::{Event, PreparedEvent};
 use crate::settings::QuantitySourceKind;
@@ -229,12 +230,16 @@ pub(crate) enum MomentBasis {
 
 impl MomentBasis {
     pub(crate) fn try_new(settings: &MomentBasisSettings) -> Result<Self> {
+        // Standalone evaluators have no histogram layout that would reject the count.
         let count = |degree: usize| {
-            isize::try_from(degree).map(|_| degree + 1).map_err(|_| {
-                ObservableError::InvalidDefinition(
-                    "moment degree exceeds the representable bin identifiers".into(),
-                )
-            })
+            degree
+                .checked_add(1)
+                .filter(|&count| binning::validate_bin_count(count).is_ok())
+                .ok_or_else(|| {
+                    ObservableError::InvalidDefinition(format!(
+                        "moment degree {degree} exceeds the supported number of discrete bins"
+                    ))
+                })
         };
         match settings {
             MomentBasisSettings::Monomial { degree } => Ok(Self::Monomial {
@@ -706,25 +711,114 @@ pub(crate) fn transform_value<Scalar: ObservableScalar>(
     }
 }
 
-pub(crate) fn combined_entry_weight<Scalar: ObservableScalar>(
-    event: &PreparedEvent<'_, Scalar>,
-    entry: &ObservableEntry<Scalar>,
-) -> Complex<Scalar> {
-    event.weight().clone() * entry.weight_modifier.clone()
-}
-
 impl ObservablePhase {
-    pub(crate) fn project<Scalar: ObservableScalar>(&self, weight: &Complex<Scalar>) -> Scalar {
+    /// The projected part of `weight * modifier * coefficient`.
+    pub(crate) fn project_product<Scalar: ObservableScalar>(
+        self,
+        weight: &Complex<Scalar>,
+        modifier: &Complex<Scalar>,
+        coefficient: &Scalar,
+    ) -> Scalar {
         match self {
-            ObservablePhase::Real => weight.re.clone(),
-            ObservablePhase::Imag => weight.im.clone(),
+            ObservablePhase::Real => {
+                Self::range_safe_product([&weight.re, &modifier.re, coefficient])
+                    - Self::range_safe_product([&weight.im, &modifier.im, coefficient])
+            }
+            ObservablePhase::Imag => {
+                Self::range_safe_product([&weight.re, &modifier.im, coefficient])
+                    + Self::range_safe_product([&weight.im, &modifier.re, coefficient])
+            }
         }
+    }
+
+    /// Multiply the factors of smallest and largest magnitude first. Their product
+    /// lies between them, unless all three factors lie on the same side of one and
+    /// the last multiplication moves it further from one. With normal factors, the
+    /// intermediate product therefore leaves the normal range only if the result does.
+    fn range_safe_product<Scalar: ObservableScalar>(factors: [&Scalar; 3]) -> Scalar {
+        let [mut smallest, mut middle, mut largest] =
+            factors.map(|factor| (factor.absolute_magnitude(), factor));
+        // A sorting network leaves the order of incomparable NaN factors arbitrary.
+        if middle.0 < smallest.0 {
+            mem::swap(&mut smallest, &mut middle);
+        }
+        if largest.0 < middle.0 {
+            mem::swap(&mut middle, &mut largest);
+        }
+        if middle.0 < smallest.0 {
+            mem::swap(&mut smallest, &mut middle);
+        }
+        smallest.1.clone() * largest.1 * middle.1
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{QuantityOrder, compare_sort_keys};
+    use crate::ObservablePhase;
+    use spenso::algebra::complex::Complex;
+
+    #[test]
+    fn weight_products_avoid_premature_underflow_and_overflow() {
+        let power = |exponent: i32| 2.0_f64.powi(exponent);
+        for (exponents, expected) in [
+            ([-600, -500, 1000], power(-100)),
+            ([600, 500, -1000], power(100)),
+            // Products outside the binary64 range still leave it.
+            ([-600, -500, 10], 0.0),
+            ([600, 500, 10], f64::INFINITY),
+        ] {
+            let [a, b, c] = exponents.map(power);
+            for [weight, modifier, coefficient] in [
+                [a, b, c],
+                [a, c, b],
+                [b, a, c],
+                [b, c, a],
+                [c, a, b],
+                [c, b, a],
+            ] {
+                let real = |value| Complex::new(value, 0.0);
+                let imaginary = |value| Complex::new(0.0, value);
+                for (phase, weight, modifier, expected) in [
+                    (
+                        ObservablePhase::Real,
+                        real(-weight),
+                        real(modifier),
+                        -expected,
+                    ),
+                    (
+                        ObservablePhase::Imag,
+                        imaginary(weight),
+                        real(modifier),
+                        expected,
+                    ),
+                    (
+                        ObservablePhase::Imag,
+                        real(weight),
+                        imaginary(modifier),
+                        expected,
+                    ),
+                    (
+                        ObservablePhase::Real,
+                        imaginary(weight),
+                        imaginary(modifier),
+                        -expected,
+                    ),
+                ] {
+                    assert_eq!(
+                        phase.project_product(&weight, &modifier, &coefficient),
+                        expected,
+                        "{phase:?}: {weight:?} * {modifier:?} * {coefficient:e}"
+                    );
+                }
+            }
+        }
+        assert!(
+            ObservablePhase::Real
+                .project_product(&Complex::new(f64::NAN, 0.0), &Complex::new(1.0, 0.0), &2.0)
+                .is_nan()
+        );
+    }
 
     #[test]
     fn incomparable_sort_keys_follow_valid_keys_in_both_orders() {

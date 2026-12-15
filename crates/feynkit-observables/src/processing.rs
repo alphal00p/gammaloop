@@ -19,50 +19,63 @@ use crate::{
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::mem;
 
 use crate::QuantitySettings;
 #[derive(Debug, Clone)]
-struct PendingBinContribution {
+struct PendingBinContribution<Scalar> {
     value: f64,
     bin_index: usize,
-    projected_weight: f64,
+    projected_weight: Scalar,
     mitigated: bool,
 }
 
-impl PendingBinContribution {
+impl<Scalar: ObservableScalar> PendingBinContribution<Scalar> {
+    /// Mean weight of a nonempty cluster at event precision.
     /// Compensated sum preserves the small remainder of cancelling cut weights.
     /// If partial sums overflow, a power-of-two divisor leaves room for every term.
-    fn cluster_mean(entries: &[Self], members: &[usize]) -> f64 {
-        let sum = |divisor: f64| {
-            members
-                .iter()
-                .map(|&index| entries[index].projected_weight / divisor)
-                .collect::<CompensatedSum>()
-                .value()
+    fn cluster_mean(entries: &[Self], members: &[usize]) -> Scalar {
+        let reference = &entries[members[0]].projected_weight;
+        let sum = |divisor: &Scalar| {
+            let mut sum = CompensatedSum::new(reference.zero());
+            for &index in members {
+                sum.add(&(entries[index].projected_weight.clone() / divisor));
+            }
+            sum.value()
         };
-        let count = members.len() as f64;
-        let total = sum(1.0);
+        let count = reference.from_usize(members.len());
+        let total = sum(&reference.one());
         if total.is_finite() {
             total / count
         } else {
-            let divisor = members.len().next_power_of_two() as f64;
-            sum(divisor) * (divisor / count)
+            let divisor = reference.from_usize(members.len().next_power_of_two());
+            sum(&divisor) * (divisor / count)
         }
     }
 }
 
 /// The fills of one bin within one draw. Their weights are summed with
-/// compensation across cuts, event groups and same-draw parts, so cancelling
-/// fills keep their net.
+/// compensation at the precision of `Scalar`, so cancelling fills keep their net.
+/// Event fills sum at event precision across cuts and event groups. Same-draw
+/// parts were already rounded to binary64 and sum at that precision.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct GroupBinContribution {
-    pub(crate) projected_weight: CompensatedSum,
+pub(crate) struct GroupBinContribution<Scalar> {
+    pub(crate) projected_weight: CompensatedSum<Scalar>,
     pub(crate) entry_count: usize,
     pub(crate) mitigated_fill_count: usize,
 }
 
-impl GroupBinContribution {
-    pub(crate) fn add_fill(&mut self, projected_weight: f64, mitigated: bool) {
+impl<Scalar: ObservableScalar> GroupBinContribution<Scalar> {
+    /// A bin without fills, summing at the precision of `zero`.
+    fn new(zero: Scalar) -> Self {
+        Self {
+            projected_weight: CompensatedSum::new(zero),
+            entry_count: 0,
+            mitigated_fill_count: 0,
+        }
+    }
+
+    pub(crate) fn add_fill(&mut self, projected_weight: &Scalar, mitigated: bool) {
         self.projected_weight.add(projected_weight);
         self.entry_count += 1;
         self.mitigated_fill_count += usize::from(mitigated);
@@ -339,22 +352,37 @@ impl HistogramObservable {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct HistogramScratch {
-    pending_contributions: Vec<PendingBinContribution>,
-    grouped_contributions: BTreeMap<usize, GroupBinContribution>,
-    sorted_entries: Vec<usize>,
+/// One draw's fills of one histogram, summed per bin at event precision.
+struct DrawFills<Scalar> {
+    pending_contributions: Vec<PendingBinContribution<Scalar>>,
+    grouped_contributions: BTreeMap<usize, GroupBinContribution<Scalar>>,
     statistics: HistogramStatisticsSnapshot,
 }
 
-impl HistogramScratch {
-    fn build_group_contributions<Scalar: ObservableScalar>(
+impl<Scalar: ObservableScalar> DrawFills<Scalar> {
+    fn new() -> Self {
+        Self {
+            pending_contributions: Vec::new(),
+            grouped_contributions: BTreeMap::new(),
+            statistics: HistogramStatisticsSnapshot::default(),
+        }
+    }
+
+    fn add_fill(&mut self, bin_index: usize, projected_weight: &Scalar, mitigated: bool) {
+        self.grouped_contributions
+            .entry(bin_index)
+            .or_insert_with(|| GroupBinContribution::new(projected_weight.zero()))
+            .add_fill(projected_weight, mitigated);
+    }
+
+    /// Fill one complete event group. With cluster mitigation its fills stay
+    /// pending until [`Self::commit_clusters`].
+    fn add_event_group(
         &mut self,
         observable: &HistogramObservable,
         event_group: &PreparedEventGroup<'_, Scalar>,
         coefficient: &Scalar,
     ) {
-        self.pending_contributions.clear();
         let cluster = matches!(
             observable.histogram.estimator,
             HistogramEstimator::ClusterMisbinning { .. }
@@ -377,12 +405,11 @@ impl HistogramScratch {
                     continue;
                 };
 
-                let projected_weight = (observable
-                    .histogram
-                    .phase
-                    .project(&quantities::combined_entry_weight(event, entry))
-                    * coefficient)
-                    .to_f64();
+                let projected_weight = observable.histogram.phase.project_product(
+                    event.weight(),
+                    &entry.weight_modifier,
+                    coefficient,
+                );
                 if !projected_weight.is_finite() {
                     self.statistics.nan_value_count += 1;
                     continue;
@@ -397,10 +424,7 @@ impl HistogramScratch {
                     }
                 };
                 if !cluster {
-                    self.grouped_contributions
-                        .entry(bin_index)
-                        .or_default()
-                        .add_fill(projected_weight, false);
+                    self.add_fill(bin_index, &projected_weight, false);
                 } else {
                     self.pending_contributions.push(PendingBinContribution {
                         value,
@@ -413,12 +437,19 @@ impl HistogramScratch {
         }
     }
 
-    fn average_clusters(&mut self, span: f64, bin_count: f64, max_distance: f64) {
+    /// Average the clusters of the pending event group and fill their bins.
+    fn commit_clusters(
+        &mut self,
+        span: f64,
+        bin_count: f64,
+        max_distance: f64,
+        sorted_entries: &mut Vec<usize>,
+    ) {
         let bin_width = span / bin_count;
-        let entries = &mut self.pending_contributions;
-        self.sorted_entries.clear();
-        self.sorted_entries.extend(0..entries.len());
-        self.sorted_entries.sort_unstable_by(|&left, &right| {
+        let mut entries = mem::take(&mut self.pending_contributions);
+        sorted_entries.clear();
+        sorted_entries.extend(0..entries.len());
+        sorted_entries.sort_unstable_by(|&left, &right| {
             entries[left]
                 .value
                 .total_cmp(&entries[right].value)
@@ -429,8 +460,8 @@ impl HistogramScratch {
         while start < entries.len() {
             let mut end = start + 1;
             while end < entries.len() {
-                let left = entries[self.sorted_entries[end - 1]].value;
-                let right = entries[self.sorted_entries[end]].value;
+                let left = entries[sorted_entries[end - 1]].value;
+                let right = entries[sorted_entries[end]].value;
                 let gap = right - left;
                 let normalized_gap = if !gap.is_finite() {
                     (right / span - left / span) * bin_count
@@ -444,19 +475,43 @@ impl HistogramScratch {
                 }
                 end += 1;
             }
-            let members = &self.sorted_entries[start..end];
+            let members = &sorted_entries[start..end];
             if members.len() > 1 {
                 self.statistics.mitigated_cluster_count += 1;
-                let mean = PendingBinContribution::cluster_mean(entries, members);
+                let mean = PendingBinContribution::cluster_mean(&entries, members);
                 for &index in members {
-                    entries[index].projected_weight = mean;
+                    entries[index].projected_weight = mean.clone();
                     entries[index].mitigated = true;
                 }
             }
             start = end;
         }
+        for entry in &entries {
+            self.add_fill(entry.bin_index, &entry.projected_weight, entry.mitigated);
+        }
     }
 
+    /// Round every bin's event-precision sum to binary64 once.
+    fn into_sample(self, observable_index: usize) -> HistogramSample {
+        HistogramSample {
+            observable_index,
+            bins: self
+                .grouped_contributions
+                .iter()
+                .map(|(&index, contribution)| BinContribution::new(index, contribution))
+                .collect(),
+            statistics: self.statistics,
+        }
+    }
+}
+
+/// Worker-local buffers that do not depend on the event precision of a draw.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HistogramScratch {
+    sorted_entries: Vec<usize>,
+}
+
+impl HistogramScratch {
     pub(crate) fn process<Scalar: ObservableScalar>(
         &mut self,
         observable: &HistogramObservable,
@@ -464,40 +519,24 @@ impl HistogramScratch {
         coefficient: &Scalar,
         observable_index: usize,
     ) -> HistogramSample {
-        self.statistics = HistogramStatisticsSnapshot::default();
-        self.grouped_contributions.clear();
+        let mut fills = DrawFills::new();
         if coefficient != &coefficient.zero() {
             for event_group in event_groups {
-                self.build_group_contributions(observable, event_group, coefficient);
+                fills.add_event_group(observable, event_group, coefficient);
                 if let HistogramEstimator::ClusterMisbinning {
                     max_normalized_distance,
                 } = observable.histogram.estimator
-                    && self.pending_contributions.len() > 1
                 {
-                    self.average_clusters(
+                    fills.commit_clusters(
                         observable.histogram.x_max - observable.histogram.x_min,
                         observable.histogram.n_bins as f64,
                         max_normalized_distance,
+                        &mut self.sorted_entries,
                     );
-                }
-                for contribution in &self.pending_contributions {
-                    self.grouped_contributions
-                        .entry(contribution.bin_index)
-                        .or_default()
-                        .add_fill(contribution.projected_weight, contribution.mitigated);
                 }
             }
         }
-        let bins = self
-            .grouped_contributions
-            .iter()
-            .map(|(&index, contribution)| BinContribution::new(index, contribution))
-            .collect::<Vec<_>>();
-        HistogramSample {
-            observable_index,
-            bins,
-            statistics: self.statistics.clone(),
-        }
+        fills.into_sample(observable_index)
     }
 }
 

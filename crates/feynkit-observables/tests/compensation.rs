@@ -1,13 +1,16 @@
 //! Correlated fills of one draw can cancel far below their binary64 rounding
 //! error. Each bin's draw value must keep their net across cuts, event groups,
 //! same-draw parts and flow bins, and no correction may leak into the next draw.
+//! Events above binary64 precision keep their net until the draw is rounded once.
 
 use feynkit_kinematics::FourMomentum;
 use feynkit_observables::{
     ContinuousHistogramConfig, DiscreteBinOrdering, Event, EventGroup, EventMetadata,
     EventProcessingRuntime, EventProcessingSettings, HistogramAccumulatorState,
-    ObservableBundleDefinition, ObservablePhase, ObservableSample, ObservableSnapshotBundle,
+    ObservableBundleDefinition, ObservableError, ObservablePhase, ObservableSample,
+    ObservableScalar, ObservableSnapshotBundle,
 };
+use numerica::domains::float::{DoubleFloat, Float};
 use serde_json::json;
 use spenso::algebra::complex::Complex;
 
@@ -217,4 +220,174 @@ fn cancelling_fills_keep_their_rounded_sample_net_across_groups_and_draws() {
         assert_eq!(bin.sum_weights_squared, 3.0 * (net * net));
     }
     assert_eq!(snapshots[0], snapshots[1]);
+}
+
+/// One continuous `Px` bin on `[0, 1)`, optionally averaging nearby fills.
+fn px_definition(misbinning_distance: f64) -> ObservableBundleDefinition {
+    let settings: EventProcessingSettings = serde_json::from_value(json!({
+        "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
+        "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 1.0, "n_bins": 1,
+            "misbinning_max_normalized_distance": misbinning_distance}}
+    }))
+    .unwrap();
+    ObservableBundleDefinition::new(&settings).unwrap()
+}
+
+/// One object at `px` in units of one half, so that `-1`, `1` and `2` select the
+/// underflow, the bin and the overflow of [`px_definition`].
+fn px_event<Scalar: ObservableScalar>(half_px: i64, weight: Scalar) -> Event<Scalar> {
+    let zero = weight.zero();
+    let px = weight.from_i64(half_px) / weight.from_usize(2);
+    Event::new(
+        vec![],
+        vec![FourMomentum::from_args(
+            weight.from_usize(3),
+            px,
+            zero.clone(),
+            zero.clone(),
+        )],
+        vec![],
+        vec![1],
+        Complex::new(weight, zero),
+        EventMetadata::default(),
+    )
+    .unwrap()
+}
+
+fn prepare<Scalar: ObservableScalar>(
+    definition: &ObservableBundleDefinition,
+    groups: &[EventGroup<Scalar>],
+    coefficient: &Scalar,
+) -> ObservableSample {
+    definition
+        .worker()
+        .prepare_sample(groups, coefficient)
+        .unwrap()
+}
+
+/// Weights and entry counts of the bin, underflow and overflow that were filled.
+fn weights(sample: &ObservableSample) -> Vec<(f64, usize)> {
+    sample.histograms()[0]
+        .bins
+        .iter()
+        .map(|bin| (bin.weight, bin.entry_count))
+        .collect()
+}
+
+/// `10^14 + 1 + 1/256` is not representable in binary64, where the spacing at
+/// `10^14` is `1/64`, so fills rounded before their sum would leave a net of one.
+fn assert_native_net_survives<Scalar: ObservableScalar>(one: Scalar) {
+    const NET: f64 = 1.003_906_25;
+    let big = one.from_usize(10).pow(14);
+    let bare = big.clone() + &one + one.clone() / one.from_usize(256);
+    let counterterm = -big;
+    assert_eq!(bare.to_f64() + counterterm.to_f64(), 1.0);
+
+    let definition = px_definition(0.0);
+    let positions = [-1, 1, 2];
+    let fills = |weight: &Scalar| positions.map(|half_px| px_event(half_px, weight.clone()));
+    let one_group = vec![[fills(&bare), fills(&counterterm)].concat()];
+    let two_groups = vec![fills(&bare).to_vec(), fills(&counterterm).to_vec()];
+    for groups in [&one_group, &two_groups] {
+        assert_eq!(weights(&prepare(&definition, groups, &one)), [(NET, 2); 3]);
+        let coefficient = -one.from_usize(4);
+        assert_eq!(
+            weights(&prepare(&definition, groups, &coefficient)),
+            [(-4.0 * NET, 2); 3]
+        );
+    }
+
+    // Cluster averaging shares the native net equally between its members.
+    let clustered = px_definition(0.5);
+    let group = vec![px_event(1, bare.clone()), px_event(1, counterterm.clone())];
+    let sample = prepare(&clustered, &[group], &one);
+    assert_eq!(weights(&sample), [(NET, 2)]);
+    assert_eq!(sample.histograms()[0].bins[0].mitigated_fill_count, 2);
+
+    // Parts are rounded to binary64 before they are combined.
+    let parts = [&bare, &counterterm]
+        .map(|weight| prepare(&definition, &[vec![px_event(1, weight.clone())]], &one));
+    assert_eq!(
+        weights(&definition.combine_same_draw(&parts).unwrap()),
+        [(1.0, 2)]
+    );
+}
+
+#[test]
+fn event_precision_cancellations_survive_until_the_draw_is_rounded() {
+    assert_native_net_survives(DoubleFloat::from(1.0));
+    for precision in [113, 192] {
+        assert_native_net_survives(Float::with_val(precision, 1));
+    }
+}
+
+#[test]
+fn same_draw_parts_keep_only_the_residuals_of_their_rounded_weights() {
+    let big = 2.0_f64.powi(53);
+    let definition = px_definition(0.0);
+    let part = |weights: &[f64]| {
+        let group = weights.iter().map(|&weight| px_event(1, weight)).collect();
+        prepare(&definition, &[group], &1.0)
+    };
+    let combine = |parts: &[&[f64]]| {
+        let parts = parts
+            .iter()
+            .map(|weights| part(weights))
+            .collect::<Vec<_>>();
+        weights(&definition.combine_same_draw(&parts).unwrap())
+    };
+    // One draw, or parts whose own weights are exact, keep the net of one.
+    assert_eq!(weights(&part(&[big, 1.0, -big])), [(1.0, 3)]);
+    assert_eq!(combine(&[&[big, 1.0, -big]]), [(1.0, 3)]);
+    assert_eq!(combine(&[&[big], &[1.0], &[-big]]), [(1.0, 3)]);
+    assert_eq!(combine(&[&[big, -big], &[1.0]]), [(1.0, 3)]);
+    // The part [2^53, 1] rounds to 2^53, so its residual is lost before combination.
+    assert_eq!(weights(&part(&[big, 1.0])), [(big, 2)]);
+    assert_eq!(combine(&[&[big, 1.0], &[-big]]), [(0.0, 3)]);
+}
+
+#[test]
+fn same_draw_combination_rejects_a_correction_that_overflows() {
+    let step = 2.0_f64.powi(969);
+    assert_eq!(f64::MAX + step + step, f64::MAX);
+    let definition = px_definition(0.0);
+    let parts = [f64::MAX, step, step]
+        .map(|weight| prepare(&definition, &[vec![px_event(1, weight)]], &1.0));
+    assert!(definition.combine_same_draw(&parts[..2]).is_ok());
+    assert!(matches!(
+        definition.combine_same_draw(&parts),
+        Err(ObservableError::InvalidMoments)
+    ));
+}
+
+#[test]
+fn fill_products_keep_representable_weights_with_extreme_factors() {
+    let settings: EventProcessingSettings = serde_json::from_value(json!({
+        "quantities": {"x": {"type": "particle", "pdgs": [1], "computation": "moments",
+            "quantity": "Px", "moments": {"basis": "monomial", "degree": 1}}},
+        "observables": {"x": {"quantity": "x", "domain": {"type": "moments"}}}
+    }))
+    .unwrap();
+    let definition = ObservableBundleDefinition::new(&settings).unwrap();
+    let power = |exponent: i32| 2.0_f64.powi(exponent);
+    for (weight, modifier, coefficient, first_moment) in [
+        (-600, -500, 1000, power(-100)),
+        (600, 500, -1000, power(100)),
+    ] {
+        let event = Event::new(
+            vec![],
+            vec![FourMomentum::from_args(1.0, power(modifier), 0.0, 0.0)],
+            vec![],
+            vec![1],
+            Complex::new(power(weight), 0.0),
+            EventMetadata::default(),
+        )
+        .unwrap();
+        let sample = prepare(&definition, &[vec![event]], &power(coefficient));
+        assert_eq!(
+            weights(&sample),
+            [(power(weight + coefficient), 1), (first_moment, 1)]
+        );
+        assert_eq!(sample.histograms()[0].statistics.nan_value_count, 0);
+    }
 }

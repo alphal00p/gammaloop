@@ -64,7 +64,7 @@ impl ObservableSettings {
         let bins = match &self.histogram {
             HistogramSettings::Continuous(histogram) => histogram.n_bins,
             HistogramSettings::Discrete(histogram) => match histogram.domain {
-                DiscreteBinDomainSettings::SingleBin => 1,
+                DiscreteBinDomainSettings::SingleBin {} => 1,
                 DiscreteBinDomainSettings::ExplicitRange { min, max } => max
                     .checked_sub(min)
                     .and_then(|distance| usize::try_from(distance).ok())

@@ -302,8 +302,8 @@ pub(crate) fn resolve_discrete_histogram_layout(
     )?;
     let (min_bin_id, max_bin_id) = match histogram.domain {
         DiscreteBinDomainSettings::ExplicitRange { min, max } => (min, max),
-        DiscreteBinDomainSettings::SingleBin => (0, 0),
-        DiscreteBinDomainSettings::GraphIds => {
+        DiscreteBinDomainSettings::SingleBin {} => (0, 0),
+        DiscreteBinDomainSettings::GraphIds {} => {
             let info = process_info.ok_or_else(|| {
                 ObservableError::InvalidDefinition(format!(
                     "Observable '{}' uses GraphIds but no process information is available.",
@@ -318,7 +318,7 @@ pub(crate) fn resolve_discrete_histogram_layout(
             }
             (0, info.graph_names.len() as isize - 1)
         }
-        DiscreteBinDomainSettings::GraphGroupIds => {
+        DiscreteBinDomainSettings::GraphGroupIds {} => {
             let info = process_info.ok_or_else(|| {
                 ObservableError::InvalidDefinition(format!(
                     "Observable '{}' uses GraphGroupIds but no process information is available.",
@@ -333,7 +333,7 @@ pub(crate) fn resolve_discrete_histogram_layout(
             }
             (0, info.graph_group_master_names.len() as isize - 1)
         }
-        DiscreteBinDomainSettings::OrientationIds => {
+        DiscreteBinDomainSettings::OrientationIds {} => {
             let info = process_info.ok_or_else(|| {
                 ObservableError::InvalidDefinition(format!(
                     "Observable '{}' uses OrientationIds but no process information is available.",
@@ -355,7 +355,7 @@ pub(crate) fn resolve_discrete_histogram_layout(
             })?;
             (0, labels.len() as isize - 1)
         }
-        DiscreteBinDomainSettings::SamplingChannelIds => {
+        DiscreteBinDomainSettings::SamplingChannelIds {} => {
             let info = process_info.ok_or_else(|| {
                 ObservableError::InvalidDefinition(format!(
                     "Observable '{}' uses SamplingChannelIds but no process information is available.",
@@ -377,7 +377,7 @@ pub(crate) fn resolve_discrete_histogram_layout(
             })?;
             (0, labels.len() as isize - 1)
         }
-        DiscreteBinDomainSettings::Moments => {
+        DiscreteBinDomainSettings::Moments {} => {
             let basis = quantity_settings.moment_basis().ok_or_else(|| {
                 ObservableError::InvalidDefinition(format!(
                     "Observable '{}' uses the moments domain, but its quantity does not compute moments.",

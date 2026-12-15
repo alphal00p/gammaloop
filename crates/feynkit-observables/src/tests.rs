@@ -282,7 +282,7 @@ domain = { type = "single_bin" }
     let HistogramSettings::Discrete(histogram) = settings.histogram else {
         panic!("expected discrete histogram");
     };
-    assert_eq!(histogram.domain, DiscreteBinDomainSettings::SingleBin);
+    assert_eq!(histogram.domain, DiscreteBinDomainSettings::SingleBin {});
 }
 
 #[test]

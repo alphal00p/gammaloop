@@ -7,7 +7,7 @@ use crate::processing::GroupBinContribution;
 use crate::{
     CovarianceMode, HistogramAccumulatorState, HistogramDefinition, HistogramStatisticsSnapshot,
     MomentLocation, ObservableAccumulatorBundle, ObservableBundleDefinition,
-    ObservableDefinitionId, ObservableError, ObservableStorageUsage, Result,
+    ObservableDefinitionId, ObservableError, ObservableScalar, ObservableStorageUsage, Result,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -24,10 +24,14 @@ pub struct BinContribution {
 }
 
 impl BinContribution {
-    pub(crate) fn new(index: usize, contribution: &GroupBinContribution) -> Self {
+    /// Round the bin's sum to the binary64 wire format once.
+    pub(crate) fn new<Scalar: ObservableScalar>(
+        index: usize,
+        contribution: &GroupBinContribution<Scalar>,
+    ) -> Self {
         Self {
             index,
-            weight: contribution.projected_weight.value(),
+            weight: contribution.projected_weight.value().to_f64(),
             entry_count: contribution.entry_count,
             mitigated_fill_count: contribution.mitigated_fill_count,
         }
@@ -1201,6 +1205,16 @@ impl ObservableBundleDefinition {
     /// The caller must guarantee that inputs belong to the same draw and are
     /// delivered once. Each input must contain complete mitigation groups;
     /// splitting a group loses proximity information and cannot be repaired here.
+    ///
+    /// Each part carries one binary64 weight per bin, already rounded from its
+    /// event-precision sum. Combination sums these rounded weights with compensation,
+    /// so cancellation between parts keeps their net, but it cannot recover what each
+    /// part lost when it was rounded: `[2^53, 1]` and `[-2^53]` give one as a single
+    /// draw and zero as two parts. Prepare fills that cancel, such as a bare weight
+    /// and its counterterm, in one [`EventProcessingRuntime::prepare_sample`] call.
+    ///
+    /// [`EventProcessingRuntime::prepare_sample`]: crate::EventProcessingRuntime::prepare_sample
+    ///
     /// Inputs and definition are unchanged on failure. No second moments are formed.
     ///
     /// ```
@@ -1281,7 +1295,7 @@ impl ObservableBundleDefinition {
 
 #[derive(Debug, Default)]
 struct HistogramSampleBuilder {
-    bins: BTreeMap<usize, GroupBinContribution>,
+    bins: BTreeMap<usize, GroupBinContribution<f64>>,
     statistics: HistogramStatisticsSnapshot,
 }
 
@@ -1289,14 +1303,17 @@ impl HistogramSampleBuilder {
     fn add(&mut self, sample: &HistogramSample) -> Result<()> {
         for incoming in &sample.bins {
             let bin = self.bins.entry(incoming.index).or_default();
-            HistogramDeltaBuilder::check_sum(0.0, bin.projected_weight.value(), incoming.weight)?;
             HistogramDeltaBuilder::check_count(0, bin.entry_count, incoming.entry_count)?;
             HistogramDeltaBuilder::check_count(
                 0,
                 bin.mitigated_fill_count,
                 incoming.mitigated_fill_count,
             )?;
-            bin.projected_weight.add(incoming.weight);
+            bin.projected_weight.add(&incoming.weight);
+            // The recursive sum can stay finite while its correction rounds it to infinity.
+            if !bin.projected_weight.value().is_finite() {
+                return Err(ObservableError::InvalidMoments);
+            }
             bin.entry_count += incoming.entry_count;
             bin.mitigated_fill_count += incoming.mitigated_fill_count;
         }

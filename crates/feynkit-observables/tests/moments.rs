@@ -4,11 +4,11 @@ use bincode::config;
 use bincode::serde as bincode_serde;
 use feynkit_kinematics::FourMomentum;
 use feynkit_observables::{
-    Event, EventGroup, EventMetadata, EventProcessingRuntime, EventProcessingSettings,
-    FilterQuantity, HistogramBinPosition, HistogramSnapshot, MomentBasisSettings,
-    ObservableBinEntry, ObservableBundleDefinition, ObservableCoordinate, ObservableSnapshotBundle,
-    ParticleQuantitySettings, QuantityComputation, QuantityComputationSettings, QuantityEvaluator,
-    QuantitySettings,
+    DiscreteBinDomainSettings, Event, EventGroup, EventMetadata, EventProcessingRuntime,
+    EventProcessingSettings, FilterQuantity, HistogramBinPosition, HistogramSnapshot,
+    MomentBasisSettings, ObservableBinEntry, ObservableBundleDefinition, ObservableCoordinate,
+    ObservableSnapshotBundle, ParticleQuantitySettings, QuantityComputation,
+    QuantityComputationSettings, QuantityEvaluator, QuantitySettings,
 };
 use schemars::schema_for;
 use serde_json::{Value, json};
@@ -271,7 +271,7 @@ fn cos_theta_legendre_moments_match_their_closed_forms() {
 /// fills of one draw are exactly `45` times the moments `M_i` of
 /// `(3/8)(1 + c^2) sigma_T + (3/4)(1 - c^2) sigma_L + (3/4) c sigma_A`.
 #[test]
-fn helicity_cross_sections_are_recovered_exactly_from_three_moments() {
+fn helicity_cross_sections_are_recovered_exactly_from_monomial_and_legendre_moments() {
     let monomials = pz_settings(json!({"basis": "monomial", "degree": 2}));
     let legendre = pz_settings(json!({"basis": "legendre", "degree": 2}));
     let nodes = [
@@ -300,7 +300,15 @@ fn helicity_cross_sections_are_recovered_exactly_from_three_moments() {
         assert_eq!(5.0 * m2 - m0, 45.0 * sigma_t);
         assert_eq!(2.0 * m0 - 5.0 * m2, 45.0 * sigma_l);
         assert_eq!(2.0 * m1, 45.0 * sigma_a);
-        assert_eq!(sums(&legendre), [m0, m1, (3.0 * m2 - m0) / 2.0]);
+        let [l0, l1, l2] = sums(&legendre)[..] else {
+            panic!("three Legendre moments");
+        };
+        assert_eq!([l0, l1, l2], [m0, m1, (3.0 * m2 - m0) / 2.0]);
+        // sigma_T = (2/3) L_0 + (10/3) L_2, sigma_L = (1/3) L_0 - (10/3) L_2 and
+        // sigma_A = 2 L_1, with the exact dyadic numerators divided last.
+        assert_eq!((2.0 * l0 + 10.0 * l2) / 3.0, 45.0 * sigma_t);
+        assert_eq!((l0 - 10.0 * l2) / 3.0, 45.0 * sigma_l);
+        assert_eq!(2.0 * l1, 45.0 * sigma_a);
     }
 }
 
@@ -436,6 +444,12 @@ fn invalid_moment_definitions_are_rejected() {
             "moments": {"basis": "polynomials", "coefficients": [[1.0], []]}}),
         json!({"type": "particle", "pdgs": [6], "computation": "moments",
             "moments": {"basis": "monomial", "degree": usize::MAX}}),
+        json!({"type": "particle", "pdgs": [6], "computation": "moments",
+            "moments": {"basis": "monomial", "degree": isize::MAX}}),
+        json!({"type": "particle", "pdgs": [6], "computation": "moments",
+            "moments": {"basis": "legendre", "degree": isize::MAX}}),
+        json!({"type": "particle", "pdgs": [6], "computation": "moments",
+            "moments": {"basis": "legendre", "degree": isize::MAX / 8}}),
     ] {
         let invalid = quantity(invalid);
         assert!(
@@ -449,6 +463,27 @@ fn invalid_moment_definitions_are_rejected() {
             "computation": "moments", "moments": {"basis": "legendre", "order": 2}}))
         .is_err()
     );
+    for (domain, valid) in [
+        (json!({"type": "moments"}), true),
+        (json!({"type": "moments", "degree": 2}), false),
+        (json!({"type": "explicit_range", "min": 0, "max": 2}), true),
+        (
+            json!({"type": "explicit_range", "min": 0, "max": 2, "step": 1}),
+            false,
+        ),
+        (json!({"type": "single_bin"}), true),
+        (json!({"type": "single_bin", "min": 0}), false),
+        (json!({"type": "graph_ids", "min": 0}), false),
+        (json!({"type": "graph_group_ids", "min": 0}), false),
+        (json!({"type": "orientation_ids", "min": 0}), false),
+        (json!({"type": "sampling_channel_ids", "min": 0}), false),
+    ] {
+        let parsed = serde_json::from_value::<DiscreteBinDomainSettings>(domain.clone());
+        assert_eq!(parsed.is_ok(), valid, "{domain}");
+        if let Ok(parsed) = parsed {
+            assert_eq!(serde_json::to_value(parsed).unwrap(), domain);
+        }
+    }
 
     let definition = |patch: Value| {
         let mut settings = serde_json::to_value(cos_theta_settings(afb())).unwrap();

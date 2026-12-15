@@ -122,7 +122,7 @@ impl HistogramAccumulatorState {
         entries: impl IntoIterator<Item = (Option<HistogramBinPosition>, f64)>,
     ) -> Result<(), ObservableAccumulationError> {
         let mut statistics = HistogramStatisticsSnapshot::default();
-        let mut grouped = BTreeMap::<usize, GroupBinContribution>::new();
+        let mut grouped = BTreeMap::<usize, GroupBinContribution<f64>>::new();
         for (position, weight) in entries {
             let Some(position) = position.filter(|_| weight.is_finite()) else {
                 statistics.nan_value_count += 1;
@@ -136,7 +136,7 @@ impl HistogramAccumulatorState {
                     index
                 }
             };
-            grouped.entry(index).or_default().add_fill(weight, false);
+            grouped.entry(index).or_default().add_fill(&weight, false);
         }
         let sample = HistogramSample {
             observable_index: 0,
