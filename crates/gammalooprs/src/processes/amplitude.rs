@@ -2273,6 +2273,7 @@ impl AmplitudeGraph {
                                 subspace,
                                 eligible: true,
                                 origin: association.origin,
+                                soft_pinch_edges: Vec::new(),
                             }
                         })
                         .collect(),

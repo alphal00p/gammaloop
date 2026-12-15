@@ -19283,6 +19283,38 @@
       ]
     },
     {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.enabled",
+      "value_type": "boolean",
+      "description": "Apply the damping factor; disabled leaves local counterterms unchanged.",
+      "required": false,
+      "default": false,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.multiplier",
+      "value_type": "number",
+      "description": "Positive coefficient `c` of the radial term.",
+      "required": false,
+      "default": 1.0,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.radial_power",
+      "value_type": "integer",
+      "description": "Power `q` of the normalized squared radial displacement `delta_r^2`.",
+      "required": false,
+      "default": 1,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.scale_power",
+      "value_type": "integer",
+      "description": "Power `p` of the normalized soft scale `a`.",
+      "required": false,
+      "default": 4,
+      "possible_values": []
+    },
+    {
       "path": "runtime.subtraction.local_ct_settings.uv_localisation.dynamic_width",
       "value_type": "boolean",
       "description": "Derive the localization width dynamically from the sampled ultraviolet configuration.",
