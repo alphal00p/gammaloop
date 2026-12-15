@@ -69,7 +69,7 @@
             "source": {
               "identifier": "feynkit_graph::FeynmanDiagram",
               "file": "crates/feynkit-graph/src/lib.rs",
-              "line": 771,
+              "line": 864,
               "column": 1
             }
           }

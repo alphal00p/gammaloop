@@ -975,12 +975,12 @@
 <a href=#974 id=974 data-nosnippet>974</a>        };
 <a href=#975 id=975 data-nosnippet>975</a>        <span class="macro">insta::assert_snapshot!</span>(closure_graph.debug_dot(), @<span class="string">r"
 <a href=#976 id=976 data-nosnippet>976</a>        digraph {
-<a href=#977 id=977 data-nosnippet>977</a>          a;
-<a href=#978 id=978 data-nosnippet>978</a>          b;
-<a href=#979 id=979 data-nosnippet>979</a>          c;
-<a href=#980 id=980 data-nosnippet>980</a>          center;
-<a href=#981 id=981 data-nosnippet>981</a>          d;
-<a href=#982 id=982 data-nosnippet>982</a>          e;
+<a href=#977 id=977 data-nosnippet>977</a>          a[id=0];
+<a href=#978 id=978 data-nosnippet>978</a>          b[id=1];
+<a href=#979 id=979 data-nosnippet>979</a>          c[id=2];
+<a href=#980 id=980 data-nosnippet>980</a>          center[id=3];
+<a href=#981 id=981 data-nosnippet>981</a>          d[id=4];
+<a href=#982 id=982 data-nosnippet>982</a>          e[id=5];
 <a href=#983 id=983 data-nosnippet>983</a>
 <a href=#984 id=984 data-nosnippet>984</a>          a:0	-&gt; b:1	 [id=0 ];
 <a href=#985 id=985 data-nosnippet>985</a>          b:2	-&gt; c:3	 [id=1 ];
@@ -1004,12 +1004,12 @@
 <a href=#1003 id=1003 data-nosnippet>1003</a>        };
 <a href=#1004 id=1004 data-nosnippet>1004</a>        <span class="macro">insta::assert_snapshot!</span>(reduction_graph.debug_dot(), @<span class="string">r"
 <a href=#1005 id=1005 data-nosnippet>1005</a>        digraph {
-<a href=#1006 id=1006 data-nosnippet>1006</a>          a;
-<a href=#1007 id=1007 data-nosnippet>1007</a>          e;
-<a href=#1008 id=1008 data-nosnippet>1008</a>          d;
-<a href=#1009 id=1009 data-nosnippet>1009</a>          center;
-<a href=#1010 id=1010 data-nosnippet>1010</a>          c;
-<a href=#1011 id=1011 data-nosnippet>1011</a>          b;
+<a href=#1006 id=1006 data-nosnippet>1006</a>          a[id=0];
+<a href=#1007 id=1007 data-nosnippet>1007</a>          e[id=1];
+<a href=#1008 id=1008 data-nosnippet>1008</a>          d[id=2];
+<a href=#1009 id=1009 data-nosnippet>1009</a>          center[id=3];
+<a href=#1010 id=1010 data-nosnippet>1010</a>          c[id=4];
+<a href=#1011 id=1011 data-nosnippet>1011</a>          b[id=5];
 <a href=#1012 id=1012 data-nosnippet>1012</a>
 <a href=#1013 id=1013 data-nosnippet>1013</a>          a:0	-&gt; b:1	 [id=0 ];
 <a href=#1014 id=1014 data-nosnippet>1014</a>          b:2	-&gt; c:3	 [id=1 ];
@@ -1143,17 +1143,17 @@
 <a href=#1142 id=1142 data-nosnippet>1142</a>        };
 <a href=#1143 id=1143 data-nosnippet>1143</a>        <span class="macro">insta::assert_snapshot!</span>(closure_graph.debug_dot(), @<span class="string">r"
 <a href=#1144 id=1144 data-nosnippet>1144</a>        digraph {
-<a href=#1145 id=1145 data-nosnippet>1145</a>          bottom;
-<a href=#1146 id=1146 data-nosnippet>1146</a>          l2_a;
-<a href=#1147 id=1147 data-nosnippet>1147</a>          l2_b;
-<a href=#1148 id=1148 data-nosnippet>1148</a>          l3_a;
-<a href=#1149 id=1149 data-nosnippet>1149</a>          l3_b;
-<a href=#1150 id=1150 data-nosnippet>1150</a>          l3_c;
-<a href=#1151 id=1151 data-nosnippet>1151</a>          l4_a;
-<a href=#1152 id=1152 data-nosnippet>1152</a>          l4_b;
-<a href=#1153 id=1153 data-nosnippet>1153</a>          l4_c;
-<a href=#1154 id=1154 data-nosnippet>1154</a>          l4_d;
-<a href=#1155 id=1155 data-nosnippet>1155</a>          top;
+<a href=#1145 id=1145 data-nosnippet>1145</a>          bottom[id=0];
+<a href=#1146 id=1146 data-nosnippet>1146</a>          l2_a[id=1];
+<a href=#1147 id=1147 data-nosnippet>1147</a>          l2_b[id=2];
+<a href=#1148 id=1148 data-nosnippet>1148</a>          l3_a[id=3];
+<a href=#1149 id=1149 data-nosnippet>1149</a>          l3_b[id=4];
+<a href=#1150 id=1150 data-nosnippet>1150</a>          l3_c[id=5];
+<a href=#1151 id=1151 data-nosnippet>1151</a>          l4_a[id=6];
+<a href=#1152 id=1152 data-nosnippet>1152</a>          l4_b[id=7];
+<a href=#1153 id=1153 data-nosnippet>1153</a>          l4_c[id=8];
+<a href=#1154 id=1154 data-nosnippet>1154</a>          l4_d[id=9];
+<a href=#1155 id=1155 data-nosnippet>1155</a>          top[id=10];
 <a href=#1156 id=1156 data-nosnippet>1156</a>
 <a href=#1157 id=1157 data-nosnippet>1157</a>          l2_a:0	-&gt; l3_a:1	 [id=0 ];
 <a href=#1158 id=1158 data-nosnippet>1158</a>          l2_a:2	-&gt; l3_b:3	 [id=1 ];
@@ -1203,17 +1203,17 @@
 <a href=#1202 id=1202 data-nosnippet>1202</a>        };
 <a href=#1203 id=1203 data-nosnippet>1203</a>        <span class="macro">insta::assert_snapshot!</span>(reduction_graph.debug_dot(), @<span class="string">r"
 <a href=#1204 id=1204 data-nosnippet>1204</a>        digraph {
-<a href=#1205 id=1205 data-nosnippet>1205</a>          l4_d;
-<a href=#1206 id=1206 data-nosnippet>1206</a>          l4_c;
-<a href=#1207 id=1207 data-nosnippet>1207</a>          l2_b;
-<a href=#1208 id=1208 data-nosnippet>1208</a>          l3_a;
-<a href=#1209 id=1209 data-nosnippet>1209</a>          l4_a;
-<a href=#1210 id=1210 data-nosnippet>1210</a>          l3_c;
-<a href=#1211 id=1211 data-nosnippet>1211</a>          l3_b;
-<a href=#1212 id=1212 data-nosnippet>1212</a>          l4_b;
-<a href=#1213 id=1213 data-nosnippet>1213</a>          l2_a;
-<a href=#1214 id=1214 data-nosnippet>1214</a>          bottom;
-<a href=#1215 id=1215 data-nosnippet>1215</a>          top;
+<a href=#1205 id=1205 data-nosnippet>1205</a>          l4_d[id=0];
+<a href=#1206 id=1206 data-nosnippet>1206</a>          l4_c[id=1];
+<a href=#1207 id=1207 data-nosnippet>1207</a>          l2_b[id=2];
+<a href=#1208 id=1208 data-nosnippet>1208</a>          l3_a[id=3];
+<a href=#1209 id=1209 data-nosnippet>1209</a>          l4_a[id=4];
+<a href=#1210 id=1210 data-nosnippet>1210</a>          l3_c[id=5];
+<a href=#1211 id=1211 data-nosnippet>1211</a>          l3_b[id=6];
+<a href=#1212 id=1212 data-nosnippet>1212</a>          l4_b[id=7];
+<a href=#1213 id=1213 data-nosnippet>1213</a>          l2_a[id=8];
+<a href=#1214 id=1214 data-nosnippet>1214</a>          bottom[id=9];
+<a href=#1215 id=1215 data-nosnippet>1215</a>          top[id=10];
 <a href=#1216 id=1216 data-nosnippet>1216</a>
 <a href=#1217 id=1217 data-nosnippet>1217</a>          l2_a:0	-&gt; l3_a:1	 [id=0 ];
 <a href=#1218 id=1218 data-nosnippet>1218</a>          l2_a:2	-&gt; l3_b:3	 [id=1 ];

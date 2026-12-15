@@ -253,7 +253,7 @@
             "source": {
               "identifier": "linnet::parser::DotGraph",
               "file": "crates/linnet/src/parser/mod.rs",
-              "line": 212,
+              "line": 259,
               "column": 1
             }
           },

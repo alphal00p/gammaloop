@@ -735,8 +735,8 @@
 <a href=#734 id=734 data-nosnippet>734</a>            graph [projector=<span class="number">1</span>]
 <a href=#735 id=735 data-nosnippet>735</a>            edge [particle=H num=<span class="number">1 </span>mass=<span class="number">1</span>]
 <a href=#736 id=736 data-nosnippet>736</a>            node [num=<span class="number">1</span>]
-<a href=#737 id=737 data-nosnippet>737</a>            a -&gt; b [id=<span class="number">0 </span>lmb_id=<span class="number">0 </span>source=<span class="string">"{ufo_order:0}" </span>sink=<span class="string">"{ufo_order:0}"</span>]
-<a href=#738 id=738 data-nosnippet>738</a>            a -&gt; b [id=<span class="number">1 </span>mass=<span class="number">2 </span>source=<span class="string">"{ufo_order:1}" </span>sink=<span class="string">"{ufo_order:1}"</span>]
+<a href=#737 id=737 data-nosnippet>737</a>            a -&gt; b [id=<span class="number">0 </span>lmb_id=<span class="number">0</span>]
+<a href=#738 id=738 data-nosnippet>738</a>            a -&gt; b [id=<span class="number">1 </span>mass=<span class="number">2</span>]
 <a href=#739 id=739 data-nosnippet>739</a>        })<span class="question-mark">?</span>;
 <a href=#740 id=740 data-nosnippet>740</a>        <span class="kw">let </span>numerator = GS.emr_mom(EdgeIndex(<span class="number">0</span>), GS.cind(<span class="number">0</span>)).pow(<span class="number">2</span>) + Atom::one();
 <a href=#741 id=741 data-nosnippet>741</a>        <span class="kw">let </span><span class="kw-2">mut </span>coefficient = numerator;
@@ -948,10 +948,10 @@
 <a href=#947 id=947 data-nosnippet>947</a>            node [num=<span class="number">1</span>]
 <a href=#948 id=948 data-nosnippet>948</a>            incoming [style=invis]
 <a href=#949 id=949 data-nosnippet>949</a>            outgoing [style=invis]
-<a href=#950 id=950 data-nosnippet>950</a>            incoming -&gt; a [id=<span class="number">0 </span>sink=<span class="string">"{ufo_order:0}"</span>]
-<a href=#951 id=951 data-nosnippet>951</a>            a -&gt; b [id=<span class="number">1 </span>lmb_id=<span class="number">0 </span>source=<span class="string">"{ufo_order:1}" </span>sink=<span class="string">"{ufo_order:0}"</span>]
-<a href=#952 id=952 data-nosnippet>952</a>            a -&gt; b [id=<span class="number">2 </span>source=<span class="string">"{ufo_order:2}" </span>sink=<span class="string">"{ufo_order:1}"</span>]
-<a href=#953 id=953 data-nosnippet>953</a>            b -&gt; outgoing [id=<span class="number">3 </span>source=<span class="string">"{ufo_order:2}"</span>]
+<a href=#950 id=950 data-nosnippet>950</a>            incoming -&gt; a [id=<span class="number">0</span>]
+<a href=#951 id=951 data-nosnippet>951</a>            a -&gt; b [id=<span class="number">1 </span>lmb_id=<span class="number">0</span>]
+<a href=#952 id=952 data-nosnippet>952</a>            a -&gt; b [id=<span class="number">2</span>]
+<a href=#953 id=953 data-nosnippet>953</a>            b -&gt; outgoing [id=<span class="number">3</span>]
 <a href=#954 id=954 data-nosnippet>954</a>        }, <span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
 <a href=#955 id=955 data-nosnippet>955</a>        <span class="kw">let </span>owners = graph
 <a href=#956 id=956 data-nosnippet>956</a>            .full_filter()
@@ -1157,10 +1157,10 @@
 <a href=#1156 id=1156 data-nosnippet>1156</a>            node [num=<span class="number">1</span>]
 <a href=#1157 id=1157 data-nosnippet>1157</a>            incoming [style=invis]
 <a href=#1158 id=1158 data-nosnippet>1158</a>            outgoing [style=invis]
-<a href=#1159 id=1159 data-nosnippet>1159</a>            incoming -&gt; a [id=<span class="number">0 </span>sink=<span class="string">"{ufo_order:0}"</span>]
-<a href=#1160 id=1160 data-nosnippet>1160</a>            a -&gt; b [id=<span class="number">1 </span>lmb_id=<span class="number">0 </span>source=<span class="string">"{ufo_order:1}" </span>sink=<span class="string">"{ufo_order:0}"</span>]
-<a href=#1161 id=1161 data-nosnippet>1161</a>            a -&gt; b [id=<span class="number">2 </span>source=<span class="string">"{ufo_order:2}" </span>sink=<span class="string">"{ufo_order:1}"</span>]
-<a href=#1162 id=1162 data-nosnippet>1162</a>            b -&gt; outgoing [id=<span class="number">3 </span>source=<span class="string">"{ufo_order:2}"</span>]
+<a href=#1159 id=1159 data-nosnippet>1159</a>            incoming -&gt; a [id=<span class="number">0</span>]
+<a href=#1160 id=1160 data-nosnippet>1160</a>            a -&gt; b [id=<span class="number">1 </span>lmb_id=<span class="number">0</span>]
+<a href=#1161 id=1161 data-nosnippet>1161</a>            a -&gt; b [id=<span class="number">2</span>]
+<a href=#1162 id=1162 data-nosnippet>1162</a>            b -&gt; outgoing [id=<span class="number">3</span>]
 <a href=#1163 id=1163 data-nosnippet>1163</a>        }, <span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
 <a href=#1164 id=1164 data-nosnippet>1164</a>        <span class="kw">let </span>owners = graph
 <a href=#1165 id=1165 data-nosnippet>1165</a>            .full_filter()
@@ -1384,10 +1384,10 @@
 <a href=#1383 id=1383 data-nosnippet>1383</a>            node [num=<span class="number">1</span>]
 <a href=#1384 id=1384 data-nosnippet>1384</a>            incoming [style=invis]
 <a href=#1385 id=1385 data-nosnippet>1385</a>            outgoing [style=invis]
-<a href=#1386 id=1386 data-nosnippet>1386</a>            incoming -&gt; a [id=<span class="number">0 </span>sink=<span class="string">"{ufo_order:0}"</span>]
-<a href=#1387 id=1387 data-nosnippet>1387</a>            a -&gt; b [id=<span class="number">1 </span>lmb_id=<span class="number">0 </span>source=<span class="string">"{ufo_order:1}" </span>sink=<span class="string">"{ufo_order:0}"</span>]
-<a href=#1388 id=1388 data-nosnippet>1388</a>            a -&gt; b [id=<span class="number">2 </span>source=<span class="string">"{ufo_order:2}" </span>sink=<span class="string">"{ufo_order:1}"</span>]
-<a href=#1389 id=1389 data-nosnippet>1389</a>            b -&gt; outgoing [id=<span class="number">3 </span>source=<span class="string">"{ufo_order:2}"</span>]
+<a href=#1386 id=1386 data-nosnippet>1386</a>            incoming -&gt; a [id=<span class="number">0</span>]
+<a href=#1387 id=1387 data-nosnippet>1387</a>            a -&gt; b [id=<span class="number">1 </span>lmb_id=<span class="number">0</span>]
+<a href=#1388 id=1388 data-nosnippet>1388</a>            a -&gt; b [id=<span class="number">2</span>]
+<a href=#1389 id=1389 data-nosnippet>1389</a>            b -&gt; outgoing [id=<span class="number">3</span>]
 <a href=#1390 id=1390 data-nosnippet>1390</a>        }, <span class="kw-2">&amp;</span>model)<span class="question-mark">?</span>;
 <a href=#1391 id=1391 data-nosnippet>1391</a>        <span class="kw">let </span>owners = graph
 <a href=#1392 id=1392 data-nosnippet>1392</a>            .full_filter()

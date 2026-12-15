@@ -2,136 +2,937 @@
 <nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">feynkit_graph/</div>dot.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! DOT import: a finalized diagram together with the input data it does not store.
 <a href=#2 id=2 data-nosnippet>2</a>
 <a href=#3 id=3 data-nosnippet>3</a></span><span class="kw">use super</span>::{
-<a href=#4 id=4 data-nosnippet>4</a>    Arc, BTreeMap, BTreeSet, DiagramError, DiagramSourceMap, DotGraph, DotGraphSet, EdgeId,
-<a href=#5 id=5 data-nosnippet>5</a>    FeynmanDiagram, Model, VertexId,
-<a href=#6 id=6 data-nosnippet>6</a>};
-<a href=#7 id=7 data-nosnippet>7</a>
-<a href=#8 id=8 data-nosnippet>8</a><span class="doccomment">/// DOT attributes of a graph and of each of its vertices and edges, after defaults and
-<a href=#9 id=9 data-nosnippet>9</a>/// invisible-node attributes have been merged into every statement.
-<a href=#10 id=10 data-nosnippet>10</a>///
-<a href=#11 id=11 data-nosnippet>11</a>/// The maps are indexed by the finalized [`VertexId`] and [`EdgeId`]. An application can
-<a href=#12 id=12 data-nosnippet>12</a>/// read its own attributes from them, for example evaluator settings that FeynKit does
-<a href=#13 id=13 data-nosnippet>13</a>/// not interpret. Sewing merges the two legs of a cross-section initial state into one
-<a href=#14 id=14 data-nosnippet>14</a>/// edge; the incoming leg's values take precedence.
-<a href=#15 id=15 data-nosnippet>15</a></span><span class="attr">#[derive(Debug, Clone, Default, PartialEq, Eq)]
-<a href=#16 id=16 data-nosnippet>16</a></span><span class="kw">pub struct </span>DotAttributes {
-<a href=#17 id=17 data-nosnippet>17</a>    <span class="kw">pub </span>graph: BTreeMap&lt;String, String&gt;,
-<a href=#18 id=18 data-nosnippet>18</a>    <span class="kw">pub </span>vertices: Vec&lt;BTreeMap&lt;String, String&gt;&gt;,
-<a href=#19 id=19 data-nosnippet>19</a>    <span class="kw">pub </span>edges: Vec&lt;BTreeMap&lt;String, String&gt;&gt;,
-<a href=#20 id=20 data-nosnippet>20</a>}
-<a href=#21 id=21 data-nosnippet>21</a>
-<a href=#22 id=22 data-nosnippet>22</a><span class="doccomment">/// The local numerator fragments and the projector a DOT input wrote explicitly.
-<a href=#23 id=23 data-nosnippet>23</a>///
-<a href=#24 id=24 data-nosnippet>24</a>/// Every other fragment is one, and an omitted projector is one, until the model's
-<a href=#25 id=25 data-nosnippet>25</a>/// Feynman rules fill them in. The annotated dialect of [`FeynmanDiagram::to_dot`]
-<a href=#26 id=26 data-nosnippet>26</a>/// records a finalized diagram, so all of its factors are explicit.
-<a href=#27 id=27 data-nosnippet>27</a></span><span class="attr">#[derive(Debug, Clone, Default, PartialEq, Eq)]
-<a href=#28 id=28 data-nosnippet>28</a></span><span class="kw">pub struct </span>ExplicitFactors {
-<a href=#29 id=29 data-nosnippet>29</a>    <span class="kw">pub </span>vertices: BTreeSet&lt;VertexId&gt;,
-<a href=#30 id=30 data-nosnippet>30</a>    <span class="kw">pub </span>edges: BTreeSet&lt;EdgeId&gt;,
-<a href=#31 id=31 data-nosnippet>31</a>    <span class="kw">pub </span>projector: bool,
-<a href=#32 id=32 data-nosnippet>32</a>}
-<a href=#33 id=33 data-nosnippet>33</a>
-<a href=#34 id=34 data-nosnippet>34</a><span class="doccomment">/// A diagram read from DOT, with the attributes and explicit factors of its input.
-<a href=#35 id=35 data-nosnippet>35</a></span><span class="attr">#[derive(Debug, Clone)]
-<a href=#36 id=36 data-nosnippet>36</a></span><span class="kw">pub struct </span>DotDiagram {
-<a href=#37 id=37 data-nosnippet>37</a>    <span class="kw">pub </span>diagram: FeynmanDiagram,
-<a href=#38 id=38 data-nosnippet>38</a>    <span class="kw">pub </span>attributes: DotAttributes,
-<a href=#39 id=39 data-nosnippet>39</a>    <span class="kw">pub </span>explicit: ExplicitFactors,
-<a href=#40 id=40 data-nosnippet>40</a>    <span class="doccomment">/// The finalized vertex and edge of each DOT vertex and edge.
-<a href=#41 id=41 data-nosnippet>41</a>    </span><span class="kw">pub </span>source_map: DiagramSourceMap,
-<a href=#42 id=42 data-nosnippet>42</a>}
-<a href=#43 id=43 data-nosnippet>43</a>
-<a href=#44 id=44 data-nosnippet>44</a><span class="kw">impl </span>DotDiagram {
-<a href=#45 id=45 data-nosnippet>45</a>    <span class="doccomment">/// Parse compact model-aware DOT or the annotated dialect emitted by
-<a href=#46 id=46 data-nosnippet>46</a>    /// [`FeynmanDiagram::to_dot`].
-<a href=#47 id=47 data-nosnippet>47</a>    </span><span class="kw">pub fn </span>from_dot(model: <span class="kw">impl </span>Into&lt;Arc&lt;Model&gt;&gt;, input: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DiagramError&gt; {
-<a href=#48 id=48 data-nosnippet>48</a>        <span class="kw">let </span>parsed: DotGraph = DotGraph::from_string(input)
-<a href=#49 id=49 data-nosnippet>49</a>            .map_err(|error| DiagramError::DotParse(error.to_string()))<span class="question-mark">?</span>;
-<a href=#50 id=50 data-nosnippet>50</a>        <span class="self">Self</span>::from_dot_graph(model.into(), parsed)
-<a href=#51 id=51 data-nosnippet>51</a>    }
-<a href=#52 id=52 data-nosnippet>52</a>
-<a href=#53 id=53 data-nosnippet>53</a>    <span class="doccomment">/// Parse every graph of one DOT document, in document order.
-<a href=#54 id=54 data-nosnippet>54</a>    ///
-<a href=#55 id=55 data-nosnippet>55</a>    /// Each graph may use either dialect. Annotated exports must carry the
-<a href=#56 id=56 data-nosnippet>56</a>    /// fingerprint of `model`.
-<a href=#57 id=57 data-nosnippet>57</a>    </span><span class="kw">pub fn </span>from_dot_set(
-<a href=#58 id=58 data-nosnippet>58</a>        model: <span class="kw">impl </span>Into&lt;Arc&lt;Model&gt;&gt;,
-<a href=#59 id=59 data-nosnippet>59</a>        input: <span class="kw-2">&amp;</span>str,
-<a href=#60 id=60 data-nosnippet>60</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="self">Self</span>&gt;, DiagramError&gt; {
-<a href=#61 id=61 data-nosnippet>61</a>        <span class="kw">let </span>model = model.into();
-<a href=#62 id=62 data-nosnippet>62</a>        <span class="kw">let </span>parsed = DotGraphSet::from_string(input)
-<a href=#63 id=63 data-nosnippet>63</a>            .map_err(|error| DiagramError::DotParse(error.to_string()))<span class="question-mark">?</span>;
-<a href=#64 id=64 data-nosnippet>64</a>        parsed
-<a href=#65 id=65 data-nosnippet>65</a>            .set
-<a href=#66 id=66 data-nosnippet>66</a>            .into_iter()
-<a href=#67 id=67 data-nosnippet>67</a>            .zip(parsed.global_data)
-<a href=#68 id=68 data-nosnippet>68</a>            .map(|(graph, global_data)| {
-<a href=#69 id=69 data-nosnippet>69</a>                <span class="self">Self</span>::from_dot_graph(Arc::clone(<span class="kw-2">&amp;</span>model), DotGraph { graph, global_data })
-<a href=#70 id=70 data-nosnippet>70</a>            })
-<a href=#71 id=71 data-nosnippet>71</a>            .collect()
-<a href=#72 id=72 data-nosnippet>72</a>    }
-<a href=#73 id=73 data-nosnippet>73</a>
-<a href=#74 id=74 data-nosnippet>74</a>    <span class="doccomment">/// Read one parsed DOT graph in its dialect, as [`Self::from_dot`] does.
-<a href=#75 id=75 data-nosnippet>75</a>    ///
-<a href=#76 id=76 data-nosnippet>76</a>    /// An application can rewrite its own attributes of a parsed graph before
-<a href=#77 id=77 data-nosnippet>77</a>    /// FeynKit reads it.
-<a href=#78 id=78 data-nosnippet>78</a>    ///
-<a href=#79 id=79 data-nosnippet>79</a>    /// ```no_run
-<a href=#80 id=80 data-nosnippet>80</a>    /// # use std::sync::Arc;
-<a href=#81 id=81 data-nosnippet>81</a>    /// # use feynkit_graph::{DiagramError, DotDiagram};
-<a href=#82 id=82 data-nosnippet>82</a>    /// # use feynkit_model::Model;
-<a href=#83 id=83 data-nosnippet>83</a>    /// # use linnet::parser::DotGraph;
-<a href=#84 id=84 data-nosnippet>84</a>    /// # fn example(model: Arc&lt;Model&gt;, input: &amp;str) -&gt; Result&lt;(), DiagramError&gt; {
-<a href=#85 id=85 data-nosnippet>85</a>    /// let parsed = DotGraph::from_string(input)
-<a href=#86 id=86 data-nosnippet>86</a>    ///     .map_err(|error| DiagramError::DotParse(error.to_string()))?;
-<a href=#87 id=87 data-nosnippet>87</a>    /// let diagram = DotDiagram::from_dot_graph(model, parsed)?;
-<a href=#88 id=88 data-nosnippet>88</a>    /// # Ok(()) }
-<a href=#89 id=89 data-nosnippet>89</a>    /// ```
-<a href=#90 id=90 data-nosnippet>90</a>    ///
-<a href=#91 id=91 data-nosnippet>91</a>    /// # Errors
-<a href=#92 id=92 data-nosnippet>92</a>    /// Returns the dialect's model, attribute or finalization error.
-<a href=#93 id=93 data-nosnippet>93</a>    </span><span class="kw">pub fn </span>from_dot_graph(model: Arc&lt;Model&gt;, parsed: DotGraph) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DiagramError&gt; {
-<a href=#94 id=94 data-nosnippet>94</a>        <span class="kw">if </span><span class="self">Self</span>::is_annotated(<span class="kw-2">&amp;</span>parsed) {
-<a href=#95 id=95 data-nosnippet>95</a>            <span class="kw">return </span>FeynmanDiagram::from_annotated_dot(model, parsed);
-<a href=#96 id=96 data-nosnippet>96</a>        }
-<a href=#97 id=97 data-nosnippet>97</a>        FeynmanDiagram::from_compact_dot(model, parsed)
-<a href=#98 id=98 data-nosnippet>98</a>    }
-<a href=#99 id=99 data-nosnippet>99</a>
-<a href=#100 id=100 data-nosnippet>100</a>    <span class="doccomment">/// Whether `parsed` uses the annotated dialect of [`FeynmanDiagram::to_dot`]
-<a href=#101 id=101 data-nosnippet>101</a>    /// rather than compact DOT.
-<a href=#102 id=102 data-nosnippet>102</a>    ///
-<a href=#103 id=103 data-nosnippet>103</a>    /// ```
-<a href=#104 id=104 data-nosnippet>104</a>    /// # use feynkit_graph::DotDiagram;
-<a href=#105 id=105 data-nosnippet>105</a>    /// # use linnet::parser::DotGraph;
-<a href=#106 id=106 data-nosnippet>106</a>    /// let compact = DotGraph::from_string("digraph { a -&gt; b [particle=\"a\"]; }").unwrap();
-<a href=#107 id=107 data-nosnippet>107</a>    /// assert!(!DotDiagram::is_annotated(&amp;compact));
-<a href=#108 id=108 data-nosnippet>108</a>    /// ```
-<a href=#109 id=109 data-nosnippet>109</a>    </span><span class="attr">#[must_use]
-<a href=#110 id=110 data-nosnippet>110</a>    </span><span class="kw">pub fn </span>is_annotated(parsed: <span class="kw-2">&amp;</span>DotGraph) -&gt; bool {
-<a href=#111 id=111 data-nosnippet>111</a>        [
-<a href=#112 id=112 data-nosnippet>112</a>            <span class="string">"model_fingerprint"</span>,
-<a href=#113 id=113 data-nosnippet>113</a>            <span class="string">"feynkit_name"</span>,
-<a href=#114 id=114 data-nosnippet>114</a>            <span class="string">"half_edge_order"</span>,
-<a href=#115 id=115 data-nosnippet>115</a>            <span class="string">"loop_momentum_basis"</span>,
-<a href=#116 id=116 data-nosnippet>116</a>            <span class="string">"cuts"</span>,
-<a href=#117 id=117 data-nosnippet>117</a>            <span class="string">"topology_threshold_candidates"</span>,
-<a href=#118 id=118 data-nosnippet>118</a>        ]
-<a href=#119 id=119 data-nosnippet>119</a>        .iter()
-<a href=#120 id=120 data-nosnippet>120</a>        .any(|key| parsed.global_data.statements.contains_key(<span class="kw-2">*</span>key))
-<a href=#121 id=121 data-nosnippet>121</a>            <span class="comment">// Vertex bindings also identify partial annotated exports.
-<a href=#122 id=122 data-nosnippet>122</a>            </span>|| parsed.iter_nodes().any(|(<span class="kw">_</span>, <span class="kw">_</span>, vertex)| {
-<a href=#123 id=123 data-nosnippet>123</a>                [
-<a href=#124 id=124 data-nosnippet>124</a>                    <span class="string">"interaction_id"</span>,
-<a href=#125 id=125 data-nosnippet>125</a>                    <span class="string">"feynkit_name"</span>,
-<a href=#126 id=126 data-nosnippet>126</a>                    <span class="string">"numerator"</span>,
-<a href=#127 id=127 data-nosnippet>127</a>                    <span class="string">"external_state"</span>,
-<a href=#128 id=128 data-nosnippet>128</a>                    <span class="string">"external_index"</span>,
-<a href=#129 id=129 data-nosnippet>129</a>                    <span class="string">"external_connection"</span>,
-<a href=#130 id=130 data-nosnippet>130</a>                ]
-<a href=#131 id=131 data-nosnippet>131</a>                .iter()
-<a href=#132 id=132 data-nosnippet>132</a>                .any(|key| vertex.statements.contains_key(<span class="kw-2">*</span>key))
-<a href=#133 id=133 data-nosnippet>133</a>            })
-<a href=#134 id=134 data-nosnippet>134</a>    }
-<a href=#135 id=135 data-nosnippet>135</a>}
+<a href=#4 id=4 data-nosnippet>4</a>    Arc, Atom, BTreeMap, BTreeSet, DiagramError, DiagramNumerator, DiagramSourceMap, DotGraph,
+<a href=#5 id=5 data-nosnippet>5</a>    DotGraphSet, EdgeId, FeynmanDiagram, Model, NumeratorInterface, NumeratorSource,
+<a href=#6 id=6 data-nosnippet>6</a>    PartialStructure, SymbolicTensor, VertexId,
+<a href=#7 id=7 data-nosnippet>7</a>};
+<a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span>serde::de::DeserializeOwned;
+<a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span>std::str::FromStr;
+<a href=#10 id=10 data-nosnippet>10</a>
+<a href=#11 id=11 data-nosnippet>11</a><span class="doccomment">/// DOT attributes of a graph and of each of its vertices and edges, after defaults and
+<a href=#12 id=12 data-nosnippet>12</a>/// invisible-node attributes have been merged into every statement.
+<a href=#13 id=13 data-nosnippet>13</a>///
+<a href=#14 id=14 data-nosnippet>14</a>/// The maps are indexed by the finalized [`VertexId`] and [`EdgeId`]. An application can
+<a href=#15 id=15 data-nosnippet>15</a>/// read its own attributes from them, for example evaluator settings that FeynKit does
+<a href=#16 id=16 data-nosnippet>16</a>/// not interpret.
+<a href=#17 id=17 data-nosnippet>17</a>///
+<a href=#18 id=18 data-nosnippet>18</a>/// For the [`DotDialect::Annotated`] dialect they hold only the statements FeynKit did
+<a href=#19 id=19 data-nosnippet>19</a>/// not consume: every key of [`DotDiagram::ANNOTATED_KEYS`] is removed, so each layer
+<a href=#20 id=20 data-nosnippet>20</a>/// reads its own keys and finds only the rest. For [`DotDialect::Compact`] they hold
+<a href=#21 id=21 data-nosnippet>21</a>/// every statement, since an application shares some keys with FeynKit there (see
+<a href=#22 id=22 data-nosnippet>22</a>/// [`DotDiagram::COMPACT_KEYS`]). Sewing merges the two legs of a cross-section initial
+<a href=#23 id=23 data-nosnippet>23</a>/// state into one edge; the incoming leg's values take precedence.
+<a href=#24 id=24 data-nosnippet>24</a>///
+<a href=#25 id=25 data-nosnippet>25</a>/// ```
+<a href=#26 id=26 data-nosnippet>26</a>/// # use feynkit_graph::{DiagramError, DotDiagram, FeynmanDiagram};
+<a href=#27 id=27 data-nosnippet>27</a>/// # fn example(diagram: &amp;FeynmanDiagram) -&gt; Result&lt;(), DiagramError&gt; {
+<a href=#28 id=28 data-nosnippet>28</a>/// let mut annotated = diagram.to_dot_graph()?;
+<a href=#29 id=29 data-nosnippet>29</a>/// annotated.global_data.statements.insert("tool".into(), "x".into());
+<a href=#30 id=30 data-nosnippet>30</a>/// let dot = DotDiagram::from_dot_graph(diagram.model_arc(), annotated)?;
+<a href=#31 id=31 data-nosnippet>31</a>/// // Only the statement FeynKit does not own is left for the application.
+<a href=#32 id=32 data-nosnippet>32</a>/// assert_eq!(dot.attributes.graph.keys().collect::&lt;Vec&lt;_&gt;&gt;(), ["tool"]);
+<a href=#33 id=33 data-nosnippet>33</a>/// # Ok(()) }
+<a href=#34 id=34 data-nosnippet>34</a>/// ```
+<a href=#35 id=35 data-nosnippet>35</a></span><span class="attr">#[derive(Debug, Clone, Default, PartialEq, Eq)]
+<a href=#36 id=36 data-nosnippet>36</a></span><span class="kw">pub struct </span>DotAttributes {
+<a href=#37 id=37 data-nosnippet>37</a>    <span class="kw">pub </span>graph: BTreeMap&lt;String, String&gt;,
+<a href=#38 id=38 data-nosnippet>38</a>    <span class="kw">pub </span>vertices: Vec&lt;BTreeMap&lt;String, String&gt;&gt;,
+<a href=#39 id=39 data-nosnippet>39</a>    <span class="kw">pub </span>edges: Vec&lt;BTreeMap&lt;String, String&gt;&gt;,
+<a href=#40 id=40 data-nosnippet>40</a>}
+<a href=#41 id=41 data-nosnippet>41</a>
+<a href=#42 id=42 data-nosnippet>42</a><span class="kw">impl </span>DotAttributes {
+<a href=#43 id=43 data-nosnippet>43</a>    <span class="doccomment">/// The statements of `parsed` whose keys `owned` does not list, indexed by DOT node
+<a href=#44 id=44 data-nosnippet>44</a>    /// and edge.
+<a href=#45 id=45 data-nosnippet>45</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>unconsumed(parsed: <span class="kw-2">&amp;</span>DotGraph, owned: <span class="kw-2">&amp;</span>DotKeys) -&gt; <span class="self">Self </span>{
+<a href=#46 id=46 data-nosnippet>46</a>        <span class="kw">let </span>unowned = |statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;, entity| {
+<a href=#47 id=47 data-nosnippet>47</a>            statements
+<a href=#48 id=48 data-nosnippet>48</a>                .iter()
+<a href=#49 id=49 data-nosnippet>49</a>                .filter(|(key, <span class="kw">_</span>)| owned.get(entity, key).is_none())
+<a href=#50 id=50 data-nosnippet>50</a>                .map(|(key, value)| (key.clone(), value.clone()))
+<a href=#51 id=51 data-nosnippet>51</a>                .collect()
+<a href=#52 id=52 data-nosnippet>52</a>        };
+<a href=#53 id=53 data-nosnippet>53</a>        <span class="self">Self </span>{
+<a href=#54 id=54 data-nosnippet>54</a>            graph: unowned(<span class="kw-2">&amp;</span>parsed.global_data.statements, DotEntity::Graph),
+<a href=#55 id=55 data-nosnippet>55</a>            vertices: parsed
+<a href=#56 id=56 data-nosnippet>56</a>                .iter_nodes()
+<a href=#57 id=57 data-nosnippet>57</a>                .map(|(<span class="kw">_</span>, <span class="kw">_</span>, data)| unowned(<span class="kw-2">&amp;</span>data.statements, DotEntity::Vertex))
+<a href=#58 id=58 data-nosnippet>58</a>                .collect(),
+<a href=#59 id=59 data-nosnippet>59</a>            edges: parsed
+<a href=#60 id=60 data-nosnippet>60</a>                .iter_edges()
+<a href=#61 id=61 data-nosnippet>61</a>                .map(|(<span class="kw">_</span>, <span class="kw">_</span>, data)| unowned(<span class="kw-2">&amp;</span>data.data.statements, DotEntity::Edge))
+<a href=#62 id=62 data-nosnippet>62</a>                .collect(),
+<a href=#63 id=63 data-nosnippet>63</a>        }
+<a href=#64 id=64 data-nosnippet>64</a>    }
+<a href=#65 id=65 data-nosnippet>65</a>}
+<a href=#66 id=66 data-nosnippet>66</a>
+<a href=#67 id=67 data-nosnippet>67</a><span class="doccomment">/// The part of a DOT graph a statement belongs to.
+<a href=#68 id=68 data-nosnippet>68</a>///
+<a href=#69 id=69 data-nosnippet>69</a>/// ```
+<a href=#70 id=70 data-nosnippet>70</a>/// # use feynkit_graph::{DotDiagram, DotEntity, DotKeys};
+<a href=#71 id=71 data-nosnippet>71</a>/// let keys = DotDiagram::COMPACT_KEYS;
+<a href=#72 id=72 data-nosnippet>72</a>/// assert!(keys.get(DotEntity::Edge, DotKeys::IS_CUT).is_some());
+<a href=#73 id=73 data-nosnippet>73</a>/// assert!(keys.get(DotEntity::Vertex, DotKeys::IS_CUT).is_none());
+<a href=#74 id=74 data-nosnippet>74</a>/// ```
+<a href=#75 id=75 data-nosnippet>75</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+<a href=#76 id=76 data-nosnippet>76</a></span><span class="kw">pub enum </span>DotEntity {
+<a href=#77 id=77 data-nosnippet>77</a>    Graph,
+<a href=#78 id=78 data-nosnippet>78</a>    Vertex,
+<a href=#79 id=79 data-nosnippet>79</a>    Edge,
+<a href=#80 id=80 data-nosnippet>80</a>}
+<a href=#81 id=81 data-nosnippet>81</a>
+<a href=#82 id=82 data-nosnippet>82</a><span class="doccomment">/// Whether FeynKit's compact reader rebuilds a key that a DOT input leaves out, and so
+<a href=#83 id=83 data-nosnippet>83</a>/// whether a short (compact) export may omit it.
+<a href=#84 id=84 data-nosnippet>84</a>///
+<a href=#85 id=85 data-nosnippet>85</a>/// The classification of an annotated key says whether the short level needs to carry
+<a href=#86 id=86 data-nosnippet>86</a>/// its information; that of a compact key, whether the short level writes it.
+<a href=#87 id=87 data-nosnippet>87</a>///
+<a href=#88 id=88 data-nosnippet>88</a>/// ```
+<a href=#89 id=89 data-nosnippet>89</a>/// # use feynkit_graph::{DotDiagram, DotEntity, DotKeyInference, DotKeys};
+<a href=#90 id=90 data-nosnippet>90</a>/// let numerator = DotDiagram::COMPACT_KEYS.get(DotEntity::Vertex, DotKeys::NUM).unwrap();
+<a href=#91 id=91 data-nosnippet>91</a>/// assert_eq!(numerator.inference, DotKeyInference::Conditional);
+<a href=#92 id=92 data-nosnippet>92</a>/// ```
+<a href=#93 id=93 data-nosnippet>93</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+<a href=#94 id=94 data-nosnippet>94</a></span><span class="kw">pub enum </span>DotKeyInference {
+<a href=#95 id=95 data-nosnippet>95</a>    <span class="doccomment">/// The compact reader cannot rebuild the value, so the short level always writes it.
+<a href=#96 id=96 data-nosnippet>96</a>    </span>Required,
+<a href=#97 id=97 data-nosnippet>97</a>    <span class="doccomment">/// The compact reader rebuilds some values: a default, the model's rule, the only
+<a href=#98 id=98 data-nosnippet>98</a>    /// matching interaction, or the enumerated cuts or loop basis. The short level writes
+<a href=#99 id=99 data-nosnippet>99</a>    /// the key only when the rebuilt value would differ from the diagram's.
+<a href=#100 id=100 data-nosnippet>100</a>    </span>Conditional,
+<a href=#101 id=101 data-nosnippet>101</a>    <span class="doccomment">/// The compact reader always rebuilds the value from the other keys and the model,
+<a href=#102 id=102 data-nosnippet>102</a>    /// so the short level omits the key.
+<a href=#103 id=103 data-nosnippet>103</a>    </span>Inferred,
+<a href=#104 id=104 data-nosnippet>104</a>}
+<a href=#105 id=105 data-nosnippet>105</a>
+<a href=#106 id=106 data-nosnippet>106</a><span class="doccomment">/// One key FeynKit owns, with whether the compact reader rebuilds it.
+<a href=#107 id=107 data-nosnippet>107</a>///
+<a href=#108 id=108 data-nosnippet>108</a>/// ```
+<a href=#109 id=109 data-nosnippet>109</a>/// # use feynkit_graph::{DotKey, DotKeyInference, DotKeys};
+<a href=#110 id=110 data-nosnippet>110</a>/// let key = DotKey::inferred(DotKeys::LOOP_MOMENTUM_BASIS);
+<a href=#111 id=111 data-nosnippet>111</a>/// assert_eq!(key.inference, DotKeyInference::Inferred);
+<a href=#112 id=112 data-nosnippet>112</a>/// ```
+<a href=#113 id=113 data-nosnippet>113</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+<a href=#114 id=114 data-nosnippet>114</a></span><span class="kw">pub struct </span>DotKey {
+<a href=#115 id=115 data-nosnippet>115</a>    <span class="kw">pub </span>name: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#116 id=116 data-nosnippet>116</a>    <span class="kw">pub </span>inference: DotKeyInference,
+<a href=#117 id=117 data-nosnippet>117</a>}
+<a href=#118 id=118 data-nosnippet>118</a>
+<a href=#119 id=119 data-nosnippet>119</a><span class="kw">impl </span>DotKey {
+<a href=#120 id=120 data-nosnippet>120</a>    <span class="doccomment">/// A key the compact reader cannot rebuild; see [`DotKeyInference::Required`].
+<a href=#121 id=121 data-nosnippet>121</a>    ///
+<a href=#122 id=122 data-nosnippet>122</a>    /// ```
+<a href=#123 id=123 data-nosnippet>123</a>    /// # use feynkit_graph::{DotKey, DotKeyInference, DotKeys};
+<a href=#124 id=124 data-nosnippet>124</a>    /// assert_eq!(DotKey::required(DotKeys::PARTICLE).inference, DotKeyInference::Required);
+<a href=#125 id=125 data-nosnippet>125</a>    /// ```
+<a href=#126 id=126 data-nosnippet>126</a>    </span><span class="attr">#[must_use]
+<a href=#127 id=127 data-nosnippet>127</a>    </span><span class="kw">pub const fn </span>required(name: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str) -&gt; <span class="self">Self </span>{
+<a href=#128 id=128 data-nosnippet>128</a>        <span class="self">Self </span>{
+<a href=#129 id=129 data-nosnippet>129</a>            name,
+<a href=#130 id=130 data-nosnippet>130</a>            inference: DotKeyInference::Required,
+<a href=#131 id=131 data-nosnippet>131</a>        }
+<a href=#132 id=132 data-nosnippet>132</a>    }
+<a href=#133 id=133 data-nosnippet>133</a>
+<a href=#134 id=134 data-nosnippet>134</a>    <span class="doccomment">/// A key the compact reader rebuilds for some values; see
+<a href=#135 id=135 data-nosnippet>135</a>    /// [`DotKeyInference::Conditional`].
+<a href=#136 id=136 data-nosnippet>136</a>    ///
+<a href=#137 id=137 data-nosnippet>137</a>    /// ```
+<a href=#138 id=138 data-nosnippet>138</a>    /// # use feynkit_graph::{DotKey, DotKeyInference, DotKeys};
+<a href=#139 id=139 data-nosnippet>139</a>    /// assert_eq!(DotKey::conditional(DotKeys::CUTS).inference, DotKeyInference::Conditional);
+<a href=#140 id=140 data-nosnippet>140</a>    /// ```
+<a href=#141 id=141 data-nosnippet>141</a>    </span><span class="attr">#[must_use]
+<a href=#142 id=142 data-nosnippet>142</a>    </span><span class="kw">pub const fn </span>conditional(name: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str) -&gt; <span class="self">Self </span>{
+<a href=#143 id=143 data-nosnippet>143</a>        <span class="self">Self </span>{
+<a href=#144 id=144 data-nosnippet>144</a>            name,
+<a href=#145 id=145 data-nosnippet>145</a>            inference: DotKeyInference::Conditional,
+<a href=#146 id=146 data-nosnippet>146</a>        }
+<a href=#147 id=147 data-nosnippet>147</a>    }
+<a href=#148 id=148 data-nosnippet>148</a>
+<a href=#149 id=149 data-nosnippet>149</a>    <span class="doccomment">/// A key the compact reader always rebuilds; see [`DotKeyInference::Inferred`].
+<a href=#150 id=150 data-nosnippet>150</a>    ///
+<a href=#151 id=151 data-nosnippet>151</a>    /// ```
+<a href=#152 id=152 data-nosnippet>152</a>    /// # use feynkit_graph::{DotKey, DotKeyInference, DotKeys};
+<a href=#153 id=153 data-nosnippet>153</a>    /// assert_eq!(DotKey::inferred(DotKeys::PDG).inference, DotKeyInference::Inferred);
+<a href=#154 id=154 data-nosnippet>154</a>    /// ```
+<a href=#155 id=155 data-nosnippet>155</a>    </span><span class="attr">#[must_use]
+<a href=#156 id=156 data-nosnippet>156</a>    </span><span class="kw">pub const fn </span>inferred(name: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str) -&gt; <span class="self">Self </span>{
+<a href=#157 id=157 data-nosnippet>157</a>        <span class="self">Self </span>{
+<a href=#158 id=158 data-nosnippet>158</a>            name,
+<a href=#159 id=159 data-nosnippet>159</a>            inference: DotKeyInference::Inferred,
+<a href=#160 id=160 data-nosnippet>160</a>        }
+<a href=#161 id=161 data-nosnippet>161</a>    }
+<a href=#162 id=162 data-nosnippet>162</a>}
+<a href=#163 id=163 data-nosnippet>163</a>
+<a href=#164 id=164 data-nosnippet>164</a><span class="doccomment">/// The DOT statement keys FeynKit owns in one dialect, for the graph, its vertices and
+<a href=#165 id=165 data-nosnippet>165</a>/// its edges.
+<a href=#166 id=166 data-nosnippet>166</a>///
+<a href=#167 id=167 data-nosnippet>167</a>/// Every key name is defined once, as an associated constant of this type. The dialect
+<a href=#168 id=168 data-nosnippet>168</a>/// registries [`DotDiagram::ANNOTATED_KEYS`] and [`DotDiagram::COMPACT_KEYS`] list them
+<a href=#169 id=169 data-nosnippet>169</a>/// with their [`DotKeyInference`], and FeynKit's DOT writer and readers use the same
+<a href=#170 id=170 data-nosnippet>170</a>/// constants. Keys of the DOT syntax that linnet consumes (`id`, `dir`, `source`,
+<a href=#171 id=171 data-nosnippet>171</a>/// `sink`, invisible endpoints) are not FeynKit's and are not listed.
+<a href=#172 id=172 data-nosnippet>172</a>///
+<a href=#173 id=173 data-nosnippet>173</a>/// ```
+<a href=#174 id=174 data-nosnippet>174</a>/// # use feynkit_graph::{DotDiagram, DotEntity, DotKeys};
+<a href=#175 id=175 data-nosnippet>175</a>/// let annotated = DotDiagram::ANNOTATED_KEYS;
+<a href=#176 id=176 data-nosnippet>176</a>/// assert!(annotated.get(DotEntity::Graph, DotKeys::MODEL_FINGERPRINT).is_some());
+<a href=#177 id=177 data-nosnippet>177</a>/// let compact = DotDiagram::COMPACT_KEYS;
+<a href=#178 id=178 data-nosnippet>178</a>/// assert!(compact.get(DotEntity::Edge, DotKeys::PARTICLE_ID).is_none());
+<a href=#179 id=179 data-nosnippet>179</a>/// ```
+<a href=#180 id=180 data-nosnippet>180</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+<a href=#181 id=181 data-nosnippet>181</a></span><span class="kw">pub struct </span>DotKeys {
+<a href=#182 id=182 data-nosnippet>182</a>    <span class="kw">pub </span>graph: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>[DotKey],
+<a href=#183 id=183 data-nosnippet>183</a>    <span class="kw">pub </span>vertex: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>[DotKey],
+<a href=#184 id=184 data-nosnippet>184</a>    <span class="kw">pub </span>edge: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>[DotKey],
+<a href=#185 id=185 data-nosnippet>185</a>}
+<a href=#186 id=186 data-nosnippet>186</a>
+<a href=#187 id=187 data-nosnippet>187</a><span class="kw">impl </span>DotKeys {
+<a href=#188 id=188 data-nosnippet>188</a>    <span class="doccomment">/// Annotated graph and vertex: the graph's JSON optional name, or the vertex name.
+<a href=#189 id=189 data-nosnippet>189</a>    </span><span class="kw">pub const </span>FEYNKIT_NAME: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"feynkit_name"</span>;
+<a href=#190 id=190 data-nosnippet>190</a>    <span class="doccomment">/// Annotated graph: the structure fingerprint of the model the diagram is bound to.
+<a href=#191 id=191 data-nosnippet>191</a>    </span><span class="kw">pub const </span>MODEL_FINGERPRINT: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"model_fingerprint"</span>;
+<a href=#192 id=192 data-nosnippet>192</a>    <span class="doccomment">/// Annotated graph: the integer symmetry factor.
+<a href=#193 id=193 data-nosnippet>193</a>    </span><span class="kw">pub const </span>SYMMETRY_FACTOR: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"symmetry_factor"</span>;
+<a href=#194 id=194 data-nosnippet>194</a>    <span class="doccomment">/// Graph, both dialects: the overall factor expression.
+<a href=#195 id=195 data-nosnippet>195</a>    </span><span class="kw">pub const </span>OVERALL_FACTOR: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"overall_factor"</span>;
+<a href=#196 id=196 data-nosnippet>196</a>    <span class="doccomment">/// Annotated graph, vertex and edge: a numerator expression.
+<a href=#197 id=197 data-nosnippet>197</a>    </span><span class="kw">pub const </span>NUMERATOR: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"numerator"</span>;
+<a href=#198 id=198 data-nosnippet>198</a>    <span class="doccomment">/// Annotated graph: whether the graph numerator is `derived` or `explicit`.
+<a href=#199 id=199 data-nosnippet>199</a>    </span><span class="kw">pub const </span>NUMERATOR_SOURCE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"numerator_source"</span>;
+<a href=#200 id=200 data-nosnippet>200</a>    <span class="doccomment">/// Annotated graph, vertex and edge, and compact vertex and edge: the tensor ports
+<a href=#201 id=201 data-nosnippet>201</a>    /// of the numerator.
+<a href=#202 id=202 data-nosnippet>202</a>    </span><span class="kw">pub const </span>NUM_INTERFACE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"num_interface"</span>;
+<a href=#203 id=203 data-nosnippet>203</a>    <span class="doccomment">/// Annotated graph: the numerator prefactor expression.
+<a href=#204 id=204 data-nosnippet>204</a>    </span><span class="kw">pub const </span>NUMERATOR_PREFACTOR: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"numerator_prefactor"</span>;
+<a href=#205 id=205 data-nosnippet>205</a>    <span class="doccomment">/// Graph, both dialects: the tensor ports of the numerator prefactor.
+<a href=#206 id=206 data-nosnippet>206</a>    </span><span class="kw">pub const </span>NUMERATOR_PREFACTOR_INTERFACE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"numerator_prefactor_interface"</span>;
+<a href=#207 id=207 data-nosnippet>207</a>    <span class="doccomment">/// Graph, both dialects: the projector expression.
+<a href=#208 id=208 data-nosnippet>208</a>    </span><span class="kw">pub const </span>PROJECTOR: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"projector"</span>;
+<a href=#209 id=209 data-nosnippet>209</a>    <span class="doccomment">/// Graph, both dialects: the tensor ports of the projector.
+<a href=#210 id=210 data-nosnippet>210</a>    </span><span class="kw">pub const </span>PROJECTOR_INTERFACE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"projector_interface"</span>;
+<a href=#211 id=211 data-nosnippet>211</a>    <span class="doccomment">/// Annotated graph: the comma-separated loop momentum edges.
+<a href=#212 id=212 data-nosnippet>212</a>    </span><span class="kw">pub const </span>LOOP_MOMENTUM_EDGES: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"loop_momentum_edges"</span>;
+<a href=#213 id=213 data-nosnippet>213</a>    <span class="doccomment">/// Annotated graph: the JSON loop momentum basis.
+<a href=#214 id=214 data-nosnippet>214</a>    </span><span class="kw">pub const </span>LOOP_MOMENTUM_BASIS: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"loop_momentum_basis"</span>;
+<a href=#215 id=215 data-nosnippet>215</a>    <span class="doccomment">/// Compact graph: the JSON half-edge order, stated when the initial-state tags do not
+<a href=#216 id=216 data-nosnippet>216</a>    /// give it. The annotated dialect carries the order in its ports and accepts this key
+<a href=#217 id=217 data-nosnippet>217</a>    /// only when it states the same order.
+<a href=#218 id=218 data-nosnippet>218</a>    </span><span class="kw">pub const </span>HALF_EDGE_ORDER: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"half_edge_order"</span>;
+<a href=#219 id=219 data-nosnippet>219</a>    <span class="doccomment">/// Annotated graph: the JSON cuts.
+<a href=#220 id=220 data-nosnippet>220</a>    </span><span class="kw">pub const </span>CUTS: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"cuts"</span>;
+<a href=#221 id=221 data-nosnippet>221</a>    <span class="doccomment">/// Annotated graph: the JSON topology threshold candidates.
+<a href=#222 id=222 data-nosnippet>222</a>    </span><span class="kw">pub const </span>TOPOLOGY_THRESHOLD_CANDIDATES: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"topology_threshold_candidates"</span>;
+<a href=#223 id=223 data-nosnippet>223</a>    <span class="doccomment">/// Annotated graph: the JSON spectator cuts of a selection-only diagram.
+<a href=#224 id=224 data-nosnippet>224</a>    </span><span class="kw">pub const </span>SPECTATOR_CUTS: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"spectator_cuts"</span>;
+<a href=#225 id=225 data-nosnippet>225</a>    <span class="doccomment">/// Annotated vertex: the model index of the vertex rule.
+<a href=#226 id=226 data-nosnippet>226</a>    </span><span class="kw">pub const </span>INTERACTION_ID: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"interaction_id"</span>;
+<a href=#227 id=227 data-nosnippet>227</a>    <span class="doccomment">/// Annotated vertex: the name of the vertex rule, written for readers of the file.
+<a href=#228 id=228 data-nosnippet>228</a>    /// Import takes the rule from [`Self::INTERACTION_ID`].
+<a href=#229 id=229 data-nosnippet>229</a>    </span><span class="kw">pub const </span>INTERACTION: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"interaction"</span>;
+<a href=#230 id=230 data-nosnippet>230</a>    <span class="doccomment">/// Annotated vertex of an earlier dialect that stored external legs as vertices.
+<a href=#231 id=231 data-nosnippet>231</a>    /// Import refuses such a vertex; FeynKit never writes it, so the registries do not
+<a href=#232 id=232 data-nosnippet>232</a>    /// list it.
+<a href=#233 id=233 data-nosnippet>233</a>    </span><span class="kw">pub const </span>EXTERNAL_STATE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"external_state"</span>;
+<a href=#234 id=234 data-nosnippet>234</a>    <span class="doccomment">/// Annotated vertex of the earlier dialect of [`Self::EXTERNAL_STATE`].
+<a href=#235 id=235 data-nosnippet>235</a>    </span><span class="kw">pub const </span>EXTERNAL_INDEX: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"external_index"</span>;
+<a href=#236 id=236 data-nosnippet>236</a>    <span class="doccomment">/// Annotated vertex of the earlier dialect of [`Self::EXTERNAL_STATE`].
+<a href=#237 id=237 data-nosnippet>237</a>    </span><span class="kw">pub const </span>EXTERNAL_CONNECTION: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"external_connection"</span>;
+<a href=#238 id=238 data-nosnippet>238</a>    <span class="doccomment">/// Annotated edge: the model index of the particle.
+<a href=#239 id=239 data-nosnippet>239</a>    </span><span class="kw">pub const </span>PARTICLE_ID: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"particle_id"</span>;
+<a href=#240 id=240 data-nosnippet>240</a>    <span class="doccomment">/// Edge, both dialects: the particle's PDG code.
+<a href=#241 id=241 data-nosnippet>241</a>    </span><span class="kw">pub const </span>PDG: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"pdg"</span>;
+<a href=#242 id=242 data-nosnippet>242</a>    <span class="doccomment">/// Edge, both dialects: the particle's name.
+<a href=#243 id=243 data-nosnippet>243</a>    </span><span class="kw">pub const </span>PARTICLE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"particle"</span>;
+<a href=#244 id=244 data-nosnippet>244</a>    <span class="doccomment">/// Annotated edge: whether the edge is directed.
+<a href=#245 id=245 data-nosnippet>245</a>    </span><span class="kw">pub const </span>DIRECTED: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"directed"</span>;
+<a href=#246 id=246 data-nosnippet>246</a>    <span class="doccomment">/// Annotated edge: the vertex slot of the source endpoint.
+<a href=#247 id=247 data-nosnippet>247</a>    </span><span class="kw">pub const </span>SOURCE_SLOT: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"source_slot"</span>;
+<a href=#248 id=248 data-nosnippet>248</a>    <span class="doccomment">/// Annotated edge: the vertex slot of the target endpoint.
+<a href=#249 id=249 data-nosnippet>249</a>    </span><span class="kw">pub const </span>TARGET_SLOT: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"target_slot"</span>;
+<a href=#250 id=250 data-nosnippet>250</a>    <span class="doccomment">/// Annotated edge: the JSON optional external leg.
+<a href=#251 id=251 data-nosnippet>251</a>    </span><span class="kw">pub const </span>EXTERNAL: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"external"</span>;
+<a href=#252 id=252 data-nosnippet>252</a>    <span class="doccomment">/// Edge, both dialects: whether the edge is a dummy edge.
+<a href=#253 id=253 data-nosnippet>253</a>    </span><span class="kw">pub const </span>IS_DUMMY: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"is_dummy"</span>;
+<a href=#254 id=254 data-nosnippet>254</a>    <span class="doccomment">/// Compact graph, vertex and edge: a numerator expression.
+<a href=#255 id=255 data-nosnippet>255</a>    </span><span class="kw">pub const </span>NUM: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"num"</span>;
+<a href=#256 id=256 data-nosnippet>256</a>    <span class="doccomment">/// Compact graph: the final states that select cross-section cuts.
+<a href=#257 id=257 data-nosnippet>257</a>    </span><span class="kw">pub const </span>FINAL_STATE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"final_state"</span>;
+<a href=#258 id=258 data-nosnippet>258</a>    <span class="doccomment">/// Compact vertex: the name of the requested vertex rule.
+<a href=#259 id=259 data-nosnippet>259</a>    </span><span class="kw">pub const </span>INT_ID: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"int_id"</span>;
+<a href=#260 id=260 data-nosnippet>260</a>    <span class="doccomment">/// Compact edge: the tag pairing the legs of a cross-section initial state.
+<a href=#261 id=261 data-nosnippet>261</a>    </span><span class="kw">pub const </span>IS_CUT: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"is_cut"</span>;
+<a href=#262 id=262 data-nosnippet>262</a>    <span class="doccomment">/// Compact edge: the loop momentum slot of the edge.
+<a href=#263 id=263 data-nosnippet>263</a>    </span><span class="kw">pub const </span>LMB_ID: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"lmb_id"</span>;
+<a href=#264 id=264 data-nosnippet>264</a>    <span class="doccomment">/// Compact edge, shared: FeynKit names an external leg after it; an application may
+<a href=#265 id=265 data-nosnippet>265</a>    /// read it as the edge's name.
+<a href=#266 id=266 data-nosnippet>266</a>    </span><span class="kw">pub const </span>NAME: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"name"</span>;
+<a href=#267 id=267 data-nosnippet>267</a>    <span class="doccomment">/// Edge, both dialects: a symbolic mass replacing the particle's model mass in the
+<a href=#268 id=268 data-nosnippet>268</a>    /// propagator denominator and in a numerator the model's rules fill in
+<a href=#269 id=269 data-nosnippet>269</a>    /// ([`DiagramEdge::mass`](crate::DiagramEdge::mass)). An edge with a mass but no
+<a href=#270 id=270 data-nosnippet>270</a>    /// particle is refused.
+<a href=#271 id=271 data-nosnippet>271</a>    </span><span class="kw">pub const </span>MASS: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str = <span class="string">"mass"</span>;
+<a href=#272 id=272 data-nosnippet>272</a>
+<a href=#273 id=273 data-nosnippet>273</a>    <span class="doccomment">/// The keys of `entity`.
+<a href=#274 id=274 data-nosnippet>274</a>    ///
+<a href=#275 id=275 data-nosnippet>275</a>    /// ```
+<a href=#276 id=276 data-nosnippet>276</a>    /// # use feynkit_graph::{DotDiagram, DotEntity};
+<a href=#277 id=277 data-nosnippet>277</a>    /// let keys = DotDiagram::ANNOTATED_KEYS;
+<a href=#278 id=278 data-nosnippet>278</a>    /// assert_eq!(keys.for_entity(DotEntity::Edge), keys.edge);
+<a href=#279 id=279 data-nosnippet>279</a>    /// ```
+<a href=#280 id=280 data-nosnippet>280</a>    </span><span class="attr">#[must_use]
+<a href=#281 id=281 data-nosnippet>281</a>    </span><span class="kw">pub const fn </span>for_entity(<span class="kw-2">&amp;</span><span class="self">self</span>, entity: DotEntity) -&gt; <span class="kw-2">&amp;</span><span class="lifetime">'static </span>[DotKey] {
+<a href=#282 id=282 data-nosnippet>282</a>        <span class="kw">match </span>entity {
+<a href=#283 id=283 data-nosnippet>283</a>            DotEntity::Graph =&gt; <span class="self">self</span>.graph,
+<a href=#284 id=284 data-nosnippet>284</a>            DotEntity::Vertex =&gt; <span class="self">self</span>.vertex,
+<a href=#285 id=285 data-nosnippet>285</a>            DotEntity::Edge =&gt; <span class="self">self</span>.edge,
+<a href=#286 id=286 data-nosnippet>286</a>        }
+<a href=#287 id=287 data-nosnippet>287</a>    }
+<a href=#288 id=288 data-nosnippet>288</a>
+<a href=#289 id=289 data-nosnippet>289</a>    <span class="doccomment">/// The key of `entity` named `name`, if this dialect owns it.
+<a href=#290 id=290 data-nosnippet>290</a>    ///
+<a href=#291 id=291 data-nosnippet>291</a>    /// ```
+<a href=#292 id=292 data-nosnippet>292</a>    /// # use feynkit_graph::{DotDiagram, DotEntity, DotKeyInference, DotKeys};
+<a href=#293 id=293 data-nosnippet>293</a>    /// let interaction = DotDiagram::ANNOTATED_KEYS
+<a href=#294 id=294 data-nosnippet>294</a>    ///     .get(DotEntity::Vertex, DotKeys::INTERACTION)
+<a href=#295 id=295 data-nosnippet>295</a>    ///     .unwrap();
+<a href=#296 id=296 data-nosnippet>296</a>    /// assert_eq!(interaction.inference, DotKeyInference::Conditional);
+<a href=#297 id=297 data-nosnippet>297</a>    /// ```
+<a href=#298 id=298 data-nosnippet>298</a>    </span><span class="attr">#[must_use]
+<a href=#299 id=299 data-nosnippet>299</a>    </span><span class="kw">pub fn </span>get(<span class="kw-2">&amp;</span><span class="self">self</span>, entity: DotEntity, name: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'static </span>DotKey&gt; {
+<a href=#300 id=300 data-nosnippet>300</a>        <span class="self">self</span>.for_entity(entity).iter().find(|key| key.name == name)
+<a href=#301 id=301 data-nosnippet>301</a>    }
+<a href=#302 id=302 data-nosnippet>302</a>}
+<a href=#303 id=303 data-nosnippet>303</a>
+<a href=#304 id=304 data-nosnippet>304</a><span class="doccomment">/// An annotated key that the compact reader accepts in place of the compact key carrying
+<a href=#305 id=305 data-nosnippet>305</a>/// the same information. When a graph carries both, they must agree.
+<a href=#306 id=306 data-nosnippet>306</a>///
+<a href=#307 id=307 data-nosnippet>307</a>/// ```
+<a href=#308 id=308 data-nosnippet>308</a>/// # use feynkit_graph::{DotDiagram, DotEntity, DotKeys};
+<a href=#309 id=309 data-nosnippet>309</a>/// let lmb = DotDiagram::COMPACT_SPELLINGS
+<a href=#310 id=310 data-nosnippet>310</a>///     .iter()
+<a href=#311 id=311 data-nosnippet>311</a>///     .find(|spelling| spelling.annotated == DotKeys::LOOP_MOMENTUM_EDGES)
+<a href=#312 id=312 data-nosnippet>312</a>///     .unwrap();
+<a href=#313 id=313 data-nosnippet>313</a>/// assert_eq!((lmb.compact_entity, lmb.compact), (DotEntity::Edge, DotKeys::LMB_ID));
+<a href=#314 id=314 data-nosnippet>314</a>/// ```
+<a href=#315 id=315 data-nosnippet>315</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+<a href=#316 id=316 data-nosnippet>316</a></span><span class="kw">pub struct </span>DotSpelling {
+<a href=#317 id=317 data-nosnippet>317</a>    <span class="kw">pub </span>entity: DotEntity,
+<a href=#318 id=318 data-nosnippet>318</a>    <span class="kw">pub </span>annotated: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#319 id=319 data-nosnippet>319</a>    <span class="kw">pub </span>compact_entity: DotEntity,
+<a href=#320 id=320 data-nosnippet>320</a>    <span class="kw">pub </span>compact: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#321 id=321 data-nosnippet>321</a>}
+<a href=#322 id=322 data-nosnippet>322</a>
+<a href=#323 id=323 data-nosnippet>323</a><span class="kw">impl </span>DotSpelling {
+<a href=#324 id=324 data-nosnippet>324</a>    <span class="kw">const fn </span>same(entity: DotEntity, annotated: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, compact: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str) -&gt; <span class="self">Self </span>{
+<a href=#325 id=325 data-nosnippet>325</a>        <span class="self">Self </span>{
+<a href=#326 id=326 data-nosnippet>326</a>            entity,
+<a href=#327 id=327 data-nosnippet>327</a>            annotated,
+<a href=#328 id=328 data-nosnippet>328</a>            compact_entity: entity,
+<a href=#329 id=329 data-nosnippet>329</a>            compact,
+<a href=#330 id=330 data-nosnippet>330</a>        }
+<a href=#331 id=331 data-nosnippet>331</a>    }
+<a href=#332 id=332 data-nosnippet>332</a>}
+<a href=#333 id=333 data-nosnippet>333</a>
+<a href=#334 id=334 data-nosnippet>334</a><span class="doccomment">/// The DOT dialect a [`DotDiagram`] was read from.
+<a href=#335 id=335 data-nosnippet>335</a>///
+<a href=#336 id=336 data-nosnippet>336</a>/// ```
+<a href=#337 id=337 data-nosnippet>337</a>/// # use feynkit_graph::{DotDiagram, DotDialect};
+<a href=#338 id=338 data-nosnippet>338</a>/// assert_eq!(DotDialect::Annotated.keys(), &amp;DotDiagram::ANNOTATED_KEYS);
+<a href=#339 id=339 data-nosnippet>339</a>/// ```
+<a href=#340 id=340 data-nosnippet>340</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+<a href=#341 id=341 data-nosnippet>341</a></span><span class="kw">pub enum </span>DotDialect {
+<a href=#342 id=342 data-nosnippet>342</a>    <span class="doccomment">/// The dialect of [`FeynmanDiagram::to_dot`], which records a finalized diagram.
+<a href=#343 id=343 data-nosnippet>343</a>    </span>Annotated,
+<a href=#344 id=344 data-nosnippet>344</a>    <span class="doccomment">/// Compact, model-aware physics DOT.
+<a href=#345 id=345 data-nosnippet>345</a>    </span>Compact,
+<a href=#346 id=346 data-nosnippet>346</a>}
+<a href=#347 id=347 data-nosnippet>347</a>
+<a href=#348 id=348 data-nosnippet>348</a><span class="kw">impl </span>DotDialect {
+<a href=#349 id=349 data-nosnippet>349</a>    <span class="doccomment">/// The dialect of `parsed`: annotated when its graph carries
+<a href=#350 id=350 data-nosnippet>350</a>    /// [`DotKeys::MODEL_FINGERPRINT`], which binds the file to a model structure, and
+<a href=#351 id=351 data-nosnippet>351</a>    /// compact otherwise.
+<a href=#352 id=352 data-nosnippet>352</a>    ///
+<a href=#353 id=353 data-nosnippet>353</a>    /// No other key selects the dialect. The compact reader consumes every other key
+<a href=#354 id=354 data-nosnippet>354</a>    /// of the annotated dialect too, so a compact graph may carry any of them; see
+<a href=#355 id=355 data-nosnippet>355</a>    /// [`DotDiagram::COMPACT_KEYS`] and [`DotDiagram::COMPACT_SPELLINGS`].
+<a href=#356 id=356 data-nosnippet>356</a>    ///
+<a href=#357 id=357 data-nosnippet>357</a>    /// ```
+<a href=#358 id=358 data-nosnippet>358</a>    /// # use feynkit_graph::DotDialect;
+<a href=#359 id=359 data-nosnippet>359</a>    /// # use linnet::parser::DotGraph;
+<a href=#360 id=360 data-nosnippet>360</a>    /// let compact = DotGraph::from_string("digraph { a [interaction_id=0]; a -&gt; b; }").unwrap();
+<a href=#361 id=361 data-nosnippet>361</a>    /// assert_eq!(DotDialect::of(&amp;compact), DotDialect::Compact);
+<a href=#362 id=362 data-nosnippet>362</a>    /// let annotated = DotGraph::from_string("digraph { model_fingerprint=x; a -&gt; b; }").unwrap();
+<a href=#363 id=363 data-nosnippet>363</a>    /// assert_eq!(DotDialect::of(&amp;annotated), DotDialect::Annotated);
+<a href=#364 id=364 data-nosnippet>364</a>    /// ```
+<a href=#365 id=365 data-nosnippet>365</a>    </span><span class="attr">#[must_use]
+<a href=#366 id=366 data-nosnippet>366</a>    </span><span class="kw">pub fn </span>of(parsed: <span class="kw-2">&amp;</span>DotGraph) -&gt; <span class="self">Self </span>{
+<a href=#367 id=367 data-nosnippet>367</a>        <span class="kw">if </span>(parsed.global_data.statements).contains_key(DotKeys::MODEL_FINGERPRINT) {
+<a href=#368 id=368 data-nosnippet>368</a>            <span class="self">Self</span>::Annotated
+<a href=#369 id=369 data-nosnippet>369</a>        } <span class="kw">else </span>{
+<a href=#370 id=370 data-nosnippet>370</a>            <span class="self">Self</span>::Compact
+<a href=#371 id=371 data-nosnippet>371</a>        }
+<a href=#372 id=372 data-nosnippet>372</a>    }
+<a href=#373 id=373 data-nosnippet>373</a>
+<a href=#374 id=374 data-nosnippet>374</a>    <span class="doccomment">/// The keys FeynKit owns in this dialect.
+<a href=#375 id=375 data-nosnippet>375</a>    ///
+<a href=#376 id=376 data-nosnippet>376</a>    /// ```
+<a href=#377 id=377 data-nosnippet>377</a>    /// # use feynkit_graph::{DotDiagram, DotDialect};
+<a href=#378 id=378 data-nosnippet>378</a>    /// assert_eq!(DotDialect::Compact.keys(), &amp;DotDiagram::COMPACT_KEYS);
+<a href=#379 id=379 data-nosnippet>379</a>    /// ```
+<a href=#380 id=380 data-nosnippet>380</a>    </span><span class="attr">#[must_use]
+<a href=#381 id=381 data-nosnippet>381</a>    </span><span class="kw">pub const fn </span>keys(<span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span><span class="lifetime">'static </span>DotKeys {
+<a href=#382 id=382 data-nosnippet>382</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#383 id=383 data-nosnippet>383</a>            <span class="self">Self</span>::Annotated =&gt; <span class="kw-2">&amp;</span>DotDiagram::ANNOTATED_KEYS,
+<a href=#384 id=384 data-nosnippet>384</a>            <span class="self">Self</span>::Compact =&gt; <span class="kw-2">&amp;</span>DotDiagram::COMPACT_KEYS,
+<a href=#385 id=385 data-nosnippet>385</a>        }
+<a href=#386 id=386 data-nosnippet>386</a>    }
+<a href=#387 id=387 data-nosnippet>387</a>
+<a href=#388 id=388 data-nosnippet>388</a>    <span class="doccomment">/// Every key of `entity` that FeynKit's reader for this dialect consumes: its
+<a href=#389 id=389 data-nosnippet>389</a>    /// [keys](Self::keys) and, for the compact dialect, the annotated spellings of
+<a href=#390 id=390 data-nosnippet>390</a>    /// [`DotDiagram::COMPACT_SPELLINGS`].
+<a href=#391 id=391 data-nosnippet>391</a>    ///
+<a href=#392 id=392 data-nosnippet>392</a>    /// ```
+<a href=#393 id=393 data-nosnippet>393</a>    /// # use feynkit_graph::{DotDialect, DotEntity, DotKeys};
+<a href=#394 id=394 data-nosnippet>394</a>    /// let read = |dialect: DotDialect| dialect.read_keys(DotEntity::Vertex).collect::&lt;Vec&lt;_&gt;&gt;();
+<a href=#395 id=395 data-nosnippet>395</a>    /// assert!(read(DotDialect::Compact).contains(&amp;DotKeys::NUMERATOR));
+<a href=#396 id=396 data-nosnippet>396</a>    /// assert!(!read(DotDialect::Compact).contains(&amp;DotKeys::MODEL_FINGERPRINT));
+<a href=#397 id=397 data-nosnippet>397</a>    /// ```
+<a href=#398 id=398 data-nosnippet>398</a>    </span><span class="kw">pub fn </span>read_keys(<span class="self">self</span>, entity: DotEntity) -&gt; <span class="kw">impl </span>Iterator&lt;Item = <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str&gt; {
+<a href=#399 id=399 data-nosnippet>399</a>        <span class="kw">let </span>spellings = <span class="kw">match </span><span class="self">self </span>{
+<a href=#400 id=400 data-nosnippet>400</a>            <span class="self">Self</span>::Annotated =&gt; <span class="kw-2">&amp;</span>[][..],
+<a href=#401 id=401 data-nosnippet>401</a>            <span class="self">Self</span>::Compact =&gt; DotDiagram::COMPACT_SPELLINGS,
+<a href=#402 id=402 data-nosnippet>402</a>        };
+<a href=#403 id=403 data-nosnippet>403</a>        (<span class="self">self</span>.keys().for_entity(entity).iter().map(|key| key.name)).chain(
+<a href=#404 id=404 data-nosnippet>404</a>            spellings
+<a href=#405 id=405 data-nosnippet>405</a>                .iter()
+<a href=#406 id=406 data-nosnippet>406</a>                .filter(<span class="kw">move </span>|spelling| spelling.entity == entity)
+<a href=#407 id=407 data-nosnippet>407</a>                .map(|spelling| spelling.annotated),
+<a href=#408 id=408 data-nosnippet>408</a>        )
+<a href=#409 id=409 data-nosnippet>409</a>    }
+<a href=#410 id=410 data-nosnippet>410</a>}
+<a href=#411 id=411 data-nosnippet>411</a>
+<a href=#412 id=412 data-nosnippet>412</a><span class="doccomment">/// The local numerator fragments and the projector a DOT input wrote explicitly.
+<a href=#413 id=413 data-nosnippet>413</a>///
+<a href=#414 id=414 data-nosnippet>414</a>/// Every other fragment is one, and an omitted projector is one, until the model's
+<a href=#415 id=415 data-nosnippet>415</a>/// Feynman rules fill them in. The annotated dialect of [`FeynmanDiagram::to_dot`]
+<a href=#416 id=416 data-nosnippet>416</a>/// records a finalized diagram, so all of its factors are explicit.
+<a href=#417 id=417 data-nosnippet>417</a>///
+<a href=#418 id=418 data-nosnippet>418</a>/// [`FeynmanDiagram::to_compact_dot_graph`] takes the same record: the factors it
+<a href=#419 id=419 data-nosnippet>419</a>/// writes, because the model's rules would not rebuild them.
+<a href=#420 id=420 data-nosnippet>420</a></span><span class="attr">#[derive(Debug, Clone, Default, PartialEq, Eq)]
+<a href=#421 id=421 data-nosnippet>421</a></span><span class="kw">pub struct </span>ExplicitFactors {
+<a href=#422 id=422 data-nosnippet>422</a>    <span class="kw">pub </span>vertices: BTreeSet&lt;VertexId&gt;,
+<a href=#423 id=423 data-nosnippet>423</a>    <span class="kw">pub </span>edges: BTreeSet&lt;EdgeId&gt;,
+<a href=#424 id=424 data-nosnippet>424</a>    <span class="doccomment">/// The explicit edges of a compact input whose numerator states its
+<a href=#425 id=425 data-nosnippet>425</a>    /// [`DotKeys::NUM_INTERFACE`], also when it declares no port. FeynKit's generator
+<a href=#426 id=426 data-nosnippet>426</a>    /// completes the colour identity only on an explicit compact edge numerator without
+<a href=#427 id=427 data-nosnippet>427</a>    /// a stated interface, so a short export states the interface of these edges, also
+<a href=#428 id=428 data-nosnippet>428</a>    /// when it is empty, and of no other edge whose ports the reader infers alike.
+<a href=#429 id=429 data-nosnippet>429</a>    </span><span class="kw">pub </span>stated_edge_interfaces: BTreeSet&lt;EdgeId&gt;,
+<a href=#430 id=430 data-nosnippet>430</a>    <span class="kw">pub </span>projector: bool,
+<a href=#431 id=431 data-nosnippet>431</a>}
+<a href=#432 id=432 data-nosnippet>432</a>
+<a href=#433 id=433 data-nosnippet>433</a><span class="doccomment">/// The aggregate numerator a compact input wrote with [`DotKeys::NUMERATOR`].
+<a href=#434 id=434 data-nosnippet>434</a>///
+<a href=#435 id=435 data-nosnippet>435</a>/// It refers to every local fragment, including those the model's Feynman rules fill in
+<a href=#436 id=436 data-nosnippet>436</a>/// after reading, so it is checked once they have: [`Self::apply`].
+<a href=#437 id=437 data-nosnippet>437</a></span><span class="attr">#[derive(Debug, Clone)]
+<a href=#438 id=438 data-nosnippet>438</a></span><span class="kw">pub enum </span>DotNumerator {
+<a href=#439 id=439 data-nosnippet>439</a>    <span class="doccomment">/// `numerator_source="derived"`: the product of the fragments, which stays derived.
+<a href=#440 id=440 data-nosnippet>440</a>    </span>Derived(SymbolicTensor&lt;PartialStructure&gt;),
+<a href=#441 id=441 data-nosnippet>441</a>    <span class="doccomment">/// `numerator_source="explicit"`, or no source in compact DOT: the diagram's explicit
+<a href=#442 id=442 data-nosnippet>442</a>    /// aggregate.
+<a href=#443 id=443 data-nosnippet>443</a>    </span>Explicit(SymbolicTensor&lt;PartialStructure&gt;),
+<a href=#444 id=444 data-nosnippet>444</a>}
+<a href=#445 id=445 data-nosnippet>445</a>
+<a href=#446 id=446 data-nosnippet>446</a><span class="kw">impl </span>DotNumerator {
+<a href=#447 id=447 data-nosnippet>447</a>    <span class="doccomment">/// Check this numerator against the fragments of `diagram`, the diagram read with it
+<a href=#448 id=448 data-nosnippet>448</a>    /// once its fragments are complete, and install an explicit one.
+<a href=#449 id=449 data-nosnippet>449</a>    ///
+<a href=#450 id=450 data-nosnippet>450</a>    /// ```
+<a href=#451 id=451 data-nosnippet>451</a>    /// # use std::sync::Arc;
+<a href=#452 id=452 data-nosnippet>452</a>    /// # use feynkit_graph::{DiagramError, DotDiagram, NumeratorSource};
+<a href=#453 id=453 data-nosnippet>453</a>    /// # use feynkit_model::Model;
+<a href=#454 id=454 data-nosnippet>454</a>    /// # fn main() -&gt; Result&lt;(), DiagramError&gt; {
+<a href=#455 id=455 data-nosnippet>455</a>    /// let model = Arc::new(Model::from_json(include_str!(
+<a href=#456 id=456 data-nosnippet>456</a>    ///     "../../feynkit-model/tests/fixtures/scalars_2p_3p.json"
+<a href=#457 id=457 data-nosnippet>457</a>    /// ))?);
+<a href=#458 id=458 data-nosnippet>458</a>    /// let input = r#"digraph { graph [numerator="6"]; ext [style=invis];
+<a href=#459 id=459 data-nosnippet>459</a>    ///     a [num="2"]; b [num="3"]; ext -&gt; a [particle=scalar_1];
+<a href=#460 id=460 data-nosnippet>460</a>    ///     a -&gt; b [particle=scalar_1]; a -&gt; b [particle=scalar_1];
+<a href=#461 id=461 data-nosnippet>461</a>    ///     b -&gt; ext [particle=scalar_1]; }"#;
+<a href=#462 id=462 data-nosnippet>462</a>    /// let dot = DotDiagram::from_dot(model, input)?;
+<a href=#463 id=463 data-nosnippet>463</a>    /// let diagram = dot.numerator.as_ref().unwrap().apply(dot.diagram)?;
+<a href=#464 id=464 data-nosnippet>464</a>    /// assert_eq!(diagram.numerator_source(), NumeratorSource::Explicit);
+<a href=#465 id=465 data-nosnippet>465</a>    /// # Ok(()) }
+<a href=#466 id=466 data-nosnippet>466</a>    /// ```
+<a href=#467 id=467 data-nosnippet>467</a>    ///
+<a href=#468 id=468 data-nosnippet>468</a>    /// # Errors
+<a href=#469 id=469 data-nosnippet>469</a>    /// Returns [`DiagramError::NumeratorFragmentMismatch`] when the numerator differs from
+<a href=#470 id=470 data-nosnippet>470</a>    /// the product of the fragments.
+<a href=#471 id=471 data-nosnippet>471</a>    </span><span class="kw">pub fn </span>apply(<span class="kw-2">&amp;</span><span class="self">self</span>, diagram: FeynmanDiagram) -&gt; <span class="prelude-ty">Result</span>&lt;FeynmanDiagram, DiagramError&gt; {
+<a href=#472 id=472 data-nosnippet>472</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#473 id=473 data-nosnippet>473</a>            <span class="self">Self</span>::Derived(numerator) =&gt; {
+<a href=#474 id=474 data-nosnippet>474</a>                FeynmanDiagram::validate_numerator_summary(diagram.numerator()<span class="question-mark">?</span>, numerator)<span class="question-mark">?</span>;
+<a href=#475 id=475 data-nosnippet>475</a>                <span class="prelude-val">Ok</span>(diagram)
+<a href=#476 id=476 data-nosnippet>476</a>            }
+<a href=#477 id=477 data-nosnippet>477</a>            <span class="self">Self</span>::Explicit(numerator) =&gt; diagram.with_explicit_numerator(numerator.clone()),
+<a href=#478 id=478 data-nosnippet>478</a>        }
+<a href=#479 id=479 data-nosnippet>479</a>    }
+<a href=#480 id=480 data-nosnippet>480</a>}
+<a href=#481 id=481 data-nosnippet>481</a>
+<a href=#482 id=482 data-nosnippet>482</a><span class="doccomment">/// A diagram read from DOT, with the attributes and explicit factors of its input.
+<a href=#483 id=483 data-nosnippet>483</a></span><span class="attr">#[derive(Debug, Clone)]
+<a href=#484 id=484 data-nosnippet>484</a></span><span class="kw">pub struct </span>DotDiagram {
+<a href=#485 id=485 data-nosnippet>485</a>    <span class="kw">pub </span>diagram: FeynmanDiagram,
+<a href=#486 id=486 data-nosnippet>486</a>    <span class="doccomment">/// The dialect of the input, which decides what [`Self::attributes`] holds.
+<a href=#487 id=487 data-nosnippet>487</a>    </span><span class="kw">pub </span>dialect: DotDialect,
+<a href=#488 id=488 data-nosnippet>488</a>    <span class="kw">pub </span>attributes: DotAttributes,
+<a href=#489 id=489 data-nosnippet>489</a>    <span class="kw">pub </span>explicit: ExplicitFactors,
+<a href=#490 id=490 data-nosnippet>490</a>    <span class="doccomment">/// The aggregate numerator of a compact input, to [apply](DotNumerator::apply) once
+<a href=#491 id=491 data-nosnippet>491</a>    /// the model's rules have completed the fragments. The annotated dialect stores it
+<a href=#492 id=492 data-nosnippet>492</a>    /// in [`Self::diagram`].
+<a href=#493 id=493 data-nosnippet>493</a>    </span><span class="kw">pub </span>numerator: <span class="prelude-ty">Option</span>&lt;DotNumerator&gt;,
+<a href=#494 id=494 data-nosnippet>494</a>    <span class="doccomment">/// The finalized vertex and edge of each DOT vertex and edge.
+<a href=#495 id=495 data-nosnippet>495</a>    </span><span class="kw">pub </span>source_map: DiagramSourceMap,
+<a href=#496 id=496 data-nosnippet>496</a>}
+<a href=#497 id=497 data-nosnippet>497</a>
+<a href=#498 id=498 data-nosnippet>498</a><span class="kw">impl </span>DotDiagram {
+<a href=#499 id=499 data-nosnippet>499</a>    <span class="doccomment">/// The keys of the annotated dialect of [`FeynmanDiagram::to_dot`]. Import consumes
+<a href=#500 id=500 data-nosnippet>500</a>    /// all of them, so none reaches the [`DotAttributes`] of an annotated input.
+<a href=#501 id=501 data-nosnippet>501</a>    ///
+<a href=#502 id=502 data-nosnippet>502</a>    /// Their [`DotKeyInference`] says what a short (compact) export must carry:
+<a href=#503 id=503 data-nosnippet>503</a>    ///
+<a href=#504 id=504 data-nosnippet>504</a>    /// | Entity | Key | Inference | Compact reader |
+<a href=#505 id=505 data-nosnippet>505</a>    /// |---|---|---|---|
+<a href=#506 id=506 data-nosnippet>506</a>    /// | graph | `feynkit_name` | required | the digraph name |
+<a href=#507 id=507 data-nosnippet>507</a>    /// | graph | `model_fingerprint` | required | none: the importer supplies the model |
+<a href=#508 id=508 data-nosnippet>508</a>    /// | graph | `symmetry_factor` | conditional | always one |
+<a href=#509 id=509 data-nosnippet>509</a>    /// | graph | `overall_factor`, `numerator_prefactor` | conditional | `overall_factor`, `num`; one when absent |
+<a href=#510 id=510 data-nosnippet>510</a>    /// | graph | `numerator`, `numerator_source`, `num_interface` | conditional | the product of the fragments when `derived`; an `explicit` numerator has no compact spelling |
+<a href=#511 id=511 data-nosnippet>511</a>    /// | graph | `projector`, `projector_interface`, `numerator_prefactor_interface` | conditional | the model's projector; an interface beside an explicit expression |
+<a href=#512 id=512 data-nosnippet>512</a>    /// | graph | `loop_momentum_edges` | conditional | edge `lmb_id`, else the canonical basis |
+<a href=#513 id=513 data-nosnippet>513</a>    /// | graph | `loop_momentum_basis` | inferred | from the loop edges |
+<a href=#514 id=514 data-nosnippet>514</a>    /// | graph | `half_edge_order` | inferred | the ports; never written, and a stated order must equal theirs |
+<a href=#515 id=515 data-nosnippet>515</a>    /// | graph | `cuts`, `topology_threshold_candidates` | conditional | the cut enumeration, with `final_state` |
+<a href=#516 id=516 data-nosnippet>516</a>    /// | graph | `spectator_cuts` | required | none |
+<a href=#517 id=517 data-nosnippet>517</a>    /// | vertex | `feynkit_name` | required | the node name |
+<a href=#518 id=518 data-nosnippet>518</a>    /// | vertex | `interaction_id`, `interaction` | conditional | the only matching interaction, else `int_id` |
+<a href=#519 id=519 data-nosnippet>519</a>    /// | vertex, edge | `numerator`, `num_interface` | conditional | the model's rule, else `num` |
+<a href=#520 id=520 data-nosnippet>520</a>    /// | edge | `particle` | required | `particle` |
+<a href=#521 id=521 data-nosnippet>521</a>    /// | edge | `mass` | conditional | the particle's model mass |
+<a href=#522 id=522 data-nosnippet>522</a>    /// | edge | `particle_id`, `pdg`, `directed`, `source_slot`, `target_slot` | inferred | `particle` and the matched rule |
+<a href=#523 id=523 data-nosnippet>523</a>    /// | edge | `external` | inferred | dangling or `is_cut` edges, `name` |
+<a href=#524 id=524 data-nosnippet>524</a>    /// | edge | `is_dummy` | conditional | `is_dummy`; false when absent |
+<a href=#525 id=525 data-nosnippet>525</a>    ///
+<a href=#526 id=526 data-nosnippet>526</a>    /// ```
+<a href=#527 id=527 data-nosnippet>527</a>    /// # use feynkit_graph::{DotDiagram, DotEntity, DotKeyInference, DotKeys};
+<a href=#528 id=528 data-nosnippet>528</a>    /// let keys = DotDiagram::ANNOTATED_KEYS;
+<a href=#529 id=529 data-nosnippet>529</a>    /// let basis = keys.get(DotEntity::Graph, DotKeys::LOOP_MOMENTUM_BASIS).unwrap();
+<a href=#530 id=530 data-nosnippet>530</a>    /// assert_eq!(basis.inference, DotKeyInference::Inferred);
+<a href=#531 id=531 data-nosnippet>531</a>    /// ```
+<a href=#532 id=532 data-nosnippet>532</a>    </span><span class="kw">pub const </span>ANNOTATED_KEYS: DotKeys = DotKeys {
+<a href=#533 id=533 data-nosnippet>533</a>        graph: <span class="kw-2">&amp;</span>[
+<a href=#534 id=534 data-nosnippet>534</a>            DotKey::required(DotKeys::FEYNKIT_NAME),
+<a href=#535 id=535 data-nosnippet>535</a>            DotKey::required(DotKeys::MODEL_FINGERPRINT),
+<a href=#536 id=536 data-nosnippet>536</a>            DotKey::conditional(DotKeys::SYMMETRY_FACTOR),
+<a href=#537 id=537 data-nosnippet>537</a>            DotKey::conditional(DotKeys::OVERALL_FACTOR),
+<a href=#538 id=538 data-nosnippet>538</a>            DotKey::conditional(DotKeys::NUMERATOR),
+<a href=#539 id=539 data-nosnippet>539</a>            DotKey::conditional(DotKeys::NUMERATOR_SOURCE),
+<a href=#540 id=540 data-nosnippet>540</a>            DotKey::conditional(DotKeys::NUM_INTERFACE),
+<a href=#541 id=541 data-nosnippet>541</a>            DotKey::conditional(DotKeys::NUMERATOR_PREFACTOR),
+<a href=#542 id=542 data-nosnippet>542</a>            DotKey::conditional(DotKeys::NUMERATOR_PREFACTOR_INTERFACE),
+<a href=#543 id=543 data-nosnippet>543</a>            DotKey::conditional(DotKeys::PROJECTOR),
+<a href=#544 id=544 data-nosnippet>544</a>            DotKey::conditional(DotKeys::PROJECTOR_INTERFACE),
+<a href=#545 id=545 data-nosnippet>545</a>            DotKey::conditional(DotKeys::LOOP_MOMENTUM_EDGES),
+<a href=#546 id=546 data-nosnippet>546</a>            DotKey::inferred(DotKeys::LOOP_MOMENTUM_BASIS),
+<a href=#547 id=547 data-nosnippet>547</a>            DotKey::inferred(DotKeys::HALF_EDGE_ORDER),
+<a href=#548 id=548 data-nosnippet>548</a>            DotKey::conditional(DotKeys::CUTS),
+<a href=#549 id=549 data-nosnippet>549</a>            DotKey::conditional(DotKeys::TOPOLOGY_THRESHOLD_CANDIDATES),
+<a href=#550 id=550 data-nosnippet>550</a>            DotKey::required(DotKeys::SPECTATOR_CUTS),
+<a href=#551 id=551 data-nosnippet>551</a>        ],
+<a href=#552 id=552 data-nosnippet>552</a>        vertex: <span class="kw-2">&amp;</span>[
+<a href=#553 id=553 data-nosnippet>553</a>            DotKey::required(DotKeys::FEYNKIT_NAME),
+<a href=#554 id=554 data-nosnippet>554</a>            DotKey::conditional(DotKeys::INTERACTION_ID),
+<a href=#555 id=555 data-nosnippet>555</a>            DotKey::conditional(DotKeys::INTERACTION),
+<a href=#556 id=556 data-nosnippet>556</a>            DotKey::conditional(DotKeys::NUMERATOR),
+<a href=#557 id=557 data-nosnippet>557</a>            DotKey::conditional(DotKeys::NUM_INTERFACE),
+<a href=#558 id=558 data-nosnippet>558</a>        ],
+<a href=#559 id=559 data-nosnippet>559</a>        edge: <span class="kw-2">&amp;</span>[
+<a href=#560 id=560 data-nosnippet>560</a>            DotKey::inferred(DotKeys::PARTICLE_ID),
+<a href=#561 id=561 data-nosnippet>561</a>            DotKey::inferred(DotKeys::PDG),
+<a href=#562 id=562 data-nosnippet>562</a>            DotKey::required(DotKeys::PARTICLE),
+<a href=#563 id=563 data-nosnippet>563</a>            DotKey::conditional(DotKeys::MASS),
+<a href=#564 id=564 data-nosnippet>564</a>            DotKey::inferred(DotKeys::DIRECTED),
+<a href=#565 id=565 data-nosnippet>565</a>            DotKey::inferred(DotKeys::SOURCE_SLOT),
+<a href=#566 id=566 data-nosnippet>566</a>            DotKey::inferred(DotKeys::TARGET_SLOT),
+<a href=#567 id=567 data-nosnippet>567</a>            DotKey::inferred(DotKeys::EXTERNAL),
+<a href=#568 id=568 data-nosnippet>568</a>            DotKey::conditional(DotKeys::IS_DUMMY),
+<a href=#569 id=569 data-nosnippet>569</a>            DotKey::conditional(DotKeys::NUMERATOR),
+<a href=#570 id=570 data-nosnippet>570</a>            DotKey::conditional(DotKeys::NUM_INTERFACE),
+<a href=#571 id=571 data-nosnippet>571</a>        ],
+<a href=#572 id=572 data-nosnippet>572</a>    };
+<a href=#573 id=573 data-nosnippet>573</a>
+<a href=#574 id=574 data-nosnippet>574</a>    <span class="doccomment">/// The keys FeynKit reads from compact DOT, besides the annotated spellings of
+<a href=#575 id=575 data-nosnippet>575</a>    /// [`Self::COMPACT_SPELLINGS`]. It shares the edge key [`DotKeys::NAME`] with the
+<a href=#576 id=576 data-nosnippet>576</a>    /// application, so the [`DotAttributes`] of a compact input keep every statement.
+<a href=#577 id=577 data-nosnippet>577</a>    ///
+<a href=#578 id=578 data-nosnippet>578</a>    /// Their [`DotKeyInference`] says when a short export
+<a href=#579 id=579 data-nosnippet>579</a>    /// ([`FeynmanDiagram::to_compact_dot_graph`]) writes them. The keys below the
+<a href=#580 id=580 data-nosnippet>580</a>    /// line are those of the annotated dialect that have no compact spelling; a compact
+<a href=#581 id=581 data-nosnippet>581</a>    /// input may give them to state what the compact reader would otherwise rebuild.
+<a href=#582 id=582 data-nosnippet>582</a>    ///
+<a href=#583 id=583 data-nosnippet>583</a>    /// | Entity | Key | Inference | Compact reader without it |
+<a href=#584 id=584 data-nosnippet>584</a>    /// |---|---|---|---|
+<a href=#585 id=585 data-nosnippet>585</a>    /// | graph | `num`, `overall_factor` | conditional | one |
+<a href=#586 id=586 data-nosnippet>586</a>    /// | graph | `projector` | conditional | the model's projector |
+<a href=#587 id=587 data-nosnippet>587</a>    /// | graph | `numerator_prefactor_interface`, `projector_interface` | conditional | needed only beside an explicit expression |
+<a href=#588 id=588 data-nosnippet>588</a>    /// | graph | `final_state` | conditional | keeps every separating cut |
+<a href=#589 id=589 data-nosnippet>589</a>    /// | vertex, edge | `num`, `num_interface` | conditional | the model's rule |
+<a href=#590 id=590 data-nosnippet>590</a>    /// | vertex | `int_id` | conditional | the only matching interaction |
+<a href=#591 id=591 data-nosnippet>591</a>    /// | edge | `particle` | required | `pdg` instead |
+<a href=#592 id=592 data-nosnippet>592</a>    /// | edge | `pdg` | inferred | `particle` |
+<a href=#593 id=593 data-nosnippet>593</a>    /// | edge | `mass` | conditional | the particle's model mass |
+<a href=#594 id=594 data-nosnippet>594</a>    /// | edge | `is_cut` | required | no sewn initial state |
+<a href=#595 id=595 data-nosnippet>595</a>    /// | edge | `is_dummy` | conditional | false |
+<a href=#596 id=596 data-nosnippet>596</a>    /// | edge | `lmb_id` | conditional | the canonical loop basis |
+<a href=#597 id=597 data-nosnippet>597</a>    /// | edge | `name` | conditional | the leg name `ext{index}` |
+<a href=#598 id=598 data-nosnippet>598</a>    /// | — | — | — | — |
+<a href=#599 id=599 data-nosnippet>599</a>    /// | graph | `feynkit_name` | conditional | the digraph name |
+<a href=#600 id=600 data-nosnippet>600</a>    /// | graph | `symmetry_factor` | conditional | one |
+<a href=#601 id=601 data-nosnippet>601</a>    /// | graph | `numerator`, `numerator_source`, `num_interface` | conditional | the product of the fragments; see [`DotNumerator`] |
+<a href=#602 id=602 data-nosnippet>602</a>    /// | graph | `loop_momentum_basis` | inferred | the routing of the `lmb_id` edges, else the canonical basis |
+<a href=#603 id=603 data-nosnippet>603</a>    /// | graph | `half_edge_order` | conditional | the port order, with the incoming half-edges of initial states by connection |
+<a href=#604 id=604 data-nosnippet>604</a>    /// | graph | `cuts`, `topology_threshold_candidates` | conditional | the cut enumeration, with `final_state` |
+<a href=#605 id=605 data-nosnippet>605</a>    /// | graph | `spectator_cuts` | conditional | none: the diagram has physical cuts |
+<a href=#606 id=606 data-nosnippet>606</a>    /// | vertex | `feynkit_name` | conditional | the node name |
+<a href=#607 id=607 data-nosnippet>607</a>    /// | edge | `external` | conditional | the leg of a dangling or `is_cut` edge |
+<a href=#608 id=608 data-nosnippet>608</a>    /// | edge | `directed` | conditional | whether the particle differs from its antiparticle |
+<a href=#609 id=609 data-nosnippet>609</a>    /// | edge | `source_slot`, `target_slot` | conditional | the matched interaction's leg order |
+<a href=#610 id=610 data-nosnippet>610</a>    ///
+<a href=#611 id=611 data-nosnippet>611</a>    /// Keys that refer to edges and half-edges by index (`cuts`,
+<a href=#612 id=612 data-nosnippet>612</a>    /// `topology_threshold_candidates`, `spectator_cuts`, `loop_momentum_basis`,
+<a href=#613 id=613 data-nosnippet>613</a>    /// `half_edge_order`, the graph `numerator` and `num_interface`, and the edge keys
+<a href=#614 id=614 data-nosnippet>614</a>    /// `external`, `source_slot` and `target_slot`) need the DOT frame to be the
+<a href=#615 id=615 data-nosnippet>615</a>    /// diagram's: a cross section written with dangling `is_cut` legs, which sewing
+<a href=#616 id=616 data-nosnippet>616</a>    /// renumbers, refuses them.
+<a href=#617 id=617 data-nosnippet>617</a>    ///
+<a href=#618 id=618 data-nosnippet>618</a>    /// ```
+<a href=#619 id=619 data-nosnippet>619</a>    /// # use feynkit_graph::{DotDiagram, DotEntity, DotKeys};
+<a href=#620 id=620 data-nosnippet>620</a>    /// let keys = DotDiagram::COMPACT_KEYS;
+<a href=#621 id=621 data-nosnippet>621</a>    /// assert!(keys.get(DotEntity::Vertex, DotKeys::INT_ID).is_some());
+<a href=#622 id=622 data-nosnippet>622</a>    /// assert!(keys.get(DotEntity::Graph, DotKeys::SPECTATOR_CUTS).is_some());
+<a href=#623 id=623 data-nosnippet>623</a>    /// ```
+<a href=#624 id=624 data-nosnippet>624</a>    </span><span class="kw">pub const </span>COMPACT_KEYS: DotKeys = DotKeys {
+<a href=#625 id=625 data-nosnippet>625</a>        graph: <span class="kw-2">&amp;</span>[
+<a href=#626 id=626 data-nosnippet>626</a>            DotKey::conditional(DotKeys::NUM),
+<a href=#627 id=627 data-nosnippet>627</a>            DotKey::conditional(DotKeys::NUMERATOR_PREFACTOR_INTERFACE),
+<a href=#628 id=628 data-nosnippet>628</a>            DotKey::conditional(DotKeys::PROJECTOR),
+<a href=#629 id=629 data-nosnippet>629</a>            DotKey::conditional(DotKeys::PROJECTOR_INTERFACE),
+<a href=#630 id=630 data-nosnippet>630</a>            DotKey::conditional(DotKeys::OVERALL_FACTOR),
+<a href=#631 id=631 data-nosnippet>631</a>            DotKey::conditional(DotKeys::FINAL_STATE),
+<a href=#632 id=632 data-nosnippet>632</a>            DotKey::conditional(DotKeys::FEYNKIT_NAME),
+<a href=#633 id=633 data-nosnippet>633</a>            DotKey::conditional(DotKeys::SYMMETRY_FACTOR),
+<a href=#634 id=634 data-nosnippet>634</a>            DotKey::conditional(DotKeys::NUMERATOR),
+<a href=#635 id=635 data-nosnippet>635</a>            DotKey::conditional(DotKeys::NUMERATOR_SOURCE),
+<a href=#636 id=636 data-nosnippet>636</a>            DotKey::conditional(DotKeys::NUM_INTERFACE),
+<a href=#637 id=637 data-nosnippet>637</a>            DotKey::inferred(DotKeys::LOOP_MOMENTUM_BASIS),
+<a href=#638 id=638 data-nosnippet>638</a>            DotKey::conditional(DotKeys::HALF_EDGE_ORDER),
+<a href=#639 id=639 data-nosnippet>639</a>            DotKey::conditional(DotKeys::CUTS),
+<a href=#640 id=640 data-nosnippet>640</a>            DotKey::conditional(DotKeys::TOPOLOGY_THRESHOLD_CANDIDATES),
+<a href=#641 id=641 data-nosnippet>641</a>            DotKey::conditional(DotKeys::SPECTATOR_CUTS),
+<a href=#642 id=642 data-nosnippet>642</a>        ],
+<a href=#643 id=643 data-nosnippet>643</a>        vertex: <span class="kw-2">&amp;</span>[
+<a href=#644 id=644 data-nosnippet>644</a>            DotKey::conditional(DotKeys::NUM),
+<a href=#645 id=645 data-nosnippet>645</a>            DotKey::conditional(DotKeys::NUM_INTERFACE),
+<a href=#646 id=646 data-nosnippet>646</a>            DotKey::conditional(DotKeys::INT_ID),
+<a href=#647 id=647 data-nosnippet>647</a>            DotKey::conditional(DotKeys::FEYNKIT_NAME),
+<a href=#648 id=648 data-nosnippet>648</a>        ],
+<a href=#649 id=649 data-nosnippet>649</a>        edge: <span class="kw-2">&amp;</span>[
+<a href=#650 id=650 data-nosnippet>650</a>            DotKey::required(DotKeys::PARTICLE),
+<a href=#651 id=651 data-nosnippet>651</a>            DotKey::inferred(DotKeys::PDG),
+<a href=#652 id=652 data-nosnippet>652</a>            DotKey::conditional(DotKeys::MASS),
+<a href=#653 id=653 data-nosnippet>653</a>            DotKey::conditional(DotKeys::NUM),
+<a href=#654 id=654 data-nosnippet>654</a>            DotKey::conditional(DotKeys::NUM_INTERFACE),
+<a href=#655 id=655 data-nosnippet>655</a>            DotKey::required(DotKeys::IS_CUT),
+<a href=#656 id=656 data-nosnippet>656</a>            DotKey::conditional(DotKeys::IS_DUMMY),
+<a href=#657 id=657 data-nosnippet>657</a>            DotKey::conditional(DotKeys::LMB_ID),
+<a href=#658 id=658 data-nosnippet>658</a>            DotKey::conditional(DotKeys::NAME),
+<a href=#659 id=659 data-nosnippet>659</a>            DotKey::conditional(DotKeys::EXTERNAL),
+<a href=#660 id=660 data-nosnippet>660</a>            DotKey::conditional(DotKeys::DIRECTED),
+<a href=#661 id=661 data-nosnippet>661</a>            DotKey::conditional(DotKeys::SOURCE_SLOT),
+<a href=#662 id=662 data-nosnippet>662</a>            DotKey::conditional(DotKeys::TARGET_SLOT),
+<a href=#663 id=663 data-nosnippet>663</a>        ],
+<a href=#664 id=664 data-nosnippet>664</a>    };
+<a href=#665 id=665 data-nosnippet>665</a>
+<a href=#666 id=666 data-nosnippet>666</a>    <span class="doccomment">/// The annotated keys the compact reader accepts in place of a compact key. A short
+<a href=#667 id=667 data-nosnippet>667</a>    /// export writes the compact key.
+<a href=#668 id=668 data-nosnippet>668</a>    ///
+<a href=#669 id=669 data-nosnippet>669</a>    /// | Annotated key | Compact key |
+<a href=#670 id=670 data-nosnippet>670</a>    /// |---|---|
+<a href=#671 id=671 data-nosnippet>671</a>    /// | graph `numerator_prefactor` | graph `num` |
+<a href=#672 id=672 data-nosnippet>672</a>    /// | vertex `numerator`, edge `numerator` | `num` of the same entity |
+<a href=#673 id=673 data-nosnippet>673</a>    /// | vertex `interaction_id` (model index), `interaction` (name) | vertex `int_id` (name) |
+<a href=#674 id=674 data-nosnippet>674</a>    /// | graph `loop_momentum_edges` (edge indices, in slot order) | edge `lmb_id` |
+<a href=#675 id=675 data-nosnippet>675</a>    /// | edge `particle_id` (model index), only beside `particle` or `pdg` | edge `particle` |
+<a href=#676 id=676 data-nosnippet>676</a>    ///
+<a href=#677 id=677 data-nosnippet>677</a>    /// Every annotated key except [`DotKeys::MODEL_FINGERPRINT`] is thus either a compact
+<a href=#678 id=678 data-nosnippet>678</a>    /// key or listed here.
+<a href=#679 id=679 data-nosnippet>679</a>    ///
+<a href=#680 id=680 data-nosnippet>680</a>    /// ```
+<a href=#681 id=681 data-nosnippet>681</a>    /// # use feynkit_graph::{DotDiagram, DotEntity, DotKeys};
+<a href=#682 id=682 data-nosnippet>682</a>    /// assert!(DotDiagram::COMPACT_SPELLINGS.iter().any(|spelling| {
+<a href=#683 id=683 data-nosnippet>683</a>    ///     spelling.entity == DotEntity::Vertex &amp;&amp; spelling.annotated == DotKeys::NUMERATOR
+<a href=#684 id=684 data-nosnippet>684</a>    /// }));
+<a href=#685 id=685 data-nosnippet>685</a>    /// ```
+<a href=#686 id=686 data-nosnippet>686</a>    </span><span class="kw">pub const </span>COMPACT_SPELLINGS: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>[DotSpelling] = <span class="kw-2">&amp;</span>[
+<a href=#687 id=687 data-nosnippet>687</a>        DotSpelling::same(DotEntity::Graph, DotKeys::NUMERATOR_PREFACTOR, DotKeys::NUM),
+<a href=#688 id=688 data-nosnippet>688</a>        DotSpelling::same(DotEntity::Vertex, DotKeys::NUMERATOR, DotKeys::NUM),
+<a href=#689 id=689 data-nosnippet>689</a>        DotSpelling::same(DotEntity::Edge, DotKeys::NUMERATOR, DotKeys::NUM),
+<a href=#690 id=690 data-nosnippet>690</a>        DotSpelling::same(DotEntity::Vertex, DotKeys::INTERACTION_ID, DotKeys::INT_ID),
+<a href=#691 id=691 data-nosnippet>691</a>        DotSpelling::same(DotEntity::Vertex, DotKeys::INTERACTION, DotKeys::INT_ID),
+<a href=#692 id=692 data-nosnippet>692</a>        DotSpelling {
+<a href=#693 id=693 data-nosnippet>693</a>            entity: DotEntity::Graph,
+<a href=#694 id=694 data-nosnippet>694</a>            annotated: DotKeys::LOOP_MOMENTUM_EDGES,
+<a href=#695 id=695 data-nosnippet>695</a>            compact_entity: DotEntity::Edge,
+<a href=#696 id=696 data-nosnippet>696</a>            compact: DotKeys::LMB_ID,
+<a href=#697 id=697 data-nosnippet>697</a>        },
+<a href=#698 id=698 data-nosnippet>698</a>        DotSpelling::same(DotEntity::Edge, DotKeys::PARTICLE_ID, DotKeys::PARTICLE),
+<a href=#699 id=699 data-nosnippet>699</a>    ];
+<a href=#700 id=700 data-nosnippet>700</a>
+<a href=#701 id=701 data-nosnippet>701</a>    <span class="doccomment">/// Parse compact model-aware DOT or the annotated dialect emitted by
+<a href=#702 id=702 data-nosnippet>702</a>    /// [`FeynmanDiagram::to_dot`].
+<a href=#703 id=703 data-nosnippet>703</a>    </span><span class="kw">pub fn </span>from_dot(model: <span class="kw">impl </span>Into&lt;Arc&lt;Model&gt;&gt;, input: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DiagramError&gt; {
+<a href=#704 id=704 data-nosnippet>704</a>        <span class="kw">let </span>parsed: DotGraph = DotGraph::from_string(input)
+<a href=#705 id=705 data-nosnippet>705</a>            .map_err(|error| DiagramError::DotParse(error.to_string()))<span class="question-mark">?</span>;
+<a href=#706 id=706 data-nosnippet>706</a>        <span class="self">Self</span>::from_dot_graph(model.into(), parsed)
+<a href=#707 id=707 data-nosnippet>707</a>    }
+<a href=#708 id=708 data-nosnippet>708</a>
+<a href=#709 id=709 data-nosnippet>709</a>    <span class="doccomment">/// Parse every graph of one DOT document, in document order.
+<a href=#710 id=710 data-nosnippet>710</a>    ///
+<a href=#711 id=711 data-nosnippet>711</a>    /// Each graph may use either dialect. Annotated exports must carry the
+<a href=#712 id=712 data-nosnippet>712</a>    /// fingerprint of `model`.
+<a href=#713 id=713 data-nosnippet>713</a>    </span><span class="kw">pub fn </span>from_dot_set(
+<a href=#714 id=714 data-nosnippet>714</a>        model: <span class="kw">impl </span>Into&lt;Arc&lt;Model&gt;&gt;,
+<a href=#715 id=715 data-nosnippet>715</a>        input: <span class="kw-2">&amp;</span>str,
+<a href=#716 id=716 data-nosnippet>716</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="self">Self</span>&gt;, DiagramError&gt; {
+<a href=#717 id=717 data-nosnippet>717</a>        <span class="kw">let </span>model = model.into();
+<a href=#718 id=718 data-nosnippet>718</a>        <span class="kw">let </span>parsed = DotGraphSet::from_string(input)
+<a href=#719 id=719 data-nosnippet>719</a>            .map_err(|error| DiagramError::DotParse(error.to_string()))<span class="question-mark">?</span>;
+<a href=#720 id=720 data-nosnippet>720</a>        parsed
+<a href=#721 id=721 data-nosnippet>721</a>            .set
+<a href=#722 id=722 data-nosnippet>722</a>            .into_iter()
+<a href=#723 id=723 data-nosnippet>723</a>            .zip(parsed.global_data)
+<a href=#724 id=724 data-nosnippet>724</a>            .map(|(graph, global_data)| {
+<a href=#725 id=725 data-nosnippet>725</a>                <span class="self">Self</span>::from_dot_graph(Arc::clone(<span class="kw-2">&amp;</span>model), DotGraph { graph, global_data })
+<a href=#726 id=726 data-nosnippet>726</a>            })
+<a href=#727 id=727 data-nosnippet>727</a>            .collect()
+<a href=#728 id=728 data-nosnippet>728</a>    }
+<a href=#729 id=729 data-nosnippet>729</a>
+<a href=#730 id=730 data-nosnippet>730</a>    <span class="doccomment">/// The diagram as read, for a caller that completes no fragments: with the
+<a href=#731 id=731 data-nosnippet>731</a>    /// aggregate [`Self::numerator`] of its input applied to the fragments it wrote.
+<a href=#732 id=732 data-nosnippet>732</a>    ///
+<a href=#733 id=733 data-nosnippet>733</a>    /// The model's Feynman rules fill in the fragments a compact input leaves out; use
+<a href=#734 id=734 data-nosnippet>734</a>    /// `FeynmanDiagramRulesExt::apply_feynman_rules` of `feynkit-generator` for that.
+<a href=#735 id=735 data-nosnippet>735</a>    ///
+<a href=#736 id=736 data-nosnippet>736</a>    /// ```
+<a href=#737 id=737 data-nosnippet>737</a>    /// # use feynkit_graph::{DotDiagram, FeynmanDiagram};
+<a href=#738 id=738 data-nosnippet>738</a>    /// # use feynkit_model::Model;
+<a href=#739 id=739 data-nosnippet>739</a>    /// let model = Model::from_json(include_str!(
+<a href=#740 id=740 data-nosnippet>740</a>    ///     "../../feynkit-model/tests/fixtures/scalars_2p_3p.json"
+<a href=#741 id=741 data-nosnippet>741</a>    /// ))
+<a href=#742 id=742 data-nosnippet>742</a>    /// .unwrap();
+<a href=#743 id=743 data-nosnippet>743</a>    /// let input = r#"digraph { graph [numerator="7"]; ext [style=invis];
+<a href=#744 id=744 data-nosnippet>744</a>    ///     a [num="2"]; ext -&gt; a [particle=scalar_1]; a -&gt; ext [particle=scalar_1];
+<a href=#745 id=745 data-nosnippet>745</a>    ///     a -&gt; ext [particle=scalar_1]; }"#;
+<a href=#746 id=746 data-nosnippet>746</a>    /// // The stated aggregate contradicts the only fragment, so reading fails.
+<a href=#747 id=747 data-nosnippet>747</a>    /// assert!(DotDiagram::from_dot(model, input).unwrap().into_diagram().is_err());
+<a href=#748 id=748 data-nosnippet>748</a>    /// ```
+<a href=#749 id=749 data-nosnippet>749</a>    ///
+<a href=#750 id=750 data-nosnippet>750</a>    /// # Errors
+<a href=#751 id=751 data-nosnippet>751</a>    /// Returns [`DiagramError::NumeratorFragmentMismatch`] when the aggregate differs
+<a href=#752 id=752 data-nosnippet>752</a>    /// from the product of the fragments.
+<a href=#753 id=753 data-nosnippet>753</a>    </span><span class="kw">pub fn </span>into_diagram(<span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;FeynmanDiagram, DiagramError&gt; {
+<a href=#754 id=754 data-nosnippet>754</a>        <span class="kw">match </span><span class="kw-2">&amp;</span><span class="self">self</span>.numerator {
+<a href=#755 id=755 data-nosnippet>755</a>            <span class="prelude-val">Some</span>(numerator) =&gt; numerator.apply(<span class="self">self</span>.diagram),
+<a href=#756 id=756 data-nosnippet>756</a>            <span class="prelude-val">None </span>=&gt; <span class="prelude-val">Ok</span>(<span class="self">self</span>.diagram),
+<a href=#757 id=757 data-nosnippet>757</a>        }
+<a href=#758 id=758 data-nosnippet>758</a>    }
+<a href=#759 id=759 data-nosnippet>759</a>
+<a href=#760 id=760 data-nosnippet>760</a>    <span class="doccomment">/// Read one parsed DOT graph in its dialect, as [`Self::from_dot`] does.
+<a href=#761 id=761 data-nosnippet>761</a>    ///
+<a href=#762 id=762 data-nosnippet>762</a>    /// An application can rewrite its own attributes of a parsed graph before
+<a href=#763 id=763 data-nosnippet>763</a>    /// FeynKit reads it.
+<a href=#764 id=764 data-nosnippet>764</a>    ///
+<a href=#765 id=765 data-nosnippet>765</a>    /// ```no_run
+<a href=#766 id=766 data-nosnippet>766</a>    /// # use std::sync::Arc;
+<a href=#767 id=767 data-nosnippet>767</a>    /// # use feynkit_graph::{DiagramError, DotDiagram};
+<a href=#768 id=768 data-nosnippet>768</a>    /// # use feynkit_model::Model;
+<a href=#769 id=769 data-nosnippet>769</a>    /// # use linnet::parser::DotGraph;
+<a href=#770 id=770 data-nosnippet>770</a>    /// # fn example(model: Arc&lt;Model&gt;, input: &amp;str) -&gt; Result&lt;(), DiagramError&gt; {
+<a href=#771 id=771 data-nosnippet>771</a>    /// let parsed = DotGraph::from_string(input)
+<a href=#772 id=772 data-nosnippet>772</a>    ///     .map_err(|error| DiagramError::DotParse(error.to_string()))?;
+<a href=#773 id=773 data-nosnippet>773</a>    /// let diagram = DotDiagram::from_dot_graph(model, parsed)?;
+<a href=#774 id=774 data-nosnippet>774</a>    /// # Ok(()) }
+<a href=#775 id=775 data-nosnippet>775</a>    /// ```
+<a href=#776 id=776 data-nosnippet>776</a>    ///
+<a href=#777 id=777 data-nosnippet>777</a>    /// # Errors
+<a href=#778 id=778 data-nosnippet>778</a>    /// Returns the dialect's model, attribute or finalization error.
+<a href=#779 id=779 data-nosnippet>779</a>    </span><span class="kw">pub fn </span>from_dot_graph(model: Arc&lt;Model&gt;, parsed: DotGraph) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DiagramError&gt; {
+<a href=#780 id=780 data-nosnippet>780</a>        <span class="kw">match </span>DotDialect::of(<span class="kw-2">&amp;</span>parsed) {
+<a href=#781 id=781 data-nosnippet>781</a>            DotDialect::Annotated =&gt; FeynmanDiagram::from_annotated_dot(model, parsed),
+<a href=#782 id=782 data-nosnippet>782</a>            DotDialect::Compact =&gt; FeynmanDiagram::from_compact_dot(model, parsed),
+<a href=#783 id=783 data-nosnippet>783</a>        }
+<a href=#784 id=784 data-nosnippet>784</a>    }
+<a href=#785 id=785 data-nosnippet>785</a>}
+<a href=#786 id=786 data-nosnippet>786</a>
+<a href=#787 id=787 data-nosnippet>787</a><span class="kw">impl </span>FeynmanDiagram {
+<a href=#788 id=788 data-nosnippet>788</a>    <span class="doccomment">/// This diagram with `numerator` as its explicit aggregate, which must agree with the
+<a href=#789 id=789 data-nosnippet>789</a>    /// product of its fragments.
+<a href=#790 id=790 data-nosnippet>790</a>    </span><span class="kw">fn </span>with_explicit_numerator(
+<a href=#791 id=791 data-nosnippet>791</a>        <span class="kw-2">mut </span><span class="self">self</span>,
+<a href=#792 id=792 data-nosnippet>792</a>        numerator: SymbolicTensor&lt;PartialStructure&gt;,
+<a href=#793 id=793 data-nosnippet>793</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DiagramError&gt; {
+<a href=#794 id=794 data-nosnippet>794</a>        <span class="self">self</span>.numerator = DiagramNumerator::Explicit(numerator);
+<a href=#795 id=795 data-nosnippet>795</a>        <span class="self">self</span>.validation.take();
+<a href=#796 id=796 data-nosnippet>796</a>        <span class="self">self</span>.validate()<span class="question-mark">?</span>;
+<a href=#797 id=797 data-nosnippet>797</a>        <span class="prelude-val">Ok</span>(<span class="self">self</span>)
+<a href=#798 id=798 data-nosnippet>798</a>    }
+<a href=#799 id=799 data-nosnippet>799</a>}
+<a href=#800 id=800 data-nosnippet>800</a>
+<a href=#801 id=801 data-nosnippet>801</a><span class="kw">impl </span>FeynmanDiagram {
+<a href=#802 id=802 data-nosnippet>802</a>    <span class="doccomment">/// The aggregate numerator a DOT graph states with [`DotKeys::NUMERATOR`], its
+<a href=#803 id=803 data-nosnippet>803</a>    /// [`DotKeys::NUMERATOR_SOURCE`] and [`DotKeys::NUM_INTERFACE`], or none without
+<a href=#804 id=804 data-nosnippet>804</a>    /// [`DotKeys::NUMERATOR`]. A numerator without a source is explicit: the compact
+<a href=#805 id=805 data-nosnippet>805</a>    /// dialect treats a stated aggregate as explicit, and the annotated reader requires
+<a href=#806 id=806 data-nosnippet>806</a>    /// the source before calling this.
+<a href=#807 id=807 data-nosnippet>807</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>dot_numerator(
+<a href=#808 id=808 data-nosnippet>808</a>        model: <span class="kw-2">&amp;</span>Model,
+<a href=#809 id=809 data-nosnippet>809</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#810 id=810 data-nosnippet>810</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;DotNumerator&gt;, DiagramError&gt; {
+<a href=#811 id=811 data-nosnippet>811</a>        <span class="kw">let </span>source = statements
+<a href=#812 id=812 data-nosnippet>812</a>            .get(DotKeys::NUMERATOR_SOURCE)
+<a href=#813 id=813 data-nosnippet>813</a>            .map(|value| value.parse::&lt;NumeratorSource&gt;())
+<a href=#814 id=814 data-nosnippet>814</a>            .transpose()<span class="question-mark">?</span>;
+<a href=#815 id=815 data-nosnippet>815</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(value) = statements.get(DotKeys::NUMERATOR) <span class="kw">else </span>{
+<a href=#816 id=816 data-nosnippet>816</a>            <span class="kw">if </span>statements.contains_key(DotKeys::NUM_INTERFACE)
+<a href=#817 id=817 data-nosnippet>817</a>                || source == <span class="prelude-val">Some</span>(NumeratorSource::Explicit)
+<a href=#818 id=818 data-nosnippet>818</a>            {
+<a href=#819 id=819 data-nosnippet>819</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(DiagramError::MissingDotAttribute {
+<a href=#820 id=820 data-nosnippet>820</a>                    target: <span class="string">"graph"</span>.into(),
+<a href=#821 id=821 data-nosnippet>821</a>                    attribute: DotKeys::NUMERATOR,
+<a href=#822 id=822 data-nosnippet>822</a>                });
+<a href=#823 id=823 data-nosnippet>823</a>            }
+<a href=#824 id=824 data-nosnippet>824</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#825 id=825 data-nosnippet>825</a>        };
+<a href=#826 id=826 data-nosnippet>826</a>        <span class="kw">let </span>numerator = <span class="self">Self</span>::ported_expression(
+<a href=#827 id=827 data-nosnippet>827</a>            model,
+<a href=#828 id=828 data-nosnippet>828</a>            statements,
+<a href=#829 id=829 data-nosnippet>829</a>            <span class="self">Self</span>::parse_expression(<span class="prelude-val">Some</span>(model), <span class="string">"numerator"</span>, value.clone())<span class="question-mark">?</span>,
+<a href=#830 id=830 data-nosnippet>830</a>            DotKeys::NUM_INTERFACE,
+<a href=#831 id=831 data-nosnippet>831</a>        )<span class="question-mark">?</span>;
+<a href=#832 id=832 data-nosnippet>832</a>        <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(<span class="kw">match </span>source.unwrap_or(NumeratorSource::Explicit) {
+<a href=#833 id=833 data-nosnippet>833</a>            NumeratorSource::Explicit =&gt; DotNumerator::Explicit(numerator),
+<a href=#834 id=834 data-nosnippet>834</a>            NumeratorSource::Derived =&gt; DotNumerator::Derived(numerator),
+<a href=#835 id=835 data-nosnippet>835</a>        }))
+<a href=#836 id=836 data-nosnippet>836</a>    }
+<a href=#837 id=837 data-nosnippet>837</a>
+<a href=#838 id=838 data-nosnippet>838</a>    <span class="doccomment">/// The comma-separated edge indices of `key` on the graph, if present.
+<a href=#839 id=839 data-nosnippet>839</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>listed_edges(
+<a href=#840 id=840 data-nosnippet>840</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#841 id=841 data-nosnippet>841</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#842 id=842 data-nosnippet>842</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;Vec&lt;usize&gt;&gt;, DiagramError&gt; {
+<a href=#843 id=843 data-nosnippet>843</a>        statements
+<a href=#844 id=844 data-nosnippet>844</a>            .get(key)
+<a href=#845 id=845 data-nosnippet>845</a>            .map(|listed| {
+<a href=#846 id=846 data-nosnippet>846</a>                (listed
+<a href=#847 id=847 data-nosnippet>847</a>                    .split(<span class="string">','</span>)
+<a href=#848 id=848 data-nosnippet>848</a>                    .map(str::trim)
+<a href=#849 id=849 data-nosnippet>849</a>                    .filter(|edge| !edge.is_empty()))
+<a href=#850 id=850 data-nosnippet>850</a>                .map(|edge| {
+<a href=#851 id=851 data-nosnippet>851</a>                    edge.parse().map_err(|<span class="kw">_</span>| DiagramError::InvalidDotAttribute {
+<a href=#852 id=852 data-nosnippet>852</a>                        target: <span class="string">"graph"</span>.into(),
+<a href=#853 id=853 data-nosnippet>853</a>                        attribute: key,
+<a href=#854 id=854 data-nosnippet>854</a>                        value: listed.clone(),
+<a href=#855 id=855 data-nosnippet>855</a>                    })
+<a href=#856 id=856 data-nosnippet>856</a>                })
+<a href=#857 id=857 data-nosnippet>857</a>                .collect()
+<a href=#858 id=858 data-nosnippet>858</a>            })
+<a href=#859 id=859 data-nosnippet>859</a>            .transpose()
+<a href=#860 id=860 data-nosnippet>860</a>    }
+<a href=#861 id=861 data-nosnippet>861</a>
+<a href=#862 id=862 data-nosnippet>862</a>    <span class="doccomment">/// `expression` with the tensor ports that `statements` declare under `interface`.
+<a href=#863 id=863 data-nosnippet>863</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>ported_expression(
+<a href=#864 id=864 data-nosnippet>864</a>        model: <span class="kw-2">&amp;</span>Model,
+<a href=#865 id=865 data-nosnippet>865</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#866 id=866 data-nosnippet>866</a>        expression: Atom,
+<a href=#867 id=867 data-nosnippet>867</a>        interface: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#868 id=868 data-nosnippet>868</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;SymbolicTensor&lt;PartialStructure&gt;, DiagramError&gt; {
+<a href=#869 id=869 data-nosnippet>869</a>        <span class="kw">let </span>ports = (statements.get(interface))
+<a href=#870 id=870 data-nosnippet>870</a>            .map(|value| NumeratorInterface::parse_with_model(value, model))
+<a href=#871 id=871 data-nosnippet>871</a>            .transpose()<span class="question-mark">?</span>;
+<a href=#872 id=872 data-nosnippet>872</a>        NumeratorInterface::admit(expression, ports)
+<a href=#873 id=873 data-nosnippet>873</a>    }
+<a href=#874 id=874 data-nosnippet>874</a>
+<a href=#875 id=875 data-nosnippet>875</a>    <span class="doccomment">/// The JSON value of `key`, if present.
+<a href=#876 id=876 data-nosnippet>876</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>json_attribute&lt;T: DeserializeOwned&gt;(
+<a href=#877 id=877 data-nosnippet>877</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#878 id=878 data-nosnippet>878</a>        target: <span class="kw-2">&amp;</span>str,
+<a href=#879 id=879 data-nosnippet>879</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#880 id=880 data-nosnippet>880</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;T&gt;, DiagramError&gt; {
+<a href=#881 id=881 data-nosnippet>881</a>        statements
+<a href=#882 id=882 data-nosnippet>882</a>            .get(key)
+<a href=#883 id=883 data-nosnippet>883</a>            .map(|value| {
+<a href=#884 id=884 data-nosnippet>884</a>                serde_json::from_str(value).map_err(|error| DiagramError::InvalidDotAttribute {
+<a href=#885 id=885 data-nosnippet>885</a>                    target: target.to_owned(),
+<a href=#886 id=886 data-nosnippet>886</a>                    attribute: key,
+<a href=#887 id=887 data-nosnippet>887</a>                    value: <span class="macro">format!</span>(<span class="string">"{value}: {error}"</span>),
+<a href=#888 id=888 data-nosnippet>888</a>                })
+<a href=#889 id=889 data-nosnippet>889</a>            })
+<a href=#890 id=890 data-nosnippet>890</a>            .transpose()
+<a href=#891 id=891 data-nosnippet>891</a>    }
+<a href=#892 id=892 data-nosnippet>892</a>
+<a href=#893 id=893 data-nosnippet>893</a>    <span class="doccomment">/// The value of `key`, which `target` must state.
+<a href=#894 id=894 data-nosnippet>894</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>required_attribute&lt;<span class="lifetime">'a</span>&gt;(
+<a href=#895 id=895 data-nosnippet>895</a>        statements: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>BTreeMap&lt;String, String&gt;,
+<a href=#896 id=896 data-nosnippet>896</a>        target: <span class="kw-2">&amp;</span>str,
+<a href=#897 id=897 data-nosnippet>897</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#898 id=898 data-nosnippet>898</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw-2">&amp;</span><span class="lifetime">'a </span>String, DiagramError&gt; {
+<a href=#899 id=899 data-nosnippet>899</a>        statements
+<a href=#900 id=900 data-nosnippet>900</a>            .get(key)
+<a href=#901 id=901 data-nosnippet>901</a>            .ok_or_else(|| DiagramError::MissingDotAttribute {
+<a href=#902 id=902 data-nosnippet>902</a>                target: target.to_owned(),
+<a href=#903 id=903 data-nosnippet>903</a>                attribute: key,
+<a href=#904 id=904 data-nosnippet>904</a>            })
+<a href=#905 id=905 data-nosnippet>905</a>    }
+<a href=#906 id=906 data-nosnippet>906</a>
+<a href=#907 id=907 data-nosnippet>907</a>    <span class="doccomment">/// The value of `key`, which `target` must state, parsed as `T`.
+<a href=#908 id=908 data-nosnippet>908</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>parsed_attribute&lt;T: FromStr&gt;(
+<a href=#909 id=909 data-nosnippet>909</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#910 id=910 data-nosnippet>910</a>        target: <span class="kw-2">&amp;</span>str,
+<a href=#911 id=911 data-nosnippet>911</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#912 id=912 data-nosnippet>912</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;T, DiagramError&gt; {
+<a href=#913 id=913 data-nosnippet>913</a>        <span class="kw">let </span>value = <span class="self">Self</span>::required_attribute(statements, target, key)<span class="question-mark">?</span>;
+<a href=#914 id=914 data-nosnippet>914</a>        value
+<a href=#915 id=915 data-nosnippet>915</a>            .parse()
+<a href=#916 id=916 data-nosnippet>916</a>            .map_err(|<span class="kw">_</span>| DiagramError::InvalidDotAttribute {
+<a href=#917 id=917 data-nosnippet>917</a>                target: target.to_owned(),
+<a href=#918 id=918 data-nosnippet>918</a>                attribute: key,
+<a href=#919 id=919 data-nosnippet>919</a>                value: value.clone(),
+<a href=#920 id=920 data-nosnippet>920</a>            })
+<a href=#921 id=921 data-nosnippet>921</a>    }
+<a href=#922 id=922 data-nosnippet>922</a>
+<a href=#923 id=923 data-nosnippet>923</a>    <span class="doccomment">/// The JSON value of `key`, which `target` must state.
+<a href=#924 id=924 data-nosnippet>924</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>required_json&lt;T: DeserializeOwned&gt;(
+<a href=#925 id=925 data-nosnippet>925</a>        statements: <span class="kw-2">&amp;</span>BTreeMap&lt;String, String&gt;,
+<a href=#926 id=926 data-nosnippet>926</a>        target: <span class="kw-2">&amp;</span>str,
+<a href=#927 id=927 data-nosnippet>927</a>        key: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#928 id=928 data-nosnippet>928</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;T, DiagramError&gt; {
+<a href=#929 id=929 data-nosnippet>929</a>        <span class="self">Self</span>::json_attribute(statements, target, key)<span class="question-mark">?</span>.ok_or_else(|| {
+<a href=#930 id=930 data-nosnippet>930</a>            DiagramError::MissingDotAttribute {
+<a href=#931 id=931 data-nosnippet>931</a>                target: target.to_owned(),
+<a href=#932 id=932 data-nosnippet>932</a>                attribute: key,
+<a href=#933 id=933 data-nosnippet>933</a>            }
+<a href=#934 id=934 data-nosnippet>934</a>        })
+<a href=#935 id=935 data-nosnippet>935</a>    }
+<a href=#936 id=936 data-nosnippet>936</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

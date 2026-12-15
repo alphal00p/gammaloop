@@ -734,9 +734,9 @@
 <a href=#733 id=733 data-nosnippet>733</a>            </span>.lmbs
 <a href=#734 id=734 data-nosnippet>734</a>            .iter_enumerated()
 <a href=#735 id=735 data-nosnippet>735</a>            .find(|(<span class="kw">_</span>, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-<a href=#736 id=736 data-nosnippet>736</a>            .ok_or(LmbError::NotLoopEdges {
+<a href=#736 id=736 data-nosnippet>736</a>            .ok_or_else(|| LmbError::NotLoopEdges {
 <a href=#737 id=737 data-nosnippet>737</a>                loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(<span class="string">","</span>),
-<a href=#738 id=738 data-nosnippet>738</a>                loop_edges_dot: <span class="self">self</span>.graph.debug_dot(),
+<a href=#738 id=738 data-nosnippet>738</a>                loop_edges_dot: <span class="self">self</span>.graph.underlying.base_dot(),
 <a href=#739 id=739 data-nosnippet>739</a>            })<span class="question-mark">?
 <a href=#740 id=740 data-nosnippet>740</a>            </span>.<span class="number">1
 <a href=#741 id=741 data-nosnippet>741</a>            </span>.clone())
@@ -749,9 +749,9 @@
 <a href=#748 id=748 data-nosnippet>748</a>            </span>.lmbs
 <a href=#749 id=749 data-nosnippet>749</a>            .iter_enumerated()
 <a href=#750 id=750 data-nosnippet>750</a>            .find(|(<span class="kw">_</span>, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-<a href=#751 id=751 data-nosnippet>751</a>            .ok_or(LmbError::NotLoopEdges {
+<a href=#751 id=751 data-nosnippet>751</a>            .ok_or_else(|| LmbError::NotLoopEdges {
 <a href=#752 id=752 data-nosnippet>752</a>                loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(<span class="string">","</span>),
-<a href=#753 id=753 data-nosnippet>753</a>                loop_edges_dot: <span class="self">self</span>.graph.debug_dot(),
+<a href=#753 id=753 data-nosnippet>753</a>                loop_edges_dot: <span class="self">self</span>.graph.underlying.base_dot(),
 <a href=#754 id=754 data-nosnippet>754</a>            })<span class="question-mark">?
 <a href=#755 id=755 data-nosnippet>755</a>            </span>.<span class="number">1
 <a href=#756 id=756 data-nosnippet>756</a>            </span>.clone())
@@ -764,9 +764,9 @@
 <a href=#763 id=763 data-nosnippet>763</a>            </span>.lmbs
 <a href=#764 id=764 data-nosnippet>764</a>            .iter_enumerated()
 <a href=#765 id=765 data-nosnippet>765</a>            .find(|(<span class="kw">_</span>, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-<a href=#766 id=766 data-nosnippet>766</a>            .ok_or(LmbError::NotLoopEdges {
+<a href=#766 id=766 data-nosnippet>766</a>            .ok_or_else(|| LmbError::NotLoopEdges {
 <a href=#767 id=767 data-nosnippet>767</a>                loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(<span class="string">","</span>),
-<a href=#768 id=768 data-nosnippet>768</a>                loop_edges_dot: <span class="self">self</span>.graph.debug_dot(),
+<a href=#768 id=768 data-nosnippet>768</a>                loop_edges_dot: <span class="self">self</span>.graph.underlying.base_dot(),
 <a href=#769 id=769 data-nosnippet>769</a>            })<span class="question-mark">?
 <a href=#770 id=770 data-nosnippet>770</a>            </span>.<span class="number">1
 <a href=#771 id=771 data-nosnippet>771</a>            </span>.clone())
@@ -779,9 +779,9 @@
 <a href=#778 id=778 data-nosnippet>778</a>            </span>.lmbs
 <a href=#779 id=779 data-nosnippet>779</a>            .iter_enumerated()
 <a href=#780 id=780 data-nosnippet>780</a>            .find(|(<span class="kw">_</span>, lmb)| lmb_edges.iter().all(|edge| lmb.loop_edges.contains(edge)))
-<a href=#781 id=781 data-nosnippet>781</a>            .ok_or(LmbError::NotLoopEdges {
+<a href=#781 id=781 data-nosnippet>781</a>            .ok_or_else(|| LmbError::NotLoopEdges {
 <a href=#782 id=782 data-nosnippet>782</a>                loop_edges: lmb_edges.iter().map(|a| a.to_string()).join(<span class="string">","</span>),
-<a href=#783 id=783 data-nosnippet>783</a>                loop_edges_dot: <span class="self">self</span>.graph.debug_dot(),
+<a href=#783 id=783 data-nosnippet>783</a>                loop_edges_dot: <span class="self">self</span>.graph.underlying.base_dot(),
 <a href=#784 id=784 data-nosnippet>784</a>            })<span class="question-mark">?
 <a href=#785 id=785 data-nosnippet>785</a>            </span>.<span class="number">1
 <a href=#786 id=786 data-nosnippet>786</a>            </span>.clone())
@@ -1267,10 +1267,10 @@
 <a href=#1266 id=1266 data-nosnippet>1266</a>            digraph tadpole { graph [projector=<span class="number">1</span>] edge[num=<span class="string">"1𝑖"</span>]
 <a href=#1267 id=1267 data-nosnippet>1267</a>                ext [style=invis]
 <a href=#1268 id=1268 data-nosnippet>1268</a>                node[num=<span class="number">1</span>]
-<a href=#1269 id=1269 data-nosnippet>1269</a>                ext-&gt;v:<span class="number">0</span>[particle=H mass=<span class="number">0 </span>id=<span class="number">0</span>]
-<a href=#1270 id=1270 data-nosnippet>1270</a>                ext-&gt;v:<span class="number">1</span>[particle=H mass=<span class="number">0 </span>id=<span class="number">1</span>]
-<a href=#1271 id=1271 data-nosnippet>1271</a>                v:<span class="number">2</span>-&gt;ext[particle=H mass=<span class="number">0 </span>id=<span class="number">2</span>]
-<a href=#1272 id=1272 data-nosnippet>1272</a>                v:<span class="number">3</span>-&gt;ext[particle=H mass=<span class="number">0 </span>id=<span class="number">3</span>]
+<a href=#1269 id=1269 data-nosnippet>1269</a>                ext-&gt;v:<span class="number">0</span>[particle=H mass=<span class="number">0 </span>id=<span class="number">0 </span>num=<span class="number">1</span>]
+<a href=#1270 id=1270 data-nosnippet>1270</a>                ext-&gt;v:<span class="number">1</span>[particle=H mass=<span class="number">0 </span>id=<span class="number">1 </span>num=<span class="number">1</span>]
+<a href=#1271 id=1271 data-nosnippet>1271</a>                v:<span class="number">2</span>-&gt;ext[particle=H mass=<span class="number">0 </span>id=<span class="number">2 </span>num=<span class="number">1</span>]
+<a href=#1272 id=1272 data-nosnippet>1272</a>                v:<span class="number">3</span>-&gt;ext[particle=H mass=<span class="number">0 </span>id=<span class="number">3 </span>num=<span class="number">1</span>]
 <a href=#1273 id=1273 data-nosnippet>1273</a>                v-&gt;v[particle=H id=<span class="number">4 </span>num=<span class="number">1 </span>mass=<span class="number">1</span>]
 <a href=#1274 id=1274 data-nosnippet>1274</a>            }
 <a href=#1275 id=1275 data-nosnippet>1275</a>        )
