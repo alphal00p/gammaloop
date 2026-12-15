@@ -430,6 +430,8 @@ impl EventProcessingRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::HistogramBinPosition;
+    use spenso::algebra::complex::Complex;
 
     #[test]
     fn rejected_commit_preserves_pending_draws_and_committed_statistics() {
@@ -466,5 +468,36 @@ mod tests {
             worker.committed.as_ref().unwrap().snapshot_bundle(),
             before_committed
         );
+    }
+
+    /// Direct fill bins are validated even when a zero coefficient fills nothing.
+    #[test]
+    fn direct_fill_bins_are_validated_at_a_zero_coefficient() {
+        let settings: EventProcessingSettings = serde_json::from_str(
+            r#"{
+            "quantities": {"x": {"type": "particle", "pdgs": [1], "quantity": "Px"}},
+            "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 2.0, "n_bins": 2}}
+        }"#,
+        )
+        .unwrap();
+        let mut worker = EventProcessingRuntime::from_settings(&settings).unwrap();
+        let fill = |index| DirectHistogramFill {
+            observable: "x".to_owned(),
+            bins: vec![(HistogramBinPosition::InRange(index), Complex::new(0.5, 0.0))],
+        };
+        for coefficient in [0.0, 1.0] {
+            let error = worker
+                .prepare_sample_with_direct_fills::<f64>(&[], &[fill(2)], &coefficient)
+                .unwrap_err();
+            assert!(error.to_string().contains("targets bin 2 of 2"), "{error}");
+            let sample = worker
+                .prepare_sample_with_direct_fills::<f64>(&[], &[fill(1)], &coefficient)
+                .unwrap();
+            let filled = sample
+                .histograms
+                .first()
+                .map_or(0, |histogram| histogram.bins.len());
+            assert_eq!(filled, usize::from(coefficient != 0.0));
+        }
     }
 }

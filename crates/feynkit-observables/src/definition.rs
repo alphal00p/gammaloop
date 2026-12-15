@@ -221,6 +221,40 @@ impl ObservableBundleDefinition {
             .map(|(name, histogram)| (name.as_str(), &histogram.histogram))
     }
 
+    /// Whether every entry of histogram `name` is unchanged when all outgoing spatial
+    /// momenta are multiplied by one common positive factor, with on-shell energies
+    /// and fixed incoming momenta, or `None` for an unknown histogram. Producers use
+    /// it to certify that an observable is constant along a uniform rescaling of the
+    /// final state. The certificate is conservative: only direction-only quantities
+    /// (`CosTheta` against a beam, pseudorapidity, `DeltaR`), counts, integrals and
+    /// metadata without histogram selections are certified.
+    ///
+    /// ```
+    /// use feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};
+    /// let settings: EventProcessingSettings = serde_json::from_str(r#"{
+    ///   "quantities": {
+    ///     "angle": {"type": "particle", "pdgs": [6], "quantity": "CosTheta",
+    ///               "computation": "moments", "moments": {"basis": "legendre", "degree": 2}},
+    ///     "pt": {"type": "particle", "pdgs": [6], "quantity": "PT"}
+    ///   },
+    ///   "observables": {
+    ///     "angle": {"quantity": "angle", "domain": {"type": "moments"}},
+    ///     "pt": {"quantity": "pt", "x_min": 0.0, "x_max": 1.0, "n_bins": 2}
+    ///   }
+    /// }"#)?;
+    /// let definition = ObservableBundleDefinition::new(&settings)?;
+    /// assert_eq!(definition.histogram_is_outgoing_scale_invariant("angle"), Some(true));
+    /// assert_eq!(definition.histogram_is_outgoing_scale_invariant("pt"), Some(false));
+    /// assert_eq!(definition.histogram_is_outgoing_scale_invariant("missing"), None);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn histogram_is_outgoing_scale_invariant(&self, name: &str) -> Option<bool> {
+        self.compiled
+            .histograms
+            .get(name)
+            .map(HistogramObservable::is_outgoing_scale_invariant)
+    }
+
     /// Create a worker with empty sparse statistics and independent scratch buffers.
     /// No full bin or covariance arrays are allocated. See the type-level example.
     pub fn worker(&self) -> EventProcessingRuntime {

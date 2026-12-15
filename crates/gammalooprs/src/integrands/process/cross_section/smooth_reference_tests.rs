@@ -25,7 +25,7 @@ use crate::observables::EventProcessingRuntime;
 use crate::processes::{CrossSection, ProcessDefinition};
 use crate::settings::global::GenerationSettings;
 use crate::settings::runtime::{
-    LoopRotation, SmoothPrimaryTerm, SmoothReference, SmoothReferenceSettings,
+    LoopRotation, RotationSetting, SmoothPrimaryTerm, SmoothReference, SmoothReferenceSettings,
     StabilityLevelSetting,
 };
 use crate::settings::{GlobalSettings, RuntimeSettings};
@@ -143,6 +143,12 @@ struct Fixture {
 
 impl Fixture {
     fn build() -> Self {
+        Self::generate(false)
+    }
+
+    /// Generate the cross section, with or without the counterterms of its thresholds
+    /// that are cuts.
+    fn generate(skip_thresholds_that_are_cuts: bool) -> Self {
         test_initialise().unwrap();
         let model = load_generic_model("sm");
         let graph = Graph::from_dot(EPEM_TTX_DOT, &model).unwrap().remove(0);
@@ -153,7 +159,7 @@ impl Fixture {
         // Smooth reference subtraction weights the counterterms of thresholds that are cuts.
         generation
             .threshold_subtraction
-            .skip_thresholds_that_are_cuts = false;
+            .skip_thresholds_that_are_cuts = skip_thresholds_that_are_cuts;
         generation
             .threshold_subtraction
             .check_esurface_at_generation = false;
@@ -707,4 +713,122 @@ fn loop_rotation_about_the_beam_axis_preserves_every_draw() {
             })
     );
     assert!(magnitude(&draws(&tilted).concat()).is_finite());
+}
+
+/// Every smooth bin is checked under the stability rotations. A primary that is exactly
+/// zero is stable at any requirement, so only the other bins can escalate the point.
+#[test]
+fn unstable_non_primary_smooth_bins_escalate_the_precision() {
+    let mut fixture = Fixture::build();
+    let settings = |required_precision: f64| {
+        let mut settings = smooth_settings(SmoothReferenceSettings {
+            primary: vec![SmoothPrimaryTerm {
+                bin_id: 0,
+                coefficient: 0.0,
+            }],
+            ..smooth(LEGENDRE, SmoothReference::CutGroup)
+        });
+        settings.stability.rotation_axis = vec![RotationSetting::EulerAngles {
+            alpha: 0.3,
+            beta: 0.7,
+            gamma: -0.4,
+        }];
+        settings.stability.escalate_if_exact_zero = false;
+        let mut double = StabilityLevelSetting::default_double();
+        double.required_precision_for_re = required_precision;
+        double.required_precision_for_im = required_precision;
+        settings.stability.levels = vec![double, StabilityLevelSetting::default_quad()];
+        settings
+    };
+    for (required_precision, levels) in [(1e-5, 1), (1e-300, 2)] {
+        fixture.configure(settings(required_precision));
+        let result = fixture.evaluate(points()[0]);
+        assert_eq!(value(&result.integrand_result), [0.0, 0.0]);
+        assert!(magnitude(&bins(&result)) > 0.0);
+        let metadata = &result.evaluation_metadata;
+        assert_eq!(
+            metadata.stability_results.len(),
+            levels,
+            "{required_precision:e}"
+        );
+        assert_eq!(
+            metadata.final_precision(),
+            Some(if levels == 1 {
+                crate::settings::runtime::Precision::Double
+            } else {
+                crate::settings::runtime::Precision::Quad
+            })
+        );
+    }
+}
+
+/// A continuous histogram coexists with the smooth observable: it is filled from the
+/// events, while the smooth observable is filled from the smooth bins alone.
+#[test]
+fn continuous_histogram_coexists_with_the_smooth_observable() {
+    let mut fixture = Fixture::build();
+    let mut settings = smooth_settings(smooth(LEGENDRE, SmoothReference::CutGroup));
+    let continuous: RuntimeSettings = toml::from_str(
+        r#"
+[quantities.top_cos]
+type = "particle"
+pdgs = [6]
+quantity = "CosTheta"
+beam_pdg = 11
+
+[observables.top_cos]
+quantity = "top_cos"
+x_min = -1.0
+x_max = 1.0
+n_bins = 20
+"#,
+    )
+    .unwrap();
+    settings.quantities.extend(continuous.quantities);
+    settings.observables.extend(continuous.observables);
+    fixture.configure(settings);
+    let results = points().map(|point| fixture.evaluate(point));
+    let histograms = fixture.accumulate(&results);
+    let histogram = |name: &str| {
+        histograms
+            .iter()
+            .find(|(histogram, _)| histogram == name)
+            .map(|(_, bins)| bins.clone())
+            .unwrap()
+    };
+    let angle = histogram("top_cos");
+    assert_eq!(angle.len(), 20);
+    assert!(angle.iter().all(|bin| bin.is_finite()));
+    assert!(angle.iter().filter(|bin| **bin != 0.0).count() >= 2);
+    let legendre = histogram(LEGENDRE);
+    let scale = legendre.iter().fold(0.0_f64, |max, bin| max.max(bin.abs()));
+    for (moment, bin) in legendre.iter().enumerate() {
+        let expected = results
+            .iter()
+            .map(|result| bins(result)[moment][0])
+            .sum::<f64>();
+        assert!(
+            (bin - expected).abs() <= 1e-14 * scale,
+            "{bin:e} differs from {expected:e}"
+        );
+    }
+}
+
+/// A graph generated without the counterterms of its thresholds that are cuts cannot
+/// weight them, so warm-up refuses smooth reference subtraction unless the run has no
+/// threshold counterterms at all.
+#[test]
+fn skipped_cut_threshold_counterterms_fail_warm_up() {
+    let mut fixture = Fixture::generate(true);
+    let error = fixture
+        .try_configure(smooth_settings(smooth(LEGENDRE, SmoothReference::CutGroup)))
+        .unwrap_err();
+    assert!(
+        format!("{error:?}").contains("skip_thresholds_that_are_cuts = false"),
+        "{error:?}"
+    );
+    let mut unsubtracted = smooth_settings(smooth(LEGENDRE, SmoothReference::CutGroup));
+    unsubtracted.subtraction.disable_threshold_subtraction = true;
+    fixture.configure(unsubtracted);
+    assert!(magnitude(&bins(&fixture.evaluate(points()[0]))) > 0.0);
 }

@@ -4629,6 +4629,54 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
             .reduce(|left, right| left.max(right));
         is_stable &= stable;
     }
+    if let Some(smooth) = graph_result.smooth_bins.as_mut() {
+        // Every smooth reference bin is an independent integrand: agreement of the
+        // primary combination alone cannot certify that the other bins are stable
+        // under rotation. Neither the primary's integral estimate nor its
+        // maximum-weight scale applies to them.
+        let check = if context.check_on_norm {
+            stability_check_on_norm_components_with_estimate::<T>
+        } else {
+            stability_check_components_with_estimate::<T>
+        };
+        for (index, averaged) in smooth.bins.iter_mut().enumerate() {
+            let bins = graph_results
+                .iter()
+                .map(|result| {
+                    result
+                        .smooth_bins
+                        .as_ref()
+                        .filter(|bins| bins.observable == smooth.observable)
+                        .and_then(|bins| bins.bins.get(index).cloned())
+                        .ok_or_else(|| {
+                            eyre!(
+                                "smooth reference bin {index} of '{}' missing from a rotation",
+                                smooth.observable
+                            )
+                        })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let (bin, accuracy, stable, _) = check(
+                ecm_scale.as_ref(),
+                &bins,
+                context.stability_level,
+                Complex::new_re(average_result.re.zero()),
+                wgt.clone(),
+                context.is_final_level,
+                false,
+                context.check_real,
+                context.check_imag,
+                None,
+                0.0,
+            );
+            *averaged = bin;
+            estimated_relative_accuracy = estimated_relative_accuracy
+                .into_iter()
+                .chain(accuracy)
+                .reduce(|left, right| left.max(right));
+            is_stable &= stable;
+        }
+    }
     if matches!(context.target, EvaluationTarget::Reference(_)) {
         // The Gaussian value and its raw-momentum moment are independent
         // observables. Reuse the scalar stability owner for the moment too;
@@ -4860,15 +4908,21 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
             )?;
             // Preserve tropical's integrand-only compensation. All ordinary
             // map/partition factors reach integrand, events and reference moments
-            // once through the same per-row owner, including explicit sums.
-            graph_result.integrand_result *= Complex::new_re(row.integrand_prefactor.clone());
+            // once through the same per-row owner, including explicit sums. Smooth
+            // reference bins decompose the integrand, so they carry its prefactor.
+            let prefactor = Complex::new_re(row.integrand_prefactor.clone());
+            graph_result.integrand_result *= &prefactor;
+            if let Some(bins) = &mut graph_result.smooth_bins {
+                bins.scale(&prefactor);
+            }
             graph_result.apply_sampling_factor(row.sample.jacobian());
             has_sampling_channels |= row.channel_id.is_some();
             // The source owner prepares one master point per channel and clones
             // it across group members. Sum their complete physical bodies here;
-            // only distinct channel points contribute separate absolute values.
+            // only distinct channel points, and distinct loop-rotation images of
+            // one channel, contribute separate absolute values.
             *channel_values
-                .entry(row.channel_id)
+                .entry((row.channel_id, row.image))
                 .or_insert_with(|| Complex::new_re(zero.clone())) +=
                 graph_result.integrand_result.clone();
             if group_id.is_some() {
@@ -5256,15 +5310,6 @@ impl<'a> EvaluationSource<'a> {
                 _ => unreachable!("prepared sources and Double source policies are excluded"),
             }
         })();
-        // The loop-rotation orbit acts once on every original x-space draw, after its
-        // proposal factors are complete and before physical overlap preparation.
-        let result = result.and_then(|mut sample| {
-            if matches!(self, Self::XSpace(_)) {
-                sample
-                    .expand_loop_orbit(integrand.get_settings().general.loop_rotation.as_ref())?;
-            }
-            Ok(sample)
-        });
         // Canonical roots and foreign inverses never consume native physical
         // retry occurrences. Preserve the discrete decisions and inclusive cost.
         metadata.radial_root_diagnostics = history;
@@ -5491,7 +5536,7 @@ fn build_direct_gamma_sample<T: FloatLike, I: ProcessIntegrandImpl>(
                 ));
             }
 
-            GammaLoopSample::from_default(integrand, sample, false, None)
+            GammaLoopSample::from_default(integrand, sample, false, None, None)
         }
         SamplingSettings::DiscreteGraphs(settings) => {
             let Some(group_id) = input.group_id else {
@@ -5500,7 +5545,7 @@ fn build_direct_gamma_sample<T: FloatLike, I: ProcessIntegrandImpl>(
                         "Explicit orientation or channel selections require selecting a graph group in momentum-space evaluation."
                     ));
                 }
-                return GammaLoopSample::from_default(integrand, sample, false, None);
+                return GammaLoopSample::from_default(integrand, sample, false, None, None);
             };
             match &settings.sampling_type {
                 DiscreteGraphSamplingType::Default(_) => {
@@ -5509,7 +5554,7 @@ fn build_direct_gamma_sample<T: FloatLike, I: ProcessIntegrandImpl>(
                             "Channel selection is not available for this discrete-graph sampling mode."
                         ));
                     }
-                    GammaLoopSample::from_default(integrand, sample, false, Some(group_id))
+                    GammaLoopSample::from_default(integrand, sample, false, Some(group_id), None)
                 }
                 DiscreteGraphSamplingType::MultiChanneling(_) => {
                     if input.channel_id.is_some() {
@@ -5519,7 +5564,7 @@ fn build_direct_gamma_sample<T: FloatLike, I: ProcessIntegrandImpl>(
                     }
                     // Direct momentum input already contains the desired
                     // parent-frame point; only unit-cube samples replay maps.
-                    GammaLoopSample::from_default(integrand, sample, false, Some(group_id))
+                    GammaLoopSample::from_default(integrand, sample, false, Some(group_id), None)
                 }
                 DiscreteGraphSamplingType::TropicalSampling(_) => {
                     if input.channel_id.is_some() {
@@ -5527,7 +5572,7 @@ fn build_direct_gamma_sample<T: FloatLike, I: ProcessIntegrandImpl>(
                             "Channel selection is not available for tropical discrete-graph sampling."
                         ));
                     }
-                    GammaLoopSample::from_tropical(integrand, group_id, sample)
+                    GammaLoopSample::from_tropical(integrand, group_id, sample, None)
                 }
                 DiscreteGraphSamplingType::SamplingMultiChanneling(_) => {
                     let Some(channel_id) = input.channel_id else {
@@ -5538,6 +5583,7 @@ fn build_direct_gamma_sample<T: FloatLike, I: ProcessIntegrandImpl>(
                             sample,
                             false,
                             Some(group_id),
+                            None,
                         );
                     };
                     let graph = integrand.get_master_graph(group_id);
@@ -5591,6 +5637,7 @@ fn build_direct_gamma_sample<T: FloatLike, I: ProcessIntegrandImpl>(
                         channel_id,
                         sample,
                         mapped.prepared_lu_hosts,
+                        None,
                     )
                 }
             }
@@ -6053,20 +6100,22 @@ fn finalize_precise_evaluation_result<T: FloatLike>(
     integrator_weight: F<f64>,
     mut evaluation_metadata: EvaluationMetaData,
 ) -> GenericEvaluationResult<T> {
-    let re_is_nan = result.result.re.is_nan()
-        || result.result.re.is_infinite()
+    let nonfinite = |value: &F<T>| value.is_nan() || value.is_infinite();
+    let smooth_bins = result.graph_result.smooth_bins.as_ref();
+    let re_is_nan = nonfinite(&result.result.re)
         || result
             .graph_result
             .absolute_integrand_result
             .as_ref()
-            .is_some_and(|value| value.re.is_nan() || value.re.is_infinite());
-    let im_is_nan = result.result.im.is_nan()
-        || result.result.im.is_infinite()
+            .is_some_and(|value| nonfinite(&value.re))
+        || smooth_bins.is_some_and(|bins| bins.bins.iter().any(|bin| nonfinite(&bin.re)));
+    let im_is_nan = nonfinite(&result.result.im)
         || result
             .graph_result
             .absolute_integrand_result
             .as_ref()
-            .is_some_and(|value| value.im.is_nan() || value.im.is_infinite());
+            .is_some_and(|value| nonfinite(&value.im))
+        || smooth_bins.is_some_and(|bins| bins.bins.iter().any(|bin| nonfinite(&bin.im)));
     if re_is_nan || im_is_nan {
         warn!(
             stage = "process_final_nonfinite_sample",
@@ -6100,7 +6149,12 @@ fn finalize_precise_evaluation_result<T: FloatLike>(
         integrator_weight.one(),
     );
     apply_full_event_multiplicative_factor_precise(&mut event_groups, &full_factor);
-    let mut smooth_bins = result.graph_result.smooth_bins;
+    // A nonfinite smooth bin invalidates the sample like its primary integrand,
+    // so no bin of a NaN sample reaches the observables.
+    let mut smooth_bins = result
+        .graph_result
+        .smooth_bins
+        .filter(|_| !evaluation_metadata.is_nan);
     if let Some(bins) = &mut smooth_bins {
         bins.scale(&full_factor);
     }

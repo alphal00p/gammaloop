@@ -2020,37 +2020,49 @@ Quad and Arb evaluations keep their event groups and smooth bins at native preci
 the reported `f64` result when observables are configured (`NativeObservableInputs`, private
 to `EvaluationResult` and `SampleEvaluationResult`). `prepare_observable_sample` and
 `accumulate_observables` sum a draw at that precision and round it once; the reported events
-must still match the native ones, so changed events fail instead of being accumulated from
-stale inputs. CLI integration, `evaluate_samples`, the Python session and dashboards therefore
+and smooth bins must still match the native ones bit for bit, so changed inputs fail instead of
+being accumulated from stale ones. The outer binary64 coefficient is promoted exactly. CLI integration, `evaluate_samples`, the Python session and dashboards therefore
 prepare draws from the evaluation result rather than from its `event_groups`.
 
 `DirectHistogramFill` and `EventProcessingRuntime::prepare_sample_with_direct_fills` replace
 the event fills of one named histogram by explicit canonical bin weights with the same phase
 projection, nonfinite accounting and outer coefficient. Unknown, repeated or out-of-range
-fills and misbinning-mitigated histograms are rejected; every other histogram keeps its
-event fills.
+fills and misbinning-mitigated histograms are rejected, out-of-range bins also at a zero
+coefficient; every other histogram keeps its event fills. Smooth bins fill sparsely: exact-zero
+bins are omitted, nonfinite ones are kept and counted.
 
 `subtraction.smooth_reference` (`subtraction::smooth_reference`) integrates every bin of one
 discrete observable in a single pass: each LU residue `k` is weighted by its event's bins
 `O_k^alpha`, and the LU counterterm owner reports each threshold, iterated or one-sided, as a
 separate piece (`LUThresholdPieceCollector`) at its projected point. Counterterms of a
-threshold that is a cut of another cut group carry `O_k^alpha(k*) - O_ref^alpha(k*)`,
-subtracted at evaluation precision, those of the owner's own cut vanish and all others carry
-`O_k^alpha(k*)`; the reference is a cut group's or the mean active observable on its own LU
-root, or zero. Raised thresholds and LU poles are admitted only when the weight is certified
-constant along the counterterm map from fixed or origin-centred cut projections; otherwise
-evaluation fails with a typed error. The flux-scaled bins travel as `smooth_bins` and fill
-their histogram directly, while events keep their unweighted LU weight. The primary integrand
-is a configured linear combination of bins. Smooth mode disables the per-component threshold
-decomposition of events, rejects selectors, histogram selections and amplitudes, and needs
-counterterms generated with `skip_thresholds_that_are_cuts = false`.
+threshold that is a cut of an active cut group carry `O_k^alpha(k*) - O_ref^alpha(k*)`,
+subtracted at evaluation precision, which vanishes identically when the reference is the
+owner's own cut group; all others carry `O_k^alpha(k*)`. An iterated counterterm takes the
+stronger class of its two sides. The reference is a cut group's observable on its own LU root,
+the mean over the `N` active groups, or zero; the mean weight is formed as
+`(1/N) sum_g (O_owner - O_g)`, so it vanishes exactly for equal observables. Raised thresholds
+are admitted only when every needed cut is fixed (F) or origin-centred (H) under the map: the
+graph-LMB loop part `M^A c + p^sub - p^graph` of an H cut must vanish at the centre, summed
+exactly in rationals from the unrotated externals. Raised LU poles additionally need an
+unshifted owner cut and an observable that is homogeneous of degree zero in the outgoing
+spatial momenta (`histogram_is_outgoing_scale_invariant`); otherwise evaluation fails with a
+typed error. A projected LU root that does not exist is a threshold-counterterm failure, which
+escalates precision. The flux-scaled bins travel as `smooth_bins`, carry the integrand-only
+tropical prefactor and fill their histogram directly, while events keep their unweighted LU
+weight. Every bin is checked across the stability rotations, and a nonfinite bin marks the
+sample NaN and drops its bins. The primary integrand is a configured linear combination of
+bins. Smooth mode disables the per-component threshold decomposition of events, rejects
+selectors, histogram selections and amplitudes, and needs counterterms generated with
+`skip_thresholds_that_are_cuts = false`: generation records `skipped_cut_thresholds`, and
+warm-up refuses such graphs unless threshold subtraction is disabled.
 
 `general.loop_rotation` replaces each row of an original x-space draw by its orbit under the
-cyclic rotations `R_k` about one axis (`CyclicLoopRotations`), applied once to the canonical Arb
-draw after its proposal factors are complete. Each image carries `1/N` of the row factor, is
-evaluated as an ordinary row without the proposal point's LU hosts or physical overlaps, and
-keeps its own event group; all images remain one statistical draw. Rows are rotated in their
-own loop-momentum coordinates.
+cyclic rotations `R_k` about one axis (`CyclicLoopRotations`), applied once during
+parameterization at the source precision, after the proposal factors are complete. The orbit
+acts on the common draw before any per-graph LMB reinterpretation `k -> A k + s`, so all graphs
+of a group evaluate consistent images. Each image carries `1/N` of the draw factor, is evaluated
+as an ordinary row without the proposal point's LU hosts or physical overlaps, and keeps its own
+event group and absolute-value channel; all images remain one statistical draw.
 
 == Persistence and Runtime Artifacts
 <persistence-and-runtime-artifacts>

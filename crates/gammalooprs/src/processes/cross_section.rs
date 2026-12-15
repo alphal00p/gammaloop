@@ -1709,6 +1709,10 @@ impl CrossSectionGraph {
         self.derived_data.resolved_threshold_counterterms = None;
         self.derived_data.threshold_counterterms = TiVec::new();
         self.derived_data.subspace_data = TiVec::new();
+        self.derived_data.skipped_cut_thresholds =
+            (!settings.threshold_subtraction.enable_thresholds
+                || settings.threshold_subtraction.skip_thresholds_that_are_cuts)
+                && self.has_cut_thresholds(&threshold_candidates);
 
         self.derived_data.cut_threshold_associations =
             ti_vec![CutThresholdCountertermAssociations::default(); self.cuts.len()];
@@ -3042,6 +3046,49 @@ impl CrossSectionGraph {
         }
     }
 
+    /// The side of `cut` on which `candidate` is a threshold, with the connected
+    /// sandwich subgraph between the two.
+    fn threshold_sandwich(
+        &self,
+        cut: &FinalizedCut,
+        candidate: &TopologicalThresholdCandidate,
+    ) -> Option<(ThresholdCountertermSide, SuBitGraph)> {
+        let (side, sandwich) = if cut.left.includes(&candidate.left) {
+            (
+                ThresholdCountertermSide::Left,
+                cut.left.intersection(&candidate.right),
+            )
+        } else if cut.right.includes(&candidate.right) {
+            (
+                ThresholdCountertermSide::Right,
+                cut.right.intersection(&candidate.left),
+            )
+        } else {
+            return None;
+        };
+        self.graph
+            .underlying
+            .is_connected(&sandwich)
+            .then_some((side, sandwich))
+    }
+
+    /// Whether a selected-orientation threshold that coincides with a physical cut is
+    /// a threshold of some cut, so that skipping the counterterms of thresholds that
+    /// are cuts, or all counterterms, drops a counterterm of this graph.
+    fn has_cut_thresholds(&self, candidates: &[TopologicalThresholdCandidate]) -> bool {
+        candidates
+            .iter()
+            .filter(|candidate| {
+                candidate.selected_orientation_esurface_id.is_some()
+                    && self.cuts.iter().any(|cut| cut.cut == candidate.cut)
+            })
+            .any(|candidate| {
+                self.cuts
+                    .iter()
+                    .any(|cut| self.threshold_sandwich(cut, candidate).is_some())
+            })
+    }
+
     fn threshold_counterterm_association(
         &self,
         threshold_candidate: &TopologicalThresholdCandidate,
@@ -3572,28 +3619,16 @@ impl CrossSectionGraph {
                 &self.derived_data.subspace_data[cut_group_id];
 
             for threshold_candidate in all_possible_thresholds {
-                let inferred = if cut.left.includes(&threshold_candidate.left) {
-                    let sandwich = cut.left.intersection(&threshold_candidate.right);
-                    self.graph.underlying.is_connected(&sandwich).then_some((
-                        ThresholdCountertermSide::Left,
-                        sandwich,
-                        legacy_left_subspace,
-                        &left_containing_subgraph,
-                    ))
-                } else if cut.right.includes(&threshold_candidate.right) {
-                    let sandwich = cut.right.intersection(&threshold_candidate.left);
-                    self.graph.underlying.is_connected(&sandwich).then_some((
-                        ThresholdCountertermSide::Right,
-                        sandwich,
-                        legacy_right_subspace,
-                        &right_containing_subgraph,
-                    ))
-                } else {
-                    None
-                };
-                let Some((side, sandwich, legacy_subspace, containing_subgraph)) = inferred else {
+                let Some((side, sandwich)) = self.threshold_sandwich(cut, threshold_candidate)
+                else {
                     continue;
                 };
+                let (legacy_subspace, containing_subgraph) =
+                    if side == ThresholdCountertermSide::Left {
+                        (legacy_left_subspace, &left_containing_subgraph)
+                    } else {
+                        (legacy_right_subspace, &right_containing_subgraph)
+                    };
 
                 let threshold_edges = threshold_candidate
                     .threshold_esurface
@@ -4564,6 +4599,9 @@ pub struct CrossSectionDerivedData {
     pub cut_threshold_associations: TiVec<CutId, CutThresholdCountertermAssociations>,
     pub subspace_data: TiVec<CutGroupId, (SubspaceData, SubspaceData)>,
     pub cut_group_data: CutGroupData,
+    /// Whether generation dropped the counterterm of a threshold that coincides with
+    /// a physical cut, by `skip_thresholds_that_are_cuts` or with thresholds disabled.
+    pub skipped_cut_thresholds: bool,
 }
 
 /// Partition and residue-derivative metadata for all Cutkosky cuts, including order-one cuts.
@@ -4769,6 +4807,7 @@ impl CrossSectionDerivedData {
             cut_threshold_associations: TiVec::new(),
             subspace_data: TiVec::new(),
             cut_group_data: CutGroupData::new(),
+            skipped_cut_thresholds: false,
         }
     }
 }

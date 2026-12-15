@@ -195,6 +195,20 @@ pub(crate) struct ScalarProjection {
 }
 
 impl ScalarProjection {
+    /// Whether the projected values and the order of selected entries depend only on
+    /// the directions of the outgoing spatial momenta. See
+    /// [`ObservableDefinition::is_outgoing_scale_invariant`].
+    fn is_outgoing_scale_invariant(&self, entry_selection: EntrySelection) -> bool {
+        matches!(
+            self.quantity,
+            FilterQuantity::CosThetaP | FilterQuantity::PseudoRapidity
+        ) && (entry_selection == EntrySelection::All
+            || matches!(
+                self.ordering,
+                QuantityOrdering::PT | QuantityOrdering::Quantity
+            ))
+    }
+
     fn project<Scalar: ObservableScalar>(
         &self,
         momenta: &[&FourMomentum<Scalar>],
@@ -418,6 +432,21 @@ impl ResolvedQuantityComputation {
             ResolvedQuantityComputation::Scalar(_) | ResolvedQuantityComputation::Pair { .. }
         )
     }
+
+    /// See [`ObservableDefinition::is_outgoing_scale_invariant`]. Counts never read
+    /// momenta, and `DeltaR` pairs are sorted by their own direction-only value.
+    fn is_outgoing_scale_invariant(&self, entry_selection: EntrySelection) -> bool {
+        match self {
+            ResolvedQuantityComputation::Count => true,
+            ResolvedQuantityComputation::Pair { quantity, .. } => match quantity {
+                PairQuantity::DeltaR => true,
+            },
+            ResolvedQuantityComputation::Scalar(projection)
+            | ResolvedQuantityComputation::Moments { projection, .. } => {
+                projection.is_outgoing_scale_invariant(entry_selection)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -510,6 +539,16 @@ impl ObjectQuantityDefinition {
 
     fn coordinate_kind(&self) -> ObservableCoordinateKind {
         self.computation.coordinate_kind()
+    }
+
+    /// Jet clustering may apply dimensionful cuts, so jets are never certified.
+    fn is_outgoing_scale_invariant(&self, entry_selection: EntrySelection) -> bool {
+        match self.source {
+            QuantitySourceDefinition::Particle { .. } => self
+                .computation
+                .is_outgoing_scale_invariant(entry_selection),
+            QuantitySourceDefinition::Jet { .. } => false,
+        }
     }
 }
 
@@ -632,6 +671,22 @@ impl ObservableDefinition {
                 ObservableCoordinateKind::Discrete
             }
             ObservableDefinition::ObjectQuantity(definition) => definition.coordinate_kind(),
+        }
+    }
+
+    /// Whether every entry, selected with `entry_selection`, is unchanged when all
+    /// outgoing spatial momenta are multiplied by one common positive factor, with
+    /// on-shell energies and fixed incoming momenta: the quantity is homogeneous of
+    /// degree zero in the outgoing spatial momenta. Only direction-only projections
+    /// (`CosTheta` against a fixed beam, pseudorapidity, `DeltaR`), counts, integrals
+    /// and metadata are certified; energies, transverse momenta, rapidities, masses and
+    /// jets are not, since they depend on the scale or on the masses.
+    pub(crate) fn is_outgoing_scale_invariant(&self, entry_selection: EntrySelection) -> bool {
+        match self {
+            ObservableDefinition::Integral(_) | ObservableDefinition::Metadata(_) => true,
+            ObservableDefinition::ObjectQuantity(definition) => {
+                definition.is_outgoing_scale_invariant(entry_selection)
+            }
         }
     }
 }

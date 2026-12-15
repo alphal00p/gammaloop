@@ -737,7 +737,7 @@ fn prepare_observable_sample(
     coefficient: &F<f64>,
 ) -> StdResult<ObservableSample, ObservableAccumulationError> {
     match native {
-        Some(native) => native.prepare(runtime, event_groups, coefficient),
+        Some(native) => native.prepare(runtime, event_groups, smooth_bins, coefficient),
         None => runtime.prepare_sample_with_smooth_bins(event_groups, smooth_bins, coefficient),
     }
 }

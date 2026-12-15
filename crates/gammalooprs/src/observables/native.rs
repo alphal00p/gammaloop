@@ -12,6 +12,7 @@ use super::{
 use crate::utils::{ArbPrec, F, FloatLike, f128};
 use feynkit_observables::DirectHistogramFill;
 use serde::Serialize;
+use spenso::algebra::algebraic_traits::IsZero;
 use spenso::algebra::complex::Complex;
 use std::result::Result as StdResult;
 use std::sync::Arc;
@@ -68,6 +69,8 @@ impl<T: FloatLike> SmoothObservableBins<T> {
         }
     }
 
+    /// Histogram accumulation is sparse: exact-zero bins are omitted, while
+    /// nonfinite bins are kept so that they are counted as invalid values.
     fn direct_fill(&self) -> DirectHistogramFill<F<T>> {
         let n_bins = self.in_range_bin_count();
         DirectHistogramFill {
@@ -76,6 +79,7 @@ impl<T: FloatLike> SmoothObservableBins<T> {
                 .bins
                 .iter()
                 .enumerate()
+                .filter(|(_, bin)| !bin.re.is_zero() || !bin.im.is_zero())
                 .map(|(index, bin)| {
                     let position = match index {
                         index if index < n_bins => HistogramBinPosition::InRange(index),
@@ -86,6 +90,16 @@ impl<T: FloatLike> SmoothObservableBins<T> {
                 })
                 .collect(),
         }
+    }
+
+    /// Whether `reported` is the binary64 rounding of these bins.
+    fn is_reported_by(&self, reported: &SmoothObservableBins<f64>) -> bool {
+        self.observable == reported.observable
+            && self.bins.len() == reported.bins.len()
+            && self.bins.iter().zip(&reported.bins).all(|(bin, other)| {
+                bin.re.into_f64().to_bits() == other.re.0.to_bits()
+                    && bin.im.into_f64().to_bits() == other.im.0.to_bits()
+            })
     }
 }
 
@@ -157,9 +171,19 @@ impl<T: FloatLike> NativeObservableData<T> {
         }
     }
 
-    /// Whether the binary64 report still rounds these events.
-    fn is_reported_by(&self, reported: &[GenericEventGroup<f64>]) -> bool {
-        self.event_groups.len() == reported.len()
+    /// Whether the binary64 report still rounds these events and smooth bins.
+    fn is_reported_by(
+        &self,
+        reported: &[GenericEventGroup<f64>],
+        reported_bins: Option<&SmoothObservableBins<f64>>,
+    ) -> bool {
+        let bins_match = match (&self.smooth_bins, reported_bins) {
+            (Some(bins), Some(reported)) => bins.is_reported_by(reported),
+            (None, None) => true,
+            _ => false,
+        };
+        bins_match
+            && self.event_groups.len() == reported.len()
             && self
                 .event_groups
                 .iter()
@@ -180,34 +204,38 @@ impl<T: FloatLike> NativeObservableData<T> {
         &self,
         runtime: &mut EventProcessingRuntime,
         reported: &[GenericEventGroup<f64>],
+        reported_bins: Option<&SmoothObservableBins<f64>>,
         coefficient: &F<f64>,
     ) -> StdResult<ObservableSample, ObservableAccumulationError> {
-        if !self.is_reported_by(reported) {
+        if !self.is_reported_by(reported, reported_bins) {
             return Err(ObservableError::InvalidContribution(
-                "reported events no longer match their native-precision evaluation".to_owned(),
+                "reported events or smooth bins no longer match their native-precision evaluation"
+                    .to_owned(),
             )
             .into());
         }
+        // The outer sampler coefficient is a binary64 value: promote it exactly.
         runtime.prepare_sample_with_smooth_bins(
             &self.event_groups,
             self.smooth_bins.as_ref(),
-            &F::from_ff64(*coefficient),
+            &F(T::from_f64_exact_binary(coefficient.0)),
         )
     }
 }
 
 impl NativeObservableInputs {
-    /// Prepare one draw at native precision. The binary64 events must still be
-    /// the rounded report of the native ones.
+    /// Prepare one draw at native precision. The binary64 events and smooth bins
+    /// must still be the rounded report of the native ones.
     pub(crate) fn prepare(
         &self,
         runtime: &mut EventProcessingRuntime,
         reported: &[GenericEventGroup<f64>],
+        reported_bins: Option<&SmoothObservableBins<f64>>,
         coefficient: &F<f64>,
     ) -> StdResult<ObservableSample, ObservableAccumulationError> {
         match self {
-            Self::Quad(data) => data.prepare(runtime, reported, coefficient),
-            Self::Arb(data) => data.prepare(runtime, reported, coefficient),
+            Self::Quad(data) => data.prepare(runtime, reported, reported_bins, coefficient),
+            Self::Arb(data) => data.prepare(runtime, reported, reported_bins, coefficient),
         }
     }
 }

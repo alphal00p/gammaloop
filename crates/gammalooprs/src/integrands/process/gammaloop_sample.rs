@@ -8,7 +8,6 @@ use crate::momentum::{Rotation, ThreeMomentum};
 use crate::processes::CutGroupId;
 use crate::subtraction::lu_counterterm::LUSharedOverlaps;
 use crate::utils::ArbPrec;
-use std::mem;
 use std::sync::Arc;
 use typed_index_collections::TiVec;
 
@@ -24,7 +23,7 @@ use itertools::Itertools;
 use momtrop::vector::Vector;
 use symbolica::numerical_integration::Sample;
 
-use super::loop_rotation::CyclicLoopRotations;
+use super::loop_rotation::{CyclicLoopRotations, LoopRotationError};
 use super::{
     ProcessIntegrandImpl, SamplingChannelId, SamplingChannelRuntimeContexts,
     resolve_discrete_selection_for_sampling, sampling::context::PreparedLUHost,
@@ -203,12 +202,20 @@ impl<T: FloatLike> GammaLoopSample<T> {
 
     /// Default samples start in a selected LMB only for cube input. Resolve that
     /// affine reinterpretation before any physical/reference stability body.
+    ///
+    /// The orbit of `loop_rotation` acts on the common draw before the per-graph
+    /// reinterpretation, so that every graph of a group evaluates the same rotated
+    /// point. The reinterpretation `k -> A k + s` commutes with a rotation only up to
+    /// its external shift `s`, so rotating reinterpreted momenta would move the graphs
+    /// of one group to inconsistent points.
     pub(crate) fn from_default<I: ProcessIntegrandImpl>(
         integrand: &I,
         sample: MomentumSample<T>,
         use_lmb_basis: bool,
         group_id: Option<GroupId>,
+        loop_rotation: Option<&LoopRotation>,
     ) -> Result<Self> {
+        let images = loop_orbit(sample, loop_rotation)?;
         let groups = if let Some(group_id) = group_id {
             vec![(
                 Some(group_id),
@@ -228,36 +235,25 @@ impl<T: FloatLike> GammaLoopSample<T> {
         let groups = groups
             .into_iter()
             .map(|(group_id, graph_ids)| {
-                let rows = graph_ids
-                    .into_iter()
-                    .map(|graph_id| {
-                        let lmb = super::selected_lmb_basis_for_default_sampling(
-                            integrand,
-                            graph_id,
-                            use_lmb_basis,
-                        )?;
-                        let sample = match lmb {
-                            Some(lmb) => integrand
-                                .get_graph(graph_id)
-                                .sampling_setup()
-                                .reinterpret_loop_momenta_for_lmb(
-                                    lmb,
-                                    &sample,
-                                    sample.sample.loop_mom_cache_id,
-                                ),
-                            None => sample.clone(),
-                        };
-                        Ok(DiscreteGraphSample {
-                            graph_id,
-                            channel_id: None,
-                            prepared_lu_hosts: vec![],
-                            physical_overlaps: None,
-                            integrand_prefactor: sample.one(),
-                            sample,
-                            image: 0,
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                let mut rows = Vec::with_capacity(graph_ids.len() * images.len());
+                for graph_id in graph_ids {
+                    let lmb = super::selected_lmb_basis_for_default_sampling(
+                        integrand,
+                        graph_id,
+                        use_lmb_basis,
+                    )?;
+                    rows.extend(default_rows(graph_id, &images, |sample| match lmb {
+                        Some(lmb) => integrand
+                            .get_graph(graph_id)
+                            .sampling_setup()
+                            .reinterpret_loop_momenta_for_lmb(
+                                lmb,
+                                sample,
+                                sample.sample.loop_mom_cache_id,
+                            ),
+                        None => sample.clone(),
+                    }));
+                }
                 Ok((group_id, rows))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -267,12 +263,17 @@ impl<T: FloatLike> GammaLoopSample<T> {
         Ok(Self { groups })
     }
 
+    /// Every graph of a selected group evaluates the master's channel point. The orbit
+    /// of `loop_rotation` acts on that common point. The LU hosts prepared at the
+    /// proposal point belong to its unrotated image only, so physical evaluation solves
+    /// the LU roots of the other images at their moved points.
     pub(crate) fn from_selected<I: ProcessIntegrandImpl>(
         integrand: &I,
         group_id: GroupId,
         channel_id: SamplingChannelId,
         sample: MomentumSample<T>,
         prepared_lu_hosts: Vec<PreparedLUHost<T>>,
+        loop_rotation: Option<&LoopRotation>,
     ) -> Result<Self> {
         let master = integrand.get_group(group_id).master();
         if prepared_lu_hosts.iter().any(|host| {
@@ -284,34 +285,38 @@ impl<T: FloatLike> GammaLoopSample<T> {
                 "selected LU host records do not belong to graph-group master {master} and generating channel {channel_id:?}"
             ));
         }
-        let rows = integrand
-            .get_group(group_id)
-            .into_iter()
-            .map(|graph_id| DiscreteGraphSample {
-                graph_id,
-                channel_id: Some(channel_id),
-                sample: sample.clone(),
-                integrand_prefactor: sample.one(),
-                // Foreign group members have their own physical cuts and cannot
-                // adopt the master's ray, even when cut IDs happen to coincide.
-                physical_overlaps: None,
-                prepared_lu_hosts: if graph_id == master {
-                    prepared_lu_hosts.clone()
-                } else {
-                    vec![]
-                },
-                image: 0,
-            })
-            .collect();
+        let mut rows = Vec::new();
+        for (image, sample) in loop_orbit(sample, loop_rotation)?.into_iter().enumerate() {
+            for graph_id in integrand.get_group(group_id) {
+                rows.push(DiscreteGraphSample {
+                    graph_id,
+                    channel_id: Some(channel_id),
+                    sample: sample.clone(),
+                    integrand_prefactor: sample.one(),
+                    // Foreign group members have their own physical cuts and cannot
+                    // adopt the master's ray, even when cut IDs happen to coincide.
+                    physical_overlaps: None,
+                    prepared_lu_hosts: if graph_id == master && image == 0 {
+                        prepared_lu_hosts.clone()
+                    } else {
+                        vec![]
+                    },
+                    image,
+                });
+            }
+        }
         Ok(Self {
             groups: vec![(Some(group_id), rows)],
         })
     }
 
+    /// Tropical rows share the sampled momenta of the master graph. Every image of
+    /// `loop_rotation` keeps the compensation of the sampled point.
     pub(crate) fn from_tropical<I: ProcessIntegrandImpl>(
         integrand: &I,
         group_id: GroupId,
         sample: MomentumSample<T>,
+        loop_rotation: Option<&LoopRotation>,
     ) -> Result<Self> {
         let graph = integrand.get_master_graph(group_id);
         let master = graph.get_graph();
@@ -328,7 +333,7 @@ impl<T: FloatLike> GammaLoopSample<T> {
                     .value;
                 product * energy.powf(&F::from_f64(2. * weight))
             });
-        let mut draw = Self::from_default(integrand, sample, false, Some(group_id))?;
+        let mut draw = Self::from_default(integrand, sample, false, Some(group_id), loop_rotation)?;
         for row in &mut draw.groups[0].1 {
             row.integrand_prefactor = prefactor.clone();
         }
@@ -373,59 +378,61 @@ impl<T: FloatLike> GammaLoopSample<T> {
         }).collect::<Result<_>>()?;
         Ok(GammaLoopSample { groups })
     }
+}
 
-    /// Replace every row by its orbit under the cyclic group of `general.loop_rotation`.
-    ///
-    /// Image `R_k` rotates all loop 3-momenta of a row, keeping external momenta fixed. Every
-    /// image is an orthogonal change of loop variables, so the row's sampling factor is shared
-    /// equally among its images and the exact integral is preserved without assuming any
-    /// symmetry of the integrand. Rotated rows drop the LU hosts and physical overlaps prepared
-    /// at the proposal point, so physical evaluation solves their LU roots at the moved point.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error, before any row changes, for an invalid rotation or a HyperDual row.
-    pub(crate) fn expand_loop_orbit(&mut self, rotation: Option<&LoopRotation>) -> Result<()> {
-        let Some(rotation) = rotation else {
-            return Ok(());
-        };
-        if let Some(row) = self
-            .groups
-            .iter()
-            .flat_map(|(_, rows)| rows)
-            .find(|row| row.sample.sample.dual_loop_moms.is_some())
-        {
-            return Err(eyre!(
-                "loop rotations do not support HyperDual loop momenta (graph {})",
-                row.graph_id
-            ));
-        }
-        let representative = self.one();
-        let rotations = CyclicLoopRotations::new(rotation, &representative)?;
-        let image_count = representative.from_usize(rotations.len());
-        for (_, rows) in &mut self.groups {
-            let mut expanded = Vec::with_capacity(rows.len() * rotations.len());
-            for mut row in mem::take(rows) {
-                row.sample.sample.jacobian /= &image_count;
-                let images = (1..rotations.len())
-                    .map(|image| {
-                        let mut moved = row.clone();
-                        moved.image = image;
-                        for momentum in &mut moved.sample.sample.loop_moms.0 {
-                            *momentum = rotations.rotate(image, momentum);
-                        }
-                        moved.prepared_lu_hosts.clear();
-                        moved.physical_overlaps = None;
-                        moved
-                    })
-                    .collect_vec();
-                expanded.push(row);
-                expanded.extend(images);
-            }
-            *rows = expanded;
-        }
-        Ok(())
+/// The images `R_k p` of the common draw `sample` under the cyclic group of
+/// `general.loop_rotation`, starting with the sampled point itself.
+///
+/// Image `R_k` rotates all loop 3-momenta, keeping external momenta fixed. Every image is an
+/// orthogonal change of loop variables, so the sampling factor is shared equally among the
+/// images and the exact integral is preserved without assuming any symmetry of the integrand.
+///
+/// # Errors
+///
+/// Returns an error for an invalid rotation or a HyperDual draw.
+fn loop_orbit<T: FloatLike>(
+    mut sample: MomentumSample<T>,
+    rotation: Option<&LoopRotation>,
+) -> Result<Vec<MomentumSample<T>>> {
+    let Some(rotation) = rotation else {
+        return Ok(vec![sample]);
+    };
+    if sample.sample.dual_loop_moms.is_some() {
+        return Err(LoopRotationError::HyperDual.into());
     }
+    let rotations = CyclicLoopRotations::new(rotation, &sample.one())?;
+    let image_count = sample.one().from_usize(rotations.len());
+    sample.sample.jacobian /= &image_count;
+    Ok((0..rotations.len())
+        .map(|image| {
+            let mut moved = sample.clone();
+            for momentum in &mut moved.sample.loop_moms.0 {
+                *momentum = rotations.rotate(image, momentum);
+            }
+            moved
+        })
+        .collect())
+}
+
+/// The default-sampling rows of `graph_id`, one per image of the common draw, each in the
+/// frame of that graph given by `reinterpret`.
+fn default_rows<T: FloatLike>(
+    graph_id: usize,
+    images: &[MomentumSample<T>],
+    reinterpret: impl Fn(&MomentumSample<T>) -> MomentumSample<T>,
+) -> impl Iterator<Item = DiscreteGraphSample<T>> {
+    images.iter().enumerate().map(move |(image, sample)| {
+        let sample = reinterpret(sample);
+        DiscreteGraphSample {
+            graph_id,
+            channel_id: None,
+            prepared_lu_hosts: vec![],
+            physical_overlaps: None,
+            integrand_prefactor: sample.one(),
+            sample,
+            image,
+        }
+    })
 }
 
 impl GammaLoopSample<ArbPrec> {
@@ -586,6 +593,9 @@ pub(crate) fn parameterize<T: FloatLike, I: ProcessIntegrandImpl>(
             ))
         },
     )?;
+    // The loop-rotation orbit acts once on every original x-space draw, after its
+    // proposal factors are complete and before physical overlap preparation.
+    let loop_rotation = settings.general.loop_rotation.as_ref();
     let default = |parameterization: &ParameterizationSettings| {
         default_parametrize(
             &xs,
@@ -598,9 +608,13 @@ pub(crate) fn parameterize<T: FloatLike, I: ProcessIntegrandImpl>(
         )
     };
     match &settings.sampling {
-        SamplingSettings::Default(parameterization) => {
-            GammaLoopSample::from_default(integrand, default(parameterization), true, None)
-        }
+        SamplingSettings::Default(parameterization) => GammaLoopSample::from_default(
+            integrand,
+            default(parameterization),
+            true,
+            None,
+            loop_rotation,
+        ),
         SamplingSettings::DiscreteGraphs(discrete)
             if matches!(
                 discrete.sampling_type,
@@ -612,6 +626,7 @@ pub(crate) fn parameterize<T: FloatLike, I: ProcessIntegrandImpl>(
                 default(&settings.sampling.get_parameterization_settings().unwrap()),
                 true,
                 group_id,
+                loop_rotation,
             )
         }
         SamplingSettings::DiscreteGraphs(discrete)
@@ -667,7 +682,7 @@ pub(crate) fn parameterize<T: FloatLike, I: ProcessIntegrandImpl>(
                 dependent_momenta_constructor,
                 orientation_id,
             )?;
-            GammaLoopSample::from_tropical(integrand, group_id, sample)
+            GammaLoopSample::from_tropical(integrand, group_id, sample, loop_rotation)
         }
         _ => {
             let coordinates = xs.iter().map(|x| x.0.clone()).collect_vec();
@@ -724,6 +739,7 @@ pub(crate) fn parameterize<T: FloatLike, I: ProcessIntegrandImpl>(
                         selected,
                         sample,
                         mapped.prepared_lu_hosts,
+                        loop_rotation,
                     )?;
                     rows.append(&mut selected_draw.groups[0].1);
                 }
@@ -788,7 +804,13 @@ mod tests {
     use crate::{DependentMomentaConstructor, settings::runtime::kinematic::Externals};
     use symbolica::numerical_integration::Sample;
 
-    use super::{DiscreteGraphSample, GammaLoopSample, SamplingChannelId, unwrap_sample};
+    use super::{
+        DiscreteGraphSample, GammaLoopSample, SamplingChannelId, default_rows, loop_orbit,
+        unwrap_sample,
+    };
+    use crate::integrands::process::loop_rotation::LoopRotationError;
+    use crate::momentum::ThreeMomentum;
+    use crate::settings::runtime::LoopRotation;
     use crate::settings::runtime::{
         DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, MultiChannelingSettings,
         ParameterizationSettings, SamplingSettings,
@@ -1192,5 +1214,64 @@ mod tests {
             rotated.groups[0].1[0].sample.loop_moms(),
             rotated.groups[0].1[1].sample.loop_moms()
         );
+    }
+
+    /// The orbit acts on the common draw before each graph's affine reinterpretation
+    /// `k -> k + s_g`, so that the graphs of a group keep their relative frame in every
+    /// image. Rotating the reinterpreted momenta instead would rotate the shift too.
+    #[test]
+    fn loop_orbit_keeps_the_frames_of_group_members_consistent() {
+        let sample = MomentumSample::new(
+            vec![ThreeMomentum::new(F(1.0), F(2.0), F(3.0))].into(),
+            0,
+            &Externals::default(),
+            0,
+            F(8.0),
+            DependentMomentaConstructor::CrossSection,
+            None,
+        )
+        .unwrap();
+        let rotation = LoopRotation {
+            axis: [0.0, 0.0, 1.0],
+            images: 4,
+        };
+        let images = loop_orbit(sample.clone(), Some(&rotation)).unwrap();
+        assert_eq!(images.len(), 4);
+        let shift = ThreeMomentum::new(F(5.0), F(0.0), F(-1.0));
+        let shifted = |sample: &MomentumSample<f64>| {
+            let mut moved = sample.clone();
+            moved.sample.loop_moms.0[0] += shift;
+            moved
+        };
+        let master = default_rows(0, &images, MomentumSample::clone).collect::<Vec<_>>();
+        let member = default_rows(1, &images, shifted).collect::<Vec<_>>();
+        for (image, (master, member)) in master.iter().zip(&member).enumerate() {
+            assert_eq!((master.image, member.image), (image, image));
+            assert_eq!((master.graph_id, member.graph_id), (0, 1));
+            assert_eq!(master.sample.jacobian(), F(2.0));
+            assert_eq!(member.sample.jacobian(), F(2.0));
+            assert_eq!(
+                member.sample.loop_moms().0[0],
+                master.sample.loop_moms().0[0] + shift
+            );
+        }
+        // A quarter turn about the z axis maps (1, 2, 3) to (-2, 1, 3) exactly, and the
+        // member's shift is not rotated.
+        assert_eq!(
+            master[1].sample.loop_moms().0[0],
+            ThreeMomentum::new(F(-2.0), F(1.0), F(3.0))
+        );
+        assert_eq!(
+            member[1].sample.loop_moms().0[0],
+            ThreeMomentum::new(F(3.0), F(1.0), F(2.0))
+        );
+        assert_eq!(loop_orbit(sample.clone(), None).unwrap().len(), 1);
+        let mut dual = sample;
+        dual.sample.dual_loop_moms = Some(vec![].into());
+        let error = loop_orbit(dual, Some(&rotation)).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LoopRotationError>(),
+            Some(LoopRotationError::HyperDual)
+        ));
     }
 }

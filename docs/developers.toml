@@ -27,6 +27,9 @@ id = "gammaloop-architecture"
 # rounded; the residual boundary of combine_same_draw and range-safe fill products are recorded too.
 # Reviewed 2026-12-15: native-precision observable inputs, direct histogram fills, single-pass smooth
 # reference subtraction and loop-rotation orbits are recorded in architecture-current.typ 3.5.
+# Reviewed 2026-12-15: smooth reference review fixes (exact F/H origin certificate, scale-invariant raised
+# LU poles, skipped cut-threshold refusal, per-bin stability, prefactor, loop orbits before LMB
+# reinterpretation) are recorded in architecture-current.typ 3.5.
 title = "GammaLoop architecture"
 summary = "Application shell, domain core, state lifecycle, integration and event pipelines, persistence, concurrency, and tests."
 source = "docs/architecture/architecture-current.typ"
@@ -193,7 +196,9 @@ anchor = "pub struct EvaluationResult {"
 # Reviewed 2026-12-09: only a documentation literal gains include_upper_edge; the evaluation result boundary is unchanged.
 # Reviewed 2026-12-15: EvaluationResult reports flux-scaled smooth_bins and privately retains native Quad/Arb
 # observable inputs; prepare_observable_sample is the accumulation boundary in architecture-current.typ 3.5.
-digest = "56fb36e7bd8ffb6a51860c4bc046a301843f84a3"
+# Reviewed 2026-12-15: EvaluationResult is unchanged; native observable inputs receive the reported smooth
+# bins so they are verified bit for bit, as documented in architecture-current.typ 3.5.
+digest = "290356343af56437cada6d25e82ce67861425fc8"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/integrands/process/mod.rs"
@@ -236,7 +241,9 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-09: fresh integrations reset observable draws and draining pending draws returns the typed ObservableError; warm-up validation is unchanged.
 # Reviewed 2026-12-15: warm-up validates general.loop_rotation; x-space draws expand the rotation orbit in
 # prepare_draw and keep one event group per image; documented in architecture-current.typ 3.5.
-digest = "102a761a6b954f5ed51fc8cd1629b6ab84a1218a"
+# Reviewed 2026-12-15: warm-up is unchanged; per-bin smooth stability, nonfinite-bin NaN handling, the row
+# prefactor on smooth bins and per-image channel values are documented in architecture-current.typ 3.5.
+digest = "2ef33406e7e3a7304c5d3ca80881c6467ccfda07"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -272,7 +279,8 @@ anchor = "pub struct EventProcessingRuntime {"
 # Reviewed 2026-12-07: typed draws, borrowed recovery and independent campaign algebra are documented in section 3.4.
 # Reviewed 2026-12-15: prepare_sample delegates to prepare_sample_with_direct_fills, which replaces one
 # histogram's event fills by canonical bin weights; documented in architecture-current.typ 3.5.
-digest = "5d9b1b58780b12d7323cdaa2b7b243b3c867b60a"
+# No architecture impact 2026-12-15: a test covers direct-fill validation at a zero coefficient.
+digest = "238f619ddc08e57ca7bfa658a9b9f7fb6b88e1b1"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/binning.rs"
@@ -287,7 +295,9 @@ path = "crates/feynkit-observables/src/definition.rs"
 symbol = "feynkit_observables::ObservableBundleDefinition"
 anchor = "pub struct ObservableBundleDefinition {"
 # Reviewed 2026-12-09: protocol 5 adds include_upper_edge to histogram identity and removes the AFB forward-backward definition.
-digest = "fa271028e0afe5b09d64a7d0439e0c406db90493"
+# Reviewed 2026-12-15: histogram_is_outgoing_scale_invariant reports invariance under rescaling the outgoing
+# momenta, which raised LU poles need (architecture-current.typ 3.5).
+digest = "8be2619518845690565f2871e6af4142da58bc32"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/classification.rs"
@@ -330,7 +340,9 @@ anchor = "pub(crate) struct HistogramObservable {"
 # Reviewed 2026-12-15: per-draw bin sums and cluster means use Neumaier compensation at event precision and round once per bin, entries with nonfinite modifiers count as rejected, and moment histograms require entry_selection all.
 # Reviewed 2026-12-15: direct fills share the event-fill phase projection, nonfinite accounting and outer
 # coefficient; misbinning-mitigated histograms reject them.
-digest = "26c44a382fa1303040be25da62582b6bb6689974"
+# Reviewed 2026-12-15: direct fills validate every bin index before skipping a zero coefficient and add only
+# validated pairs, as documented in architecture-current.typ 3.5.
+digest = "7ca0cce3ded7e87bee34a224872621b2fd16525c"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/quantities.rs"
@@ -338,7 +350,9 @@ symbol = "feynkit_observables::QuantityEvaluator"
 anchor = "pub struct QuantityEvaluator {"
 # Reviewed 2026-12-09: CosTheta optionally selects its beam by PDG and replaces AFB; NaN ordering keys sort after valid entries.
 # Reviewed 2026-12-15: the moments computation fills discrete bin i with modifier p_i(x) for monomial, Legendre or exact explicit polynomial bases; scalar projections are unchanged. Unsupported degrees fail at compilation, and fill products avoid premature underflow and overflow.
-digest = "fe11ce524c63bbcafbc8e534625dc6369d1bc80a"
+# Reviewed 2026-12-15: quantities report outgoing scale invariance (CosTheta and pseudorapidity orderings,
+# counts, DeltaR, integral, metadata; not jets) for the raised-pole certificate.
+digest = "98f74ebd997165a7e2d8fd2d96c9c249375c8170"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning_descriptor.rs"

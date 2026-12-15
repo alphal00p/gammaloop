@@ -2,10 +2,18 @@
 
 use eyre::Result;
 use symbolica::domains::float::Real;
+use thiserror::Error;
 
 use crate::momentum::ThreeMomentum;
 use crate::settings::runtime::LoopRotation;
 use crate::utils::{F, FloatLike};
+
+/// Draws whose loop-rotation orbit cannot be formed.
+#[derive(Debug, Error)]
+pub(crate) enum LoopRotationError {
+    #[error("loop rotations do not support HyperDual loop momenta")]
+    HyperDual,
+}
 
 /// The `N` active rotations `R_k` by the angles `2 pi k / N`, `k = 0, ..., N - 1`, about one
 /// fixed unit axis, evaluated at the precision of a representative value.

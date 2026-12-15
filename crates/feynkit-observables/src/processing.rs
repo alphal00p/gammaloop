@@ -114,6 +114,15 @@ impl HistogramObservable {
         )
     }
 
+    /// See [`crate::ObservableBundleDefinition::histogram_is_outgoing_scale_invariant`].
+    /// Histogram selections are not certified.
+    pub(crate) fn is_outgoing_scale_invariant(&self) -> bool {
+        self.selections.is_empty()
+            && self
+                .definition
+                .is_outgoing_scale_invariant(self.entry_selection)
+    }
+
     pub(crate) fn from_settings(
         name: &str,
         settings: &ObservableSettings,
@@ -438,27 +447,18 @@ impl<Scalar: ObservableScalar> DrawFills<Scalar> {
         }
     }
 
-    /// Fill producer-computed bin weights at their precision.
-    fn add_direct_fill(
+    /// Fill producer-computed weights at their precision, keyed by canonical bin index.
+    fn add_direct_fill<'fill>(
         &mut self,
         observable: &HistogramObservable,
-        fill: &DirectHistogramFill<Scalar>,
+        bins: impl IntoIterator<Item = (usize, &'fill Complex<Scalar>)>,
         coefficient: &Scalar,
-    ) -> Result<()> {
+    ) where
+        Scalar: 'fill,
+    {
         let n_bins = observable.histogram.n_bins;
         let unit = Complex::new(coefficient.one(), coefficient.zero());
-        for (position, weight) in &fill.bins {
-            let bin_index = match *position {
-                HistogramBinPosition::Underflow => n_bins,
-                HistogramBinPosition::Overflow => n_bins + 1,
-                HistogramBinPosition::InRange(index) if index < n_bins => index,
-                HistogramBinPosition::InRange(index) => {
-                    return Err(ObservableError::InvalidContribution(format!(
-                        "direct fill of observable '{}' targets bin {index} of {n_bins}",
-                        fill.observable
-                    )));
-                }
-            };
+        for (bin_index, weight) in bins {
             let projected_weight =
                 observable
                     .histogram
@@ -473,7 +473,6 @@ impl<Scalar: ObservableScalar> DrawFills<Scalar> {
             }
             self.add_fill(bin_index, &projected_weight, false);
         }
-        Ok(())
     }
 
     /// Average the clusters of the pending event group and fill their bins.
@@ -594,9 +593,29 @@ impl HistogramScratch {
                 fill.observable
             )));
         }
+        // Every target bin is validated, even when a zero coefficient discards the fill.
+        let n_bins = observable.histogram.n_bins;
+        let bins = fill
+            .bins
+            .iter()
+            .map(|(position, weight)| {
+                let bin_index = match *position {
+                    HistogramBinPosition::Underflow => n_bins,
+                    HistogramBinPosition::Overflow => n_bins + 1,
+                    HistogramBinPosition::InRange(index) if index < n_bins => index,
+                    HistogramBinPosition::InRange(index) => {
+                        return Err(ObservableError::InvalidContribution(format!(
+                            "direct fill of observable '{}' targets bin {index} of {n_bins}",
+                            fill.observable
+                        )));
+                    }
+                };
+                Ok((bin_index, weight))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let mut fills = DrawFills::new();
         if coefficient != &coefficient.zero() {
-            fills.add_direct_fill(observable, fill, coefficient)?;
+            fills.add_direct_fill(observable, bins, coefficient);
         }
         Ok(fills.into_sample(observable_index))
     }
