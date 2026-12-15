@@ -2653,10 +2653,14 @@ pub struct LocalCounterTermSettings {
 ///
 /// Applies only to thresholds classified as able to become pinched, whose pinch requires
 /// massless edges inside the cut/threshold sandwich to become soft. `a` is their summed
-/// energy at the radial root and `delta_r = r - r_star`, both divided by `E_cm`. Since `a` is
-/// constant along the radial line, the factor is even in `delta_r` and one at the pole: the
-/// local counterterm still cancels the pole and integrates to zero in principal value, so the
-/// unchanged integrated counterterm keeps the subtraction exact.
+/// energy at the radial root, or optionally their smallest energy, and `delta_r = r - r_star`,
+/// both divided by `E_cm`. Since `a` is constant along the radial line, the factor is even in
+/// `delta_r` and one at the pole. The local counterterm preserves the radial principal value
+/// and the integrated counterterm is unchanged.
+///
+/// The sum vanishes only when every tagged edge becomes soft. The minimum follows a single
+/// soft edge even when other edges stay hard. Check the resulting envelopes at intersecting
+/// thresholds before using this choice for integration.
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -2673,6 +2677,9 @@ pub struct SoftPinchDampingSettings {
     /// Positive coefficient `c` of the radial term.
     #[serde(skip_serializing_if = "is_float::<1>")]
     pub multiplier: f64,
+    /// Use the smallest soft-pinch edge energy at the radial root as `a`, instead of their sum.
+    #[serde(skip_serializing_if = "is_false")]
+    pub minimum_edge_energy: bool,
 }
 
 impl Default for SoftPinchDampingSettings {
@@ -2682,6 +2689,7 @@ impl Default for SoftPinchDampingSettings {
             scale_power: 4,
             radial_power: 1,
             multiplier: 1.0,
+            minimum_edge_energy: false,
         }
     }
 }

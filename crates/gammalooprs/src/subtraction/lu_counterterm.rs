@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use crate::cff::{Esurface, EsurfaceID, OrientationID};
+use crate::settings::runtime::SoftPinchDampingSettings;
 use bincode_trait_derive::{Decode, Encode};
 use color_eyre::Result;
 use eyre::{Context, eyre};
@@ -3671,6 +3672,44 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
     }
 }
 
+/// Energies of a threshold's soft-pinch edges at its non-dual radial root.
+#[derive(Clone, Debug, PartialEq)]
+struct SoftPinchEdgeEnergies<T: FloatLike> {
+    sum: F<T>,
+    /// The smallest energy equals `sum` for a single edge. Any NaN propagates.
+    minimum: F<T>,
+}
+
+impl<T: FloatLike> SoftPinchEdgeEnergies<T> {
+    /// Both scales vanish without edges, as for thresholds that cannot become pinched.
+    fn new(zero: F<T>, energies: impl IntoIterator<Item = F<T>>) -> Self {
+        let mut sum = zero.clone();
+        let mut minimum: Option<F<T>> = None;
+        for energy in energies {
+            if minimum
+                .as_ref()
+                .is_none_or(|minimum| !minimum.is_nan() && (energy.is_nan() || energy < *minimum))
+            {
+                minimum = Some(energy.clone());
+            }
+            sum += energy;
+        }
+        Self {
+            sum,
+            minimum: minimum.unwrap_or(zero),
+        }
+    }
+
+    /// The soft scale `a` of the soft-pinch damper selected by `settings`.
+    fn damping_scale(self, settings: &SoftPinchDampingSettings) -> F<T> {
+        if settings.minimum_edge_energy {
+            self.minimum
+        } else {
+            self.sum
+        }
+    }
+}
+
 struct RstarSolution<'a, T: FloatLike> {
     esurface_ct_builder: EsurfaceCTBuilder<'a, T>,
     solution: NewtonIterationResult<T>,
@@ -3710,19 +3749,18 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             + &self.esurface_ct_builder.overlap_builder.center
     }
 
-    /// Summed energy of this threshold's soft-pinch edges at the non-dual radial root.
+    /// Damping scale from this threshold's soft-pinch edge energies at the non-dual radial root.
     ///
     /// The root depends only on the radial direction, so the scale is constant along the
     /// radial line. Freezing it also for dual geometries keeps every damped envelope even.
     fn soft_pinch_scale(&self) -> Option<F<T>> {
         let builder = self.esurface_ct_builder.overlap_builder.counterterm_builder;
-        if !builder
+        let soft_pinch_damping = &builder
             .settings
             .subtraction
             .local_ct_settings
-            .soft_pinch_damping
-            .enabled
-        {
+            .soft_pinch_damping;
+        if !soft_pinch_damping.enabled {
             return None;
         }
         let edges = &builder.soft_pinch_edges[self.esurface_ct_builder.esurface_id.0];
@@ -3737,12 +3775,15 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             .transformed_kinematic_point
             .representative_sample()
             .external_moms();
-        Some(edges.iter().fold(builder.e_cm.zero(), |scale, edge| {
-            scale
-                + lmb.edge_signatures[*edge]
+        let energies = SoftPinchEdgeEnergies::new(
+            builder.e_cm.zero(),
+            edges.iter().map(|edge| {
+                lmb.edge_signatures[*edge]
                     .compute_three_momentum_from_four(&loop_moms, external_moms)
                     .norm()
-        }))
+            }),
+        );
+        Some(energies.damping_scale(soft_pinch_damping))
     }
 
     fn truncated_alpha_solution(&self, order: usize) -> HyperDual<F<T>> {
@@ -4376,7 +4417,7 @@ mod tests {
     use super::{
         IteratedMultiplierCoefficients, IteratedMultiplierComponent, LUCounterTerm,
         PairMultiplierCoefficient, PendingLUCountertermComponent, SingleMultiplierCoefficients,
-        SingleMultiplierComponent, extend_extracted_eta_params,
+        SingleMultiplierComponent, SoftPinchEdgeEnergies, extend_extracted_eta_params,
         extract_zero_threshold_coefficient_t_dual, iterated_multiplier_context,
         single_multiplier_context, weight_iterated_multiplier_pieces,
         weight_single_multiplier_pieces,
@@ -4384,6 +4425,7 @@ mod tests {
     use crate::cff::CutCFFIndex;
     use crate::observables::events::ThresholdCountertermComponentOccurrence;
     use crate::processes::{CutGroupId, IteratedThresholdPieces, SingleThresholdPieces};
+    use crate::settings::runtime::SoftPinchDampingSettings;
     use crate::utils::{
         ArbPrec, F, FloatLike, f128,
         hyperdual_utils::{DualOrNot, new_from_values, shape_from_cut_cff_index},
@@ -4412,6 +4454,48 @@ mod tests {
             .ensure_active_cut_group(CutGroupId(0))
             .unwrap_err();
         assert!(error.to_string().contains("generation marked it inactive"));
+    }
+
+    fn soft_pinch_edge_energies(values: &[f64]) -> SoftPinchEdgeEnergies<f64> {
+        SoftPinchEdgeEnergies::new(F(0.0), values.iter().copied().map(F))
+    }
+
+    #[test]
+    fn soft_pinch_damping_scale_is_the_sum_unless_the_minimum_is_requested() {
+        let summed = SoftPinchDampingSettings {
+            enabled: true,
+            ..Default::default()
+        };
+        let minimum = SoftPinchDampingSettings {
+            minimum_edge_energy: true,
+            ..summed.clone()
+        };
+        let scales = |values: &[f64]| {
+            let energies = soft_pinch_edge_energies(values);
+            (
+                energies.clone().damping_scale(&summed),
+                energies.damping_scale(&minimum),
+            )
+        };
+
+        // Thresholds without soft-pinch edges keep a vanishing scale in both modes.
+        assert_eq!(scales(&[]), (F(0.0), F(0.0)));
+        // A single edge has no smaller partner, so both modes agree exactly.
+        assert_eq!(scales(&[0.25]), (F(0.25), F(0.25)));
+        // Fully soft: both scales vanish with the edges and the minimum is the softer one.
+        assert_eq!(scales(&[3.0e-6, 1.0e-6]), (F(3.0e-6 + 1.0e-6), F(1.0e-6)));
+        // One soft and one hard edge: only the minimum follows the soft edge to zero.
+        assert_eq!(scales(&[40.0, 1.0e-6]), (F(40.0 + 1.0e-6), F(1.0e-6)));
+        assert_eq!(scales(&[1.0e-6, 40.0]), (F(1.0e-6 + 40.0), F(1.0e-6)));
+    }
+
+    #[test]
+    fn soft_pinch_minimum_edge_energy_keeps_a_nan_energy() {
+        for values in [[f64::NAN, 1.0], [1.0, f64::NAN]] {
+            let energies = soft_pinch_edge_energies(&values);
+            assert!(energies.minimum.is_nan(), "{values:?}");
+            assert!(energies.sum.is_nan(), "{values:?}");
+        }
     }
 
     #[test]

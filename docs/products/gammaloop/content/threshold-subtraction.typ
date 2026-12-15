@@ -438,13 +438,22 @@ enabled = true
 scale_power = 4   # p
 radial_power = 1  # q
 multiplier = 1.0  # c
+minimum_edge_energy = false
 ```
 
-Here `a` is the summed energy of those massless edges at the radial root and `delta` the
-signed radial displacement, both divided by `E_cm`. The factor is one at the pole and, because
-`a` is constant along the radial line, even in `delta`: the damped counterterm still removes
-the pole and keeps its zero principal-value integral, and the integrated counterterm is
-unchanged. On a soft ray with `a ~ delta ~ lambda` the default suppresses the local
+Here `a` is the sum of the tagged massless edge energies at the radial root and `delta`
+is the signed radial displacement, both divided by `E_cm`. The experimental option
+`minimum_edge_energy = true` takes the smallest of those energies. It lets the scale vanish
+when one edge becomes soft while another stays hard. Thresholds with one tagged edge give
+the same scale either way. Thresholds without tagged edges receive no damping.
+
+The factor is one at the pole and even in `delta` because the scale is frozen at the
+non-dual root along the radial line. The damped counterterm keeps its zero principal-value
+integral and the integrated counterterm is unchanged. At intersecting thresholds the minimum
+can give different envelopes to terms that cancel each other. Check the joint soft and
+threshold limits before relying on this option for integration.
+
+On a soft ray with `a ~ delta ~ lambda` the default powers suppress the local
 counterterm by `lambda^2`. Other thresholds are unaffected. The soft edges are recorded at
 generation, so states generated before this metadata existed must be regenerated.
 

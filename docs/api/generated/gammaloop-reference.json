@@ -19291,6 +19291,14 @@
       "possible_values": []
     },
     {
+      "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.minimum_edge_energy",
+      "value_type": "boolean",
+      "description": "Use the smallest soft-pinch edge energy at the radial root as `a`, instead of their sum.",
+      "required": false,
+      "default": false,
+      "possible_values": []
+    },
+    {
       "path": "runtime.subtraction.local_ct_settings.soft_pinch_damping.multiplier",
       "value_type": "number",
       "description": "Positive coefficient `c` of the radial term.",
