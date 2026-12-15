@@ -194,3 +194,92 @@ fn gl638_c7_keeps_a_certified_full_overlap_after_solver_failure() {
         ));
     }
 }
+
+/// A one-loop forward-scattering graph whose loop line carries edges 3 and 4 in series through a
+/// two-point vertex, so both propagators have the same routing.
+fn series_propagator_graph() -> Graph {
+    dot!(digraph series_bubble {
+        graph [projector=1]
+        edge [num=1 mass=0]
+        node [num=1]
+        v3:12 -> v4:0 [particle=H id=0 is_cut=12 initial_state_connection=true source="{ufo_order:1}" sink="{ufo_order:0}"]
+        v3:13 -> v4:1 [particle=H id=1 is_cut=13 initial_state_connection=true source="{ufo_order:2}" sink="{ufo_order:1}"]
+        v4:2 -> v0:3 [particle=H id=2 source="{ufo_order:2}" sink="{ufo_order:0}"]
+        v0:4 -> v1:5 [particle=H id=3 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
+        v1:6 -> v2:7 [particle=H id=4 source="{ufo_order:1}" sink="{ufo_order:0}"]
+        v2:8 -> v0:9 [particle=H id=5 source="{ufo_order:1}" sink="{ufo_order:2}"]
+        v2:10 -> v3:11 [particle=H id=6 source="{ufo_order:2}" sink="{ufo_order:0}"]
+    })
+    .unwrap()
+}
+
+#[test]
+fn shared_propagator_cones_respect_mass_and_multiplicity() {
+    test_initialise().unwrap();
+    let graph = series_propagator_graph();
+    let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
+    let subspace = SubspaceData::new_from_parent_basis_edges(
+        &[EdgeIndex::from(3)],
+        &graph.full_filter(),
+        LmbIndex::from(0),
+        &graph,
+        &lmbs,
+    )
+    .unwrap();
+    assert_eq!(
+        graph.loop_momentum_basis.edge_signatures[EdgeIndex::from(3)],
+        graph.loop_momentum_basis.edge_signatures[EdgeIndex::from(4)],
+    );
+    let energy = 4.0;
+    let mut settings = RuntimeSettings::default();
+    settings.kinematics.e_cm = energy;
+    let thresholds: EsurfaceCollection = vec![Esurface {
+        energies: vec![EdgeIndex::from(3), EdgeIndex::from(4)],
+        external_shift: vec![(EdgeIndex::from(0), -1), (EdgeIndex::from(1), -1)],
+        vertex_set: VertexSet::dummy(),
+    }]
+    .into();
+    let existing: ExistingThresholds = thresholds.keys().collect();
+    let loop_moms = LoopMomenta::from_iter([ThreeMomentum::new(F(0.0), F(0.0), F(0.0))]);
+    let externals: ExternalFourMomenta<_> = [
+        FourMomentum::from_args(F(energy / 2.0), F(0.0), F(0.0), F(energy / 2.0)),
+        FourMomentum::from_args(F(energy / 2.0), F(0.0), F(0.0), F(-energy / 2.0)),
+    ]
+    .into_iter()
+    .collect();
+    let solve = |mass_3: f64, mass_4: f64| {
+        let input = OverlapInput {
+            graph: &graph,
+            settings: &settings,
+            subspace: &subspace,
+            threshold_subspaces: None,
+            lmbs: &lmbs,
+            thresholds: &thresholds,
+            edge_masses: graph.underlying.new_edgevec(|_, edge, _| {
+                F(match usize::from(edge) {
+                    3 => mass_3,
+                    4 => mass_4,
+                    _ => 0.0,
+                })
+            }),
+            surface_kinematics: None,
+        };
+        find_center(
+            &input,
+            &[ExistingEsurfaceId::from(0)],
+            &existing,
+            &loop_moms,
+            &externals,
+            false,
+        )
+        .unwrap()
+    };
+    // E3 + E4 >= m3 + m4 > E_cm: no interior. A cone reused across masses would bound the pair by
+    // 2 E(k; 0.5), and a single coefficient for a reused cone by one energy; both admit k = 0.
+    assert!(solve(0.5, 3.8).is_none());
+    // Equal masses share one cone, which must be counted twice: 2 m = 6 > E_cm.
+    assert!(solve(3.0, 3.0).is_none());
+    // Below threshold both configurations have a strictly interior center.
+    assert!(solve(0.5, 1.0).is_some());
+    assert!(solve(1.5, 1.5).is_some());
+}

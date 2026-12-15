@@ -24,13 +24,17 @@ use ahash::HashSet;
 use bincode_trait_derive::Decode;
 use bincode_trait_derive::Encode;
 use clarabel::INFINITY_DEFAULT;
-use clarabel::algebra::*;
-use clarabel::solver::*;
+use clarabel::algebra::CscMatrix;
+use clarabel::solver::{
+    DefaultSettingsBuilder, DefaultSolution, DefaultSolver, IPSolver, NonnegativeConeT,
+    SecondOrderConeT, SolverStatus, SupportedConeT,
+};
+#[cfg(test)]
+use clarabel::solver::{ExponentialConeT, ZeroConeT};
 use eyre::{Result, eyre};
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeVec;
 use spenso::algebra::algebraic_traits::IsZero;
-use std::cmp::Reverse;
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -122,6 +126,7 @@ impl OverlapStructure {
 /// Helper struct to construct the socp problem
 struct PropagatorConstraint<'a> {
     mass_pointer: Option<usize>, // pointer to value of unique mass
+    mass: F<f64>,
     signature: &'a LoopExtSignature,
     subspace: &'a SubspaceData,
     loop_moms: LoopMomenta<F<f64>>,
@@ -480,6 +485,17 @@ impl ThresholdData<'_> {
     }
 }
 
+/// Returns whether `value` is zero or has magnitude safely inside the range where binary64
+/// squares neither underflow into subnormals/zero nor overflow.
+fn in_normal_square_range(value: f64) -> bool {
+    const MIN_NORMAL_SQUARE_INPUT: f64 = 1.0e-100;
+    const MAX_NORMAL_SQUARE_INPUT: f64 = 1.0e100;
+    value == 0.0
+        || (value.is_finite()
+            && value.abs() >= MIN_NORMAL_SQUARE_INPUT
+            && value.abs() <= MAX_NORMAL_SQUARE_INPUT)
+}
+
 /// The decided centers of one overlap search over fixed [`ThresholdData`].
 ///
 /// A search asks for the center of the same ordered members more than once: a failed
@@ -492,8 +508,6 @@ struct OverlapSearch<'a> {
     data: ThresholdData<'a>,
     memo: ThresholdSocpMemo,
     centers: HashMap<Vec<ExistingEsurfaceId>, Option<LoopMomenta<F<f64>>>>,
-    /// Physical problems built to check a certificate before their first solve.
-    prepared: HashMap<Vec<ExistingEsurfaceId>, ThresholdSocp>,
     /// Center requests answered by an earlier decision.
     reused_centers: usize,
     /// Pairs decided by their supporting-plane certificate without a solve.
@@ -506,7 +520,6 @@ impl<'a> OverlapSearch<'a> {
             data,
             memo: ThresholdSocpMemo::new(),
             centers: HashMap::default(),
-            prepared: HashMap::default(),
             reused_centers: 0,
             certified_pairs: 0,
         }
@@ -518,123 +531,55 @@ impl<'a> OverlapSearch<'a> {
             self.reused_centers += 1;
             return Ok(center.clone());
         }
-        let prepared = self.prepared.remove(members);
-        let center = self
-            .memo
-            .find_center(&self.data, members, false, prepared)?;
+        let center = self.memo.find_center(&self.data, members, false, None)?;
         self.centers.insert(members.to_vec(), center.clone());
         Ok(center)
     }
 
-    /// The pairs of existing surfaces, in increasing order, that
-    /// [`ThresholdSocp::supporting_plane_separated_pair`] proves disjoint before any solve.
-    ///
-    /// Every threshold SOCP search ends with this certificate when Clarabel leaves no strictly
-    /// interior center. It needs no iterate and proves that no point lies in both closed
-    /// interiors with a margin above the strict interior tolerance, so no candidate center can
-    /// pass the strict physical test, and an infeasible status, every other certificate and the
-    /// final certificate all decide that the pair has no center. Asking it first therefore decides
-    /// the same, and such a pair is recorded without a center. Pairs already decided keep their
-    /// decision; the other pairs keep their physical problems for their solve.
-    fn certified_separated_pairs(&mut self) -> BTreeSet<(ExistingEsurfaceId, ExistingEsurfaceId)> {
-        let e_cm = self.data.overlap_input.settings.kinematics.e_cm;
-        let mut separated = BTreeSet::new();
-        let members = self
-            .data
-            .existing_esurfaces
-            .iter_enumerated()
-            .map(|(id, _)| id)
-            .collect_vec();
-        for (first, second) in members.into_iter().tuple_combinations() {
-            let pair = vec![first, second];
-            if self.centers.contains_key(&pair) {
-                continue;
-            }
-            let Some(problem) = self.data.problem(&pair, false, 1.0) else {
-                continue;
-            };
-            if problem.supporting_plane_separated_pair(e_cm).is_some() {
-                self.certified_pairs += 1;
-                self.centers.insert(pair, None);
-                separated.insert((first, second));
-            } else {
-                self.prepared.insert(pair, problem);
-            }
-        }
-        separated
-    }
-
-    /// The overlap groups of a search whose existing surfaces split into components that are
-    /// pairwise disjoint by `separated`, each with a strictly interior center of the whole
-    /// component, in the order of the general search: isolated surfaces in surface order, then
-    /// larger components by decreasing size and in lexicographic order.
-    ///
-    /// No group can then join surfaces of different components, and each component's center lies
-    /// in every subset of it, so the components are the maximal overlaps. Their centers are the
-    /// general search's own requests for these members. `None` defers to the general search when
-    /// `separated` is empty, a component contains a separated pair, or a component has no
-    /// center or fails to decide one; the decisions made here remain for that search, and it
-    /// repeats any error.
-    fn separated_component_groups(
+    /// The strictly interior center of an ordered pair, asking
+    /// [`ThresholdSocp::supporting_plane_separated_pair`] before invoking Clarabel when the
+    /// physical problem lies safely inside the binary64 normal-square domain (where the physical
+    /// norm check cannot underflow or overflow). The prepared problem is consumed immediately and
+    /// never retained across pairs.
+    fn pair_center(
         &mut self,
-        separated: &BTreeSet<(ExistingEsurfaceId, ExistingEsurfaceId)>,
-    ) -> Option<Vec<OverlapGroup>> {
-        if separated.is_empty() {
-            return None;
+        first: ExistingEsurfaceId,
+        second: ExistingEsurfaceId,
+    ) -> Result<Option<LoopMomenta<F<f64>>>> {
+        let pair = [first, second];
+        if let Some(center) = self.centers.get(pair.as_slice()) {
+            self.reused_centers += 1;
+            return Ok(center.clone());
         }
-        let components = separated_components(self.data.existing_esurfaces.len(), separated)?;
-        components
-            .into_iter()
-            .map(|members| {
-                let center = self.center(&members).ok()??;
-                Some(OverlapGroup {
-                    existing_esurfaces: members,
-                    center,
-                    complement: vec![],
-                })
-            })
-            .collect()
+        let e_cm = self.data.overlap_input.settings.kinematics.e_cm;
+        let prepared = self.data.problem(&pair, false, 1.0);
+        if let Some(problem) = prepared.as_ref()
+            && problem.in_normal_square_domain(e_cm)
+            && problem.supporting_plane_separated_pair(e_cm).is_some()
+        {
+            self.certified_pairs += 1;
+            self.centers.insert(pair.to_vec(), None);
+            return Ok(None);
+        }
+        let center = self.memo.find_center(&self.data, &pair, false, prepared)?;
+        self.centers.insert(pair.to_vec(), center.clone());
+        Ok(center)
     }
 }
 
-/// The components of the graph on `count` existing surfaces whose edges are the pairs absent
-/// from `separated`, in the order of [`OverlapSearch::separated_component_groups`], if each
-/// component contains no separated pair.
-fn separated_components(
-    count: usize,
-    separated: &BTreeSet<(ExistingEsurfaceId, ExistingEsurfaceId)>,
-) -> Option<Vec<Vec<ExistingEsurfaceId>>> {
-    let joined = |left: ExistingEsurfaceId, right: ExistingEsurfaceId| {
-        !separated.contains(&(left.min(right), left.max(right)))
-    };
-    let mut unassigned = (0..count).map(ExistingEsurfaceId::from).collect_vec();
-    let mut components = Vec::new();
-    while !unassigned.is_empty() {
-        let mut component = vec![unassigned.remove(0)];
-        let mut next = 0;
-        while let Some(&member) = component.get(next) {
-            let (joined_members, rest): (Vec<_>, Vec<_>) = unassigned
-                .into_iter()
-                .partition(|&candidate| joined(member, candidate));
-            unassigned = rest;
-            component.extend(joined_members);
-            next += 1;
-        }
-        component.sort_unstable();
-        if component
-            .iter()
-            .tuple_combinations()
-            .any(|(&left, &right)| !joined(left, right))
-        {
-            return None;
-        }
-        components.push(component);
+impl ThresholdSocp {
+    /// Whether `e_cm` and all entries of the literal conic problem lie in a range where squaring
+    /// shifts and masses in the binary64 physical center check cannot underflow or overflow.
+    fn in_normal_square_domain(&self, e_cm: f64) -> bool {
+        e_cm > 0.0
+            && in_normal_square_range(e_cm)
+            && self.b.iter().copied().all(in_normal_square_range)
+            && self
+                .a
+                .iter()
+                .flat_map(|row| row.iter().copied())
+                .all(in_normal_square_range)
     }
-    components.sort_by(|left, right| {
-        let rank = |component: &Vec<_>| (component.len() > 1, Reverse(component.len()));
-        rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
-    });
-    Some(components)
 }
 
 fn extract_center(
@@ -712,6 +657,7 @@ fn construct_problem(
         for edge_id in threshold_subspace.contains(&esurface.energies, overlap_input.graph) {
             if let Some(edge_position) = propagator_constraints.iter().position(|constraint| {
                 overlap_input.surface_kinematics.is_none()
+                    && constraint.mass == edge_masses[edge_id]
                     && *constraint.signature == lmb.edge_signatures[edge_id]
                     && constraint.subspace.solve_signature(overlap_input.lmbs)
                         == threshold_subspace.solve_signature(overlap_input.lmbs)
@@ -738,6 +684,7 @@ fn construct_problem(
 
                 let propagator_constraint = PropagatorConstraint {
                     mass_pointer,
+                    mass: edge_masses[edge_id],
                     signature,
                     subspace: threshold_subspace,
                     loop_moms: surface_loop_moms.clone(),
@@ -793,7 +740,7 @@ fn construct_problem(
         .enumerate()
     {
         for prop_index in esurface_constraint {
-            a_matrix[constraint_index + 1][*prop_index + propagator_index_offset] = 1.0;
+            a_matrix[constraint_index + 1][*prop_index + propagator_index_offset] += 1.0;
         }
 
         let esurface_id = existing_esurfaces[*existing_esurface_id];
@@ -1605,11 +1552,11 @@ impl OverlapSearch<'_> {
     /// The maximal overlap groups of the existing surfaces, once neither a forced center nor the
     /// origin applies.
     ///
-    /// A common center of all surfaces gives one group. Otherwise the pairs certified disjoint
-    /// before any solve may split the surfaces into components that each have a common center;
-    /// see [`Self::separated_component_groups`]. Failing that, the general search solves the
-    /// remaining pairs, keeps every surface that overlaps no other alone, and accepts candidate
-    /// groups of pairwise overlapping surfaces from the largest size down.
+    /// A common center of all surfaces gives one group. Otherwise the search builds the pair
+    /// table (certifying clearly separated pairs in the normal binary64 square domain before
+    /// invoking Clarabel and reusing earlier decisions), keeps every surface that overlaps no
+    /// other alone, and accepts candidate groups of pairwise overlapping surfaces from the largest
+    /// size down.
     fn maximal_overlap(&mut self) -> Result<OverlapStructure> {
         let existing_esurfaces = self.data.existing_esurfaces;
         let mut res = OverlapStructure {
@@ -1633,15 +1580,8 @@ impl OverlapSearch<'_> {
             return Ok(res);
         }
 
-        let separated = self.certified_separated_pairs();
-        if let Some(groups) = self.separated_component_groups(&separated) {
-            res.overlap_groups = groups;
-            res.fill_in_complements();
-            return Ok(res);
-        }
-
         // if the center is not valid, create a table of all pairs
-        let esurface_pairs = EsurfacePairs::new(self, &separated)?;
+        let esurface_pairs = EsurfacePairs::new(self)?;
 
         let mut num_disconnected_surfaces = 0;
 
@@ -1757,12 +1697,9 @@ impl EsurfacePairs {
         }
     }
 
-    /// The overlapping pairs of the search's existing surfaces. The `separated` pairs are known
-    /// to be disjoint and need no solve.
-    fn new(
-        search: &mut OverlapSearch,
-        separated: &BTreeSet<(ExistingEsurfaceId, ExistingEsurfaceId)>,
-    ) -> Result<Self> {
+    /// The overlapping pairs of the search's existing surfaces, certifying disjoint pairs in the
+    /// normal binary64 square domain before invoking Clarabel.
+    fn new(search: &mut OverlapSearch) -> Result<Self> {
         let existing_count = search.data.existing_esurfaces.len();
         let mut res = Self::new_empty(existing_count);
 
@@ -1770,10 +1707,7 @@ impl EsurfacePairs {
             .map(ExistingEsurfaceId::from)
             .tuple_combinations()
         {
-            if separated.contains(&(esurface_id_1, esurface_id_2)) {
-                continue;
-            }
-            if search.center(&[esurface_id_1, esurface_id_2])?.is_some() {
+            if search.pair_center(esurface_id_1, esurface_id_2)?.is_some() {
                 res.insert((esurface_id_1, esurface_id_2));
                 res.has_pair_with[usize::from(esurface_id_1)].push(esurface_id_2);
                 res.has_pair_with[usize::from(esurface_id_2)].push(esurface_id_1);
@@ -2933,77 +2867,53 @@ mod tests {
         );
     }
 
-    /// The component order and the refusals of `clique.json`: disjoint cliques in the general
-    /// search's order, and `None` once a component contains a separated pair.
+    /// Early separation certification declines extreme scales where binary64 squared norms in the
+    /// physical center check would underflow, keeping the complete solve authoritative.
     #[test]
-    fn separated_components_order_cliques_and_refuse_separated_members() {
-        let pairs = |pairs: &[(usize, usize)]| {
-            pairs
-                .iter()
-                .map(|&(left, right)| {
-                    (
-                        ExistingEsurfaceId::from(left),
-                        ExistingEsurfaceId::from(right),
-                    )
-                })
-                .collect::<BTreeSet<_>>()
-        };
-        let components = |count, separated: &[(usize, usize)]| {
-            separated_components(count, &pairs(separated)).map(|components| {
-                components
-                    .into_iter()
-                    .map(|members| members.into_iter().map(usize::from).collect_vec())
-                    .collect_vec()
-            })
-        };
-        let tie_order = [
-            (0, 1),
-            (0, 2),
-            (0, 3),
-            (0, 4),
-            (0, 5),
-            (1, 4),
-            (1, 5),
-            (2, 4),
-            (2, 5),
-            (3, 4),
-            (3, 5),
-        ];
-        assert_eq!(
-            components(6, &tie_order),
-            Some(vec![vec![0], vec![1, 2, 3], vec![4, 5]])
-        );
-        assert_eq!(components(3, &[(0, 2)]), None);
-        assert_eq!(
-            components(4, &[(0, 3), (1, 3), (2, 3)]),
-            Some(vec![vec![3], vec![0, 1, 2]])
-        );
-        assert_eq!(components(2, &[]), Some(vec![vec![0, 1]]));
-        assert_eq!(
-            components(
-                5,
-                &[
-                    (0, 1),
-                    (0, 2),
-                    (0, 3),
-                    (0, 4),
-                    (1, 2),
-                    (1, 3),
-                    (1, 4),
-                    (2, 3),
-                    (2, 4),
-                    (3, 4)
-                ]
-            ),
-            Some((0..5).map(|member| vec![member]).collect())
-        );
+    fn early_pair_certification_declines_extreme_underflow_scales() {
+        let mut thresholds = SpheroidThresholds::new(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]]);
+        let tiny = 2.0_f64.powi(-600);
+        thresholds.settings.kinematics.e_cm *= tiny;
+        for kinematics in &mut thresholds.kinematics {
+            for momentum in &mut kinematics.loop_moms.0 {
+                momentum.px = F(momentum.px.0 * tiny);
+                momentum.py = F(momentum.py.0 * tiny);
+                momentum.pz = F(momentum.pz.0 * tiny);
+            }
+            for external in kinematics.external_momenta.iter_mut() {
+                external.temporal.value = F(external.temporal.value.0 * tiny);
+                external.spatial.px = F(external.spatial.px.0 * tiny);
+                external.spatial.py = F(external.spatial.py.0 * tiny);
+                external.spatial.pz = F(external.spatial.pz.0 * tiny);
+            }
+        }
+        let input = thresholds.input();
+        let existing = thresholds.existing();
+        let data = threshold_data(&input, &existing, &thresholds.kinematics[0]);
+        let pair = [ExistingEsurfaceId::from(0), ExistingEsurfaceId::from(1)];
+        let problem = data.problem(&pair, false, 1.0).unwrap();
+        assert!(!problem.in_normal_square_domain(thresholds.settings.kinematics.e_cm));
+
+        let mut search = OverlapSearch::new(data);
+        let pair_decision = search.pair_center(pair[0], pair[1]).unwrap();
+        assert_eq!(search.certified_pairs, 0);
+        let complete = find_center(
+            &input,
+            &pair,
+            &existing,
+            data.loop_moms,
+            data.external_momenta,
+            false,
+        )
+        .unwrap();
+        assert_eq!(pair_decision, complete);
     }
 
-    /// Certified separations split the interleaved clusters into their components, whose centers
-    /// are the reference's own, in its order, with a fraction of its Clarabel solves. Prints the
-    /// solve counts and the wall time of both.
+    /// Pair memoization and pre-solve pair certification match the reference bitwise on the
+    /// interleaved clusters while skipping all certified disjoint pairs and repeated pair solves.
+    /// Prints the solve counts and the wall time of both.
     #[test]
-    fn separated_components_match_the_reference_with_fewer_solves() {
+    fn pair_memo_and_certificates_match_the_reference_with_fewer_solves() {
         let thresholds = SpheroidThresholds::new(&INTERLEAVED_CLUSTERS);
         let comparison = shadow_compare(&thresholds, None);
         assert_eq!(comparison.search, comparison.reference);
@@ -3021,9 +2931,10 @@ mod tests {
         // The eight pairs within the clusters overlap; the other 58 are certified disjoint.
         assert_eq!(comparison.certified_pairs, 58);
         // The reference solves the failed all-member problem, the 66 pairs, the two isolated
-        // surfaces, both triples and again the two kept pairs. The search solves the all-member
-        // problem and the six components.
-        assert_eq!(comparison.search_solves, 7);
+        // surfaces, both triples and again the two kept pairs (73 solves). The search skips all
+        // 58 certified pairs and reuses the two kept pairs in the size-two round (13 solves).
+        assert_eq!(comparison.search_solves, 13);
+        assert_eq!(comparison.reused_centers, 2);
         assert!(
             comparison.reference_solves >= 73,
             "{} reference solves",
@@ -3101,8 +3012,8 @@ mod tests {
         assert_eq!(comparison.search_solves, 6);
         // The reference repeats the triple's pairs and adds the three certified ones.
         assert!(comparison.reference_solves >= 12);
-        // The isolated surface, the triple and the size-two round reuse earlier decisions.
-        assert_eq!(comparison.reused_centers, 5);
+        // The size-two round reuses the three overlapping pairs decided in the pair table.
+        assert_eq!(comparison.reused_centers, 3);
     }
 
     /// A chain whose ends are certified disjoint is not a union of cliques: the general search
@@ -3131,11 +3042,10 @@ mod tests {
         assert_eq!(comparison.reused_centers, 1);
     }
 
-    /// A numerically inconsistent oracle that misses the overlap of a pair inside a component
-    /// changes the answer of the component search, which never asks for that pair, and only then;
-    /// the reference keeps its smaller groups.
+    /// Even when a numerically inconsistent oracle misses the overlap of a pair inside a cluster,
+    /// Candidate A + pair certification preserves the exact reference groups and decisions.
     #[test]
-    fn only_an_inconsistent_pair_decision_separates_components_from_the_reference() {
+    fn pair_memo_preserves_reference_under_inconsistent_pair_decision() {
         let thresholds = SpheroidThresholds::new(&[
             [0.0, 0.0, 0.0],
             [0.6, 0.0, 0.0],
@@ -3146,9 +3056,9 @@ mod tests {
         assert_eq!(consistent.search, consistent.reference);
         assert_eq!(members_of(&consistent.search), [vec![3], vec![0, 1, 2]]);
         let inconsistent = shadow_compare(&thresholds, Some(&[0, 1]));
-        assert_eq!(inconsistent.search, consistent.search);
+        assert_eq!(inconsistent.search, inconsistent.reference);
         assert_eq!(
-            members_of(&inconsistent.reference),
+            members_of(&inconsistent.search),
             [vec![3], vec![0, 2], vec![1, 2]]
         );
     }

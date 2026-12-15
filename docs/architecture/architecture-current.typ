@@ -1333,10 +1333,9 @@ One overlap search decides the center of each ordered member list at most once, 
 table answers the failed all-member search of two surfaces and the size-two round. Identical
 problem data under different labels reuses Clarabel's raw answer; each request still runs its
 own center test and certificates. Because the supporting-plane certificate needs no iterate,
-the search asks it for every pair before solving any: a certified pair has no center on any
-path of the solver. When the certified pairs split the surfaces into components free of
-certified pairs, each component's own center makes it a maximal overlap, and the search returns
-the components in the general search's order. Any other outcome runs the general search.
+the pair table asks it before solving a pair whenever the literal conic data and `e_cm` lie
+inside the normal binary64 square domain (preventing squared-norm underflow or overflow in the
+physical center check); pairs outside that domain fall through to the full solve.
 
 `threshold_multiplier` owns scalar kinematic binding and eager evaluators. Shared and local
 function-map scopes are resolved before the existing Symbolica function-map construction;
