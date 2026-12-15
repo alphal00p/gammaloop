@@ -60,7 +60,7 @@ class Vakint:
         temporary_directory : Optional[str]
             The path to the temporary directory to be used. Default is None, in which case a system temporary directory will be used.
         tensor_reduction_method : Optional[str]
-            Keyword-only. Numerator tensor-reduction backend: "feynkit" is the default, native backend and does not require FORM; "alphaloop" explicitly selects the historical FORM projector.
+            Keyword-only. Numerator tensor-reduction backend: "feynkit" is the default, native backend and does not require FORM; "alphaloop" explicitly selects the historical FORM projector; "fastvacuum" reduces vacuum tensor monomials with the exact orbit-Gram projector (FeynKit for the rest) and does not require FORM.
         """
     def numerical_result_from_expression(self, expr: Expression) -> VakintNumericalResult:
         r"""
