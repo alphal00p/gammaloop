@@ -184,7 +184,7 @@ define_gamma_loop_pairs! {
     pub external_energies,
     external_spatial,
     pub polarizations,
-    loop_moms_spatial,
+    pub(crate) loop_moms_spatial,
     tstar,
     h_function_lu_cut,
     h_function_left_th,
@@ -389,6 +389,102 @@ impl GammaLoopPairs {
 
     pub(crate) fn external_energies<G: ParamBuilderGraph>(&mut self, graph: &G) {
         self.external_energies = graph.get_external_energy_atoms().into_iter().collect();
+    }
+
+    /// Return `(parameter_index, dual_component)` pairs for parameter groups
+    /// that never carry non-zero hyperdual derivative components at runtime.
+    pub(crate) fn constant_dual_zero_components(
+        &self,
+        dim: usize,
+        param_count: usize,
+    ) -> Vec<(usize, usize)> {
+        if dim <= 1 {
+            return Vec::new();
+        }
+        [
+            &self.m_uv.value_range,
+            &self.renormalization_localization_scale.value_range,
+            &self.mu_r_sq.value_range,
+            &self.numerator_sampling_scale.value_range,
+            &self.residue_map_id.value_range,
+            &self.orientations.value_range,
+            &self.model_parameters.value_range,
+            &self.external_energies.value_range,
+            &self.external_spatial.value_range,
+            &self.polarizations.value_range,
+            &self.inverse_temperature.value_range,
+        ]
+        .into_iter()
+        .flat_map(|range| range.clone())
+        .filter(|&param| param < param_count)
+        .flat_map(|param| (1..dim).map(move |component| (param, component)))
+        .collect()
+    }
+
+    /// Return flat evaluator input indices (expanded by `dim` for dual evaluators)
+    /// that are guaranteed to hold purely real values at runtime.
+    ///
+    /// Polarizations and `additional_params` are excluded so complex external states
+    /// and arbitrary test inputs keep full complex arithmetic. Model parameters are
+    /// included only when their initialized value in `base_values` has zero
+    /// imaginary part (their derivative components for `dim > 1` are statically zero).
+    pub(crate) fn real_param_indices(
+        &self,
+        dim: usize,
+        param_count: usize,
+        base_values: Option<&[Complex<F<f64>>]>,
+    ) -> Vec<usize> {
+        let mut indices = Vec::new();
+        let always_real_ranges = [
+            &self.m_uv.value_range,
+            &self.renormalization_localization_scale.value_range,
+            &self.mu_r_sq.value_range,
+            &self.numerator_sampling_scale.value_range,
+            &self.residue_map_id.value_range,
+            &self.orientations.value_range,
+            &self.external_energies.value_range,
+            &self.external_spatial.value_range,
+            &self.loop_moms_spatial.value_range,
+            &self.tstar.value_range,
+            &self.h_function_lu_cut.value_range,
+            &self.h_function_left_th.value_range,
+            &self.h_function_right_th.value_range,
+            &self.esurface_derivative_lu_cut.value_range,
+            &self.esurface_derivative_left_th.value_range,
+            &self.esurface_derivative_right_th.value_range,
+            &self.uv_damp_plus_left.value_range,
+            &self.uv_damp_minus_left.value_range,
+            &self.radius_left.value_range,
+            &self.radius_star_left.value_range,
+            &self.uv_damp_plus_right.value_range,
+            &self.uv_damp_minus_right.value_range,
+            &self.radius_right.value_range,
+            &self.radius_star_right.value_range,
+            &self.inverse_temperature.value_range,
+        ];
+        for range in always_real_ranges {
+            for param in range.clone() {
+                if param < param_count {
+                    indices.extend(param * dim..(param + 1) * dim);
+                }
+            }
+        }
+        for param in self.model_parameters.value_range.clone() {
+            if param >= param_count {
+                continue;
+            }
+            if base_values
+                .and_then(|vals| vals.get(param))
+                .is_some_and(|v| v.im.is_zero())
+            {
+                indices.extend(param * dim..(param + 1) * dim);
+            } else if dim > 1 {
+                indices.extend((param * dim + 1)..(param + 1) * dim);
+            }
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        indices
     }
 
     pub(crate) fn add_external_four_mom_impl<T: FloatLike>(

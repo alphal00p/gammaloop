@@ -5,13 +5,15 @@ use idenso::{
     CookMode, CookSettings, IndexTooling,
     color::{ColorSimplifier, ColorSimplifySettings},
     dirac::GammaSimplifySettings,
-    tensor::SymbolicTensor,
+    representations::{ColorAdjoint, ColorFundamental, ColorSextet},
+    tensor::{AlgebraContraction, AlgebraSettings, ContractSettings, SymbolicTensor},
 };
 use linnet::half_edge::{
     involution::{EdgeVec, Orientation},
     subgraph::{SubSetIter, SubSetLike, subset::SubSet},
     typed_vec::IndexLike,
 };
+use rayon::prelude::*;
 use spenso::structure::{OrderedStructure, ScalarStructure};
 
 use schemars::JsonSchema;
@@ -35,14 +37,14 @@ use spenso::{
         tags::SPENSO_TAG,
     },
     shadowing::{
-        ANTISYM, CYCLIC, Collectable, SYM,
+        ANTISYM, CYCLIC, Collectable, SYM, TensorCollectFilter,
         symbolica_utils::{LogPrint, SpensoPrintSettings},
     },
     structure::{
         CanonicalLayout, Canonicalized, IndexedStructure, TensorStructure,
         abstract_index::AIND_SYMBOLS,
         concrete_index::{DualConciousExpandedIndex, DualConciousIndex, FlatIndex},
-        representation::{LibraryRep, RepName},
+        representation::{LibraryRep, Lorentz, Minkowski, RepName, Representation},
         slot::{IsAbstractSlot, Slot},
     },
     tensors::{
@@ -50,6 +52,8 @@ use spenso::{
         parametric::ParamTensor,
     },
 };
+#[cfg(test)]
+use std::cell::Cell;
 use std::iter;
 use std::mem;
 use std::ops::Neg;
@@ -67,14 +71,15 @@ use symbolica::atom::representation::FunView;
 use symbolica::coefficient::CoefficientView;
 use symbolica::evaluate::Slot::{Const, Out, Param, Temp};
 use symbolica::evaluate::{
-    ExportedInstructions, InliningPolicy, Instruction, JITCompiledEvaluator,
+    ComplexEvaluatorSettings, ExportedInstructions, InliningPolicy, Instruction,
+    JITCompiledEvaluator,
 };
 use symbolica::get_symbol;
 use symbolica::{
     domains::{dual::HyperDual, float::Complex as SymComplex, rational::Fraction},
     prelude::*,
 };
-use tracing::{debug, instrument};
+use tracing::{debug, info, instrument};
 use typed_index_collections::TiSlice;
 
 use crate::{
@@ -112,7 +117,678 @@ use super::{
 };
 
 const NETWORK_SCALAR_ALIAS_MIN_BYTES: usize = 4096;
+/// Compact factor collection repeatedly traverses and rebuilds its entire input.
+/// Larger bodies keep their exact contracted form instead.
+const COMPACT_FACTOR_COLLECTION_MAX_BYTES: usize = 4 << 20;
+/// Smallest repeated subtree retained as a shared numerator-component alias.
+const SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES: usize = 256;
 static NETWORK_SCALAR_ALIAS_SCOPE: AtomicUsize = AtomicUsize::new(0);
+
+/// Maximum dense open-slot component count (e.g. `coad(8)^2 * mink(4)^2 = 1024`,
+/// `cof(3)^2 * coad(8) * bis(4)^2 * mink(4) = 4608`) for keeping distinct
+/// non-trivial open-index numerator families unfused before componentization.
+const MAX_OPEN_FAMILY_INTERFACE_COMPONENTS: usize = 4608;
+/// Minimum body size in bytes for keeping distinct multi-family contractions
+/// separate instead of eagerly fusing them into a single joint body.
+const OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES: usize = 512;
+/// Minimum distinct call-site argument tuples before attempting exact
+/// monomial-basis decomposition of a polynomial numerator family.
+const MONOMIAL_BASIS_MIN_UNIQUE_CALLS: usize = 3;
+/// Maximum single collected component body size in bytes considered for
+/// exact monomial-basis decomposition of an open-index tensor family.
+const MONOMIAL_BASIS_MAX_COMPONENT_BYTES: usize = 64 * 1024;
+/// Maximum raw body size in bytes considered for exact monomial-basis
+/// decomposition of a scalar (0-open-port) numerator family such as a global
+/// 2-loop numerator with 3-gluon vertices.
+const MONOMIAL_BASIS_MAX_SCALAR_BYTES: usize = 4 * 1024 * 1024;
+/// Minimum single component body size in bytes before guarding total inlined
+/// call-site footprint.
+const INLINE_COMPONENT_FOOTPRINT_MIN_BODY_BYTES: usize = 256 * 1024;
+/// Minimum distinct call-site argument tuples before guarding total inlined
+/// call-site footprint.
+const INLINE_COMPONENT_FOOTPRINT_MIN_CALLS: usize = 4;
+/// Maximum estimated inlined footprint (`body_bytes * unique_calls`) before
+/// keeping a large multi-call component function non-inlined.
+const INLINE_COMPONENT_FOOTPRINT_MAX_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum number of distinct color basis structures pulled out of a single
+/// open-index numerator family before keeping color inside the family.
+const MAX_COLOR_FACTOR_TERMS: usize = 8;
+/// Maximum open-interface component count targeted when splitting a large
+/// disconnected or Lorentz-bridged open-index numerator family.
+const MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum FormalArgDomain {
+    Const(Atom),
+    UnitSign,
+    TernarySign,
+    General,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct PreparedFamilyCacheKey {
+    formal_count: usize,
+    canonical_rhs: Atom,
+    canonical_slots: Vec<Atom>,
+    do_algebra: bool,
+    do_fn_map_replacements: bool,
+    compact_factor_budget: usize,
+}
+
+#[derive(Clone)]
+struct CachedMonomialSlice {
+    monomial: Atom,
+    /// Sorted `(logical_index, collected_coeff)` with canonical formal vars.
+    comp_coeffs: Vec<(Atom, Atom)>,
+}
+
+#[derive(Clone)]
+struct CachedMonomialDecomp {
+    raw_unique_bytes: usize,
+    total_coeff_bytes: usize,
+    slices: Vec<CachedMonomialSlice>,
+}
+
+#[derive(Clone)]
+enum CachedMonomialEntry {
+    NotPolynomial,
+    TooManyMonomials(usize),
+    Ready(CachedMonomialDecomp),
+}
+
+type CollectedEntriesCache = (Vec<(Atom, Atom)>, usize, usize);
+
+#[derive(Clone)]
+enum CachedFamilyBody {
+    ScalarConst(Atom),
+    Tensor {
+        dimensions: Vec<(usize, bool)>,
+        logical_slots: Vec<Atom>,
+        /// `(collected_body_with_cache_symbols, required_formal_positions, is_shared_caller_alias)`.
+        aliases: Vec<(Atom, Vec<usize>, bool)>,
+        /// Sorted `(logical_index, raw_body_with_cache_symbols)`.
+        raw_entries: Vec<(Atom, Atom)>,
+        /// Lazily computed `(logical_index, collected_body_with_cache_symbols)` + `(unique_inputs, cache_hits)`.
+        collected_entries: Option<CollectedEntriesCache>,
+        /// Lazily computed monomial decompositions keyed by `arg_domains`.
+        monomial_decomps: HashMap<Vec<FormalArgDomain>, CachedMonomialEntry>,
+    },
+}
+
+/// Graph-scoped cache of contracted numerator families shared across multiple
+/// cut/dual evaluators built for the same graph.
+#[derive(Default)]
+pub(crate) struct PreparedNumeratorFamilyCache {
+    entries: HashMap<PreparedFamilyCacheKey, CachedFamilyBody>,
+    hits: usize,
+    misses: usize,
+}
+
+fn cache_formal_var(position: usize) -> Symbol {
+    static CACHE_FORMAL_VARS: std::sync::Mutex<Vec<Symbol>> = std::sync::Mutex::new(Vec::new());
+    let mut vars = CACHE_FORMAL_VARS.lock().unwrap();
+    while vars.len() <= position {
+        let index = vars.len();
+        let name = format!("gammalooprs::numerator_cache_formal_{index}");
+        vars.push(symbol!(&name; Scalar));
+    }
+    vars[position]
+}
+
+fn cache_alias_symbol() -> Symbol {
+    static CACHE_ALIAS_SYMBOL: std::sync::LazyLock<Symbol> =
+        std::sync::LazyLock::new(|| symbol!("gammalooprs::numerator_cache_alias"; Scalar));
+    *CACHE_ALIAS_SYMBOL
+}
+
+fn compute_cached_collected_entries(
+    raw_entries: &[(Atom, Atom)],
+    collection_cache_enabled: bool,
+    family_index: usize,
+    compact_budget: usize,
+) -> (Vec<(Atom, Atom)>, usize, usize) {
+    let collect_within = |raw: &Atom| -> Atom {
+        if raw.as_view().get_byte_size() > compact_budget {
+            raw.clone()
+        } else {
+            raw.collect_compact_factors()
+        }
+    };
+    if !collection_cache_enabled {
+        let mut collected = Vec::with_capacity(raw_entries.len());
+        let mut seen = HashSet::new();
+        for (index, raw) in raw_entries {
+            let started = Instant::now();
+            let input_bytes = raw.as_view().get_byte_size();
+            let body = collect_within(raw);
+            seen.insert(raw);
+            crate::debug_tags!(#generation, #profile, #compile, #summary;
+                stage = "evaluator_component_factor_collection",
+                family_index,
+                input_bytes,
+                output_bytes = body.as_view().get_byte_size(),
+                cache_hit = false,
+                unique_inputs = seen.len(),
+                elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+                "Collected completed numerator component factors"
+            );
+            collected.push((index.clone(), body));
+        }
+        return (collected, seen.len(), 0);
+    }
+
+    let mut unique_map = HashMap::<AtomView<'_>, usize>::new();
+    let mut unique_raw = Vec::new();
+    let mut mapping = Vec::with_capacity(raw_entries.len());
+    let mut cache_hits = 0usize;
+    for (_, raw) in raw_entries {
+        if let Some(&uid) = unique_map.get(&raw.as_view()) {
+            cache_hits += 1;
+            mapping.push((uid, true));
+        } else {
+            let uid = unique_raw.len();
+            unique_map.insert(raw.as_view(), uid);
+            unique_raw.push(raw);
+            mapping.push((uid, false));
+        }
+    }
+    let unique_count = unique_raw.len();
+    let unique_collected: Vec<(Atom, usize, f64)> = if unique_count > 1 {
+        unique_raw
+            .par_iter()
+            .map(|raw| {
+                let started = Instant::now();
+                let input_bytes = raw.as_view().get_byte_size();
+                let body = collect_within(raw);
+                (body, input_bytes, started.elapsed().as_secs_f64() * 1000.0)
+            })
+            .collect()
+    } else {
+        unique_raw
+            .iter()
+            .map(|raw| {
+                let started = Instant::now();
+                let input_bytes = raw.as_view().get_byte_size();
+                let body = collect_within(raw);
+                (body, input_bytes, started.elapsed().as_secs_f64() * 1000.0)
+            })
+            .collect()
+    };
+    let mut collected_entries = Vec::with_capacity(raw_entries.len());
+    for ((index, _), (uid, hit)) in raw_entries.iter().zip(mapping) {
+        let (body, input_bytes, elapsed_ms) = &unique_collected[uid];
+        crate::debug_tags!(#generation, #profile, #compile, #summary;
+            stage = "evaluator_component_factor_collection",
+            family_index,
+            input_bytes = *input_bytes,
+            output_bytes = body.as_view().get_byte_size(),
+            cache_hit = hit,
+            unique_inputs = unique_count,
+            elapsed_ms = if hit { 0.0 } else { *elapsed_ms },
+            "Collected completed numerator component factors"
+        );
+        collected_entries.push((index.clone(), body.clone()));
+    }
+    (collected_entries, unique_count, cache_hits)
+}
+
+#[derive(Debug)]
+enum MonomialCollectError {
+    NotPolynomial,
+    TooManyTerms(usize),
+}
+
+fn reduce_domain_exponent(exp: u32, domain: &FormalArgDomain) -> u32 {
+    if exp == 0 {
+        return 0;
+    }
+    match domain {
+        FormalArgDomain::UnitSign => exp % 2,
+        FormalArgDomain::TernarySign => {
+            if exp % 2 == 1 {
+                1
+            } else {
+                2
+            }
+        }
+        FormalArgDomain::Const(_) => 0,
+        FormalArgDomain::General => exp,
+    }
+}
+
+fn collect_monomials_with_domains(
+    atom: AtomView<'_>,
+    active_syms: &[Symbol],
+    active_sym_pos: &HashMap<Symbol, usize>,
+    active_domains: &[FormalArgDomain],
+    max_terms: usize,
+) -> std::result::Result<std::collections::BTreeMap<Vec<u32>, Atom>, MonomialCollectError> {
+    type PolyMap = std::collections::BTreeMap<Vec<u32>, Vec<Atom>>;
+
+    fn has_active(view: AtomView<'_>, active_sym_pos: &HashMap<Symbol, usize>) -> bool {
+        let mut found = false;
+        view.visitor(&mut |part| {
+            if let AtomView::Var(v) = part
+                && active_sym_pos.contains_key(&v.get_symbol())
+            {
+                found = true;
+                return false;
+            }
+            !found
+        });
+        found
+    }
+
+    fn collapse(map: PolyMap) -> std::collections::BTreeMap<Vec<u32>, Atom> {
+        let mut out = std::collections::BTreeMap::new();
+        for (exp, terms) in map {
+            let sum = Atom::add_many(terms);
+            if !sum.is_zero() {
+                out.insert(exp, sum);
+            }
+        }
+        out
+    }
+
+    fn mul_maps(
+        lhs: &std::collections::BTreeMap<Vec<u32>, Atom>,
+        rhs: &std::collections::BTreeMap<Vec<u32>, Atom>,
+        active_domains: &[FormalArgDomain],
+        max_terms: usize,
+    ) -> std::result::Result<std::collections::BTreeMap<Vec<u32>, Atom>, MonomialCollectError> {
+        let mut acc: PolyMap = std::collections::BTreeMap::new();
+        for (el, cl) in lhs {
+            for (er, cr) in rhs {
+                let mut e = Vec::with_capacity(el.len());
+                let mut total_deg = 0u32;
+                for ((&a, &b), dom) in el.iter().zip(er).zip(active_domains) {
+                    let sum = a
+                        .checked_add(b)
+                        .ok_or(MonomialCollectError::NotPolynomial)?;
+                    let red = reduce_domain_exponent(sum, dom);
+                    total_deg = total_deg
+                        .checked_add(red)
+                        .ok_or(MonomialCollectError::NotPolynomial)?;
+                    if total_deg > 64 {
+                        return Err(MonomialCollectError::NotPolynomial);
+                    }
+                    e.push(red);
+                }
+                acc.entry(e).or_default().push(cl * cr);
+                if acc.len() > max_terms {
+                    return Err(MonomialCollectError::TooManyTerms(acc.len()));
+                }
+            }
+        }
+        Ok(collapse(acc))
+    }
+
+    fn walk(
+        view: AtomView<'_>,
+        active_syms: &[Symbol],
+        active_sym_pos: &HashMap<Symbol, usize>,
+        active_domains: &[FormalArgDomain],
+        max_terms: usize,
+    ) -> std::result::Result<std::collections::BTreeMap<Vec<u32>, Atom>, MonomialCollectError> {
+        if let AtomView::Var(v) = view
+            && let Some(&pos) = active_sym_pos.get(&v.get_symbol())
+        {
+            let mut e = vec![0u32; active_syms.len()];
+            e[pos] = reduce_domain_exponent(1, &active_domains[pos]);
+            let mut out = std::collections::BTreeMap::new();
+            out.insert(e, Atom::num(1));
+            return Ok(out);
+        }
+        if !has_active(view, active_sym_pos) {
+            let mut out = std::collections::BTreeMap::new();
+            let owned = view.to_owned();
+            if !owned.is_zero() {
+                out.insert(vec![0u32; active_syms.len()], owned);
+            }
+            return Ok(out);
+        }
+        match view {
+            AtomView::Add(sum) => {
+                let mut acc: PolyMap = std::collections::BTreeMap::new();
+                for term in sum {
+                    let sub = walk(term, active_syms, active_sym_pos, active_domains, max_terms)?;
+                    for (e, c) in sub {
+                        acc.entry(e).or_default().push(c);
+                        if acc.len() > max_terms {
+                            return Err(MonomialCollectError::TooManyTerms(acc.len()));
+                        }
+                    }
+                }
+                Ok(collapse(acc))
+            }
+            AtomView::Mul(product) => {
+                let mut const_factors = Vec::new();
+                let mut poly_factors = Vec::new();
+                for factor in product {
+                    if !has_active(factor, active_sym_pos) {
+                        const_factors.push(factor.to_owned());
+                    } else {
+                        poly_factors.push(walk(
+                            factor,
+                            active_syms,
+                            active_sym_pos,
+                            active_domains,
+                            max_terms,
+                        )?);
+                    }
+                }
+                let mut acc = std::collections::BTreeMap::new();
+                let const_prod = if const_factors.is_empty() {
+                    Atom::num(1)
+                } else {
+                    Atom::mul_many(const_factors)
+                };
+                if const_prod.is_zero() {
+                    return Ok(acc);
+                }
+                acc.insert(vec![0u32; active_syms.len()], const_prod);
+                for factor_map in poly_factors {
+                    acc = mul_maps(&acc, &factor_map, active_domains, max_terms)?;
+                }
+                Ok(acc)
+            }
+            AtomView::Pow(power) => {
+                let (base, exp_view) = power.get_base_exp();
+                let exp =
+                    i64::try_from(exp_view).map_err(|_| MonomialCollectError::NotPolynomial)?;
+                if exp < 0 {
+                    return Err(MonomialCollectError::NotPolynomial);
+                }
+                if exp == 0 {
+                    let mut out = std::collections::BTreeMap::new();
+                    out.insert(vec![0u32; active_syms.len()], Atom::num(1));
+                    return Ok(out);
+                }
+                if let AtomView::Var(v) = base
+                    && let Some(&pos) = active_sym_pos.get(&v.get_symbol())
+                {
+                    if exp > 64 {
+                        return Err(MonomialCollectError::NotPolynomial);
+                    }
+                    let mut e = vec![0u32; active_syms.len()];
+                    e[pos] = reduce_domain_exponent(exp as u32, &active_domains[pos]);
+                    let mut out = std::collections::BTreeMap::new();
+                    out.insert(e, Atom::num(1));
+                    return Ok(out);
+                }
+                if exp > 8 {
+                    return Err(MonomialCollectError::NotPolynomial);
+                }
+                let base_map = walk(base, active_syms, active_sym_pos, active_domains, max_terms)?;
+                let mut acc = base_map.clone();
+                for _ in 1..exp {
+                    acc = mul_maps(&acc, &base_map, active_domains, max_terms)?;
+                }
+                Ok(acc)
+            }
+            _ => Err(MonomialCollectError::NotPolynomial),
+        }
+    }
+
+    walk(atom, active_syms, active_sym_pos, active_domains, max_terms)
+}
+
+fn compute_cached_monomial_decomp(
+    raw_entries: &[(Atom, Atom)],
+    formal_count: usize,
+    arg_domains: &[FormalArgDomain],
+    unique_calls: usize,
+    compact_budget: usize,
+) -> CachedMonomialEntry {
+    let formal_vars = (0..formal_count)
+        .map(|pos| Atom::var(cache_formal_var(pos)))
+        .collect::<Vec<_>>();
+    let const_replacements = formal_vars
+        .iter()
+        .zip(arg_domains)
+        .filter_map(|(formal, domain)| match domain {
+            FormalArgDomain::Const(val) => Some(Replacement::new(formal.to_pattern(), val.clone())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let mut active_syms = Vec::new();
+    let mut active_vars = Vec::new();
+    let mut active_domains = Vec::new();
+    let mut active_sym_pos = HashMap::new();
+    for (pos, (formal, domain)) in formal_vars.iter().zip(arg_domains).enumerate() {
+        if !matches!(domain, FormalArgDomain::Const(_)) {
+            let sym = cache_formal_var(pos);
+            active_sym_pos.insert(sym, active_syms.len());
+            active_syms.push(sym);
+            active_vars.push(formal.clone());
+            active_domains.push(domain.clone());
+        }
+    }
+
+    let exps_to_monomial = |exps: &[u32]| -> Atom {
+        let mut factors = Vec::new();
+        for (var, &e) in active_vars.iter().zip(exps) {
+            if e == 1 {
+                factors.push(var.clone());
+            } else if e > 1 {
+                factors.push(var.pow(Atom::num(e as i64)));
+            }
+        }
+        if factors.is_empty() {
+            Atom::num(1)
+        } else {
+            Atom::mul_many(factors)
+        }
+    };
+
+    let mut unique_map = HashMap::<AtomView<'_>, usize>::new();
+    let mut unique_raw = Vec::new();
+    let mut entry_uid = Vec::with_capacity(raw_entries.len());
+    let mut raw_unique_bytes = 0usize;
+    for (_, body) in raw_entries {
+        if let Some(&uid) = unique_map.get(&body.as_view()) {
+            entry_uid.push(uid);
+        } else {
+            let uid = unique_raw.len();
+            unique_map.insert(body.as_view(), uid);
+            raw_unique_bytes = raw_unique_bytes.saturating_add(body.as_view().get_byte_size());
+            unique_raw.push(body);
+            entry_uid.push(uid);
+        }
+    }
+
+    let max_terms = unique_calls.saturating_mul(2).max(256);
+    let decompose_one =
+        |body: &Atom| -> std::result::Result<Vec<(Atom, Atom)>, MonomialCollectError> {
+            let specialized = if const_replacements.is_empty() {
+                body.clone()
+            } else {
+                body.replace_multiple(&const_replacements)
+            };
+            if active_syms.is_empty() {
+                return Ok(if specialized.is_zero() {
+                    Vec::new()
+                } else {
+                    vec![(Atom::num(1), specialized)]
+                });
+            }
+            let poly = collect_monomials_with_domains(
+                specialized.as_view(),
+                &active_syms,
+                &active_sym_pos,
+                &active_domains,
+                max_terms,
+            )?;
+            Ok(poly
+                .into_iter()
+                .map(|(exps, coeff)| (exps_to_monomial(&exps), coeff))
+                .collect())
+        };
+
+    let decomposed: Vec<std::result::Result<Vec<(Atom, Atom)>, MonomialCollectError>> =
+        if unique_raw.len() > 1 {
+            unique_raw.par_iter().map(|b| decompose_one(b)).collect()
+        } else {
+            unique_raw.iter().map(|b| decompose_one(b)).collect()
+        };
+
+    let mut max_overflow: Option<usize> = None;
+    for res in &decomposed {
+        match res {
+            Err(MonomialCollectError::NotPolynomial) => {
+                return CachedMonomialEntry::NotPolynomial;
+            }
+            Err(MonomialCollectError::TooManyTerms(n)) => {
+                max_overflow = Some(max_overflow.map_or(*n, |prev| prev.max(*n)));
+            }
+            Ok(_) => {}
+        }
+    }
+    if let Some(n) = max_overflow {
+        return CachedMonomialEntry::TooManyMonomials(n);
+    }
+
+    let mut monomial_map = std::collections::BTreeMap::<Atom, Vec<(Atom, Atom)>>::new();
+    for ((index, _), uid) in raw_entries.iter().zip(entry_uid) {
+        for (monomial, coeff) in decomposed[uid].as_ref().unwrap() {
+            if !coeff.is_zero() {
+                monomial_map
+                    .entry(monomial.clone())
+                    .or_default()
+                    .push((index.clone(), coeff.clone()));
+            }
+        }
+    }
+    if monomial_map.is_empty() {
+        return CachedMonomialEntry::NotPolynomial;
+    }
+    if monomial_map.len() >= unique_calls {
+        return CachedMonomialEntry::TooManyMonomials(monomial_map.len());
+    }
+
+    // Deduplicate raw monomial coefficients across all slices and collect them in parallel.
+    let mut unique_coeff_map = HashMap::<Atom, usize>::new();
+    let mut unique_coeffs_raw = Vec::new();
+    let mut slice_plans = Vec::with_capacity(monomial_map.len());
+    for (monomial, comp_coeffs) in monomial_map {
+        let mut mapped = Vec::with_capacity(comp_coeffs.len());
+        for (index, coeff) in comp_coeffs {
+            let cid = match unique_coeff_map.get(&coeff) {
+                Some(&id) => id,
+                None => {
+                    let id = unique_coeffs_raw.len();
+                    unique_coeff_map.insert(coeff.clone(), id);
+                    unique_coeffs_raw.push(coeff);
+                    id
+                }
+            };
+            mapped.push((index, cid));
+        }
+        slice_plans.push((monomial, mapped));
+    }
+
+    let collect_within = |c: &Atom| -> Atom {
+        if c.as_view().get_byte_size() > compact_budget {
+            c.clone()
+        } else {
+            c.collect_compact_factors()
+        }
+    };
+    let unique_coeffs_collected: Vec<Atom> = if unique_coeffs_raw.len() > 1 {
+        unique_coeffs_raw.par_iter().map(collect_within).collect()
+    } else {
+        unique_coeffs_raw.iter().map(collect_within).collect()
+    };
+
+    let mut total_coeff_bytes = 0usize;
+    let mut slices = Vec::with_capacity(slice_plans.len());
+    for (monomial, mapped) in slice_plans {
+        let mut seen = HashSet::<AtomView<'_>>::new();
+        let mut comp_coeffs = Vec::with_capacity(mapped.len());
+        for (index, cid) in mapped {
+            let coeff = &unique_coeffs_collected[cid];
+            if seen.insert(coeff.as_view()) {
+                total_coeff_bytes =
+                    total_coeff_bytes.saturating_add(coeff.as_view().get_byte_size());
+            }
+            comp_coeffs.push((index, coeff.clone()));
+        }
+        slices.push(CachedMonomialSlice {
+            monomial,
+            comp_coeffs,
+        });
+    }
+
+    CachedMonomialEntry::Ready(CachedMonomialDecomp {
+        raw_unique_bytes,
+        total_coeff_bytes,
+        slices,
+    })
+}
+
+fn is_color_rep(rep: LibraryRep) -> bool {
+    let base = rep.base();
+    base == LibraryRep::from(ColorFundamental {})
+        || base == LibraryRep::from(ColorAdjoint {})
+        || base == LibraryRep::from(ColorSextet {})
+}
+
+fn is_lorentz_rep(rep: LibraryRep) -> bool {
+    let base = rep.base();
+    base == LibraryRep::from(Minkowski {}) || base == LibraryRep::from(Lorentz {})
+}
+
+fn color_collect_filter() -> TensorCollectFilter<3> {
+    TensorCollectFilter::Reps([
+        ColorFundamental {}.into(),
+        ColorAdjoint {}.into(),
+        ColorSextet {}.into(),
+    ])
+}
+
+fn open_interface_component_count(tensor: &SymbolicTensor<IndexedStructure>) -> Option<usize> {
+    tensor
+        .structure()
+        .logical_slots()
+        .into_iter()
+        .try_fold(1usize, |product, slot| {
+            usize::try_from(slot.dim())
+                .ok()
+                .and_then(|dim| product.checked_mul(dim))
+        })
+}
+
+fn freshen_private_indices(
+    expr: &Atom,
+    interface: &[Atom],
+    prefix: &str,
+    next_index: &mut usize,
+) -> Atom {
+    let mut private_indices = HashMap::new();
+    expr.replace_map(|part, _, output| {
+        if let Ok(slot) = Slot::<LibraryRep, Aind>::try_from(part) {
+            if !interface.contains(&part.to_owned()) {
+                let fresh = private_indices.entry(slot.aind()).or_insert_with(|| {
+                    loop {
+                        let name = format!("{prefix}_index_{}", *next_index);
+                        *next_index += 1;
+                        if get_symbol!(name.as_str()).is_none() {
+                            break Atom::var(symbol!(&name));
+                        }
+                    }
+                });
+                **output = slot.rep().to_symbolic([fresh.clone()]);
+            } else {
+                output.set_from_view(&part);
+            }
+        } else if let AtomView::Fun(function) = part
+            && !part.is_tensorial(StrictTensorFilter::Tagged)
+            && ![*SYM, *ANTISYM, *CYCLIC].contains(&function.get_symbol())
+        {
+            output.set_from_view(&part);
+        }
+    })
+}
 
 const GUARDED_CPE_PASSES: usize = 2;
 const GUARDED_CPE_MAX_SOURCE_BYTES: usize = 1024 * 1024;
@@ -335,6 +1011,195 @@ impl<'a> DispatchWork<'a> {
 thread_local! {
     static COMPONENT_COLLECTION_TEST_STATE: std::cell::RefCell<Option<(bool, [usize; 3])>> =
         const { std::cell::RefCell::new(None) };
+    // Lowers the compact-factor budget so small fixtures exercise oversized lowering.
+    static COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES: Cell<Option<usize>> =
+        const { Cell::new(None) };
+}
+
+fn compact_factor_collection_max_bytes() -> usize {
+    #[cfg(test)]
+    if let Some(max_bytes) = COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES.with(Cell::get) {
+        return max_bytes;
+    }
+    COMPACT_FACTOR_COLLECTION_MAX_BYTES
+}
+
+/// Collect compact scalar factors only within the collection budget.
+///
+/// Collection is an optional simplification. An oversized body is returned
+/// unchanged, which is exact and avoids repeated rebuilds of the whole body.
+fn collect_compact_factors_within_budget(body: AtomView<'_>) -> Atom {
+    if body.get_byte_size() > compact_factor_collection_max_bytes() {
+        body.to_owned()
+    } else {
+        body.collect_compact_factors()
+    }
+}
+
+/// Numerator components rewritten over shared caller-scope definitions.
+struct SharedComponentSubexpressions {
+    /// Rewritten component bodies, in input order.
+    bodies: Vec<Atom>,
+    /// Temporary handles and their bodies, which may reference other handles.
+    definitions: Vec<(Atom, Atom)>,
+}
+
+impl SharedComponentSubexpressions {
+    /// Share repeated scalar subtrees of contracted numerator components.
+    ///
+    /// Tensor contraction copies intermediate component expressions into each
+    /// result component that uses them. Nested factorized sums therefore become
+    /// trees whose size grows with every contraction level although they contain
+    /// few distinct subtrees. Each repeated guard-free sum, product or power of
+    /// at least `SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES` becomes one handle
+    /// `handle(n)`, so the result is the same expression stored as a DAG.
+    ///
+    /// Function arguments and parameter keys in `boundaries` stay intact, as
+    /// they define evaluator inputs and tags. Subtrees containing orientation
+    /// selectors, thetas or `if` guards stay visible to guarded collection.
+    fn new(bodies: &[AtomView<'_>], boundaries: &HashSet<AtomView<'_>>, handle: Symbol) -> Self {
+        let max_boundary_bytes = boundaries
+            .iter()
+            .map(|key| key.get_data().len())
+            .max()
+            .unwrap_or(0);
+        let is_boundary = |view: AtomView<'_>| {
+            view.get_data().len() <= max_boundary_bytes && boundaries.contains(&view)
+        };
+        let mut interner = ComponentSubexpressionInterner {
+            is_boundary: &is_boundary,
+            handle,
+            ids: HashMap::new(),
+            definitions: Vec::new(),
+        };
+        let reduced = bodies
+            .iter()
+            .map(|body| interner.reduce(*body))
+            .collect::<Vec<_>>();
+        let definitions = interner.definitions;
+        let handle_index = |view: AtomView<'_>| match view {
+            AtomView::Fun(call) if call.get_symbol() == handle && call.get_nargs() == 1 => {
+                usize::try_from(call.iter().next()?).ok()
+            }
+            _ => None,
+        };
+        // Every distinct candidate was interned. Keep only those referenced
+        // more than once by the rewritten DAG; inline all other definitions.
+        let mut references = vec![0usize; definitions.len()];
+        for body in reduced.iter().chain(&definitions) {
+            body.visitor(&mut |view| match handle_index(view) {
+                Some(index) => {
+                    references[index] += 1;
+                    false
+                }
+                None => true,
+            });
+        }
+        let mut retained = vec![None; definitions.len()];
+        let mut next = 0;
+        for (index, count) in references.iter().enumerate() {
+            if *count > 1 {
+                retained[index] = Some(function!(handle, next));
+                next += 1;
+            }
+        }
+        // Children are interned before their parents, so each substituted body
+        // is already final. Retained handles are numbered in that stable order.
+        let mut resolved: Vec<Atom> = Vec::with_capacity(definitions.len());
+        let resolve = |body: &Atom, resolved: &[Atom]| {
+            body.replace_map(|view, _, out| {
+                if let Some(index) = handle_index(view) {
+                    match &retained[index] {
+                        Some(renamed) => out.set_from_view(&renamed.as_view()),
+                        None => out.set_from_view(&resolved[index].as_view()),
+                    }
+                }
+            })
+        };
+        for definition in &definitions {
+            let body = resolve(definition, &resolved);
+            resolved.push(body);
+        }
+        Self {
+            bodies: reduced
+                .iter()
+                .map(|body| resolve(body, &resolved))
+                .collect(),
+            definitions: retained
+                .iter()
+                .zip(resolved)
+                .filter_map(|(handle, body)| Some((handle.clone()?, body)))
+                .collect(),
+        }
+    }
+}
+
+/// Bottom-up hash-consing state of [`SharedComponentSubexpressions::new`].
+///
+/// Each candidate is keyed by its rewritten form, whose children are already
+/// handles. Hashing therefore never revisits a repeated subtree, keeping the
+/// pass linear in the size of the contracted component tree.
+struct ComponentSubexpressionInterner<'a> {
+    is_boundary: &'a dyn Fn(AtomView<'_>) -> bool,
+    handle: Symbol,
+    ids: HashMap<Atom, usize>,
+    definitions: Vec<Atom>,
+}
+
+impl ComponentSubexpressionInterner<'_> {
+    fn reduce(&mut self, view: AtomView<'_>) -> Atom {
+        // Smaller subtrees contain no candidate, and keys and functions are opaque.
+        if !matches!(view, AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_))
+            || view.get_byte_size() < SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES
+            || (self.is_boundary)(view)
+        {
+            return view.to_owned();
+        }
+        let reduced = match view {
+            AtomView::Add(sum) => {
+                let mut terms = Vec::with_capacity(sum.get_nargs());
+                for term in sum.iter() {
+                    terms.push(self.reduce(term));
+                }
+                Atom::add_many(terms)
+            }
+            AtomView::Mul(product) => {
+                let mut factors = Vec::with_capacity(product.get_nargs());
+                for factor in product.iter() {
+                    factors.push(self.reduce(factor));
+                }
+                Atom::mul_many(factors)
+            }
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let base = self.reduce(base);
+                base.pow(self.reduce(exponent))
+            }
+            _ => unreachable!("only sums, products and powers are reduced"),
+        };
+        // Guards are never hidden in handles, so the rewritten form shows them.
+        if [
+            OrientationID::symbol(),
+            GS.theta,
+            GS.orientation_delta,
+            Symbol::IF,
+        ]
+        .into_iter()
+        .any(|guard| reduced.contains_symbol(guard))
+        {
+            return reduced;
+        }
+        let index = match self.ids.get(&reduced) {
+            Some(index) => *index,
+            None => {
+                let index = self.definitions.len();
+                self.definitions.push(reduced.clone());
+                self.ids.insert(reduced, index);
+                index
+            }
+        };
+        function!(self.handle, index)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1097,12 +1962,31 @@ impl EvaluatorStack {
         .0)
     }
 
+    #[cfg(test)]
     pub(crate) fn new_explicit_sum_with_timings<A: AtomCore>(
         atoms: &[A],
         param_builder: &ParamBuilder,
         numerator_definitions: &[Arc<NumeratorDefinition>],
         dual_shape: Option<Vec<Vec<usize>>>,
         settings: &EvaluatorSettings,
+    ) -> Result<(Self, EvaluatorBuildTimings)> {
+        Self::new_explicit_sum_with_timings_and_cache(
+            atoms,
+            param_builder,
+            numerator_definitions,
+            dual_shape,
+            settings,
+            None,
+        )
+    }
+
+    pub(crate) fn new_explicit_sum_with_timings_and_cache<A: AtomCore>(
+        atoms: &[A],
+        param_builder: &ParamBuilder,
+        numerator_definitions: &[Arc<NumeratorDefinition>],
+        dual_shape: Option<Vec<Vec<usize>>>,
+        settings: &EvaluatorSettings,
+        family_cache: Option<&mut PreparedNumeratorFamilyCache>,
     ) -> Result<(Self, EvaluatorBuildTimings)> {
         let mut direct_settings = *settings;
         direct_settings.iterative_orientation_optimization = false;
@@ -1113,7 +1997,7 @@ impl EvaluatorStack {
             .iter()
             .map(Self::sum_residue_map_selectors)
             .collect::<Vec<_>>();
-        let (mut stack, timings) = Self::new_with_timings(
+        let (mut stack, timings) = Self::new_with_timings_and_cache(
             &atoms,
             param_builder,
             numerator_definitions,
@@ -1121,6 +2005,7 @@ impl EvaluatorStack {
             &[],
             dual_shape,
             &direct_settings,
+            family_cache,
         )?;
         stack.explicit_orientation_sum_only = true;
         Ok((stack, timings))
@@ -1135,12 +2020,35 @@ impl EvaluatorStack {
         dual_shape: Option<Vec<Vec<usize>>>,
         settings: &EvaluatorSettings,
     ) -> Result<(Self, EvaluatorBuildTimings)> {
+        Self::from_integrand_with_timings_and_cache(
+            integrand,
+            param_builder,
+            numerator_definitions,
+            representation,
+            orientation_catalog,
+            dual_shape,
+            settings,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_integrand_with_timings_and_cache(
+        integrand: &Atom,
+        param_builder: &ParamBuilder,
+        numerator_definitions: &[Arc<NumeratorDefinition>],
+        representation: RepresentationMode,
+        orientation_catalog: Option<(&[EdgeVec<Orientation>], &[OrientationID])>,
+        dual_shape: Option<Vec<Vec<usize>>>,
+        settings: &EvaluatorSettings,
+        family_cache: Option<&mut PreparedNumeratorFamilyCache>,
+    ) -> Result<(Self, EvaluatorBuildTimings)> {
         if representation == RepresentationMode::Ltd {
             // LTD always executes the complete residue sum. A single internal
             // entry lets the existing evaluator layouts compile that expression
             // without exposing its physical residues as integration channels.
             let integrand = Self::sum_residue_map_selectors(integrand);
-            let (mut stack, timings) = Self::new_with_timings(
+            let (mut stack, timings) = Self::new_with_timings_and_cache(
                 &[integrand],
                 param_builder,
                 numerator_definitions,
@@ -1148,12 +2056,13 @@ impl EvaluatorStack {
                 &[OrientationID(0)],
                 dual_shape,
                 settings,
+                family_cache,
             )?;
             stack.explicit_orientation_sum_only = true;
             return Ok((stack, timings));
         }
         match orientation_catalog {
-            Some((orientations, production_orientation_ids)) => Self::new_with_timings(
+            Some((orientations, production_orientation_ids)) => Self::new_with_timings_and_cache(
                 std::slice::from_ref(integrand),
                 param_builder,
                 numerator_definitions,
@@ -1161,13 +2070,15 @@ impl EvaluatorStack {
                 production_orientation_ids,
                 dual_shape,
                 settings,
+                family_cache,
             ),
-            None => Self::new_explicit_sum_with_timings(
+            None => Self::new_explicit_sum_with_timings_and_cache(
                 std::slice::from_ref(integrand),
                 param_builder,
                 numerator_definitions,
                 dual_shape,
                 settings,
+                family_cache,
             ),
         }
     }
@@ -1213,12 +2124,14 @@ impl EvaluatorStack {
                     "scalar evaluator input retains {} tensor ports",
                     layout.order(),
                 );
-                let root = match net.result_scalar()? {
-                    ExecutionResult::One => Atom::num(1),
-                    ExecutionResult::Zero => Atom::Zero,
-                    ExecutionResult::Val(value) => value.into_owned(),
-                }
-                .collect_compact_factors();
+                let root = collect_compact_factors_within_budget(
+                    match net.result_scalar()? {
+                        ExecutionResult::One => Atom::num(1),
+                        ExecutionResult::Zero => Atom::Zero,
+                        ExecutionResult::Val(value) => value.into_owned(),
+                    }
+                    .as_view(),
+                );
                 let started = std::time::Instant::now();
                 let input_bytes = root.as_view().get_byte_size();
                 let (root, aliases) = net
@@ -1263,7 +2176,7 @@ impl EvaluatorStack {
                     let body = if body == alias {
                         body
                     } else {
-                        map(body.collect_compact_factors())
+                        map(collect_compact_factors_within_budget(body.as_view()))
                     };
                     retained.register_alias(renames[&alias].clone(), body);
                 }
@@ -1499,6 +2412,1062 @@ impl EvaluatorStack {
         result
     }
 
+    /// Pull open color basis tensors out of numerator family definitions so each
+    /// family retains only its Lorentz/spinor/scalar ports, then simplify pure
+    /// color tensor products symbolically across the outer atoms before Spenso.
+    #[allow(clippy::type_complexity)]
+    fn factor_color_from_numerator_families(
+        atoms: Vec<Atom>,
+        definitions: &[Arc<NumeratorDefinition>],
+        param_builder: &ParamBuilder,
+        families: &mut HashMap<(Symbol, Vec<Atom>), usize>,
+        tag_counts: &mut HashMap<Symbol, usize>,
+        color_factored_symbol: Symbol,
+        color_index_prefix: &str,
+    ) -> Result<(Vec<Atom>, Vec<Arc<NumeratorDefinition>>)> {
+        let filter = color_collect_filter();
+        let mut new_definitions = definitions.to_vec();
+        // Per original family_index: None = unchanged; Some(terms) = replacement
+        // sum of `(color_expr, color_interface, Option<(new_lhs, formal_args)>, Option<scalar_const>)`.
+        type ColorReplacementTerm = (Atom, Vec<Atom>, Option<(Atom, Vec<Atom>)>, Option<Atom>);
+        let mut replacements: HashMap<usize, Vec<ColorReplacementTerm>> = HashMap::new();
+        let mut factored_families = 0usize;
+
+        for (family_index, definition) in definitions.iter().enumerate() {
+            let slots = definition.rhs.structure().logical_slots();
+            if !slots.iter().any(|slot| is_color_rep(slot.rep_name())) {
+                continue;
+            }
+            let formal_args = definition
+                .args
+                .iter()
+                .cloned()
+                .map(Atom::from)
+                .collect::<Vec<_>>();
+            let captured = formal_args.iter().any(|formal| {
+                param_builder
+                    .reps
+                    .iter()
+                    .any(|entry| entry.rhs.contains(formal))
+            });
+            let mut parameterized_slot = slots.iter().any(|slot| {
+                let slot_atom = slot.to_atom();
+                formal_args.iter().any(|formal| slot_atom.contains(formal))
+            });
+            if !parameterized_slot {
+                definition.rhs.expression().visitor(&mut |part| {
+                    if Slot::<LibraryRep, Aind>::try_from(part).is_ok() {
+                        parameterized_slot |=
+                            formal_args.iter().any(|formal| part.contains(formal));
+                    }
+                    !parameterized_slot
+                });
+            }
+            if captured || parameterized_slot {
+                continue;
+            }
+            let simplified = definition.rhs.simplify_algebra(&AlgebraSettings {
+                color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+                contract: AlgebraContraction::None,
+                ..Default::default()
+            })?;
+            let rows = simplified.coefficient_list(filter)?;
+            if rows.len() > MAX_COLOR_FACTOR_TERMS {
+                continue;
+            }
+            let valid = rows.iter().all(|(color_part, rem_part)| {
+                let color_slots_ok = color_part
+                    .structure()
+                    .logical_slots()
+                    .iter()
+                    .all(|slot| is_color_rep(slot.rep_name()));
+                let rem_slots_ok = rem_part
+                    .structure()
+                    .logical_slots()
+                    .iter()
+                    .all(|slot| !is_color_rep(slot.rep_name()));
+                let color_formal_free = formal_args
+                    .iter()
+                    .all(|formal| !color_part.expression().contains(formal));
+                let chain_ok = color_part
+                    .expression()
+                    .validate_chain_like_nesting()
+                    .is_ok();
+                color_slots_ok && rem_slots_ok && color_formal_free && chain_ok
+            });
+            if !valid {
+                continue;
+            }
+
+            let mut terms = Vec::with_capacity(rows.len());
+            for (term_idx, (color_part, rem_part)) in rows.into_iter().enumerate() {
+                if color_part.is_zero() || rem_part.is_zero() {
+                    continue;
+                }
+                let color_interface = color_part
+                    .structure()
+                    .logical_slots()
+                    .into_iter()
+                    .map(|slot| slot.to_atom())
+                    .collect::<Vec<_>>();
+                let color_expr = color_part.into_expression();
+                let rem_is_const_scalar = rem_part.is_scalar()
+                    && formal_args
+                        .iter()
+                        .all(|formal| !rem_part.expression().contains(formal));
+                if rem_is_const_scalar {
+                    terms.push((
+                        color_expr,
+                        color_interface,
+                        None,
+                        Some(rem_part.into_expression()),
+                    ));
+                } else {
+                    let tags = vec![Atom::num(family_index), Atom::num(term_idx)];
+                    let lhs = FunctionBuilder::new(color_factored_symbol)
+                        .add_args(&tags)
+                        .add_args(&formal_args)
+                        .finish();
+                    let new_index = new_definitions.len();
+                    families.insert((color_factored_symbol, tags.clone()), new_index);
+                    tag_counts.insert(color_factored_symbol, tags.len());
+                    new_definitions.push(Arc::new(FnMapEntry {
+                        inlining: definition.inlining,
+                        is_alias: definition.is_alias,
+                        lhs: lhs.clone(),
+                        rhs: rem_part,
+                        tags,
+                        args: definition.args.clone(),
+                    }));
+                    terms.push((
+                        color_expr,
+                        color_interface,
+                        Some((lhs, formal_args.clone())),
+                        None,
+                    ));
+                }
+            }
+            replacements.insert(family_index, terms);
+            factored_families += 1;
+        }
+
+        if replacements.is_empty() {
+            return Ok((atoms, new_definitions));
+        }
+
+        let mut next_private_index = 0usize;
+        let rewritten_atoms = atoms
+            .into_iter()
+            .map(|atom| {
+                atom.replace_map(|view, _, out| {
+                    let AtomView::Fun(call) = view else {
+                        return;
+                    };
+                    let Some(&tag_count) = tag_counts.get(&call.get_symbol()) else {
+                        return;
+                    };
+                    let tags = call
+                        .iter()
+                        .take(tag_count)
+                        .map(|arg| arg.to_owned())
+                        .collect();
+                    let Some(&family_index) = families.get(&(call.get_symbol(), tags)) else {
+                        return;
+                    };
+                    let Some(terms) = replacements.get(&family_index) else {
+                        return;
+                    };
+                    if call.get_nargs() != tag_count + definitions[family_index].args.len() {
+                        return;
+                    }
+                    if terms.is_empty() {
+                        **out = Atom::Zero;
+                        return;
+                    }
+                    let call_args = call
+                        .iter()
+                        .skip(tag_count)
+                        .map(|arg| arg.to_owned())
+                        .collect::<Vec<_>>();
+                    let mut sum_terms = Vec::with_capacity(terms.len());
+                    for (color_expr, color_interface, rem_call, rem_const) in terms {
+                        let color_freshened = freshen_private_indices(
+                            color_expr,
+                            color_interface,
+                            color_index_prefix,
+                            &mut next_private_index,
+                        );
+                        let rem = match (rem_call, rem_const) {
+                            (Some((new_lhs, formals)), _) => {
+                                if formals.is_empty() {
+                                    new_lhs.clone()
+                                } else {
+                                    new_lhs.replace_multiple(formals.iter().zip(&call_args).map(
+                                        |(formal, arg)| {
+                                            Replacement::new(formal.to_pattern(), arg.clone())
+                                        },
+                                    ))
+                                }
+                            }
+                            (None, Some(scalar)) => scalar.clone(),
+                            (None, None) => Atom::one(),
+                        };
+                        sum_terms.push(color_freshened * rem);
+                    }
+                    **out = Atom::add_many(sum_terms);
+                })
+            })
+            .collect::<Vec<_>>();
+
+        let simplified_atoms = Self::simplify_pure_color_products(rewritten_atoms, tag_counts);
+
+        crate::debug_tags!(#generation, #profile, #summary;
+            stage = "evaluator_stack_color_factored",
+            supplied_families = definitions.len(),
+            factored_families,
+            total_definitions = new_definitions.len(),
+            "Factored color tensors out of open numerator families"
+        );
+
+        Ok((simplified_atoms, new_definitions))
+    }
+
+    /// Factor common pure-color tensors out of additive sums and simplify
+    /// pure-color tensor products symbolically (collapsing closed color loops
+    /// to rational invariants before Spenso ever sees the outer expression).
+    fn simplify_pure_color_products(
+        atoms: Vec<Atom>,
+        tag_counts: &HashMap<Symbol, usize>,
+    ) -> Vec<Atom> {
+        let color_filter = color_collect_filter();
+        let is_pure_color_factor = |view: AtomView<'_>| -> bool {
+            if !color_filter.matches(view) {
+                return false;
+            }
+            let mut has_color = false;
+            let mut valid = true;
+            view.visitor(&mut |part| {
+                if !valid {
+                    return false;
+                }
+                if let Ok(slot) = Slot::<LibraryRep, Aind>::try_from(part) {
+                    if is_color_rep(slot.rep_name()) {
+                        has_color = true;
+                        return false;
+                    } else {
+                        valid = false;
+                        return false;
+                    }
+                }
+                if let Ok(rep) = Representation::<LibraryRep>::try_from(part) {
+                    if is_color_rep(rep.rep) {
+                        has_color = true;
+                        return false;
+                    } else {
+                        valid = false;
+                        return false;
+                    }
+                }
+                if let AtomView::Fun(fun) = part {
+                    let sym = fun.get_symbol();
+                    if tag_counts.contains_key(&sym)
+                        || [
+                            OrientationID::symbol(),
+                            GS.theta,
+                            GS.orientation_delta,
+                            Symbol::IF,
+                        ]
+                        .contains(&sym)
+                    {
+                        valid = false;
+                        return false;
+                    }
+                }
+                true
+            });
+            valid && has_color
+        };
+
+        let mut color_cache = HashMap::<Atom, Atom>::new();
+        let mut simplify_color_atom = |color_prod: Atom| -> Atom {
+            if let Some(cached) = color_cache.get(&color_prod) {
+                return cached.clone();
+            }
+            let simplified = SymbolicTensor::infer_indexed(color_prod.clone())
+                .and_then(|tensor| {
+                    tensor
+                        .simplify_algebra(&AlgebraSettings {
+                            color: Some(
+                                ColorSimplifySettings::default().with_cof_dimension_invariants(),
+                            ),
+                            contract: AlgebraContraction::None,
+                            ..Default::default()
+                        })?
+                        .contract(ContractSettings {
+                            collect_chains: false,
+                            collect_traces: false,
+                            ..Default::default()
+                        })
+                })
+                .map(|tensor| tensor.into_expression())
+                .unwrap_or_else(|_| color_prod.clone());
+            color_cache.insert(color_prod, simplified.clone());
+            simplified
+        };
+
+        fn split_mul_color(
+            view: AtomView<'_>,
+            is_pure_color: &dyn Fn(AtomView<'_>) -> bool,
+        ) -> (Vec<Atom>, Vec<Atom>) {
+            let mut color = Vec::new();
+            let mut rest = Vec::new();
+            let mut stack = vec![view];
+            while let Some(node) = stack.pop() {
+                if let AtomView::Mul(prod) = node {
+                    for factor in prod {
+                        stack.push(factor);
+                    }
+                } else if is_pure_color(node) {
+                    color.push(node.to_owned());
+                } else {
+                    rest.push(node.to_owned());
+                }
+            }
+            color.sort();
+            (color, rest)
+        }
+
+        fn walk(
+            view: AtomView<'_>,
+            color_filter: &TensorCollectFilter<3>,
+            is_pure_color: &dyn Fn(AtomView<'_>) -> bool,
+            simplify_color: &mut dyn FnMut(Atom) -> Atom,
+        ) -> Atom {
+            if !color_filter.matches(view) {
+                return view.to_owned();
+            }
+            match view {
+                AtomView::Add(sum) => {
+                    let terms = sum
+                        .iter()
+                        .map(|t| walk(t, color_filter, is_pure_color, simplify_color))
+                        .collect::<Vec<_>>();
+                    let mut groups = std::collections::BTreeMap::<Vec<Atom>, Vec<Atom>>::new();
+                    let mut passthrough = Vec::new();
+                    for term in terms {
+                        let (color, rest) = split_mul_color(term.as_view(), is_pure_color);
+                        if color.is_empty() {
+                            passthrough.push(term);
+                        } else {
+                            let rest_atom = if rest.is_empty() {
+                                Atom::one()
+                            } else {
+                                Atom::mul_many(rest)
+                            };
+                            groups.entry(color).or_default().push(rest_atom);
+                        }
+                    }
+                    for (color, rest_terms) in groups {
+                        let rest_sum = Atom::add_many(rest_terms);
+                        if !rest_sum.is_zero() {
+                            let color_atom = simplify_color(Atom::mul_many(color));
+                            if !color_atom.is_zero() {
+                                passthrough.push(color_atom * rest_sum);
+                            }
+                        }
+                    }
+                    Atom::add_many(passthrough)
+                }
+                AtomView::Mul(prod) => {
+                    let lowered = prod
+                        .iter()
+                        .map(|f| walk(f, color_filter, is_pure_color, simplify_color))
+                        .collect::<Vec<_>>();
+                    let mut color = Vec::new();
+                    let mut rest = Vec::new();
+                    for factor in lowered {
+                        let (c, r) = split_mul_color(factor.as_view(), is_pure_color);
+                        color.extend(c);
+                        rest.extend(r);
+                    }
+                    if color.is_empty() {
+                        return Atom::mul_many(rest);
+                    }
+                    // If a small additive color-basis sum (from m >= 2 basis
+                    // structures) sits alongside a pure color factor, distribute
+                    // ONLY the pure color factor across that sum so each color
+                    // contraction collapses symbolically.
+                    if let Some(add_pos) = rest.iter().position(|f| {
+                        let AtomView::Add(sum) = f.as_view() else {
+                            return false;
+                        };
+                        sum.get_nargs() <= MAX_COLOR_FACTOR_TERMS
+                            && sum
+                                .iter()
+                                .all(|term| !split_mul_color(term, is_pure_color).0.is_empty())
+                    }) {
+                        let add_factor = rest.remove(add_pos);
+                        let color_atom = Atom::mul_many(color);
+                        let AtomView::Add(sum) = add_factor.as_view() else {
+                            unreachable!()
+                        };
+                        let distributed = sum
+                            .iter()
+                            .map(|term| {
+                                let product = &color_atom * term.to_owned();
+                                walk(
+                                    product.as_view(),
+                                    color_filter,
+                                    is_pure_color,
+                                    simplify_color,
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        let collapsed = Atom::add_many(distributed);
+                        if collapsed.is_zero() {
+                            return Atom::Zero;
+                        }
+                        rest.push(collapsed);
+                        return Atom::mul_many(rest);
+                    }
+                    color.sort();
+                    let simplified_color = simplify_color(Atom::mul_many(color));
+                    if simplified_color.is_zero() {
+                        return Atom::Zero;
+                    }
+                    if simplified_color != Atom::one() {
+                        rest.push(simplified_color);
+                    }
+                    if rest.is_empty() {
+                        Atom::one()
+                    } else {
+                        Atom::mul_many(rest)
+                    }
+                }
+                AtomView::Fun(call) if call.get_symbol() == Symbol::IF => {
+                    let args = call
+                        .iter()
+                        .map(|a| walk(a, color_filter, is_pure_color, simplify_color))
+                        .collect::<Vec<_>>();
+                    Symbol::IF.call_args(args)
+                }
+                _ => view.to_owned(),
+            }
+        }
+
+        atoms
+            .into_iter()
+            .map(|atom| {
+                walk(
+                    atom.as_view(),
+                    &color_filter,
+                    &is_pure_color_factor,
+                    &mut simplify_color_atom,
+                )
+            })
+            .collect()
+    }
+
+    /// Split large open-index multiplicative numerator families (such as a
+    /// 4-bispinor disjoint-wood cograph `resnum`) into independent tensor
+    /// sub-families with strictly smaller open interfaces and restricted formal
+    /// argument sets.
+    ///
+    /// Tier 1 splits exact index-disjoint connected components (e.g. two
+    /// disconnected 16-component `bis(4) x bis(4)` blocks inside a 256-component
+    /// cograph numerator) with zero bridge indices.
+    /// Tier 2 falls back to splitting a single >64-component family across
+    /// strictly internal Lorentz (`mink`/`lorentz`) propagator bridges when every
+    /// resulting block fits within `MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS`.
+    #[allow(clippy::type_complexity)]
+    fn factor_disconnected_tensor_families(
+        atoms: Vec<Atom>,
+        definitions: &[Arc<NumeratorDefinition>],
+        param_builder: &ParamBuilder,
+        families: &mut HashMap<(Symbol, Vec<Atom>), usize>,
+        tag_counts: &mut HashMap<Symbol, usize>,
+        split_symbol: Symbol,
+    ) -> Result<(Vec<Atom>, Vec<Arc<NumeratorDefinition>>)> {
+        let mut referenced = HashSet::new();
+        let mut repeated_in_product = HashSet::new();
+        let mut all_atom_and_external_slots =
+            HashSet::<(LibraryRep, spenso::structure::abstract_index::AbstractIndex)>::new();
+
+        let structural_fn = |view: AtomView<'_>| {
+            view.is_tensorial(StrictTensorFilter::Tagged)
+                || matches!(view, AtomView::Fun(fun)
+                    if [*SYM, *ANTISYM, *CYCLIC].contains(&fun.get_symbol()))
+        };
+
+        for atom in &atoms {
+            atom.as_view().visitor(&mut |view| {
+                if let Ok(slot) =
+                    Slot::<LibraryRep, spenso::structure::abstract_index::AbstractIndex>::try_from(
+                        view,
+                    )
+                {
+                    all_atom_and_external_slots.insert((slot.rep_name().base(), slot.aind()));
+                    return false;
+                }
+                if let AtomView::Fun(call) = view
+                    && let Some(&tag_count) = tag_counts.get(&call.get_symbol())
+                {
+                    let tags = call
+                        .iter()
+                        .take(tag_count)
+                        .map(|a| a.to_owned())
+                        .collect::<Vec<_>>();
+                    if let Some(&idx) = families.get(&(call.get_symbol(), tags))
+                        && call.get_nargs() == tag_count + definitions[idx].args.len()
+                    {
+                        referenced.insert(idx);
+                    }
+                    return true;
+                }
+                if let AtomView::Mul(prod) = view {
+                    let mut seen_in_mul = HashSet::new();
+                    for factor in prod.iter() {
+                        if let AtomView::Fun(call) = factor
+                            && let Some(&tag_count) = tag_counts.get(&call.get_symbol())
+                        {
+                            let tags = call
+                                .iter()
+                                .take(tag_count)
+                                .map(|a| a.to_owned())
+                                .collect::<Vec<_>>();
+                            if let Some(&idx) = families.get(&(call.get_symbol(), tags))
+                                && !seen_in_mul.insert(idx)
+                            {
+                                repeated_in_product.insert(idx);
+                            }
+                        }
+                    }
+                }
+                !matches!(view, AtomView::Fun(_) | AtomView::Pow(_)) || structural_fn(view)
+            });
+        }
+        for definition in definitions {
+            for slot in definition.rhs.structure().logical_slots() {
+                all_atom_and_external_slots.insert((slot.rep_name().base(), slot.aind()));
+            }
+        }
+
+        let collect_factor_slots = |view: AtomView<'_>| -> Vec<
+            Slot<LibraryRep, spenso::structure::abstract_index::AbstractIndex>,
+        > {
+            let mut out = Vec::new();
+            view.visitor(&mut |part| {
+                if let Ok(slot) =
+                    Slot::<LibraryRep, spenso::structure::abstract_index::AbstractIndex>::try_from(
+                        part,
+                    )
+                {
+                    out.push(slot);
+                    false
+                } else if let AtomView::Fun(function) = part
+                    && !part.is_tensorial(StrictTensorFilter::Tagged)
+                    && ![*SYM, *ANTISYM, *CYCLIC].contains(&function.get_symbol())
+                {
+                    false
+                } else {
+                    true
+                }
+            });
+            out
+        };
+
+        struct DisjointSet {
+            parent: Vec<usize>,
+        }
+        impl DisjointSet {
+            fn new(n: usize) -> Self {
+                Self {
+                    parent: (0..n).collect(),
+                }
+            }
+            fn find(&mut self, mut x: usize) -> usize {
+                while self.parent[x] != x {
+                    self.parent[x] = self.parent[self.parent[x]];
+                    x = self.parent[x];
+                }
+                x
+            }
+            fn union(&mut self, a: usize, b: usize) {
+                let ra = self.find(a);
+                let rb = self.find(b);
+                if ra != rb {
+                    if ra < rb {
+                        self.parent[rb] = ra;
+                    } else {
+                        self.parent[ra] = rb;
+                    }
+                }
+            }
+        }
+
+        // Per split family_index: (outer_prefix_expr_in_formals, formal_args, Vec<(new_lhs, comp_formal_positions)>)
+        type SplitReplacement = (Atom, Vec<Atom>, Vec<(Atom, Vec<usize>)>);
+        let mut new_definitions = definitions.to_vec();
+        let mut replacements: HashMap<usize, SplitReplacement> = HashMap::new();
+        let mut split_families = 0usize;
+
+        for (family_index, definition) in definitions.iter().enumerate() {
+            if !referenced.contains(&family_index) {
+                continue;
+            }
+            let Some(orig_dim) = open_interface_component_count(&definition.rhs) else {
+                continue;
+            };
+            if orig_dim <= 16 {
+                continue;
+            }
+            let AtomView::Mul(prod) = definition.rhs.expression().as_view() else {
+                if orig_dim > MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS {
+                    crate::debug_tags!(#generation, #profile, #summary;
+                        stage = "evaluator_stack_large_family_unsplit",
+                        family_index,
+                        orig_dim,
+                        reason = "not_mul",
+                        "Large open numerator family remained unsplit"
+                    );
+                }
+                continue;
+            };
+            let factors = prod.iter().collect::<Vec<_>>();
+            if factors.len() < 2 {
+                continue;
+            }
+            let formal_args = definition
+                .args
+                .iter()
+                .cloned()
+                .map(Atom::from)
+                .collect::<Vec<_>>();
+            let captured = formal_args.iter().any(|formal| {
+                param_builder
+                    .reps
+                    .iter()
+                    .any(|entry| entry.rhs.contains(formal))
+            });
+            let orig_slots = definition.rhs.structure().logical_slots();
+            let mut parameterized_slot = orig_slots.iter().any(|slot| {
+                let slot_atom = slot.to_atom();
+                formal_args.iter().any(|formal| slot_atom.contains(formal))
+            });
+            if !parameterized_slot {
+                definition.rhs.expression().visitor(&mut |part| {
+                    if Slot::<LibraryRep, Aind>::try_from(part).is_ok() {
+                        parameterized_slot |=
+                            formal_args.iter().any(|formal| part.contains(formal));
+                    }
+                    !parameterized_slot
+                });
+            }
+            if captured || parameterized_slot {
+                continue;
+            }
+
+            let orig_ext_keys = orig_slots
+                .iter()
+                .map(|s| (s.rep_name().base(), s.aind()))
+                .collect::<HashSet<_>>();
+
+            let factor_slots = factors
+                .iter()
+                .map(|&f| collect_factor_slots(f))
+                .collect::<Vec<_>>();
+            let mut scalar_factors = Vec::new();
+            let mut tensor_indices = Vec::new();
+            for (idx, slots) in factor_slots.iter().enumerate() {
+                if slots.is_empty() {
+                    scalar_factors.push(factors[idx].to_owned());
+                } else {
+                    tensor_indices.push(idx);
+                }
+            }
+            if tensor_indices.len() < 2 {
+                continue;
+            }
+
+            // Tier 1: exact index-disjoint connected components.
+            let mut dsu = DisjointSet::new(tensor_indices.len());
+            let mut slot_owner = HashMap::<
+                (LibraryRep, spenso::structure::abstract_index::AbstractIndex),
+                usize,
+            >::new();
+            for (local_i, &factor_idx) in tensor_indices.iter().enumerate() {
+                for slot in &factor_slots[factor_idx] {
+                    let key = (slot.rep_name().base(), slot.aind());
+                    if let Some(&prev) = slot_owner.get(&key) {
+                        dsu.union(prev, local_i);
+                    } else {
+                        slot_owner.insert(key, local_i);
+                    }
+                }
+            }
+            let mut groups_map = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+            for (local_i, &factor_idx) in tensor_indices.iter().enumerate() {
+                let root = dsu.find(local_i);
+                groups_map.entry(root).or_default().push(factor_idx);
+            }
+
+            let mut chosen: Option<(Vec<Atom>, Vec<SymbolicTensor<IndexedStructure>>)> = None;
+
+            if groups_map.len() >= 2 {
+                let mut comp_tensors = Vec::with_capacity(groups_map.len());
+                let mut valid = true;
+                let mut total_ext_slots = 0usize;
+                for idxs in groups_map.values() {
+                    let expr = Atom::mul_many(idxs.iter().map(|&i| factors[i].to_owned()));
+                    if expr.validate_chain_like_nesting().is_err() {
+                        valid = false;
+                        break;
+                    }
+                    let Ok(tensor) = SymbolicTensor::infer_indexed(expr) else {
+                        valid = false;
+                        break;
+                    };
+                    let Some(dim) = open_interface_component_count(&tensor) else {
+                        valid = false;
+                        break;
+                    };
+                    if dim >= orig_dim {
+                        valid = false;
+                        break;
+                    }
+                    let cslots = tensor.structure().logical_slots();
+                    if !cslots
+                        .iter()
+                        .all(|s| orig_ext_keys.contains(&(s.rep_name().base(), s.aind())))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    total_ext_slots += cslots.len();
+                    comp_tensors.push(tensor);
+                }
+                if valid && total_ext_slots == orig_slots.len() {
+                    chosen = Some((Vec::new(), comp_tensors));
+                }
+            }
+
+            // Tier 2: Lorentz-only bridge split when a single connected component
+            // still exceeds `MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS`.
+            let mut tier2_debug_reason: Option<&'static str> = None;
+            let mut tier2_groups_count = 0usize;
+            if chosen.is_none() && orig_dim > MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS {
+                if repeated_in_product.contains(&family_index) {
+                    tier2_debug_reason = Some("repeated_in_product");
+                } else {
+                    let unique_slot_keys = |slots: &[Slot<
+                        LibraryRep,
+                        spenso::structure::abstract_index::AbstractIndex,
+                    >]|
+                     -> Vec<(
+                        LibraryRep,
+                        spenso::structure::abstract_index::AbstractIndex,
+                        bool,
+                    )> {
+                        let mut seen = HashSet::new();
+                        let mut out = Vec::new();
+                        for s in slots {
+                            let key = (s.rep_name().base(), s.aind());
+                            if seen.insert(key) {
+                                out.push((key.0, key.1, is_lorentz_rep(s.rep_name())));
+                            }
+                        }
+                        out
+                    };
+                    let mut bridge_metric_indices = Vec::new();
+                    let mut chain_indices = Vec::new();
+                    for &factor_idx in &tensor_indices {
+                        let uslots = unique_slot_keys(&factor_slots[factor_idx]);
+                        let has_non_lorentz = uslots.iter().any(|&(_, _, is_lor)| !is_lor);
+                        let has_formal = formal_args
+                            .iter()
+                            .any(|formal| factors[factor_idx].contains(formal));
+                        if !has_non_lorentz && !has_formal && uslots.len() == 2 {
+                            bridge_metric_indices.push(factor_idx);
+                        } else {
+                            chain_indices.push(factor_idx);
+                        }
+                    }
+                    if chain_indices.len() >= 2 {
+                        let mut ldsu = DisjointSet::new(chain_indices.len());
+                        let mut non_lorentz_owner = HashMap::<
+                            (LibraryRep, spenso::structure::abstract_index::AbstractIndex),
+                            usize,
+                        >::new();
+                        let mut lorentz_owners = HashMap::<
+                            (LibraryRep, spenso::structure::abstract_index::AbstractIndex),
+                            Vec<(usize, bool)>,
+                        >::new();
+                        for (local_i, &factor_idx) in chain_indices.iter().enumerate() {
+                            let uslots = unique_slot_keys(&factor_slots[factor_idx]);
+                            let has_non_lorentz = uslots.iter().any(|&(_, _, is_lor)| !is_lor);
+                            // Only attach 1-slot pure-Lorentz vectors (e.g. Q(e, mu))
+                            // to the chain sharing their Lorentz index; leave 2+ slot
+                            // pure-Lorentz propagators/vertices as independent blocks
+                            // so they do not fuse separate spinor chains back together.
+                            let is_attachable_vector = !has_non_lorentz && uslots.len() == 1;
+                            for (rep_base, aind, is_lor) in uslots {
+                                let key = (rep_base, aind);
+                                if !is_lor {
+                                    if let Some(&prev) = non_lorentz_owner.get(&key) {
+                                        ldsu.union(prev, local_i);
+                                    } else {
+                                        non_lorentz_owner.insert(key, local_i);
+                                    }
+                                } else {
+                                    lorentz_owners
+                                        .entry(key)
+                                        .or_default()
+                                        .push((local_i, is_attachable_vector));
+                                }
+                            }
+                        }
+                        for owners in lorentz_owners.values() {
+                            if let Some(&(vec_idx, _)) =
+                                owners.iter().find(|&&(_, attachable)| attachable)
+                            {
+                                for &(other_idx, _) in owners {
+                                    ldsu.union(vec_idx, other_idx);
+                                }
+                            }
+                        }
+                        let mut lgroups = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+                        for (local_i, &factor_idx) in chain_indices.iter().enumerate() {
+                            lgroups
+                                .entry(ldsu.find(local_i))
+                                .or_default()
+                                .push(factor_idx);
+                        }
+                        tier2_groups_count = lgroups.len();
+                        if lgroups.len() >= 2 {
+                            let mut comp_tensors = Vec::with_capacity(lgroups.len());
+                            let mut valid = true;
+                            let mut bridge_counts = HashMap::<
+                                (LibraryRep, spenso::structure::abstract_index::AbstractIndex),
+                                usize,
+                            >::new();
+                            let mut seen_orig_ext = 0usize;
+                            for idxs in lgroups.values() {
+                                let expr =
+                                    Atom::mul_many(idxs.iter().map(|&i| factors[i].to_owned()));
+                                if expr.validate_chain_like_nesting().is_err() {
+                                    valid = false;
+                                    tier2_debug_reason = Some("invalid_chain_nesting");
+                                    break;
+                                }
+                                let Ok(tensor) = SymbolicTensor::infer_indexed(expr) else {
+                                    valid = false;
+                                    tier2_debug_reason = Some("infer_indexed_failed");
+                                    break;
+                                };
+                                let Some(dim) = open_interface_component_count(&tensor) else {
+                                    valid = false;
+                                    tier2_debug_reason = Some("no_dim");
+                                    break;
+                                };
+                                if dim >= orig_dim || dim > MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS {
+                                    valid = false;
+                                    tier2_debug_reason = Some("sub_dim_exceeded");
+                                    break;
+                                }
+                                for slot in tensor.structure().logical_slots() {
+                                    let key = (slot.rep_name().base(), slot.aind());
+                                    if orig_ext_keys.contains(&key) {
+                                        seen_orig_ext += 1;
+                                    } else if is_lorentz_rep(slot.rep_name())
+                                        && !all_atom_and_external_slots.contains(&key)
+                                    {
+                                        *bridge_counts.entry(key).or_default() += 1;
+                                    } else {
+                                        valid = false;
+                                        tier2_debug_reason =
+                                            Some("non_lorentz_or_colliding_bridge");
+                                        break;
+                                    }
+                                }
+                                if !valid {
+                                    break;
+                                }
+                                comp_tensors.push(tensor);
+                            }
+                            if valid {
+                                let mut bridge_exprs =
+                                    Vec::with_capacity(bridge_metric_indices.len());
+                                for &bidx in &bridge_metric_indices {
+                                    for (rep_base, aind, is_lor) in
+                                        unique_slot_keys(&factor_slots[bidx])
+                                    {
+                                        let key = (rep_base, aind);
+                                        if orig_ext_keys.contains(&key) {
+                                            seen_orig_ext += 1;
+                                        } else if is_lor
+                                            && !all_atom_and_external_slots.contains(&key)
+                                        {
+                                            *bridge_counts.entry(key).or_default() += 1;
+                                        } else {
+                                            valid = false;
+                                            tier2_debug_reason = Some("bridge_metric_slot_invalid");
+                                            break;
+                                        }
+                                    }
+                                    if !valid {
+                                        break;
+                                    }
+                                    bridge_exprs.push(factors[bidx].to_owned());
+                                }
+                                if valid
+                                    && seen_orig_ext == orig_slots.len()
+                                    && bridge_counts.values().all(|&c| c == 2)
+                                {
+                                    chosen = Some((bridge_exprs, comp_tensors));
+                                } else if valid {
+                                    tier2_debug_reason = Some("bridge_count_mismatch");
+                                }
+                            }
+                        } else {
+                            tier2_debug_reason = Some("single_tier2_group");
+                        }
+                    } else {
+                        tier2_debug_reason = Some("too_few_chain_indices");
+                    }
+                }
+            }
+
+            let Some((bridge_exprs, comp_tensors)) = chosen else {
+                if orig_dim > MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS {
+                    crate::debug_tags!(#generation, #profile, #summary;
+                        stage = "evaluator_stack_large_family_unsplit",
+                        family_index,
+                        orig_dim,
+                        n_factors = factors.len(),
+                        n_tensor_factors = tensor_indices.len(),
+                        tier1_groups = groups_map.len(),
+                        tier2_groups = tier2_groups_count,
+                        reason = tier2_debug_reason.unwrap_or("unknown"),
+                        "Large open numerator family remained unsplit"
+                    );
+                }
+                continue;
+            };
+
+            let mut prefix_factors = scalar_factors;
+            prefix_factors.extend(bridge_exprs);
+            let outer_prefix = if prefix_factors.is_empty() {
+                Atom::one()
+            } else {
+                Atom::mul_many(prefix_factors)
+            };
+
+            let mut comp_entries = Vec::with_capacity(comp_tensors.len());
+            for (comp_idx, comp_tensor) in comp_tensors.into_iter().enumerate() {
+                let comp_positions = formal_args
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(pos, formal)| {
+                        comp_tensor.expression().contains(formal).then_some(pos)
+                    })
+                    .collect::<Vec<_>>();
+                let tags = vec![Atom::num(family_index), Atom::num(comp_idx)];
+                let lhs = FunctionBuilder::new(split_symbol)
+                    .add_args(&tags)
+                    .add_args(comp_positions.iter().map(|&pos| &formal_args[pos]))
+                    .finish();
+                let new_index = new_definitions.len();
+                families.insert((split_symbol, tags.clone()), new_index);
+                tag_counts.insert(split_symbol, tags.len());
+                new_definitions.push(Arc::new(FnMapEntry {
+                    inlining: definition.inlining,
+                    is_alias: definition.is_alias,
+                    lhs: lhs.clone(),
+                    rhs: comp_tensor,
+                    tags,
+                    args: comp_positions
+                        .iter()
+                        .map(|&pos| definition.args[pos].clone())
+                        .collect(),
+                }));
+                comp_entries.push((lhs, comp_positions));
+            }
+            replacements.insert(family_index, (outer_prefix, formal_args, comp_entries));
+            split_families += 1;
+        }
+
+        if replacements.is_empty() {
+            return Ok((atoms, new_definitions));
+        }
+
+        let rewritten_atoms = atoms
+            .into_iter()
+            .map(|atom| {
+                atom.replace_map(|view, _, out| {
+                    let AtomView::Fun(call) = view else {
+                        return;
+                    };
+                    let Some(&tag_count) = tag_counts.get(&call.get_symbol()) else {
+                        return;
+                    };
+                    let tags = call
+                        .iter()
+                        .take(tag_count)
+                        .map(|arg| arg.to_owned())
+                        .collect();
+                    let Some(&family_index) = families.get(&(call.get_symbol(), tags)) else {
+                        return;
+                    };
+                    let Some((outer_prefix, formals, comp_entries)) =
+                        replacements.get(&family_index)
+                    else {
+                        return;
+                    };
+                    if call.get_nargs() != tag_count + definitions[family_index].args.len() {
+                        return;
+                    }
+                    let call_args = call
+                        .iter()
+                        .skip(tag_count)
+                        .map(|arg| arg.to_owned())
+                        .collect::<Vec<_>>();
+                    let mut prod_factors = Vec::with_capacity(comp_entries.len() + 1);
+                    if !outer_prefix.is_one() {
+                        let prefix = if formals.is_empty() {
+                            outer_prefix.clone()
+                        } else {
+                            outer_prefix.replace_multiple(formals.iter().zip(&call_args).map(
+                                |(formal, arg)| Replacement::new(formal.to_pattern(), arg.clone()),
+                            ))
+                        };
+                        prod_factors.push(prefix);
+                    }
+                    for (new_lhs, positions) in comp_entries {
+                        let comp_call = if positions.is_empty() {
+                            new_lhs.clone()
+                        } else {
+                            new_lhs.replace_multiple(positions.iter().map(|&pos| {
+                                Replacement::new(formals[pos].to_pattern(), call_args[pos].clone())
+                            }))
+                        };
+                        prod_factors.push(comp_call);
+                    }
+                    **out = Atom::mul_many(prod_factors);
+                })
+            })
+            .collect::<Vec<_>>();
+
+        crate::debug_tags!(#generation, #profile, #summary;
+            stage = "evaluator_stack_disconnected_families_split",
+            supplied_families = definitions.len(),
+            split_families,
+            total_definitions = new_definitions.len(),
+            "Split disconnected or Lorentz-bridged open numerator families"
+        );
+
+        Ok((rewritten_atoms, new_definitions))
+    }
+
     /// Close products of shared tensor bodies before enumerating their components.
     /// Each joint body keeps fresh formals per call occurrence and is reused across
     /// physical argument rows. Only residue sums over opaque calls are collected;
@@ -1554,6 +3523,21 @@ impl EvaluatorStack {
                     return None;
                 }
                 Some(slots)
+            })
+            .collect::<Vec<_>>();
+        let open_interface_components = definitions
+            .iter()
+            .map(|definition| {
+                definition
+                    .rhs
+                    .structure()
+                    .logical_slots()
+                    .into_iter()
+                    .try_fold(1usize, |product, slot| {
+                        usize::try_from(slot.dim())
+                            .ok()
+                            .and_then(|dim| product.checked_mul(dim))
+                    })
             })
             .collect::<Vec<_>>();
         let family_call = |view: AtomView<'_>| {
@@ -1641,6 +3625,47 @@ impl EvaluatorStack {
                 // Do not materialize disconnected open outer products: a joint
                 // body must remove the entire finite component interface.
                 if !dangling(core).is_some_and(|slots| slots.is_empty()) {
+                    return None;
+                }
+                // Avoid eagerly fusing distinct non-trivial families whose open
+                // interfaces have bounded concrete size: keeping them separate
+                // lets each family contract once in Spenso, share components
+                // across independent argument rows, and avoid Cartesian call blowups.
+                // Also allow at most one oversized tensor network (e.g. a disjoint
+                // wood cograph `resnum`) to stay separate so it can be raw-inlined
+                // into the outer Spenso contraction alongside bounded UV families.
+                let distinct_families = calls.windows(2).any(|pair| pair[0].0 != pair[1].0);
+                let has_nontrivial_body = calls.iter().any(|(family, _, _)| {
+                    definitions[*family]
+                        .rhs
+                        .expression()
+                        .as_view()
+                        .get_byte_size()
+                        >= OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES
+                });
+                let mut bounded_count = 0usize;
+                let mut oversized_inlinable_count = 0usize;
+                let mut oversized_non_inlinable = false;
+                for (family, _, _) in &calls {
+                    if open_interface_components[*family].is_some_and(|components| {
+                        components <= MAX_OPEN_FAMILY_INTERFACE_COMPONENTS
+                    }) {
+                        bounded_count += 1;
+                    } else if interfaces[*family].is_some()
+                        && definitions[*family]
+                            .rhs
+                            .expression()
+                            .validate_chain_like_nesting()
+                            .is_ok()
+                    {
+                        oversized_inlinable_count += 1;
+                    } else {
+                        oversized_non_inlinable = true;
+                    }
+                }
+                let interfaces_allow_separate =
+                    !oversized_non_inlinable && bounded_count > 0 && oversized_inlinable_count <= 1;
+                if distinct_families && has_nontrivial_body && interfaces_allow_separate {
                     return None;
                 }
                 let index = combined.len();
@@ -1753,16 +3778,56 @@ impl EvaluatorStack {
                 None => core.to_owned(),
             }
         };
+        let is_bounded_nontrivial_open_sum = |part: AtomView<'_>| -> bool {
+            if !matches!(part, AtomView::Add(_)) {
+                return false;
+            }
+            let mut has_nontrivial = false;
+            let mut all_bounded = true;
+            part.visitor(&mut |view| {
+                if !all_bounded {
+                    return false;
+                }
+                if let Some((family, _)) = family_call(view) {
+                    if open_interface_components[family].is_some_and(|components| {
+                        components <= MAX_OPEN_FAMILY_INTERFACE_COMPONENTS
+                    }) {
+                        if definitions[family]
+                            .rhs
+                            .expression()
+                            .as_view()
+                            .get_byte_size()
+                            >= OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES
+                        {
+                            has_nontrivial = true;
+                        }
+                    } else {
+                        all_bounded = false;
+                    }
+                    return false;
+                }
+                if let AtomView::Fun(fun) = view
+                    && tag_counts.contains_key(&fun.get_symbol())
+                {
+                    all_bounded = false;
+                    return false;
+                }
+                !matches!(view, AtomView::Fun(_) | AtomView::Pow(_)) || structural_function(view)
+            });
+            all_bounded && has_nontrivial && dangling(part).is_some_and(|slots| !slots.is_empty())
+        };
         let mut prepare_scope = |root: AtomView<'_>| {
             // Collect only the explicit sum over family calls. Complete tensor
-            // numerator sums stay opaque, as do independent scalar sums and all
-            // function/power scopes. Scalar weights are restored outside the
-            // callback by the existing collector, never put in the function map.
+            // numerator sums and bounded non-trivial open-index family sums stay
+            // opaque (preserving factored disjoint-wood products), as do
+            // independent scalar sums and all function/power scopes.
             let collected = root.collect_with_map(|part| match part {
                 AtomView::Fun(_) | AtomView::Pow(_) => true,
                 AtomView::Add(_) => {
                     !has_family(part)
-                        || (part != root && dangling(part).is_none_or(|slots| slots.is_empty()))
+                        || (part != root
+                            && (dangling(part).is_none_or(|slots| slots.is_empty())
+                                || is_bounded_nontrivial_open_sum(part)))
                 }
                 _ => false,
             });
@@ -1872,6 +3937,7 @@ impl EvaluatorStack {
     /// Contract each shared numerator body once, then expose only its scalar
     /// components to the evaluator. Formal branch coefficients remain arguments
     /// of both component functions and the scalar aliases they retain.
+    #[cfg(test)]
     fn preprocess_numerator_families<A: AtomCore>(
         atoms: &[A],
         param_builder: &ParamBuilder,
@@ -1879,6 +3945,26 @@ impl EvaluatorStack {
         settings: &EvaluatorSettings,
         alias_symbol: Symbol,
         inlining: InliningPolicy,
+    ) -> Result<(Vec<AliasedAtom>, ParamBuilder)> {
+        Self::preprocess_numerator_families_with_cache(
+            atoms,
+            param_builder,
+            definitions,
+            settings,
+            alias_symbol,
+            inlining,
+            None,
+        )
+    }
+
+    fn preprocess_numerator_families_with_cache<A: AtomCore>(
+        atoms: &[A],
+        param_builder: &ParamBuilder,
+        definitions: &[Arc<NumeratorDefinition>],
+        settings: &EvaluatorSettings,
+        alias_symbol: Symbol,
+        inlining: InliningPolicy,
+        family_cache: Option<&mut PreparedNumeratorFamilyCache>,
     ) -> Result<(Vec<AliasedAtom>, ParamBuilder)> {
         let mut builder = param_builder.clone();
         if definitions.is_empty() {
@@ -1892,7 +3978,18 @@ impl EvaluatorStack {
             return Ok((atoms, builder));
         }
         let family_preparation_started = std::time::Instant::now();
-        let (shadow_symbol, component_symbol, coefficient_symbol, joint_symbol, argument_symbol) = loop {
+        let (
+            shadow_symbol,
+            component_symbol,
+            coefficient_symbol,
+            joint_symbol,
+            argument_symbol,
+            shared_symbol,
+            color_factored_symbol,
+            split_factored_symbol,
+            color_index_prefix,
+            raw_inline_index_prefix,
+        ) = loop {
             let scope = NETWORK_SCALAR_ALIAS_SCOPE.fetch_add(1, Ordering::Relaxed);
             let names = [
                 format!("gammalooprs::numerator_tensor_{scope}"),
@@ -1900,6 +3997,9 @@ impl EvaluatorStack {
                 format!("gammalooprs::numerator_coefficient_{scope}"),
                 format!("gammalooprs::numerator_joint_{scope}"),
                 format!("gammalooprs::numerator_joint_argument_{scope}"),
+                format!("gammalooprs::numerator_shared_{scope}"),
+                format!("gammalooprs::numerator_color_factored_{scope}"),
+                format!("gammalooprs::numerator_split_factored_{scope}"),
             ];
             if names
                 .iter()
@@ -1911,9 +4011,20 @@ impl EvaluatorStack {
                     symbol!(&names[2]),
                     symbol!(&names[3]),
                     symbol!(&names[4]; Scalar),
+                    symbol!(&names[5]),
+                    symbol!(&names[6]),
+                    symbol!(&names[7]),
+                    format!("gammalooprs::numerator_color_private_{scope}"),
+                    format!("gammalooprs::numerator_inline_private_{scope}"),
                 );
             }
         };
+        // Shared component subexpressions never replace an evaluator input key.
+        let parameter_keys = (&param_builder.pairs)
+            .into_iter()
+            .flat_map(|pair| &pair.params)
+            .map(|key| key.as_view())
+            .collect::<HashSet<_>>();
         // Validate the flat physical family catalog before selecting bodies.
         // Unused Taylor coefficients need no tensor contraction, but malformed
         // signatures and conflicting definitions must remain errors.
@@ -1969,10 +4080,27 @@ impl EvaluatorStack {
             .iter()
             .map(|atom| cooking.try_cook(atom.as_atom_view()))
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        let (atoms, definitions) = Self::factor_color_from_numerator_families(
+            atoms,
+            definitions,
+            param_builder,
+            &mut families,
+            &mut tag_counts,
+            color_factored_symbol,
+            &color_index_prefix,
+        )?;
+        let (atoms, definitions) = Self::factor_disconnected_tensor_families(
+            atoms,
+            &definitions,
+            param_builder,
+            &mut families,
+            &mut tag_counts,
+            split_factored_symbol,
+        )?;
         let combination_started = std::time::Instant::now();
         let (atoms, combined) = Self::combine_numerator_families(
             &atoms,
-            definitions,
+            &definitions,
             param_builder,
             &families,
             &tag_counts,
@@ -1984,13 +4112,14 @@ impl EvaluatorStack {
             supplied_families = definitions.len(), combined_families = combined.len(),
             "Combined closed numerator tensor families"
         );
-        let mut definitions = definitions.to_vec();
+        let mut definitions = definitions;
         for entry in combined {
             families.insert((joint_symbol, entry.tags.clone()), definitions.len());
             tag_counts.insert(joint_symbol, entry.tags.len());
             definitions.push(entry);
         }
         let mut referenced = HashSet::new();
+        let mut unique_call_args = HashMap::<usize, HashSet<Vec<Atom>>>::new();
         let mut reference_error = None;
         for atom in &atoms {
             atom.as_atom_view().visitor(&mut |view| {
@@ -2014,6 +4143,14 @@ impl EvaluatorStack {
                     return false;
                 }
                 referenced.insert(index);
+                if !definitions[index].args.is_empty() {
+                    let call_args = call
+                        .iter()
+                        .skip(tag_count)
+                        .map(|arg| arg.to_owned())
+                        .collect::<Vec<_>>();
+                    unique_call_args.entry(index).or_default().insert(call_args);
+                }
                 true
             });
         }
@@ -2035,9 +4172,22 @@ impl EvaluatorStack {
         // component is zero only for a known family and a valid component index.
         // Each populated component keeps only its required backend arguments;
         // incoming physical family calls retain their complete signature.
-        type FamilyComponents = (Vec<(usize, bool)>, HashMap<Atom, Vec<usize>>, usize);
+        type FamilyComponents = (Vec<(usize, bool)>, HashMap<Atom, (Atom, Vec<usize>)>, usize);
+        let mut monomial_slices = HashSet::<(usize, usize)>::new();
+        let mut next_slice_term = 1_000_000usize;
         let mut components = HashMap::<(usize, usize), FamilyComponents>::new();
         let mut shadows = HashMap::new();
+        // Oversized open-index families (e.g. an 8-slot disjoint-wood cograph
+        // `resnum`) are inlined directly into the outer Spenso network instead
+        // of materializing all of their dense open components up front.
+        let mut raw_inline_families =
+            HashMap::<usize, (Atom, Vec<Atom>, HashMap<Atom, usize>, usize)>::new();
+        let mut canonical_families =
+            HashMap::<(usize, Atom, Vec<Atom>, Vec<FormalArgDomain>), Atom>::new();
+        let mut local_family_cache = PreparedNumeratorFamilyCache::default();
+        let family_cache = family_cache.unwrap_or(&mut local_family_cache);
+        let cache_hits_before = family_cache.hits;
+        let cache_misses_before = family_cache.misses;
         let mut generated = Vec::new();
         let mut component_collection_requests = 0usize;
         let mut component_collection_cache_hits = 0usize;
@@ -2047,6 +4197,7 @@ impl EvaluatorStack {
             .with(|state| state.borrow().as_ref().is_none_or(|(enabled, _)| *enabled));
         #[cfg(not(test))]
         let collection_cache_enabled = true;
+        let alias_sym = cache_alias_symbol();
         for (family_index, definition) in definitions.iter().enumerate() {
             if !referenced.contains(&family_index) {
                 continue;
@@ -2068,6 +4219,45 @@ impl EvaluatorStack {
                 .map(|formal| formal.as_view().get_data().len())
                 .max()
                 .unwrap_or(0);
+            let arg_domains = if formal_args.is_empty() {
+                Vec::new()
+            } else if let Some(call_tuples) = unique_call_args.get(&family_index)
+                && !call_tuples.is_empty()
+            {
+                (0..formal_args.len())
+                    .map(|pos| {
+                        let mut first: Option<&Atom> = None;
+                        let mut all_same = true;
+                        let mut all_unit_sign = true;
+                        let mut all_ternary_sign = true;
+                        for tuple in call_tuples {
+                            let val = &tuple[pos];
+                            if let Some(prev) = first {
+                                all_same &= prev == val;
+                            } else {
+                                first = Some(val);
+                            }
+                            let is_int = i64::try_from(val.as_view()).ok();
+                            all_unit_sign &= matches!(is_int, Some(-1 | 1));
+                            all_ternary_sign &= matches!(is_int, Some(-1..=1));
+                        }
+                        if all_same
+                            && let Some(val) = first
+                            && matches!(val.as_view(), AtomView::Num(_))
+                        {
+                            FormalArgDomain::Const(val.clone())
+                        } else if all_unit_sign {
+                            FormalArgDomain::UnitSign
+                        } else if all_ternary_sign {
+                            FormalArgDomain::TernarySign
+                        } else {
+                            FormalArgDomain::General
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                vec![FormalArgDomain::General; formal_args.len()]
+            };
             // An existing zero-argument parameter alias can capture a formal
             // without mentioning it in the family body. Keep such formals
             // conservatively; generated scalar aliases are analyzed exactly below.
@@ -2091,244 +4281,754 @@ impl EvaluatorStack {
                 elapsed_ms = capture_started.elapsed().as_secs_f64() * 1000.0,
                 "Resolved captured numerator arguments"
             );
-            let shadow = Self::preprocess_tensor(
-                &definition.rhs,
-                family_index,
-                settings,
-                None,
-                |net, scalar_aliases, term_index, layout| {
-                    let tensor = match net.result_tensor(TENSORLIB.read().unwrap().deref())? {
-                        ExecutionResult::One => {
-                            eyre::ensure!(
-                                layout.order() == 0,
-                                "tensor identity lost its declared ports"
-                            );
-                            return Ok(Atom::num(1).into());
-                        }
-                        ExecutionResult::Zero => {
-                            eyre::ensure!(
-                                layout.order() == 0,
-                                "tensor zero lost its declared ports"
-                            );
-                            return Ok(Atom::Zero.into());
-                        }
-                        ExecutionResult::Val(tensor) => tensor.into_owned(),
-                    };
-                    let representations = tensor.external_reps_iter().collect::<Vec<_>>();
-                    let dimensions = layout
-                        .canonical_to_logical(&representations)
-                        .into_iter()
-                        .map(|rep| Ok((usize::try_from(rep.dim)?, !rep.rep.is_base())))
-                        .collect::<Result<Vec<_>>>()?;
-                    let tags = vec![Atom::num(family_index), Atom::num(term_index)];
-                    let (_, aliases) = net
-                        .aliased_atom(scalar_aliases, Atom::Zero)
-                        .into_inner_with_aliases();
-                    let mut handles = aliases.keys().cloned().collect::<Vec<_>>();
-                    handles.sort();
-                    let handle_positions = handles
-                        .iter()
-                        .cloned()
-                        .enumerate()
-                        .map(|(index, handle)| (handle, index))
-                        .collect::<HashMap<_, _>>();
-                    let max_handle_bytes = handle_positions
-                        .keys()
-                        .map(|handle| handle.as_view().get_data().len())
-                        .max()
-                        .unwrap_or(0);
-                    let dependencies = |body: &Atom| {
-                        let mut arguments = captured_arguments.clone();
-                        let mut referenced_aliases = HashSet::new();
-                        body.visitor(&mut |view| {
-                            if view.get_data().len() <= max_formal_bytes
-                                && let Some(index) = formal_positions.get(view.get_data())
-                            {
-                                arguments.insert(*index);
-                                false
-                            } else if view.get_data().len() <= max_handle_bytes
-                                && let Some(index) = handle_positions.get(view.get_data())
-                            {
-                                referenced_aliases.insert(*index);
-                                false
-                            } else {
-                                true
-                            }
-                        });
-                        (arguments, referenced_aliases)
-                    };
-                    let (mut alias_arguments, alias_dependencies): (Vec<_>, Vec<_>) = handles
-                        .iter()
-                        .map(|handle| dependencies(&aliases[handle]))
-                        .unzip();
-                    // Propagate only small argument sets, never inline alias
-                    // bodies. At most one pass per alias reaches the fixed point.
-                    for _ in 0..handles.len() {
-                        let mut changed = false;
-                        for index in 0..handles.len() {
-                            let mut required = alias_arguments[index].clone();
-                            for dependency in &alias_dependencies[index] {
-                                required.extend(alias_arguments[*dependency].iter().copied());
-                            }
-                            changed |= required != alias_arguments[index];
-                            alias_arguments[index] = required;
-                        }
-                        if !changed {
-                            break;
-                        }
+            if captured_arguments.is_empty()
+                && open_interface_component_count(&definition.rhs)
+                    .is_none_or(|count| count > MAX_OPEN_FAMILY_INTERFACE_COMPONENTS)
+                && definition
+                    .rhs
+                    .expression()
+                    .validate_chain_like_nesting()
+                    .is_ok()
+            {
+                let interface = definition
+                    .rhs
+                    .structure()
+                    .logical_slots()
+                    .into_iter()
+                    .map(|slot| slot.to_atom())
+                    .collect::<Vec<_>>();
+                let raw_expr = if settings.do_algebra {
+                    definition.rhs.expression().clone()
+                } else {
+                    definition.rhs.expression().to_cof_dimension_invariants()
+                };
+                raw_inline_families.insert(
+                    family_index,
+                    (raw_expr, interface, formal_positions, max_formal_bytes),
+                );
+                continue;
+            }
+            let unique_calls = unique_call_args.get(&family_index).map_or(0, HashSet::len);
+            let compact_budget = compact_factor_collection_max_bytes();
+            let cache_formal_vars = (0..formal_args.len())
+                .map(cache_formal_var)
+                .collect::<Vec<_>>();
+            let cache_var_to_pos = cache_formal_vars
+                .iter()
+                .enumerate()
+                .map(|(pos, sym)| (*sym, pos))
+                .collect::<HashMap<_, _>>();
+            let normalize_formals_to_cache_vars = |atom: &Atom| -> Atom {
+                if formal_positions.is_empty() {
+                    return atom.clone();
+                }
+                atom.replace_map(|view, _, out| {
+                    if view.get_data().len() <= max_formal_bytes
+                        && let Some(&position) = formal_positions.get(view.get_data())
+                    {
+                        **out = Atom::var(cache_formal_vars[position]);
                     }
-                    let argument_positions = |body: &Atom| {
-                        let (mut required, dependencies) = dependencies(body);
-                        for index in dependencies {
-                            required.extend(alias_arguments[index].iter().copied());
+                })
+            };
+            let canonical_key = captured_arguments.is_empty().then(|| {
+                let canonical_rhs = normalize_formals_to_cache_vars(definition.rhs.expression());
+                let canonical_slots = definition
+                    .rhs
+                    .structure()
+                    .logical_slots()
+                    .into_iter()
+                    .map(|slot| normalize_formals_to_cache_vars(&slot.to_atom()))
+                    .collect::<Vec<_>>();
+                let canonical_domains = if unique_calls >= MONOMIAL_BASIS_MIN_UNIQUE_CALLS {
+                    arg_domains.clone()
+                } else {
+                    vec![FormalArgDomain::General; formal_args.len()]
+                };
+                (
+                    formal_args.len(),
+                    canonical_rhs,
+                    canonical_slots,
+                    canonical_domains,
+                )
+            });
+            if let Some(key) = &canonical_key
+                && let Some(canonical_shadow) = canonical_families.get(key)
+            {
+                let rebound_shadow = if formal_args.is_empty() {
+                    canonical_shadow.clone()
+                } else {
+                    canonical_shadow.replace_map(|view, _, out| {
+                        if let AtomView::Var(v) = view
+                            && let Some(&position) = cache_var_to_pos.get(&v.get_symbol())
+                        {
+                            out.set_from_view(&formal_args[position].as_view());
                         }
-                        let mut required = required.into_iter().collect::<Vec<_>>();
-                        required.sort_unstable();
-                        required
-                    };
-                    let renames = handles
+                    })
+                };
+                shadows.insert(
+                    family_index,
+                    (rebound_shadow, formal_positions, max_formal_bytes),
+                );
+                continue;
+            }
+
+            let build_family_body = |base_captured: &HashSet<usize>| -> Result<CachedFamilyBody> {
+                let mut built_body: Option<CachedFamilyBody> = None;
+                Self::preprocess_tensor(
+                    &definition.rhs,
+                    family_index,
+                    settings,
+                    None,
+                    |net, scalar_aliases, _term_index, layout| {
+                        let tensor = match net.result_tensor(TENSORLIB.read().unwrap().deref())? {
+                            ExecutionResult::One => {
+                                eyre::ensure!(
+                                    layout.order() == 0,
+                                    "tensor identity lost its declared ports"
+                                );
+                                built_body = Some(CachedFamilyBody::ScalarConst(Atom::num(1)));
+                                return Ok(Atom::num(1).into());
+                            }
+                            ExecutionResult::Zero => {
+                                eyre::ensure!(
+                                    layout.order() == 0,
+                                    "tensor zero lost its declared ports"
+                                );
+                                built_body = Some(CachedFamilyBody::ScalarConst(Atom::Zero));
+                                return Ok(Atom::Zero.into());
+                            }
+                            ExecutionResult::Val(tensor) => tensor.into_owned(),
+                        };
+                        let representations = tensor.external_reps_iter().collect::<Vec<_>>();
+                        let dimensions = layout
+                            .canonical_to_logical(&representations)
+                            .into_iter()
+                            .map(|rep| Ok((usize::try_from(rep.dim)?, !rep.rep.is_base())))
+                            .collect::<Result<Vec<_>>>()?;
+                        let (_, mut aliases) = net
+                            .aliased_atom(scalar_aliases, Atom::Zero)
+                            .into_inner_with_aliases();
+                        let populated_components = tensor
+                            .iter_flat()
+                            .filter(|(_, body)| !body.is_zero())
+                            .collect::<Vec<_>>();
+                        // Contraction of nested factorized sums can copy one shared
+                        // intermediate into a component many times. Store oversized
+                        // families as DAGs; their definitions are caller-scope aliases,
+                        // so the component evaluator expands each one once. Pattern
+                        // replacement cannot substitute those lexically open bodies.
+                        let shared_components = (!settings.do_fn_map_replacements
+                            && populated_components
+                                .iter()
+                                .any(|(_, body)| body.get_byte_size() > compact_budget))
+                        .then(|| {
+                            let sharing_started = Instant::now();
+                            let shared = SharedComponentSubexpressions::new(
+                                &populated_components
+                                    .iter()
+                                    .map(|(_, body)| *body)
+                                    .collect::<Vec<_>>(),
+                                &parameter_keys,
+                                shared_symbol,
+                            );
+                            // Release builds keep info events: this rare path explains
+                            // the shape of an oversized numerator family.
+                            info!(
+                                stage = "evaluator_component_subexpressions_shared",
+                                family_index,
+                                input_bytes = populated_components
+                                    .iter()
+                                    .map(|(_, body)| body.get_byte_size())
+                                    .sum::<usize>(),
+                                max_input_bytes = populated_components
+                                    .iter()
+                                    .map(|(_, body)| body.get_byte_size())
+                                    .max()
+                                    .unwrap_or(0),
+                                output_bytes = shared
+                                    .bodies
+                                    .iter()
+                                    .chain(shared.definitions.iter().map(|(_, body)| body))
+                                    .map(|body| body.as_view().get_byte_size())
+                                    .sum::<usize>(),
+                                definitions = shared.definitions.len(),
+                                elapsed_ms = sharing_started.elapsed().as_secs_f64() * 1000.0,
+                                "Shared repeated subexpressions of oversized numerator components"
+                            );
+                            shared
+                        });
+                        let shared_handles = shared_components
+                            .iter()
+                            .flat_map(|shared| &shared.definitions)
+                            .map(|(handle, _)| handle.clone())
+                            .collect::<HashSet<_>>();
+                        if let Some(shared) = &shared_components {
+                            aliases.extend(shared.definitions.iter().cloned());
+                        }
+                        let mut handles = aliases.keys().cloned().collect::<Vec<_>>();
+                        handles.sort();
+                        let handle_positions = handles
+                            .iter()
+                            .cloned()
+                            .enumerate()
+                            .map(|(index, handle)| (handle, index))
+                            .collect::<HashMap<_, _>>();
+                        let max_handle_bytes = handle_positions
+                            .keys()
+                            .map(|handle| handle.as_view().get_data().len())
+                            .max()
+                            .unwrap_or(0);
+                        let dependencies = |body: &Atom| {
+                            let mut arguments = base_captured.clone();
+                            let mut referenced_aliases = HashSet::new();
+                            body.visitor(&mut |view| {
+                                if view.get_data().len() <= max_formal_bytes
+                                    && let Some(index) = formal_positions.get(view.get_data())
+                                {
+                                    arguments.insert(*index);
+                                    false
+                                } else if view.get_data().len() <= max_handle_bytes
+                                    && let Some(index) = handle_positions.get(view.get_data())
+                                {
+                                    referenced_aliases.insert(*index);
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                            (arguments, referenced_aliases)
+                        };
+                        let (mut alias_arguments, alias_dependencies): (Vec<_>, Vec<_>) = handles
+                            .iter()
+                            .map(|handle| dependencies(&aliases[handle]))
+                            .unzip();
+                        for _ in 0..handles.len() {
+                            let mut changed = false;
+                            for index in 0..handles.len() {
+                                let mut required = alias_arguments[index].clone();
+                                for dependency in &alias_dependencies[index] {
+                                    required.extend(alias_arguments[*dependency].iter().copied());
+                                }
+                                changed |= required != alias_arguments[index];
+                                alias_arguments[index] = required;
+                            }
+                            if !changed {
+                                break;
+                            }
+                        }
+                        let canonicalize = |atom: &Atom| -> Atom {
+                            if formal_positions.is_empty() && handle_positions.is_empty() {
+                                return atom.clone();
+                            }
+                            atom.replace_map(|view, _, out| {
+                                if view.get_data().len() <= max_formal_bytes
+                                    && let Some(&pos) = formal_positions.get(view.get_data())
+                                {
+                                    **out = Atom::var(cache_formal_vars[pos]);
+                                } else if view.get_data().len() <= max_handle_bytes
+                                    && let Some(&idx) = handle_positions.get(view.get_data())
+                                {
+                                    **out = function!(alias_sym, idx);
+                                }
+                            })
+                        };
+                        let cached_aliases = handles
+                            .iter()
+                            .enumerate()
+                            .map(|(idx, handle)| {
+                                let raw = &aliases[handle];
+                                let mut positions =
+                                    alias_arguments[idx].iter().copied().collect::<Vec<_>>();
+                                positions.sort_unstable();
+                                let body = if raw == handle {
+                                    function!(alias_sym, idx)
+                                } else {
+                                    canonicalize(&collect_compact_factors_within_budget(
+                                        raw.as_view(),
+                                    ))
+                                };
+                                (body, positions, shared_handles.contains(handle))
+                            })
+                            .collect::<Vec<_>>();
+                        let mut raw_entries = Vec::with_capacity(populated_components.len());
+                        for (position, (flat_index, body)) in
+                            populated_components.iter().enumerate()
+                        {
+                            let body = match &shared_components {
+                                Some(shared) => shared.bodies[position].as_view(),
+                                None => *body,
+                            };
+                            let logical_index: DualConciousExpandedIndex = layout
+                                .canonical_to_logical(&tensor.co_expanded_index(*flat_index)?)
+                                .into();
+                            raw_entries
+                                .push((Atom::from(logical_index), canonicalize(&body.to_owned())));
+                        }
+                        raw_entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+                        let logical_slots = if dimensions.is_empty() {
+                            Vec::new()
+                        } else {
+                            layout
+                                .canonical_to_logical(&tensor.external_structure())
+                                .into_iter()
+                                .map(|slot| normalize_formals_to_cache_vars(&slot.to_atom()))
+                                .collect::<Vec<_>>()
+                        };
+                        built_body = Some(CachedFamilyBody::Tensor {
+                            dimensions,
+                            logical_slots,
+                            aliases: cached_aliases,
+                            raw_entries,
+                            collected_entries: None,
+                            monomial_decomps: HashMap::new(),
+                        });
+                        Ok(Atom::Zero.into())
+                    },
+                )?;
+                Ok(built_body.expect("preprocess_tensor must populate family body"))
+            };
+
+            // Build or fetch the contracted tensor body in the cross-evaluator cache
+            // when no formal arguments are captured by ambient parameter aliases.
+            let use_cross_eval_cache = captured_arguments.is_empty() && collection_cache_enabled;
+            let mut uncached_body: Option<CachedFamilyBody>;
+            let cached_body: &mut CachedFamilyBody = if use_cross_eval_cache {
+                let (formal_count, canonical_rhs, canonical_slots, _) =
+                    canonical_key.as_ref().unwrap();
+                let cache_key = PreparedFamilyCacheKey {
+                    formal_count: *formal_count,
+                    canonical_rhs: canonical_rhs.clone(),
+                    canonical_slots: canonical_slots.clone(),
+                    do_algebra: settings.do_algebra,
+                    do_fn_map_replacements: settings.do_fn_map_replacements,
+                    compact_factor_budget: compact_budget,
+                };
+                if family_cache.entries.contains_key(&cache_key) {
+                    family_cache.hits += 1;
+                } else {
+                    family_cache.misses += 1;
+                    let empty_captured = HashSet::new();
+                    let body = build_family_body(&empty_captured)?;
+                    family_cache.entries.insert(cache_key.clone(), body);
+                }
+                family_cache.entries.get_mut(&cache_key).unwrap()
+            } else {
+                uncached_body = Some(build_family_body(&captured_arguments)?);
+                uncached_body.as_mut().unwrap()
+            };
+
+            let term_index = 0usize;
+            let tags = vec![Atom::num(family_index), Atom::num(term_index)];
+            let shadow = match cached_body {
+                CachedFamilyBody::ScalarConst(val) => val.clone(),
+                CachedFamilyBody::Tensor {
+                    dimensions,
+                    logical_slots,
+                    aliases,
+                    raw_entries,
+                    collected_entries,
+                    monomial_decomps,
+                } => {
+                    let alias_calls = aliases
                         .iter()
-                        .cloned()
                         .enumerate()
-                        .map(|(index, handle)| {
+                        .map(|(index, (_, positions, is_shared))| {
                             let alias_tags = [tags.clone(), vec![Atom::num(index)]].concat();
-                            let mut positions =
-                                alias_arguments[index].iter().copied().collect::<Vec<_>>();
-                            positions.sort_unstable();
+                            // A caller-scope alias binds formals in its caller;
+                            // the dependency pass adds them to that signature.
+                            let emitted_positions = if *is_shared {
+                                Vec::new()
+                            } else {
+                                positions.clone()
+                            };
                             let call = FunctionBuilder::new(coefficient_symbol)
                                 .add_args(&alias_tags)
-                                .add_args(positions.iter().map(|index| &formal_args[*index]))
+                                .add_args(emitted_positions.iter().map(|pos| &formal_args[*pos]))
                                 .finish();
-                            (handle, (alias_tags, call, positions))
+                            (alias_tags, call, emitted_positions, *is_shared)
                         })
-                        .collect::<HashMap<_, _>>();
-                    let rename = |atom: Atom| {
-                        if renames.is_empty() {
-                            return atom;
+                        .collect::<Vec<_>>();
+                    let rebind = |atom: &Atom| -> Atom {
+                        if formal_args.is_empty() && alias_calls.is_empty() {
+                            return atom.clone();
                         }
                         atom.replace_map(|view, _, out| {
-                            if view.get_data().len() <= max_handle_bytes
-                                && let Some((_, call, _)) = renames.get(view.get_data())
+                            if let AtomView::Var(v) = view
+                                && let Some(&pos) = cache_var_to_pos.get(&v.get_symbol())
                             {
-                                out.set_from_view(&call.as_view());
+                                out.set_from_view(&formal_args[pos].as_view());
+                            } else if !alias_calls.is_empty()
+                                && let AtomView::Fun(call) = view
+                                && call.get_symbol() == alias_sym
+                                && call.get_nargs() == 1
+                                && let Ok(idx) = usize::try_from(call.get(0))
+                                && let Some((_, alias_call, _, _)) = alias_calls.get(idx)
+                            {
+                                out.set_from_view(&alias_call.as_view());
                             }
                         })
                     };
-                    for (alias, body) in aliases {
-                        let body = if body == alias {
-                            body
-                        } else {
-                            rename(body.collect_compact_factors())
-                        };
+                    for ((body, _, _), (alias_tags, call, positions, is_shared)) in
+                        aliases.iter().zip(&alias_calls)
+                    {
                         generated.push(FnMapEntry {
-                            inlining,
-                            is_alias: false,
-                            lhs: renames[&alias].1.clone(),
-                            rhs: body,
-                            tags: renames[&alias].0.clone(),
-                            args: renames[&alias]
-                                .2
-                                .iter()
-                                .map(|index| definition.args[*index].clone())
-                                .collect(),
-                        });
-                    }
-                    let mut populated = HashMap::new();
-                    // Borrow exact raw scalar keys only while this contracted
-                    // family tensor is alive. No tensor, support, component index,
-                    // formal signature or proof is cached or rewritten here.
-                    let mut collected_components = HashMap::<AtomView<'_>, Atom>::new();
-                    for (index, body) in tensor.iter_flat() {
-                        if body.is_zero() {
-                            continue;
-                        }
-                        let logical_index: DualConciousExpandedIndex = layout
-                            .canonical_to_logical(&tensor.co_expanded_index(index)?)
-                            .into();
-                        let index = Atom::from(logical_index);
-                        // Component contraction exposes new repeated scalar
-                        // factors. Collect them before registration so inlining
-                        // does not make the scalar compiler share unnecessary
-                        // arithmetic across different orientation branches.
-                        // Powers and lazy guards keep their existing boundaries.
-                        let collection_started = std::time::Instant::now();
-                        let input_bytes = body.get_byte_size();
-                        let raw = body;
-                        let cached = collection_cache_enabled
-                            .then(|| collected_components.get(&raw))
-                            .flatten();
-                        let cache_hit = cached.is_some();
-                        let body = match cached {
-                            Some(collected) => collected.clone(),
-                            None => {
-                                let collected = body.collect_compact_factors();
-                                collected_components.insert(raw, collected.clone());
-                                collected
-                            }
-                        };
-                        component_collection_requests += 1;
-                        component_collection_cache_hits += usize::from(cache_hit);
-                        crate::debug_tags!(#generation, #profile, #compile, #summary;
-                            stage = "evaluator_component_factor_collection",
-                            family_index,
-                            input_bytes,
-                            output_bytes = body.as_view().get_byte_size(),
-                            cache_hit,
-                            unique_inputs = collected_components.len(),
-                            elapsed_ms = collection_started.elapsed().as_secs_f64() * 1000.0,
-                            "Collected completed numerator component factors"
-                        );
-                        let positions = argument_positions(&body);
-                        populated.insert(index.clone(), positions.clone());
-                        generated.push(FnMapEntry {
-                            inlining,
-                            is_alias: false,
-                            lhs: FunctionBuilder::new(component_symbol)
-                                .add_args(&tags)
-                                .add_arg(&index)
-                                .add_args(positions.iter().map(|index| &formal_args[*index]))
-                                .finish(),
-                            rhs: rename(body),
-                            tags: [tags.clone(), vec![index]].concat(),
+                            inlining: if *is_shared {
+                                InliningPolicy::Always
+                            } else {
+                                inlining
+                            },
+                            is_alias: *is_shared,
+                            lhs: call.clone(),
+                            rhs: rebind(body),
+                            tags: alias_tags.clone(),
                             args: positions
                                 .iter()
-                                .map(|index| definition.args[*index].clone())
+                                .map(|pos| definition.args[*pos].clone())
                                 .collect(),
                         });
                     }
-                    component_collection_unique_inputs += collected_components.len();
-                    if dimensions.is_empty() {
-                        if populated.is_empty() {
-                            return Ok(Atom::Zero.into());
+
+                    // Try monomial-basis decomposition directly on raw entries BEFORE
+                    // spending time running `collect_compact_factors()` on undecomposed bodies.
+                    let max_raw_bytes = raw_entries
+                        .iter()
+                        .map(|(_, b)| b.as_view().get_byte_size())
+                        .max()
+                        .unwrap_or(0);
+                    let raw_monomial_budget = if dimensions.is_empty() {
+                        MONOMIAL_BASIS_MAX_SCALAR_BYTES
+                    } else {
+                        MONOMIAL_BASIS_MAX_COMPONENT_BYTES.saturating_mul(2)
+                    };
+                    let mut emitted_monomial_shadow: Option<Atom> = None;
+                    if aliases.is_empty()
+                        && captured_arguments.is_empty()
+                        && !formal_args.is_empty()
+                        && unique_calls >= MONOMIAL_BASIS_MIN_UNIQUE_CALLS
+                        && !raw_entries.is_empty()
+                    {
+                        if max_raw_bytes <= raw_monomial_budget {
+                            let need_compute = match monomial_decomps.get(&arg_domains) {
+                                None => true,
+                                Some(CachedMonomialEntry::TooManyMonomials(n)) => unique_calls > *n,
+                                Some(
+                                    CachedMonomialEntry::NotPolynomial
+                                    | CachedMonomialEntry::Ready(_),
+                                ) => false,
+                            };
+                            if need_compute {
+                                let outcome = compute_cached_monomial_decomp(
+                                    raw_entries,
+                                    formal_args.len(),
+                                    &arg_domains,
+                                    unique_calls,
+                                    compact_budget,
+                                );
+                                monomial_decomps.insert(arg_domains.clone(), outcome);
+                            }
+                            match monomial_decomps.get(&arg_domains).unwrap() {
+                                CachedMonomialEntry::Ready(decomp) => {
+                                    let num_monomials = decomp.slices.len();
+                                    let max_footprint_mult = if dimensions.is_empty() {
+                                        unique_calls.clamp(2, 16)
+                                    } else {
+                                        unique_calls.clamp(2, 8)
+                                    };
+                                    if num_monomials > 0
+                                        && num_monomials < unique_calls
+                                        && decomp.total_coeff_bytes
+                                            <= decomp
+                                                .raw_unique_bytes
+                                                .saturating_mul(max_footprint_mult)
+                                    {
+                                        let rebound_slots =
+                                            logical_slots.iter().map(&rebind).collect::<Vec<_>>();
+                                        let mut slice_terms = Vec::with_capacity(num_monomials);
+                                        for slice in &decomp.slices {
+                                            let slice_term = next_slice_term;
+                                            next_slice_term += 1;
+                                            let slice_tags = vec![
+                                                Atom::num(family_index),
+                                                Atom::num(slice_term),
+                                            ];
+                                            let mut slice_populated = HashMap::new();
+                                            let mut slice_canonical = HashMap::<Atom, Atom>::new();
+                                            for (index, coeff) in &slice.comp_coeffs {
+                                                let canonical_index = match slice_canonical
+                                                    .get(coeff)
+                                                {
+                                                    Some(existing) => existing.clone(),
+                                                    None => {
+                                                        slice_canonical
+                                                            .insert(coeff.clone(), index.clone());
+                                                        generated.push(FnMapEntry {
+                                                            inlining,
+                                                            is_alias: false,
+                                                            lhs: FunctionBuilder::new(
+                                                                component_symbol,
+                                                            )
+                                                            .add_args(&slice_tags)
+                                                            .add_arg(index)
+                                                            .finish(),
+                                                            rhs: rebind(coeff),
+                                                            tags: [
+                                                                slice_tags.clone(),
+                                                                vec![index.clone()],
+                                                            ]
+                                                            .concat(),
+                                                            args: Vec::new(),
+                                                        });
+                                                        index.clone()
+                                                    }
+                                                };
+                                                slice_populated.insert(
+                                                    index.clone(),
+                                                    (canonical_index, Vec::new()),
+                                                );
+                                            }
+                                            let monomial = rebind(&slice.monomial);
+                                            if dimensions.is_empty() {
+                                                let (canonical_index, _) =
+                                                    &slice_populated[&function!(AIND_SYMBOLS.cind)];
+                                                let basis = FunctionBuilder::new(component_symbol)
+                                                    .add_args(&slice_tags)
+                                                    .add_arg(canonical_index)
+                                                    .finish();
+                                                slice_terms.push(monomial * basis);
+                                            } else {
+                                                let basis = FunctionBuilder::new(shadow_symbol)
+                                                    .add_args(&slice_tags)
+                                                    .add_args(&rebound_slots)
+                                                    .finish();
+                                                components.insert(
+                                                    (family_index, slice_term),
+                                                    (dimensions.clone(), slice_populated, 0usize),
+                                                );
+                                                slice_terms.push(monomial * basis);
+                                            }
+                                            monomial_slices.insert((family_index, slice_term));
+                                        }
+                                        crate::debug_tags!(#generation, #profile, #compile, #summary;
+                                            stage = "evaluator_family_monomial_basis_decomposed",
+                                            family_index,
+                                            unique_calls,
+                                            monomials = num_monomials,
+                                            raw_unique_bytes = decomp.raw_unique_bytes,
+                                            total_coeff_bytes = decomp.total_coeff_bytes,
+                                            open_interface = !dimensions.is_empty(),
+                                            "Decomposed repeated polynomial numerator family into zero-argument monomial slices"
+                                        );
+                                        emitted_monomial_shadow = Some(Atom::add_many(slice_terms));
+                                    } else {
+                                        crate::debug_tags!(#generation, #profile, #compile, #summary;
+                                            stage = "evaluator_family_monomial_basis_skipped",
+                                            reason = "footprint_or_count",
+                                            family_index,
+                                            formal_count = formal_args.len(),
+                                            unique_calls,
+                                            monomials = num_monomials,
+                                            entries = raw_entries.len(),
+                                            max_raw_bytes,
+                                            raw_unique_bytes = decomp.raw_unique_bytes,
+                                            total_coeff_bytes = decomp.total_coeff_bytes,
+                                            open_interface = !dimensions.is_empty(),
+                                            "Skipped monomial-basis decomposition"
+                                        );
+                                    }
+                                }
+                                CachedMonomialEntry::TooManyMonomials(num_monomials) => {
+                                    crate::debug_tags!(#generation, #profile, #compile, #summary;
+                                        stage = "evaluator_family_monomial_basis_skipped",
+                                        reason = "too_many_monomials",
+                                        family_index,
+                                        formal_count = formal_args.len(),
+                                        unique_calls,
+                                        monomials = *num_monomials,
+                                        entries = raw_entries.len(),
+                                        max_raw_bytes,
+                                        open_interface = !dimensions.is_empty(),
+                                        "Skipped monomial-basis decomposition"
+                                    );
+                                }
+                                CachedMonomialEntry::NotPolynomial => {
+                                    crate::debug_tags!(#generation, #profile, #compile, #summary;
+                                        stage = "evaluator_family_monomial_basis_skipped",
+                                        reason = "not_polynomial",
+                                        family_index,
+                                        formal_count = formal_args.len(),
+                                        unique_calls,
+                                        entries = raw_entries.len(),
+                                        max_raw_bytes,
+                                        open_interface = !dimensions.is_empty(),
+                                        "Skipped monomial-basis decomposition"
+                                    );
+                                }
+                            }
+                        } else {
+                            crate::debug_tags!(#generation, #profile, #compile, #summary;
+                                stage = "evaluator_family_monomial_basis_skipped",
+                                reason = "raw_budget_exceeded",
+                                family_index,
+                                formal_count = formal_args.len(),
+                                unique_calls,
+                                entries = raw_entries.len(),
+                                max_raw_bytes,
+                                open_interface = !dimensions.is_empty(),
+                                "Skipped monomial-basis decomposition"
+                            );
                         }
-                        return Ok(FunctionBuilder::new(component_symbol)
-                            .add_args(&tags)
-                            .add_arg(function!(AIND_SYMBOLS.cind))
-                            .add_args(
-                                populated[&function!(AIND_SYMBOLS.cind)]
-                                    .iter()
-                                    .map(|index| &formal_args[*index]),
-                            )
-                            .finish()
-                            .into());
+                    } else if raw_entries.len() >= 64 && !formal_args.is_empty() {
+                        crate::debug_tags!(#generation, #profile, #compile, #summary;
+                            stage = "evaluator_family_monomial_basis_skipped",
+                            reason = if unique_calls < MONOMIAL_BASIS_MIN_UNIQUE_CALLS {
+                                "too_few_calls"
+                            } else {
+                                "ineligible"
+                            },
+                            family_index,
+                            formal_count = formal_args.len(),
+                            unique_calls,
+                            entries = raw_entries.len(),
+                            max_raw_bytes,
+                            open_interface = !dimensions.is_empty(),
+                            "Skipped monomial-basis decomposition"
+                        );
                     }
-                    let logical_slots = layout.canonical_to_logical(&tensor.external_structure());
-                    let shadow = FunctionBuilder::new(shadow_symbol)
-                        .add_args(&tags)
-                        .add_args(&formal_args)
-                        .add_args(logical_slots.into_iter().map(|slot| slot.to_atom()))
-                        .finish();
-                    components.insert(
-                        (family_index, term_index),
-                        (dimensions, populated, formal_args.len()),
-                    );
-                    Ok(shadow.into())
-                },
-            )?;
-            shadows.insert(
-                family_index,
-                (shadow.into_inner(), formal_positions, max_formal_bytes),
-            );
+
+                    if let Some(monomial_shadow) = emitted_monomial_shadow {
+                        monomial_shadow
+                    } else {
+                        let (entries_collected, unique_inputs, hits) =
+                            if let Some(cached) = collected_entries.as_ref() {
+                                (&cached.0, cached.1, cached.2)
+                            } else {
+                                let computed = compute_cached_collected_entries(
+                                    raw_entries,
+                                    collection_cache_enabled,
+                                    family_index,
+                                    compact_budget,
+                                );
+                                *collected_entries = Some(computed);
+                                let cached = collected_entries.as_ref().unwrap();
+                                (&cached.0, cached.1, cached.2)
+                            };
+                        component_collection_requests += entries_collected.len();
+                        component_collection_cache_hits += hits;
+                        component_collection_unique_inputs += unique_inputs;
+
+                        let argument_positions = |body: &Atom| -> Vec<usize> {
+                            let mut required = captured_arguments.clone();
+                            let mut referenced_aliases = HashSet::new();
+                            body.visitor(&mut |view| {
+                                if let AtomView::Var(v) = view
+                                    && let Some(&pos) = cache_var_to_pos.get(&v.get_symbol())
+                                {
+                                    required.insert(pos);
+                                    false
+                                } else if !aliases.is_empty()
+                                    && let AtomView::Fun(call) = view
+                                    && call.get_symbol() == alias_sym
+                                    && call.get_nargs() == 1
+                                    && let Ok(idx) = usize::try_from(call.get(0))
+                                {
+                                    referenced_aliases.insert(idx);
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                            for idx in referenced_aliases {
+                                if let Some((_, alias_pos, _)) = aliases.get(idx) {
+                                    required.extend(alias_pos.iter().copied());
+                                }
+                            }
+                            let mut required = required.into_iter().collect::<Vec<_>>();
+                            required.sort_unstable();
+                            required
+                        };
+
+                        let mut populated = HashMap::new();
+                        // Share one generated component function across identical
+                        // collected bodies (e.g. diagonal color-metric copies).
+                        let mut canonical_bodies = HashMap::<&Atom, (Atom, Vec<usize>)>::new();
+                        for (index, body) in entries_collected {
+                            let (canonical_index, positions) = match canonical_bodies.get(body) {
+                                Some((canonical_index, positions)) => {
+                                    (canonical_index.clone(), positions.clone())
+                                }
+                                None => {
+                                    let positions = argument_positions(body);
+                                    canonical_bodies
+                                        .insert(body, (index.clone(), positions.clone()));
+                                    let rhs = rebind(body);
+                                    let rhs_bytes = rhs.as_view().get_byte_size();
+                                    let entry_inlining = if inlining == InliningPolicy::Always
+                                        && rhs_bytes >= INLINE_COMPONENT_FOOTPRINT_MIN_BODY_BYTES
+                                        && unique_calls >= INLINE_COMPONENT_FOOTPRINT_MIN_CALLS
+                                        && rhs_bytes.saturating_mul(unique_calls)
+                                            > INLINE_COMPONENT_FOOTPRINT_MAX_BYTES
+                                    {
+                                        InliningPolicy::Never
+                                    } else {
+                                        inlining
+                                    };
+                                    generated.push(FnMapEntry {
+                                        inlining: entry_inlining,
+                                        is_alias: false,
+                                        lhs: FunctionBuilder::new(component_symbol)
+                                            .add_args(&tags)
+                                            .add_arg(index)
+                                            .add_args(
+                                                positions
+                                                    .iter()
+                                                    .map(|position| &formal_args[*position]),
+                                            )
+                                            .finish(),
+                                        rhs,
+                                        tags: [tags.clone(), vec![index.clone()]].concat(),
+                                        args: positions
+                                            .iter()
+                                            .map(|position| definition.args[*position].clone())
+                                            .collect(),
+                                    });
+                                    (index.clone(), positions)
+                                }
+                            };
+                            populated.insert(index.clone(), (canonical_index, positions));
+                        }
+                        if dimensions.is_empty() {
+                            if populated.is_empty() {
+                                Atom::Zero
+                            } else {
+                                let (canonical_index, positions) =
+                                    &populated[&function!(AIND_SYMBOLS.cind)];
+                                FunctionBuilder::new(component_symbol)
+                                    .add_args(&tags)
+                                    .add_arg(canonical_index)
+                                    .add_args(positions.iter().map(|index| &formal_args[*index]))
+                                    .finish()
+                            }
+                        } else {
+                            let rebound_slots = logical_slots.iter().map(&rebind);
+                            let shadow = FunctionBuilder::new(shadow_symbol)
+                                .add_args(&tags)
+                                .add_args(&formal_args)
+                                .add_args(rebound_slots)
+                                .finish();
+                            components.insert(
+                                (family_index, term_index),
+                                (dimensions.clone(), populated, formal_args.len()),
+                            );
+                            shadow
+                        }
+                    }
+                }
+            };
+            if let Some(key) = canonical_key {
+                let canonical_shadow = normalize_formals_to_cache_vars(&shadow);
+                canonical_families.insert(key, canonical_shadow);
+            }
+            shadows.insert(family_index, (shadow, formal_positions, max_formal_bytes));
         }
         #[cfg(test)]
         COMPONENT_COLLECTION_TEST_STATE.with(|state| {
@@ -2347,6 +5047,8 @@ impl EvaluatorStack {
             component_collection_requests,
             component_collection_cache_hits,
             component_collection_unique_inputs,
+            family_cache_hits = family_cache.hits - cache_hits_before,
+            family_cache_misses = family_cache.misses - cache_misses_before,
             "Prepared shared numerator scalar components"
         );
         let down_symbol = Atom::from(DualConciousIndex::Down(0))
@@ -2395,13 +5097,13 @@ impl EvaluatorStack {
                 return Err(eyre!("invalid numerator tensor component index"));
             }
             let index = AtomView::Fun(index);
-            let Some(positions) = populated.get(index.get_data()) else {
+            let Some((canonical_index, positions)) = populated.get(index.get_data()) else {
                 return Ok(Atom::Zero);
             };
             let mut lowered = FunctionBuilder::new(component_symbol)
                 .add_arg(family)
                 .add_arg(term)
-                .add_arg(index);
+                .add_arg(canonical_index);
             // Argument positions are sorted, so a single pass through the
             // original call binds the selected formals without copying others.
             let mut next_argument = 0;
@@ -2461,6 +5163,199 @@ impl EvaluatorStack {
             };
             Ok(param)
         };
+        let collect_monomial_basis_sums = |root: AtomView<'_>| -> Atom {
+            if monomial_slices.is_empty() {
+                return root.to_owned();
+            }
+            let is_basis_call = |view: AtomView<'_>| -> bool {
+                let AtomView::Fun(call) = view else {
+                    return false;
+                };
+                if call.get_symbol() != shadow_symbol && call.get_symbol() != component_symbol {
+                    return false;
+                }
+                if call.get_nargs() < 2 {
+                    return false;
+                }
+                let (Ok(fam), Ok(term)) =
+                    (usize::try_from(call.get(0)), usize::try_from(call.get(1)))
+                else {
+                    return false;
+                };
+                monomial_slices.contains(&(fam, term))
+            };
+            let is_pure_scalar = |view: AtomView<'_>| -> bool {
+                !view.contains_symbol(shadow_symbol)
+                    && !view.contains_symbol(component_symbol)
+                    && !view.is_tensorial(StrictTensorFilter::Tagged)
+            };
+            let extract_single_basis = |view: AtomView<'_>| -> Option<(Atom, Atom)> {
+                if is_basis_call(view) {
+                    return Some((Atom::num(1), view.to_owned()));
+                }
+                let AtomView::Mul(product) = view else {
+                    return None;
+                };
+                let mut basis: Option<Atom> = None;
+                let mut scalars = Vec::new();
+                for factor in product {
+                    if is_basis_call(factor) {
+                        if basis.is_some() {
+                            return None;
+                        }
+                        basis = Some(factor.to_owned());
+                    } else if is_pure_scalar(factor) {
+                        scalars.push(factor.to_owned());
+                    } else {
+                        return None;
+                    }
+                }
+                let basis = basis?;
+                let coeff = if scalars.is_empty() {
+                    Atom::num(1)
+                } else {
+                    Atom::mul_many(scalars)
+                };
+                Some((coeff, basis))
+            };
+            let extract_linear_basis = |view: AtomView<'_>| -> Option<Vec<(Atom, Atom)>> {
+                if let Some(single) = extract_single_basis(view) {
+                    return Some(vec![single]);
+                }
+                let AtomView::Add(sum) = view else {
+                    return None;
+                };
+                let mut pairs = Vec::new();
+                for term in sum {
+                    pairs.push(extract_single_basis(term)?);
+                }
+                (!pairs.is_empty()).then_some(pairs)
+            };
+            type LinearBasisExtractor<'a> = dyn Fn(AtomView<'_>) -> Option<Vec<(Atom, Atom)>> + 'a;
+            fn walk(
+                view: AtomView<'_>,
+                shadow_symbol: Symbol,
+                component_symbol: Symbol,
+                is_pure_scalar: &dyn Fn(AtomView<'_>) -> bool,
+                extract_linear_basis: &LinearBasisExtractor<'_>,
+            ) -> Atom {
+                if !view.contains_symbol(shadow_symbol) && !view.contains_symbol(component_symbol) {
+                    return view.to_owned();
+                }
+                match view {
+                    AtomView::Add(sum) => {
+                        let terms = sum
+                            .iter()
+                            .map(|t| {
+                                walk(
+                                    t,
+                                    shadow_symbol,
+                                    component_symbol,
+                                    is_pure_scalar,
+                                    extract_linear_basis,
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        let mut grouped =
+                            std::collections::BTreeMap::<(Atom, Vec<Atom>), Vec<Atom>>::new();
+                        let mut passthrough = Vec::new();
+                        for term in terms {
+                            let factors = match term.as_view() {
+                                AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                                _ => vec![term.as_view()],
+                            };
+                            let mut basis_pos = None;
+                            let mut basis_pairs = None;
+                            for (pos, factor) in factors.iter().enumerate() {
+                                if let Some(pairs) = extract_linear_basis(*factor) {
+                                    basis_pos = Some(pos);
+                                    basis_pairs = Some(pairs);
+                                    break;
+                                }
+                            }
+                            if let (Some(pos), Some(pairs)) = (basis_pos, basis_pairs) {
+                                let mut other_tensors = Vec::new();
+                                let mut scalars = Vec::new();
+                                for (i, factor) in factors.into_iter().enumerate() {
+                                    if i == pos {
+                                        continue;
+                                    }
+                                    if is_pure_scalar(factor) {
+                                        scalars.push(factor.to_owned());
+                                    } else {
+                                        other_tensors.push(factor.to_owned());
+                                    }
+                                }
+                                other_tensors.sort();
+                                let scalar_weight = if scalars.is_empty() {
+                                    Atom::num(1)
+                                } else {
+                                    Atom::mul_many(scalars)
+                                };
+                                for (coeff, basis) in pairs {
+                                    grouped
+                                        .entry((basis, other_tensors.clone()))
+                                        .or_default()
+                                        .push(&scalar_weight * &coeff);
+                                }
+                            } else {
+                                passthrough.push(term);
+                            }
+                        }
+                        for ((basis, other_tensors), weight_terms) in grouped {
+                            let weight = Atom::add_many(weight_terms);
+                            if !weight.is_zero() {
+                                let mut prod = Vec::with_capacity(2 + other_tensors.len());
+                                prod.push(weight);
+                                prod.push(basis);
+                                prod.extend(other_tensors);
+                                passthrough.push(Atom::mul_many(prod));
+                            }
+                        }
+                        Atom::add_many(passthrough)
+                    }
+                    AtomView::Mul(product) => {
+                        let factors = product
+                            .iter()
+                            .map(|f| {
+                                walk(
+                                    f,
+                                    shadow_symbol,
+                                    component_symbol,
+                                    is_pure_scalar,
+                                    extract_linear_basis,
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        Atom::mul_many(factors)
+                    }
+                    AtomView::Fun(call) if call.get_symbol() == Symbol::IF => {
+                        let args = call
+                            .iter()
+                            .map(|a| {
+                                walk(
+                                    a,
+                                    shadow_symbol,
+                                    component_symbol,
+                                    is_pure_scalar,
+                                    extract_linear_basis,
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        Symbol::IF.call_args(args)
+                    }
+                    _ => view.to_owned(),
+                }
+            }
+            walk(
+                root,
+                shadow_symbol,
+                component_symbol,
+                &is_pure_scalar,
+                &extract_linear_basis,
+            )
+        };
+        let mut next_raw_inline_index = 0usize;
         let atoms = atoms
             .iter()
             .enumerate()
@@ -2480,8 +5375,32 @@ impl EvaluatorStack {
                         .map(|arg| arg.to_owned())
                         .collect();
                     let family = families[&(call.get_symbol(), tags)];
-                    let (shadow, formal_positions, max_formal_bytes) = &shadows[&family];
                     let arguments = call.iter().skip(tag_count).collect::<Vec<_>>();
+                    if let Some((raw_expr, interface, formal_positions, max_formal_bytes)) =
+                        raw_inline_families.get(&family)
+                    {
+                        let freshened = freshen_private_indices(
+                            raw_expr,
+                            interface,
+                            &raw_inline_index_prefix,
+                            &mut next_raw_inline_index,
+                        );
+                        let bound = if formal_positions.is_empty() {
+                            freshened
+                        } else {
+                            freshened.replace_map(|part, _, output| {
+                                if part.get_data().len() <= *max_formal_bytes
+                                    && let Some(position) = formal_positions.get(part.get_data())
+                                {
+                                    output.set_from_view(&arguments[*position]);
+                                }
+                            })
+                        };
+                        out.set_from_view(&bound.as_view());
+                        lowered_calls += 1;
+                        return;
+                    }
+                    let (shadow, formal_positions, max_formal_bytes) = &shadows[&family];
                     // Calls and signatures were validated above. Dispatch by their
                     // catalog key, then bind exact formals simultaneously: inserted
                     // arguments must not be visited or substituted a second time.
@@ -2495,6 +5414,7 @@ impl EvaluatorStack {
                     out.set_from_view(&bound.as_view());
                     lowered_calls += 1;
                 });
+                let shadowed = collect_monomial_basis_sums(shadowed.as_view());
                 crate::debug_tags!(#generation, #profile, #summary;
                     stage = "evaluator_stack_numerator_calls_lowered",
                     atom_index = index, lowered_calls,
@@ -2598,6 +5518,30 @@ impl EvaluatorStack {
         dual_shape: Option<Vec<Vec<usize>>>,
         settings: &EvaluatorSettings,
     ) -> Result<(Self, EvaluatorBuildTimings)> {
+        Self::new_with_timings_and_cache(
+            atoms,
+            param_builder,
+            numerator_definitions,
+            orientations,
+            production_orientation_ids,
+            dual_shape,
+            settings,
+            None,
+        )
+    }
+
+    #[instrument(skip_all, err)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_with_timings_and_cache<A: AtomCore>(
+        atoms: &[A],
+        param_builder: &ParamBuilder,
+        numerator_definitions: &[Arc<NumeratorDefinition>],
+        orientations: &[EdgeVec<Orientation>],
+        production_orientation_ids: &[OrientationID],
+        dual_shape: Option<Vec<Vec<usize>>>,
+        settings: &EvaluatorSettings,
+        family_cache: Option<&mut PreparedNumeratorFamilyCache>,
+    ) -> Result<(Self, EvaluatorBuildTimings)> {
         if orientations.len() != production_orientation_ids.len() {
             return Err(eyre!(
                 "runtime orientation catalog has {} physical entries but {} exact residue-map IDs",
@@ -2634,18 +5578,18 @@ impl EvaluatorStack {
                 break symbol!(name.as_str());
             }
         };
-        let (parsed_atoms, prepared_builder) = Self::preprocess_numerator_families(
+        let (parsed_atoms, prepared_builder) = Self::preprocess_numerator_families_with_cache(
             atoms,
             param_builder,
             numerator_definitions,
             settings,
             alias_symbol,
-            // Symbolica's hyperdual vectorizer requires inlined function bodies.
-            if dual_shape.is_some() || settings.inline_numerator_functions {
+            if settings.inline_numerator_functions {
                 InliningPolicy::Always
             } else {
                 InliningPolicy::Never
             },
+            family_cache,
         )?;
         let parsed_atoms = parsed_atoms
             .into_iter()
@@ -3220,13 +6164,27 @@ impl GenericEvaluator {
             .flat_map(|p| p.params.clone())
             .collect();
 
-        Self::new_from_raw_params(
+        let dual_dim = dual_shape.as_ref().map_or(1, Vec::len);
+        let real_params = builder.pairs.real_param_indices(
+            dual_dim,
+            params.len(),
+            builder.values.first().map(Vec::as_slice),
+        );
+        let dual_config = dual_shape.map(|shape| {
+            let zero_components = builder
+                .pairs
+                .constant_dual_zero_components(shape.len(), params.len());
+            (shape, zero_components)
+        });
+
+        Self::new_from_raw_params_impl(
             atoms,
             &params,
             &builder.fn_map,
             builder.reps.clone(),
             optimization_settings,
-            dual_shape.map(|shape| (shape, Vec::new())),
+            dual_config,
+            &real_params,
             settings,
         )
     }
@@ -3235,9 +6193,32 @@ impl GenericEvaluator {
         atoms: I,
         params: &[Atom],
         fn_map: &FunctionMap,
+        fn_map_entries: Vec<FnMapEntry>,
+        optimization_settings: OptimizationSettings,
+        dual_config: Option<EvaluatorDualConfig>,
+        settings: &EvaluatorSettings,
+    ) -> Result<Self> {
+        Self::new_from_raw_params_impl(
+            atoms,
+            params,
+            fn_map,
+            fn_map_entries,
+            optimization_settings,
+            dual_config,
+            &[],
+            settings,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_from_raw_params_impl<I: IntoIterator<Item: Into<AliasedAtom>>>(
+        atoms: I,
+        params: &[Atom],
+        fn_map: &FunctionMap,
         mut fn_map_entries: Vec<FnMapEntry>,
         optimization_settings: OptimizationSettings,
         dual_config: Option<EvaluatorDualConfig>,
+        real_params: &[usize],
         settings: &EvaluatorSettings,
     ) -> Result<Self> {
         // Known-zero seed components belong to the compiled program. Supplying
@@ -3499,6 +6480,16 @@ impl GenericEvaluator {
             tree = tree
                 .vectorize(&dualizer)
                 .map_err(|error| eyre!("Failed to vectorize evaluator: {error}"))?;
+        }
+        if !real_params.is_empty() {
+            // Physical integrands only take sqrt of non-negative real invariants
+            // (on-shell energies sqrt(k^2 + m^2) and positive constants), while
+            // log/powf/custom functions stay conservative.
+            tree.set_real_params(
+                real_params,
+                ComplexEvaluatorSettings::new(true, false, false, false),
+            )
+            .map_err(|error| eyre!("Failed to set real parameters on evaluator: {error}"))?;
         }
 
         let rational = tree.clone();
@@ -3888,6 +6879,288 @@ mod tests {
             panic!("expected one scalar evaluator output")
         };
         *value
+    }
+
+    /// Overrides the compact-factor budget on this thread until dropped.
+    struct CompactFactorBudget(Option<usize>);
+
+    impl CompactFactorBudget {
+        fn set(max_bytes: usize) -> Self {
+            Self(
+                COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES
+                    .with(|budget| budget.replace(Some(max_bytes))),
+            )
+        }
+    }
+
+    impl Drop for CompactFactorBudget {
+        fn drop(&mut self) {
+            COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES.with(|budget| budget.set(self.0));
+        }
+    }
+
+    fn evaluate_at(atom: &Atom, params: &[Atom], values: &[f64]) -> Complex<f64> {
+        let mut evaluator = atom
+            .evaluator(params)
+            .build()
+            .unwrap()
+            .map_coeff(&|c| Complex::new(c.re.to_f64(), c.im.to_f64()));
+        evaluator.evaluate_single(
+            &values
+                .iter()
+                .map(|value| Complex::new(*value, 0.0))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn shared_component_subexpressions_store_exact_components_as_a_dag() {
+        let x = Atom::var(symbol!("evaluator_test::shared_subexpression_x"));
+        let y = Atom::var(symbol!("evaluator_test::shared_subexpression_y"));
+        let z = Atom::var(symbol!("evaluator_test::shared_subexpression_z"));
+        let opaque = symbol!("evaluator_test::shared_subexpression_opaque");
+        let base = Atom::add_many((1..20).map(|i| (&x + i) * (&y + 2 * i)));
+        assert!(base.as_view().get_byte_size() >= SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES);
+        // Each level stores its predecessor twice, as tensor contraction does
+        // for a component used by several products.
+        let mut nested = base.clone();
+        for depth in 0..10 {
+            nested = &nested * (&x + depth) + &nested * (&y - depth);
+        }
+        let key = Atom::add_many((1..40).map(|i| (&z + i).pow(3)));
+        let guarded = function!(GS.theta, &x) * &base;
+        let in_argument = function!(opaque, &base);
+        let components = [
+            nested.clone(),
+            &nested * &z + &guarded * &x + &guarded * &y,
+            &in_argument * &x + &in_argument * &y,
+            &key * &x + &key * &y,
+        ];
+        let views = components
+            .iter()
+            .map(|component| component.as_view())
+            .collect::<Vec<_>>();
+        let keys = [key.as_view()].into_iter().collect::<HashSet<_>>();
+        let handle = symbol!("evaluator_test::shared_subexpression_handle");
+        let shared = SharedComponentSubexpressions::new(&views, &keys, handle);
+
+        let input_bytes = views.iter().map(|view| view.get_byte_size()).sum::<usize>();
+        let output_bytes = shared
+            .bodies
+            .iter()
+            .chain(shared.definitions.iter().map(|(_, body)| body))
+            .map(|body| body.as_view().get_byte_size())
+            .sum::<usize>();
+        assert!(!shared.definitions.is_empty());
+        assert!(
+            output_bytes * 50 < input_bytes,
+            "{output_bytes} bytes shared from {input_bytes}"
+        );
+        // Resolving the definitions reproduces every component atom exactly.
+        for (component, body) in components.iter().zip(&shared.bodies) {
+            let mut aliased = AliasedAtom::from(body.clone());
+            for (handle, definition) in &shared.definitions {
+                aliased.register_alias(handle.clone(), definition.clone());
+            }
+            assert_eq!(&aliased.into_inner(), component);
+        }
+        // Guarded products, function arguments and parameter keys stay intact.
+        for (_, definition) in &shared.definitions {
+            assert!(!definition.contains_symbol(GS.theta));
+            assert_ne!(definition, &key);
+            assert_ne!(definition, &in_argument);
+        }
+        assert!(shared.bodies[1].contains(function!(GS.theta, &x)));
+        assert!(shared.bodies[2].contains(&in_argument));
+        assert!(shared.bodies[3].contains(&key));
+        // Handle numbering is independent of hash-map iteration order.
+        let repeated = SharedComponentSubexpressions::new(&views, &keys, handle);
+        assert_eq!(repeated.bodies, shared.bodies);
+        assert_eq!(repeated.definitions, shared.definitions);
+    }
+
+    #[test]
+    fn compact_factor_collection_keeps_oversized_bodies_exact() {
+        let x = Atom::var(symbol!("evaluator_test::collection_budget_x"));
+        let body = (&x + 1) * (&x + 2) + (&x + 1) * (&x + 3);
+        let collected = body.collect_compact_factors();
+        assert_ne!(collected, body);
+        let size = body.as_view().get_byte_size();
+        {
+            let _budget = CompactFactorBudget::set(size);
+            assert_eq!(
+                collect_compact_factors_within_budget(body.as_view()),
+                collected
+            );
+        }
+        {
+            let _budget = CompactFactorBudget::set(size - 1);
+            assert_eq!(collect_compact_factors_within_budget(body.as_view()), body);
+        }
+        assert_eq!(
+            collect_compact_factors_within_budget(body.as_view()),
+            collected
+        );
+        let params = [x];
+        for value in [-3.25, 0.375, 11.0] {
+            let reference = evaluate_at(&collected, &params, &[value]);
+            let guarded = evaluate_at(&body, &params, &[value]);
+            let difference = reference - guarded;
+            assert!(difference.re.hypot(difference.im) <= 1e-12 * reference.re.hypot(reference.im));
+        }
+    }
+
+    #[test]
+    fn oversized_numerator_components_share_exact_caller_scope_aliases() {
+        test_initialise().unwrap();
+        let q = Atom::var(symbol!("evaluator_test::oversized_component_q"));
+        let x = Atom::var(symbol!("evaluator_test::oversized_component_x"));
+        let family = symbol!("evaluator_test::oversized_component_family");
+        let u = SPENSO_TAG.tensor_symbol("evaluator_test::oversized_component_u");
+        let v = SPENSO_TAG.tensor_symbol("evaluator_test::oversized_component_v");
+        let w = SPENSO_TAG.tensor_symbol("evaluator_test::oversized_component_w");
+        let index = parse_lit!(spenso::mink(4, 1));
+        // Small store scalars stay inline in the network. Their common factor,
+        // which depends on the formal q, is copied into every component term.
+        let common = Atom::add_many((1..16).map(|i| (&x + i) * (&q + 2 * i)));
+        assert!(common.as_view().get_byte_size() >= SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES);
+        assert!(common.as_view().get_byte_size() < NETWORK_SCALAR_ALIAS_MIN_BYTES);
+        let rhs =
+            &common * (&x + 1) * function!(u, &index) + &common * (&q + 3) * function!(v, &index);
+        let definition = Arc::new(
+            NumeratorDefinition::try_from(FnMapEntry {
+                inlining: InliningPolicy::Always,
+                is_alias: false,
+                lhs: function!(family, 0, q.clone()),
+                rhs,
+                tags: vec![Atom::num(0)],
+                args: vec![Indeterminate::try_from(q.clone()).unwrap()],
+            })
+            .unwrap(),
+        );
+        let atom = (function!(family, 0, 2) + function!(family, 0, 5)) * function!(w, &index);
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.residue_map_id = ParamValuePairs::default_from_symbol(GS.residue_map_id);
+        builder.pairs.orientations = [GS.sign(EdgeIndex(0))].into_iter().collect();
+        builder.pairs.additional_params = iter::once(x.clone())
+            .chain([u, v, w].into_iter().flat_map(|tensor| {
+                (0..4).map(move |i| function!(tensor, function!(AIND_SYMBOLS.cind, i)))
+            }))
+            .collect();
+        let parameter_count = builder.pairs.update_ranges();
+        builder.values = vec![vec![Complex::new_re(F(0.0)); parameter_count]];
+        let orientations =
+            TiVec::<OrientationID, _>::from_iter([EdgeVec::from_iter([Orientation::Default])]);
+        let production_ids = [OrientationID(0)];
+        // Small enough that every component of this family is oversized.
+        let budget = 64;
+
+        // The generated catalog keeps formal-dependent shared bodies as
+        // argument-free caller-scope aliases, reached from component bodies.
+        let settings = EvaluatorSettings::default();
+        let prepare = |budget: Option<usize>| {
+            let _budget = budget.map(CompactFactorBudget::set);
+            EvaluatorStack::preprocess_numerator_families(
+                std::slice::from_ref(&atom),
+                &builder,
+                std::slice::from_ref(&definition),
+                &settings,
+                symbol!("evaluator_test::oversized_component_scalar"),
+                InliningPolicy::Always,
+            )
+            .unwrap()
+            .1
+        };
+        let shared_aliases = |prepared: &ParamBuilder| {
+            prepared.reps[builder.reps.len()..]
+                .iter()
+                .filter(|entry| entry.is_alias)
+                .map(|entry| {
+                    assert!(entry.args.is_empty());
+                    assert_eq!(entry.inlining, InliningPolicy::Always);
+                    entry.rhs.clone()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(shared_aliases(&prepare(None)).is_empty());
+        let prepared = prepare(Some(budget));
+        let aliases = shared_aliases(&prepared);
+        assert!(!aliases.is_empty());
+        // An alias body uses a formal bound only by its calling component function.
+        let formals = prepared.reps[builder.reps.len()..]
+            .iter()
+            .filter(|entry| !entry.is_alias)
+            .flat_map(|entry| entry.args.iter().cloned().map(Atom::from))
+            .collect::<Vec<_>>();
+        assert!(
+            aliases
+                .iter()
+                .any(|body| formals.iter().any(|formal| body.contains(formal)))
+        );
+
+        let values = iter::once(1.75)
+            .chain([
+                2.0, -3.0, 5.0, 7.0, 11.0, 13.0, -17.0, 19.0, 0.5, -0.25, 1.5, 4.0,
+            ])
+            .collect::<Vec<_>>();
+        let evaluate = |budget: Option<usize>, method: &EvaluatorMethod| {
+            let _budget = budget.map(CompactFactorBudget::set);
+            let (mut stack, _) = EvaluatorStack::new_with_timings(
+                std::slice::from_ref(&atom),
+                &builder,
+                std::slice::from_ref(&definition),
+                &orientations.raw,
+                &production_ids,
+                None,
+                &EvaluatorSettings {
+                    summed_function_map: true,
+                    summed: true,
+                    store_atom: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut input = vec![Complex::new_re(F(0.0)); parameter_count];
+            for (offset, value) in values.iter().enumerate() {
+                input[builder.pairs.additional_params.value_range.start + offset] =
+                    Complex::new_re(F(*value));
+            }
+            let filter = SubSet::full(orientations.len());
+            let mut runtime = RuntimeSettings::default();
+            runtime.general.evaluator_method = method.clone();
+            scalar_value(
+                stack
+                    .evaluate(
+                        InputParams {
+                            values: SliceMut::Owned(input),
+                            residue_map_id_start: builder.pairs.residue_map_id.value_range.start,
+                            orientations_start: builder.pairs.orientations.value_range.start,
+                            multiplicative_offset: 1,
+                        },
+                        SingleOrAllOrientations::All {
+                            all: &orientations,
+                            filter: &filter,
+                        },
+                        &runtime,
+                        &mut EvaluationMetaData::new_empty(),
+                    )
+                    .unwrap(),
+            )
+        };
+        for method in [
+            EvaluatorMethod::SingleParametric,
+            EvaluatorMethod::SummedFunctionMap,
+            EvaluatorMethod::Summed,
+        ] {
+            let reference = evaluate(None, &method);
+            let shared = evaluate(Some(budget), &method);
+            let modulus = |value: Complex<F<f64>>| value.re.0.hypot(value.im.0);
+            assert!(modulus(reference).is_finite() && modulus(reference) > 0.0);
+            assert!(
+                modulus(reference - shared) <= 1e-12 * modulus(reference),
+                "{method:?}: {reference:?} != {shared:?}"
+            );
+        }
     }
 
     #[test]
@@ -4324,8 +7597,8 @@ mod tests {
             );
             assert_eq!(inline_arbitrary.im, zero);
         }
-        // The same production entry point keeps function bodies inlined for the
-        // hyperdual backend, which cannot vectorize retained sub-evaluators.
+        // The same production entry point retains shared sub-evaluators for the
+        // hyperdual backend when `inline_numerator_functions = false`.
         let (mut dual, _) = EvaluatorStack::new_explicit_sum_with_timings(
             &[source],
             &builder,
@@ -4342,10 +7615,11 @@ mod tests {
             dual.single_parametric
                 .fn_map_entries
                 .iter()
-                .all(|entry| entry.inlining == InliningPolicy::Always)
+                .any(|entry| entry.inlining == InliningPolicy::Never)
         );
         assert!(
-            dual.single_parametric
+            !dual
+                .single_parametric
                 .f64_eager
                 .export_instructions()
                 .sub_evaluators
@@ -4362,6 +7636,114 @@ mod tests {
             .sum();
         assert!((actual.values[0].re.0 - expected).abs() < 1e-12);
         assert!((actual.values[1].re.0 - derivative).abs() < 1e-12);
+    }
+
+    #[test]
+    fn builder_marks_real_params_and_constant_dual_zeros_without_touching_complex_groups() {
+        let mut builder = ParamBuilder::<f64>::new_empty();
+        let m_real = symbol!("builder_real_test::m_real").to_atom();
+        let g_complex = symbol!("builder_real_test::g_complex").to_atom();
+        let k_loop = symbol!("builder_real_test::k_loop").to_atom();
+        let pol = symbol!("builder_real_test::pol").to_atom();
+        let extra = symbol!("builder_real_test::extra").to_atom();
+
+        builder.pairs.model_parameters = [m_real.clone(), g_complex.clone()].into_iter().collect();
+        builder.pairs.polarizations = [pol.clone()].into_iter().collect();
+        builder.pairs.loop_moms_spatial = [k_loop.clone()].into_iter().collect();
+        builder.pairs.additional_params = [extra.clone()].into_iter().collect();
+        let param_count = builder.pairs.update_ranges();
+        builder.values = vec![vec![
+            Complex::new(F(4.7), F(0.0)),
+            Complex::new(F(0.0), F(1.2)),
+            Complex::new(F(0.5), F(-0.5)),
+            Complex::new(F(1.3), F(0.0)),
+            Complex::new(F(0.2), F(0.8)),
+        ]];
+
+        let m_idx = builder.pairs.model_parameters.value_range.start;
+        let g_idx = m_idx + 1;
+        let pol_idx = builder.pairs.polarizations.value_range.start;
+        let k_idx = builder.pairs.loop_moms_spatial.value_range.start;
+        let extra_idx = builder.pairs.additional_params.value_range.start;
+
+        let zeros = builder.pairs.constant_dual_zero_components(2, param_count);
+        assert!(zeros.contains(&(m_idx, 1)));
+        assert!(zeros.contains(&(g_idx, 1)));
+        assert!(zeros.contains(&(pol_idx, 1)));
+        assert!(!zeros.contains(&(k_idx, 1)));
+        assert!(!zeros.contains(&(extra_idx, 1)));
+
+        let reals_scalar = builder.pairs.real_param_indices(
+            1,
+            param_count,
+            builder.values.first().map(Vec::as_slice),
+        );
+        assert!(reals_scalar.contains(&m_idx));
+        assert!(reals_scalar.contains(&k_idx));
+        assert!(!reals_scalar.contains(&g_idx));
+        assert!(!reals_scalar.contains(&pol_idx));
+        assert!(!reals_scalar.contains(&extra_idx));
+
+        let reals_dual = builder.pairs.real_param_indices(
+            2,
+            param_count,
+            builder.values.first().map(Vec::as_slice),
+        );
+        assert!(reals_dual.contains(&(m_idx * 2)));
+        assert!(reals_dual.contains(&(m_idx * 2 + 1)));
+        assert!(reals_dual.contains(&(k_idx * 2)));
+        assert!(reals_dual.contains(&(k_idx * 2 + 1)));
+        assert!(!reals_dual.contains(&(g_idx * 2)));
+        assert!(reals_dual.contains(&(g_idx * 2 + 1)));
+        assert!(!reals_dual.contains(&(pol_idx * 2)));
+        assert!(!reals_dual.contains(&(extra_idx * 2)));
+
+        let expr = (m_real.pow(2) + k_loop.pow(2)).pow((1, 2)) * &g_complex * &pol + &extra;
+        let mut ev = GenericEvaluator::new_from_builder(
+            [expr],
+            &builder,
+            Some(crate::utils::hyperdual_utils::simple_n_deriv_shape(1)),
+            OptimizationSettings::default(),
+            &EvaluatorSettings::default(),
+        )
+        .unwrap();
+
+        let exported = ev.f64_eager.export_instructions();
+        assert!(
+            exported.instructions.iter().any(|instr| matches!(
+                instr,
+                Instruction::Fun(_, call, true) if call.0 == Symbol::SQRT
+            )),
+            "expected sqrt(m_real^2 + k_loop^2) to be marked real"
+        );
+
+        let m = 4.7_f64;
+        let k = 1.3_f64;
+        let g = Complex::new(F(0.0), F(1.2));
+        let p = Complex::new(F(0.5), F(-0.5));
+        let e = Complex::new(F(0.2), F(0.8));
+        let de = Complex::new(F(0.3), F(-0.4));
+        let mut inputs = vec![Complex::new(F(0.0), F(0.0)); param_count * 2];
+        inputs[m_idx * 2] = Complex::new_re(F(m));
+        inputs[g_idx * 2] = g;
+        inputs[pol_idx * 2] = p;
+        inputs[k_idx * 2] = Complex::new_re(F(k));
+        inputs[k_idx * 2 + 1] = Complex::new_re(F(1.0));
+        inputs[extra_idx * 2] = e;
+        inputs[extra_idx * 2 + 1] = de;
+
+        let out = <f64 as GenericEvaluatorFloat>::get_evaluator(&mut ev)(&inputs);
+        let [DualOrNot::Dual(out)] = out.as_slice() else {
+            panic!("expected dual output");
+        };
+        let energy = (m * m + k * k).sqrt();
+        let d_energy = k / energy;
+        let expected_val = Complex::new_re(F(energy)) * g * p + e;
+        let expected_deriv = Complex::new_re(F(d_energy)) * g * p + de;
+        assert!((out.values[0].re.0 - expected_val.re.0).abs() < 1e-12);
+        assert!((out.values[0].im.0 - expected_val.im.0).abs() < 1e-12);
+        assert!((out.values[1].re.0 - expected_deriv.re.0).abs() < 1e-12);
+        assert!((out.values[1].im.0 - expected_deriv.im.0).abs() < 1e-12);
     }
 
     #[test]
@@ -5731,6 +9113,373 @@ mod tests {
         // Each body owns its contraction, including slots inside sym.
         // Sharing those indices incorrectly replaces (p.r)^2 by p^2 r^2.
         assert_eq!(actual.values, vec![Complex::new_re(F(1382400.0)); 2]);
+    }
+
+    #[test]
+    fn open_index_nontrivial_families_stay_unfused_and_deduplicate_components_and_bodies() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::open_unfused_family");
+        let x = Atom::var(symbol!("evaluator_test::open_unfused_x"));
+        let q = Atom::var(symbol!("evaluator_test::open_unfused_q"));
+        let r = Atom::var(symbol!("evaluator_test::open_unfused_r"));
+        let s = Atom::var(symbol!("evaluator_test::open_unfused_s"));
+        let a = parse_lit!(spenso::coad(8, 1));
+        let b = parse_lit!(spenso::coad(8, 2));
+        let mu = parse_lit!(spenso::mink(4, 1));
+        let nu = parse_lit!(spenso::mink(4, 2));
+        let color = function!(spenso::network::library::symbolic::ETS.metric, &a, &b);
+        let lorentz = function!(spenso::network::library::symbolic::ETS.metric, &mu, &nu);
+        let pad = (1..=80).fold(Atom::Zero, |acc, k| acc + x.pow(k));
+        assert!(pad.as_view().get_byte_size() >= OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES);
+        let tensor_basis = &color * &lorentz;
+        let definitions = [
+            (&q, &tensor_basis * (&q + &x)),
+            (&r, &tensor_basis * (&r + &pad)),
+            (&s, &tensor_basis * (&s + &pad)),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (formal, rhs))| {
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, index, formal.clone()),
+                    rhs,
+                    tags: vec![Atom::num(index)],
+                    args: vec![Indeterminate::try_from(formal.clone()).unwrap()],
+                })
+                .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+        let root = (function!(family, 0, 1) + function!(family, 0, 2)) * function!(family, 1, 3)
+            + function!(family, 0, 1) * function!(family, 2, 5);
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [x].into_iter().collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings::default();
+        let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+            &[root],
+            &builder,
+            &definitions,
+            &settings,
+            symbol!("evaluator_test::open_unfused_scalar"),
+            InliningPolicy::Always,
+        )
+        .unwrap();
+        // Distinct non-trivial open families stay unfused (no 2-arg joint body),
+        // diagonal coad(8) and spatial mink(4) copies deduplicate to 2 entries per
+        // unique family, and alpha-equivalent family 2 reuses family 1's entries.
+        assert!(prepared.reps.iter().all(|entry| entry.args.len() <= 1));
+        assert_eq!(prepared.reps.len(), 4);
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            atoms,
+            &prepared,
+            Some(crate::utils::hyperdual_utils::simple_n_deriv_shape(1)),
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+        let actual = <f64 as GenericEvaluatorFloat>::get_evaluator(&mut evaluator)(&[
+            Complex::new_re(F(1.0)),
+            Complex::new_re(F(1.0)),
+        ]);
+        let [DualOrNot::Dual(actual)] = actual.as_slice() else {
+            panic!("expected dual result")
+        };
+        assert_eq!(
+            actual.values,
+            vec![Complex::new_re(F(18_720.0)), Complex::new_re(F(733_792.0)),]
+        );
+    }
+
+    #[test]
+    fn monomial_basis_decomposition_collapses_sign_domain_calls_and_preserves_values() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::monomial_basis_family");
+        let x = Atom::var(symbol!("evaluator_test::monomial_basis_x"));
+        let w = Atom::var(symbol!("evaluator_test::monomial_basis_w"));
+        let sc = Atom::var(symbol!("evaluator_test::monomial_basis_sc"));
+        let su = Atom::var(symbol!("evaluator_test::monomial_basis_su"));
+        let st = Atom::var(symbol!("evaluator_test::monomial_basis_st"));
+        let r = Atom::var(symbol!("evaluator_test::monomial_basis_r"));
+        let su_gen = Atom::var(symbol!("evaluator_test::monomial_basis_su_gen"));
+        let st_gen = Atom::var(symbol!("evaluator_test::monomial_basis_st_gen"));
+        let sc_gen = Atom::var(symbol!("evaluator_test::monomial_basis_sc_gen"));
+
+        let mu = parse_lit!(spenso::mink(4, 1));
+        let nu = parse_lit!(spenso::mink(4, 2));
+        let lorentz = function!(spenso::network::library::symbolic::ETS.metric, &mu, &nu);
+        let pad = (1..=80).fold(Atom::Zero, |acc, k| acc + x.pow(k));
+        assert!(pad.as_view().get_byte_size() >= OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES);
+
+        // Family 0: polynomial in (sc, su, st) with higher powers su^2 and st^3.
+        // On calls where sc=1, su in {-1,1}, st in {-1,0,1}:
+        //   sc * (x + su^2 * x^2 + su * st^3 * (x + 2) + st^2 * 3)
+        // reduces to only 3 monomials: {1, st^2, su*st}.
+        let poly_body = &lorentz
+            * &sc
+            * (&x
+                + su.pow(2) * x.pow(2)
+                + &su * st.pow(3) * (&x + Atom::num(2))
+                + st.pow(2) * Atom::num(3));
+        // Family 1: distinct non-trivial open-index family (resnum analog).
+        let resnum_body = &lorentz * (&r + &pad);
+        // Family 2: alpha-equivalent to Family 0, but called on non-unit values
+        // (su=2 -> su^2=4 != 1) to verify domain-tagged alpha deduplication.
+        let poly_body_general = &lorentz
+            * &sc_gen
+            * (&x
+                + su_gen.pow(2) * x.pow(2)
+                + &su_gen * st_gen.pow(3) * (&x + Atom::num(2))
+                + st_gen.pow(2) * Atom::num(3));
+
+        let definitions = vec![
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 0, sc.clone(), su.clone(), st.clone()),
+                    rhs: poly_body,
+                    tags: vec![Atom::num(0)],
+                    args: vec![
+                        Indeterminate::try_from(sc).unwrap(),
+                        Indeterminate::try_from(su).unwrap(),
+                        Indeterminate::try_from(st).unwrap(),
+                    ],
+                })
+                .unwrap(),
+            ),
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 1, r.clone()),
+                    rhs: resnum_body,
+                    tags: vec![Atom::num(1)],
+                    args: vec![Indeterminate::try_from(r).unwrap()],
+                })
+                .unwrap(),
+            ),
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 2, sc_gen.clone(), su_gen.clone(), st_gen.clone()),
+                    rhs: poly_body_general,
+                    tags: vec![Atom::num(2)],
+                    args: vec![
+                        Indeterminate::try_from(sc_gen).unwrap(),
+                        Indeterminate::try_from(su_gen).unwrap(),
+                        Indeterminate::try_from(st_gen).unwrap(),
+                    ],
+                })
+                .unwrap(),
+            ),
+        ];
+
+        // 6 distinct sign tuples for family 0 (Const(1), UnitSign, TernarySign):
+        let sign_tuples = [
+            (1i64, -1i64, -1i64, 1i64),
+            (1, -1, 0, 2),
+            (1, -1, 1, 3),
+            (1, 1, -1, 4),
+            (1, 1, 0, 5),
+            (1, 1, 1, 6),
+        ];
+        let sum0 = Atom::add_many(
+            sign_tuples
+                .iter()
+                .map(|&(a, b, c, k)| (&w + Atom::num(k)) * function!(family, 0, a, b, c)),
+        );
+        // General-domain call on family 2 with su=2, st=2:
+        let term2 = function!(family, 2, 1, 2, 2);
+        let root = (sum0 + term2) * function!(family, 1, 3);
+
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [x.clone(), w.clone()].into_iter().collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings::default();
+        let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+            &[root],
+            &builder,
+            &definitions,
+            &settings,
+            symbol!("evaluator_test::monomial_basis_scalar"),
+            InliningPolicy::Always,
+        )
+        .unwrap();
+
+        // Family 0 (6 calls -> 3 reduced monomials) must have been decomposed
+        // into zero-argument slices (args.is_empty()), while family 1 (1 call)
+        // and family 2 (1 call on non-unit domain) keep their exact semantics.
+        let fam0_entries = prepared
+            .reps
+            .iter()
+            .filter(|entry| entry.tags.first() == Some(&Atom::num(0)))
+            .collect::<Vec<_>>();
+        assert!(!fam0_entries.is_empty());
+        assert!(
+            fam0_entries.iter().all(|entry| entry.args.is_empty()),
+            "expected zero-argument monomial slices for family 0"
+        );
+
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            atoms,
+            &prepared,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+
+        // Evaluate at x = 1.0, w = 2.0:
+        // metric(mu, nu) * metric(mu, nu) = 4 in 4D Minkowski.
+        // pad(x=1) = 80, resnum(r=3, x=1) = 83.
+        let xv = 1.0f64;
+        let wv = 2.0f64;
+        let eval_poly = |a: f64, b: f64, c: f64| {
+            a * (xv + b * b * xv * xv + b * c * c * c * (xv + 2.0) + c * c * 3.0)
+        };
+        let mut expected_scalar = 0.0f64;
+        for &(a, b, c, k) in &sign_tuples {
+            expected_scalar += (wv + k as f64) * eval_poly(a as f64, b as f64, c as f64);
+        }
+        expected_scalar += eval_poly(1.0, 2.0, 2.0);
+        let expected = 4.0 * 83.0 * expected_scalar;
+
+        let actual = scalar_value(<f64 as GenericEvaluatorFloat>::get_evaluator(
+            &mut evaluator,
+        )(&[Complex::new_re(F(xv)), Complex::new_re(F(wv))]));
+        assert!(
+            (actual.re.0 - expected).abs() <= 1e-10 * expected.abs(),
+            "expected {expected}, got {:?}",
+            actual
+        );
+        assert!(actual.im.0.abs() <= 1e-12);
+    }
+
+    #[test]
+    fn color_factoring_and_factored_disjoint_sums_collapse_color_and_preserve_values() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::color_disjoint_family");
+        let x = Atom::var(symbol!("evaluator_test::color_disjoint_x"));
+        let s1 = Atom::var(symbol!("evaluator_test::color_disjoint_s1"));
+        let s2 = Atom::var(symbol!("evaluator_test::color_disjoint_s2"));
+        let r = Atom::var(symbol!("evaluator_test::color_disjoint_r"));
+
+        // Two disjoint open-index families with fundamental color + Minkowski ports,
+        // closed by a 4-color / 4-Minkowski cograph `resnum`:
+        //   F1(s1) = g(cof(3,1), dind(cof(3,2))) * g(mink(4,1), mink(4,2)) * (s1 + pad)
+        //   F2(s2) = g(cof(3,3), dind(cof(3,4))) * g(mink(4,3), mink(4,4)) * (s2 + pad)
+        //   resnum(r) = g(cof(3,2), dind(cof(3,3))) * g(cof(3,4), dind(cof(3,1)))
+        //             * g(mink(4,1), mink(4,2)) * g(mink(4,3), mink(4,4)) * (r + x)
+        let c1 = parse_lit!(spenso::cof(3, 1));
+        let c1_d = parse_lit!(spenso::dind(spenso::cof(3, 1)));
+        let c2 = parse_lit!(spenso::cof(3, 2));
+        let c2_d = parse_lit!(spenso::dind(spenso::cof(3, 2)));
+        let c3 = parse_lit!(spenso::cof(3, 3));
+        let c3_d = parse_lit!(spenso::dind(spenso::cof(3, 3)));
+        let c4 = parse_lit!(spenso::cof(3, 4));
+        let c4_d = parse_lit!(spenso::dind(spenso::cof(3, 4)));
+        let m1 = parse_lit!(spenso::mink(4, 1));
+        let m2 = parse_lit!(spenso::mink(4, 2));
+        let m3 = parse_lit!(spenso::mink(4, 3));
+        let m4 = parse_lit!(spenso::mink(4, 4));
+        let metric = spenso::network::library::symbolic::ETS.metric;
+
+        let color1 = function!(metric, &c1, &c2_d);
+        let color2 = function!(metric, &c3, &c4_d);
+        let color_res = function!(metric, &c2, &c3_d) * function!(metric, &c4, &c1_d);
+        let lorentz1 = function!(metric, &m1, &m2);
+        let lorentz2 = function!(metric, &m3, &m4);
+        let pad = (1..=80).fold(Atom::Zero, |acc, k| acc + x.pow(k));
+        assert!(pad.as_view().get_byte_size() >= OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES);
+
+        let definitions = vec![
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 0, s1.clone()),
+                    rhs: &color1 * &lorentz1 * (&s1 + &pad),
+                    tags: vec![Atom::num(0)],
+                    args: vec![Indeterminate::try_from(s1).unwrap()],
+                })
+                .unwrap(),
+            ),
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 1, s2.clone()),
+                    rhs: &color2 * &lorentz2 * (&s2 + &pad),
+                    tags: vec![Atom::num(1)],
+                    args: vec![Indeterminate::try_from(s2).unwrap()],
+                })
+                .unwrap(),
+            ),
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 2, r.clone()),
+                    rhs: &color_res * &lorentz1 * &lorentz2 * (&r + &x),
+                    tags: vec![Atom::num(2)],
+                    args: vec![Indeterminate::try_from(r).unwrap()],
+                })
+                .unwrap(),
+            ),
+        ];
+
+        // Factored disjoint product of two additive sums multiplied by `resnum`.
+        let sum1 = Atom::num(2) * function!(family, 0, 1) + Atom::num(3) * function!(family, 0, -1);
+        let sum2 = Atom::num(5) * function!(family, 1, 1) + Atom::num(7) * function!(family, 1, -1);
+        let root = sum1 * sum2 * function!(family, 2, 4);
+
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [x].into_iter().collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings::default();
+        let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+            &[root],
+            &builder,
+            &definitions,
+            &settings,
+            symbol!("evaluator_test::color_disjoint_scalar"),
+            InliningPolicy::Always,
+        )
+        .unwrap();
+
+        // Families stay unfused (at most 1 formal argument each) and color ports
+        // collapse symbolically before Spenso (no 4-slot color/Lorentz product).
+        assert!(prepared.reps.iter().all(|entry| entry.args.len() <= 1));
+        assert!(!prepared.reps.is_empty());
+
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            atoms,
+            &prepared,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+
+        // At x = 1.0: pad = 80.
+        // Color loop: tr(I_3) = 3.
+        // Lorentz loops: (g_{m1 m2} g^{m1 m2}) * (g_{m3 m4} g^{m3 m4}) = 4 * 4 = 16.
+        // sum1 = 2*(81) + 3*(79) = 399; sum2 = 5*(81) + 7*(79) = 958; resnum = 4 + 1 = 5.
+        let expected = 3.0 * 16.0 * 399.0 * 958.0 * 5.0;
+        let actual = scalar_value(<f64 as GenericEvaluatorFloat>::get_evaluator(
+            &mut evaluator,
+        )(&[Complex::new_re(F(1.0))]));
+        assert!(
+            (actual.re.0 - expected).abs() <= 1e-10 * expected.abs(),
+            "expected {expected}, got {:?}",
+            actual
+        );
+        assert!(actual.im.0.abs() <= 1e-12);
     }
 
     #[test]
@@ -8736,6 +12485,337 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cross_evaluator_family_cache_reuses_contracted_families_and_preserves_values() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::cached_family");
+        let s = Atom::var(symbol!("evaluator_test::cached_s"));
+        let x = Atom::var(symbol!("evaluator_test::cached_x"));
+        let m1 = parse_lit!(spenso::mink(4, 101));
+        let m2 = parse_lit!(spenso::mink(4, 102));
+        let g = function!(spenso::network::library::symbolic::ETS.metric, &m1, &m2);
+        let def = Arc::new(
+            NumeratorDefinition::try_from(FnMapEntry {
+                inlining: InliningPolicy::Always,
+                is_alias: false,
+                lhs: function!(family, 0, s.clone()),
+                rhs: &g * (&s * &x + 3 * &x.pow(2)),
+                tags: vec![Atom::num(0)],
+                args: vec![Indeterminate::try_from(s.clone()).unwrap()],
+            })
+            .unwrap(),
+        );
+        let root_a: Atom = &g * (function!(family, 0, 1) + 2 * function!(family, 0, -1));
+        let root_b: Atom = &g * (3 * function!(family, 0, 1) - function!(family, 0, -1));
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [x].into_iter().collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings::default();
+        let mut cache = PreparedNumeratorFamilyCache::default();
+        let (atoms_a, prep_a) = EvaluatorStack::preprocess_numerator_families_with_cache(
+            std::slice::from_ref(&root_a),
+            &builder,
+            std::slice::from_ref(&def),
+            &settings,
+            symbol!("evaluator_test::cached_scalar_a"),
+            InliningPolicy::Always,
+            Some(&mut cache),
+        )
+        .unwrap();
+        assert_eq!(cache.misses, 1);
+        assert_eq!(cache.hits, 0);
+        let (atoms_b, prep_b) = EvaluatorStack::preprocess_numerator_families_with_cache(
+            std::slice::from_ref(&root_b),
+            &builder,
+            std::slice::from_ref(&def),
+            &settings,
+            symbol!("evaluator_test::cached_scalar_b"),
+            InliningPolicy::Always,
+            Some(&mut cache),
+        )
+        .unwrap();
+        assert_eq!(cache.misses, 1);
+        assert_eq!(cache.hits, 1);
+        let mut eval_a = GenericEvaluator::new_from_builder(
+            atoms_a,
+            &prep_a,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+        let mut eval_b = GenericEvaluator::new_from_builder(
+            atoms_b,
+            &prep_b,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+        let xv = 2.5f64;
+        let va = scalar_value(<f64 as GenericEvaluatorFloat>::get_evaluator(&mut eval_a)(
+            &[Complex::new_re(F(xv))],
+        ));
+        let vb = scalar_value(<f64 as GenericEvaluatorFloat>::get_evaluator(&mut eval_b)(
+            &[Complex::new_re(F(xv))],
+        ));
+        // g_{mu nu} g^{mu nu} = 4.
+        // root_a = 4 * ((x + 3x^2) + 2*(-x + 3x^2)) = 4 * (-x + 9x^2)
+        // root_b = 4 * (3*(x + 3x^2) - (-x + 3x^2)) = 4 * (4x + 6x^2)
+        let exp_a = 4.0 * (-xv + 9.0 * xv * xv);
+        let exp_b = 4.0 * (4.0 * xv + 6.0 * xv * xv);
+        assert!((va.re.0 - exp_a).abs() < 1e-12);
+        assert!((vb.re.0 - exp_b).abs() < 1e-12);
+    }
+
+    #[test]
+    fn disconnected_four_bispinor_family_splits_into_independent_blocks_and_preserves_values() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::split_4bis_family");
+        let s1 = Atom::var(symbol!("evaluator_test::split_s1"));
+        let s2 = Atom::var(symbol!("evaluator_test::split_s2"));
+        let x = Atom::var(symbol!("evaluator_test::split_x"));
+        let b1 = parse_lit!(spenso::bis(4, 201));
+        let b2 = parse_lit!(spenso::bis(4, 202));
+        let b3 = parse_lit!(spenso::bis(4, 203));
+        let b4 = parse_lit!(spenso::bis(4, 204));
+        let g12 = function!(spenso::network::library::symbolic::ETS.metric, &b1, &b2);
+        let g34 = function!(spenso::network::library::symbolic::ETS.metric, &b3, &b4);
+        let pad = (1..=40).fold(Atom::Zero, |acc, k| acc + x.pow(k));
+        // 4-bispinor (256-component) disconnected outer product: block1(s1) * block2(s2)
+        let resnum_rhs = (&g12 * (&s1 + &pad)) * (&g34 * (&s2 + 2 * &pad));
+        let se1_rhs = &g12 * (&s1 * &x + 1);
+        let se2_rhs = &g34 * (&s2 * &x + 3);
+        let definitions = vec![
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 0, s1.clone(), s2.clone()),
+                    rhs: resnum_rhs,
+                    tags: vec![Atom::num(0)],
+                    args: vec![
+                        Indeterminate::try_from(s1.clone()).unwrap(),
+                        Indeterminate::try_from(s2.clone()).unwrap(),
+                    ],
+                })
+                .unwrap(),
+            ),
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 1, s1.clone()),
+                    rhs: se1_rhs,
+                    tags: vec![Atom::num(1)],
+                    args: vec![Indeterminate::try_from(s1.clone()).unwrap()],
+                })
+                .unwrap(),
+            ),
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 2, s2.clone()),
+                    rhs: se2_rhs,
+                    tags: vec![Atom::num(2)],
+                    args: vec![Indeterminate::try_from(s2.clone()).unwrap()],
+                })
+                .unwrap(),
+            ),
+        ];
+        let mut root = Atom::Zero;
+        for a in [-1i64, 1] {
+            for b in [-1i64, 1] {
+                root +=
+                    function!(family, 0, a, b) * function!(family, 1, a) * function!(family, 2, b);
+            }
+        }
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [x].into_iter().collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings::default();
+        let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+            &[root],
+            &builder,
+            &definitions,
+            &settings,
+            symbol!("evaluator_test::split_4bis_scalar"),
+            InliningPolicy::Always,
+        )
+        .unwrap();
+        // Splitting avoids materializing a 256-component outer product; each
+        // diagonal 4x4 block has 4 nonzero entries (1 unique body after dedup).
+        assert!(
+            prepared.reps.len() <= 24,
+            "expected split 4x4 blocks with minimal reps, got {}",
+            prepared.reps.len()
+        );
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            atoms,
+            &prepared,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+        let xv = 0.5f64;
+        let actual = scalar_value(<f64 as GenericEvaluatorFloat>::get_evaluator(
+            &mut evaluator,
+        )(&[Complex::new_re(F(xv))]));
+        let pad_v: f64 = (1..=40).map(|k| xv.powi(k)).sum();
+        let mut expected = 0.0;
+        for a in [-1.0, 1.0] {
+            for b in [-1.0, 1.0] {
+                // Tr(g12 * g12) = 4, Tr(g34 * g34) = 4 => 16
+                expected +=
+                    16.0 * (a + pad_v) * (a * xv + 1.0) * (b + 2.0 * pad_v) * (b * xv + 3.0);
+            }
+        }
+        assert!(
+            (actual.re.0 - expected).abs() <= 1e-10 * expected.abs().max(1.0),
+            "actual={}, expected={}",
+            actual.re.0,
+            expected
+        );
+    }
+
+    #[test]
+    fn large_scalar_polynomial_family_decomposes_into_zero_arg_monomial_slices() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::large_scalar_mono_family");
+        let s1 = Atom::var(symbol!("evaluator_test::large_scalar_s1"));
+        let s2 = Atom::var(symbol!("evaluator_test::large_scalar_s2"));
+        let s3 = Atom::var(symbol!("evaluator_test::large_scalar_s3"));
+        let xs = [
+            Atom::var(symbol!("evaluator_test::large_scalar_x0")),
+            Atom::var(symbol!("evaluator_test::large_scalar_x1")),
+            Atom::var(symbol!("evaluator_test::large_scalar_x2")),
+            Atom::var(symbol!("evaluator_test::large_scalar_x3")),
+        ];
+        // Build a contracted scalar tensor whose individual scalar inputs stay
+        // below `NETWORK_SCALAR_ALIAS_MIN_BYTES` (no scalar aliases) while the
+        // contracted scalar body exceeds `MONOMIAL_BASIS_MAX_COMPONENT_BYTES`
+        // (64 KiB) and fits `MONOMIAL_BASIS_MAX_SCALAR_BYTES`.
+        let metric = spenso::network::library::symbolic::ETS.metric;
+        let mut rhs_terms = Vec::with_capacity(28);
+        let mut expected_scalar_poly = Atom::Zero;
+        for k in 0..28i64 {
+            let mut p_terms = Vec::with_capacity(36);
+            for b in 0..6i64 {
+                for c in 0..6i64 {
+                    let coeff = 1 + k + 2 * b + 3 * c;
+                    p_terms.push(Atom::num(coeff) * xs[0].pow(k) * xs[1].pow(b) * xs[2].pow(c));
+                }
+            }
+            let pk = Atom::add_many(p_terms);
+            let chunk_raw: Atom =
+                &s1 * &pk + &s2 * (&pk + xs[3].pow(k + 1)) + &s3 * (&pk + 2 * xs[3].pow(k + 1));
+            let chunk = chunk_raw.expand();
+            assert!(
+                chunk.as_view().get_byte_size() < NETWORK_SCALAR_ALIAS_MIN_BYTES,
+                "chunk {k} bytes = {}",
+                chunk.as_view().get_byte_size()
+            );
+            expected_scalar_poly += 4 * &chunk;
+            let mu_k = function!(symbol!("spenso::mink"), 4, 200 + 2 * k);
+            let nu_k = function!(symbol!("spenso::mink"), 4, 201 + 2 * k);
+            rhs_terms
+                .push(chunk * function!(metric, &mu_k, &nu_k) * function!(metric, &nu_k, &mu_k));
+        }
+        assert!(
+            expected_scalar_poly.as_view().get_byte_size() > MONOMIAL_BASIS_MAX_COMPONENT_BYTES,
+            "contracted scalar bytes = {}",
+            expected_scalar_poly.as_view().get_byte_size()
+        );
+        let rhs = Atom::add_many(rhs_terms);
+        let def = Arc::new(
+            NumeratorDefinition::try_from(FnMapEntry {
+                inlining: InliningPolicy::Always,
+                is_alias: false,
+                lhs: function!(family, 0, s1.clone(), s2.clone(), s3.clone()),
+                rhs,
+                tags: vec![Atom::num(0)],
+                args: vec![
+                    Indeterminate::try_from(s1).unwrap(),
+                    Indeterminate::try_from(s2).unwrap(),
+                    Indeterminate::try_from(s3).unwrap(),
+                ],
+            })
+            .unwrap(),
+        );
+        let mut root = Atom::Zero;
+        for a in [-1i64, 1] {
+            for b in [-1i64, 1] {
+                for c in [-1i64, 1] {
+                    root += Atom::num(a + 2 * b + 3 * c + 7) * function!(family, 0, a, b, c);
+                }
+            }
+        }
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = xs.into_iter().collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings::default();
+        let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+            &[root],
+            &builder,
+            &[def],
+            &settings,
+            symbol!("evaluator_test::large_scalar_mono_scalar"),
+            InliningPolicy::Always,
+        )
+        .unwrap();
+        // Should decompose into 3 zero-argument monomial slices (s1, s2, s3), all inlined.
+        assert_eq!(prepared.reps.len(), 3);
+        assert!(prepared.reps.iter().all(|e| e.args.is_empty()));
+        assert!(
+            prepared
+                .reps
+                .iter()
+                .all(|e| e.inlining == InliningPolicy::Always)
+        );
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            atoms,
+            &prepared,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+        let xvs = [0.2f64, 0.3, 0.4, 0.5];
+        let actual = scalar_value(<f64 as GenericEvaluatorFloat>::get_evaluator(
+            &mut evaluator,
+        )(&xvs.map(|v| Complex::new_re(F(v)))));
+        let mut expected = 0.0;
+        for a in [-1.0, 1.0] {
+            for b in [-1.0, 1.0] {
+                for c in [-1.0, 1.0] {
+                    let mut sum_k = 0.0;
+                    for k in 0..28i32 {
+                        let mut pk_v = 0.0;
+                        for bi in 0..6i32 {
+                            for ci in 0..6i32 {
+                                pk_v += (1 + k + 2 * bi + 3 * ci) as f64
+                                    * xvs[0].powi(k)
+                                    * xvs[1].powi(bi)
+                                    * xvs[2].powi(ci);
+                            }
+                        }
+                        let shift = xvs[3].powi(k + 1);
+                        sum_k += 4.0 * (a * pk_v + b * (pk_v + shift) + c * (pk_v + 2.0 * shift));
+                    }
+                    expected += (a + 2.0 * b + 3.0 * c + 7.0) * sum_k;
+                }
+            }
+        }
+        assert!(
+            (actual.re.0 - expected).abs() <= 1e-10 * expected.abs().max(1.0),
+            "actual={}, expected={}",
+            actual.re.0,
+            expected
+        );
     }
 
     #[test]

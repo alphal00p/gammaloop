@@ -94,6 +94,15 @@ impl Local3DCts {
         }
     }
 
+    pub(crate) fn projected(&self) -> Result<&Projected4dCts> {
+        match self {
+            Self::Projected4d(projected) => Ok(projected),
+            _ => Err(eyre!(
+                "direct local-3D counterterms are not projected local-4D coefficients"
+            )),
+        }
+    }
+
     pub(crate) fn projection_paths(&self) -> Vec<Local3DProjectionPath> {
         match self {
             Self::Direct(direct) => direct.projection_paths(),
