@@ -570,6 +570,11 @@ let args = arg.pos().map(to-eq).join("")
 
 static DUMMYCOUNTER: AtomicUsize = AtomicUsize::new(0);
 static OPEN_OWNER: AtomicUsize = AtomicUsize::new(0);
+
+/// The number of dummy indices created so far in this process (all threads).
+pub fn dummy_counter() -> usize {
+    DUMMYCOUNTER.load(Ordering::Relaxed)
+}
 /// A type that represents the name of an index in a tensor.
 #[derive(
     Debug,

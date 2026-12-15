@@ -45,6 +45,7 @@ pub(crate) mod structure_inference;
 use structure_inference::TensorialSyntax;
 pub use structure_inference::{AtomStructureExt, ChainNestingError, StructureFromAtom};
 mod materialization;
+pub use materialization::materialize_schoonschip_direct;
 mod tensor_from_expression;
 pub use tensor_from_expression::{TensorFromExpression, TensorLibraryFor};
 

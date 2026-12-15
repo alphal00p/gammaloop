@@ -1721,6 +1721,317 @@ impl ChainExpansion {
     }
 }
 
+/// Direct Schoonschip shorthand materialization without building a full tensor
+/// network.
+///
+/// Equivalent to `parse_to_symbolic_net(settings).simple_execute()` when
+/// `expression` contains no `trace`, `chain`, `pure_scalar`, no tensor, slot or
+/// shorthand inside a `Pow`, and every `Add` passes joint open-slot interface
+/// validation. Returns `None` otherwise, so callers can fall back to the full
+/// validated network parser (which preserves its `IncompatibleSummand` and
+/// non-scalar-power refusals).
+pub fn materialize_schoonschip_direct<Aind: AbsInd + DummyAind + ParseableAind>(
+    expression: AtomView<'_>,
+    mode: SchoonschipExpansionMode,
+) -> Option<Atom> {
+    if expression.contains_symbol(SPENSO_TAG.trace)
+        || expression.contains_symbol(SPENSO_TAG.chain)
+        || expression.contains_symbol(SPENSO_TAG.pure_scalar)
+    {
+        return None;
+    }
+
+    // Validate joint open-slot interfaces on every `Add` node:
+    // decline to the full network parser if any summand has concrete slots,
+    // slot multiplicity >= 3, slots inside `Pow`, or mismatched open-slot sets
+    // across summands of an `Add` (so `IncompatibleSummand` is never bypassed).
+    fn check_interfaces(view: AtomView<'_>) -> Option<Vec<(Symbol, Atom, Atom, bool)>> {
+        use ahash::AHashMap;
+
+        fn add_slot_counts(
+            v: AtomView<'_>,
+            matcher: &mut SlotMatcher,
+            counts: &mut AHashMap<(Symbol, Atom, Atom), (usize, usize)>,
+        ) -> Option<()> {
+            match v {
+                AtomView::Add(_) => {
+                    let sub_open = check_interfaces(v)?;
+                    for (rep, dim, idx, dual) in sub_open {
+                        let entry = counts.entry((rep, dim, idx)).or_insert((0, 0));
+                        if dual {
+                            entry.1 += 1;
+                        } else {
+                            entry.0 += 1;
+                        }
+                        if entry.0 + entry.1 > 2 {
+                            return None;
+                        }
+                    }
+                    Some(())
+                }
+                AtomView::Pow(_) => {
+                    let mut has_rep = false;
+                    v.visitor(&mut |n| {
+                        if !matches!(matcher.classify(n), SlotMatch::Other) {
+                            has_rep = true;
+                            return false;
+                        }
+                        true
+                    });
+                    if has_rep {
+                        return None;
+                    }
+                    Some(())
+                }
+                AtomView::Mul(m) => {
+                    for f in m.iter() {
+                        add_slot_counts(f, matcher, counts)?;
+                    }
+                    Some(())
+                }
+                AtomView::Fun(f) => {
+                    // Match `TensorialSyntax::function_is_tensorial`:
+                    // scalar metadata functions own opaque arguments, not tensor slots.
+                    let sym = f.get_symbol();
+                    let tags = matcher.tags();
+                    if tags.is_scalar_metadata(sym) || sym == tags.pure_scalar || sym == tags.scalar
+                    {
+                        return Some(());
+                    }
+                    match matcher.classify(v) {
+                        SlotMatch::Explicit(slot) => {
+                            if slot.is_concrete_index() {
+                                return None;
+                            }
+                            let rep = slot.representation();
+                            let key = (
+                                rep.head(),
+                                slot.dimension().to_owned(),
+                                slot.index().to_owned(),
+                            );
+                            let entry = counts.entry(key).or_insert((0, 0));
+                            if rep.is_dual() {
+                                entry.1 += 1;
+                            } else {
+                                entry.0 += 1;
+                            }
+                            if entry.0 + entry.1 > 2 {
+                                return None;
+                            }
+                            return Some(());
+                        }
+                        SlotMatch::Opaque => {
+                            // Compact vector / bare representation inside a sum
+                            // needs network-level inference for its open slot.
+                            return None;
+                        }
+                        SlotMatch::Other => {}
+                    }
+                    for a in f.iter() {
+                        add_slot_counts(a, matcher, counts)?;
+                    }
+                    Some(())
+                }
+                _ => Some(()),
+            }
+        }
+
+        fn extract_open(
+            counts: AHashMap<(Symbol, Atom, Atom), (usize, usize)>,
+        ) -> Option<ahash::AHashSet<(Symbol, Atom, Atom, bool)>> {
+            let mut open = ahash::AHashSet::new();
+            for ((rep, dim, idx), (bc, dc)) in counts {
+                match (bc, dc) {
+                    (1, 0) => {
+                        open.insert((rep, dim, idx, false));
+                    }
+                    (0, 1) => {
+                        open.insert((rep, dim, idx, true));
+                    }
+                    (2, 0) if rep.has_tag(&SPENSO_TAG.self_dual) => {}
+                    (1, 1) if rep.has_tag(&SPENSO_TAG.dualizable) => {}
+                    _ => return None,
+                }
+            }
+            Some(open)
+        }
+
+        let mut matcher = SlotMatcher::default();
+        match view {
+            AtomView::Add(a) => {
+                let mut expected: Option<ahash::AHashSet<(Symbol, Atom, Atom, bool)>> = None;
+                for t in a.iter() {
+                    let mut counts: AHashMap<(Symbol, Atom, Atom), (usize, usize)> =
+                        AHashMap::new();
+                    add_slot_counts(t, &mut matcher, &mut counts)?;
+                    let open = extract_open(counts)?;
+                    if let Some(ref exp) = expected {
+                        if *exp != open {
+                            return None;
+                        }
+                    } else {
+                        expected = Some(open);
+                    }
+                }
+                Some(expected.map_or_else(Vec::new, |s| s.into_iter().collect()))
+            }
+            other => {
+                let mut counts: AHashMap<(Symbol, Atom, Atom), (usize, usize)> = AHashMap::new();
+                add_slot_counts(other, &mut matcher, &mut counts)?;
+                Some(extract_open(counts)?.into_iter().collect())
+            }
+        }
+    }
+
+    // Only pay the interface check when `Add` is present; single-monomial
+    // expressions have no cross-summand compatibility constraint.
+    fn has_add(v: AtomView<'_>) -> bool {
+        let mut found = false;
+        v.visitor(&mut |n| {
+            if matches!(n, AtomView::Add(_)) {
+                found = true;
+                return false;
+            }
+            true
+        });
+        found
+    }
+
+    let state = ParseState::<Aind>::default();
+    let mat = SchoonschipMaterializer::with_mode(&state, mode);
+
+    // Return true if `v` contains any non-scalar tensor or slot (matching
+    // `TensorialSyntax::function_is_tensorial`). Any `Pow`
+    // containing a tensor/slot declines onto the full network parser so
+    // non-scalar negative powers (e.g. `V(a)^(-1)`) and non-self-dual powers
+    // receive identical parser refusals.
+    fn contains_tensor_or_slot(v: AtomView<'_>, matcher: &mut SlotMatcher) -> bool {
+        match v {
+            AtomView::Fun(f) => {
+                let sym = f.get_symbol();
+                let tags = matcher.tags();
+                if tags.is_scalar_metadata(sym) || sym == tags.pure_scalar || sym == tags.scalar {
+                    return false;
+                }
+                if matches!(
+                    matcher.classify(v),
+                    SlotMatch::Explicit(_) | SlotMatch::Opaque
+                ) {
+                    return true;
+                }
+                if sym.has_attributes_of(tags.rep_)
+                    || sym == tags.chain
+                    || sym == tags.trace
+                    || sym == tags.dot
+                {
+                    return true;
+                }
+                f.iter().any(|a| contains_tensor_or_slot(a, matcher))
+            }
+            AtomView::Add(a) => a.iter().any(|t| contains_tensor_or_slot(t, matcher)),
+            AtomView::Mul(m) => m.iter().any(|f| contains_tensor_or_slot(f, matcher)),
+            AtomView::Pow(p) => {
+                let (b, e) = p.get_base_exp();
+                contains_tensor_or_slot(b, matcher) || contains_tensor_or_slot(e, matcher)
+            }
+            _ => false,
+        }
+    }
+
+    // Quick scan: classify into NoShorthand / HasShorthand / Unsupported (Pow with tensor or shorthand).
+    fn scan<A: AbsInd + DummyAind + ParseableAind>(
+        view: AtomView<'_>,
+        mat: &SchoonschipMaterializer<'_, A, ()>,
+    ) -> Option<bool> {
+        match view {
+            AtomView::Add(a) => {
+                let mut found = false;
+                for t in a.iter() {
+                    found |= scan(t, mat)?;
+                }
+                Some(found)
+            }
+            AtomView::Mul(m) => {
+                let mut found = false;
+                for f in m.iter() {
+                    found |= scan(f, mat)?;
+                }
+                Some(found)
+            }
+            AtomView::Pow(p) => {
+                let (base, exp) = p.get_base_exp();
+                if scan(base, mat)? || scan(exp, mat)? {
+                    return None;
+                }
+                let mut matcher = mat.state.matcher.borrow_mut();
+                if contains_tensor_or_slot(base, &mut matcher)
+                    || contains_tensor_or_slot(exp, &mut matcher)
+                {
+                    return None;
+                }
+                Some(false)
+            }
+            AtomView::Fun(_) => Some(mat.contains_schoonschip_shorthand(view)),
+            _ => Some(false),
+        }
+    }
+
+    let has_shorthand = scan(expression, &mat)?;
+    if !has_shorthand {
+        if has_add(expression) {
+            check_interfaces(expression)?;
+        }
+        return Some(expression.to_owned());
+    }
+
+    state.reserve_indices(expression);
+
+    fn rewrite<A: AbsInd + DummyAind + ParseableAind>(
+        view: AtomView<'_>,
+        mat: &SchoonschipMaterializer<'_, A, ()>,
+        depth: usize,
+    ) -> Option<Atom> {
+        if depth > 16 {
+            return None;
+        }
+        match view {
+            AtomView::Add(a) => {
+                let mut terms = Vec::with_capacity(a.get_nargs());
+                for t in a.iter() {
+                    terms.push(rewrite(t, mat, depth)?);
+                }
+                Some(Atom::add_many(terms))
+            }
+            AtomView::Mul(m) => {
+                let mut factors = Vec::with_capacity(m.get_nargs());
+                for f in m.iter() {
+                    factors.push(rewrite(f, mat, depth)?);
+                }
+                Some(Atom::mul_many(factors))
+            }
+            AtomView::Fun(_) => {
+                if mat.contains_schoonschip_shorthand(view) {
+                    let expanded = mat.materialize_shorthand(view);
+                    if expanded.as_view() == view {
+                        Some(expanded)
+                    } else {
+                        rewrite(expanded.as_view(), mat, depth + 1)
+                    }
+                } else {
+                    Some(view.to_owned())
+                }
+            }
+            _ => Some(view.to_owned()),
+        }
+    }
+
+    let rewritten = rewrite(expression, &mat, 0)?;
+    if has_add(rewritten.as_view()) {
+        check_interfaces(rewritten.as_view())?;
+    }
+    Some(rewritten)
+}
+
 #[cfg(test)]
 mod tests {
     use symbolica::{atom::Symbol, function, symbol};
@@ -1728,6 +2039,7 @@ mod tests {
     use super::*;
     use crate::{
         broadcast_symbol,
+        network::parsing::NetworkParse,
         structure::{
             abstract_index::AbstractIndex,
             representation::{Minkowski, RepName},
@@ -2255,5 +2567,115 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn materialize_direct_declines_incompatible_summands_and_triple_slots() {
+        let rep = mink4();
+        let a = rep
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(1))
+            .to_atom();
+        let b = rep
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(2))
+            .to_atom();
+        let c = rep
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(3))
+            .to_atom();
+        let v = SPENSO_TAG.tensor_symbol("direct_mat_vec");
+        let t = SPENSO_TAG.tensor_symbol("direct_mat_t2");
+        let va = FunctionBuilder::new(v).add_arg(&a).finish();
+        let vb = FunctionBuilder::new(v).add_arg(&b).finish();
+        let tab = FunctionBuilder::new(t).add_arg(&a).add_arg(&b).finish();
+
+        // Mismatched open indices and rank mismatch must decline (None)
+        // so the full network path raises IncompatibleSummand.
+        let mismatched = &va + &vb;
+        assert!(
+            materialize_schoonschip_direct::<AbstractIndex>(
+                mismatched.as_view(),
+                SchoonschipExpansionMode::full(),
+            )
+            .is_none()
+        );
+        let rank_mismatch = &va + &tab;
+        assert!(
+            materialize_schoonschip_direct::<AbstractIndex>(
+                rank_mismatch.as_view(),
+                SchoonschipExpansionMode::full(),
+            )
+            .is_none()
+        );
+
+        // Multiplicity >= 3 in a summand must decline.
+        let triple = (&va * &va * &va) + &va;
+        assert!(
+            materialize_schoonschip_direct::<AbstractIndex>(
+                triple.as_view(),
+                SchoonschipExpansionMode::full(),
+            )
+            .is_none()
+        );
+
+        // Compatible sum passes cleanly.
+        let v_c = FunctionBuilder::new(v).add_arg(&c).finish();
+        let t_ac = FunctionBuilder::new(t).add_arg(&a).add_arg(&c).finish();
+        let compatible = &va + (&t_ac * &v_c);
+        assert!(
+            materialize_schoonschip_direct::<AbstractIndex>(
+                compatible.as_view(),
+                SchoonschipExpansionMode::full(),
+            )
+            .is_some()
+        );
+
+        // Scalar-tagged `S(a) + V(a)` must decline (scalar + vector)
+        // just as `parse_to_symbolic_net` refuses it.
+        let s_meta = symbol!("direct_mat_scalar_meta"; Scalar);
+        let sa = FunctionBuilder::new(s_meta).add_arg(&a).finish();
+        let scalar_plus_vec = &sa + &va;
+        assert!(
+            materialize_schoonschip_direct::<AbstractIndex>(
+                scalar_plus_vec.as_view(),
+                SchoonschipExpansionMode::full(),
+            )
+            .is_none(),
+            "S(a) + V(a) must decline onto the full parser"
+        );
+        assert!(
+            scalar_plus_vec
+                .as_view()
+                .parse_to_atom_net::<AbstractIndex>(&ParseSettings::default())
+                .is_err(),
+            "full parser must reject S(a) + V(a)"
+        );
+
+        // `V(a)^(-1)` without shorthand or Add must decline onto the
+        // full parser (which refuses negative powers of non-scalars), whereas
+        // `S(a)^(-1)` (scalar metadata) remains allowed.
+        let vec_inv = va.pow(Atom::num(-1));
+        assert!(
+            materialize_schoonschip_direct::<AbstractIndex>(
+                vec_inv.as_view(),
+                SchoonschipExpansionMode::full(),
+            )
+            .is_none(),
+            "V(a)^(-1) must decline onto the full parser"
+        );
+        assert!(
+            vec_inv
+                .as_view()
+                .parse_to_atom_net::<AbstractIndex>(&ParseSettings::default())
+                .is_err(),
+            "full parser must reject V(a)^(-1)"
+        );
+        let scalar_inv = sa.pow(Atom::num(-1));
+        assert!(
+            materialize_schoonschip_direct::<AbstractIndex>(
+                scalar_inv.as_view(),
+                SchoonschipExpansionMode::full(),
+            )
+            .is_some(),
+            "scalar metadata S(a)^(-1) remains valid"
+        );
     }
 }
