@@ -111,6 +111,17 @@ pub(super) fn evaluate(
         }
     }
 
+    finalize(&matched, settings, raw_masters, options)
+}
+
+/// Normalise and materialise the reduced masters of `matched` (shared by the
+/// existing kernel and the cached fast route).
+pub(super) fn finalize(
+    matched: &MatchedScalarFamily,
+    settings: &VakintSettings,
+    raw_masters: Atom,
+    options: &RustRedEvaluationOptions,
+) -> Result<Atom, RustRedEvaluationError> {
     let loop_count =
         i64::try_from(matched.loop_count).map_err(|_| RustRedEvaluationError::Reduction {
             detail: "matched loop count does not fit Vakint's normalization exponent".to_owned(),

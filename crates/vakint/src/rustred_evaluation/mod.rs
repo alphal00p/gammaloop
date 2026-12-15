@@ -5,7 +5,9 @@
 //! successful evaluation is not an unrestricted family-closure claim.
 
 mod artifact;
+pub(crate) mod canonical_ibp_cache;
 pub mod fast_laurent;
+mod fast_path;
 mod four_loop;
 mod matching;
 mod materialize;
@@ -25,7 +27,21 @@ use thiserror::Error;
 
 use crate::{ReplacementRules, Topology, Vakint, VakintError, VakintSettings};
 
+pub use fast_path::{
+    FastPathShadow, FastPathShadowVerdict, clear_fast_path_caches, fast_path_cache_stats,
+    fast_path_counters, fast_path_shadow_counts,
+};
 use matching::MatchedScalarFamily;
+
+/// The scalar kernel used by `VakintTerm::evaluate_integral_with`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScalarKernel {
+    /// The configured evaluation order, unchanged.
+    Existing,
+    /// The cached RustRed route for one- to three-loop scalar vacuum
+    /// integrals; any other kernel declines.
+    FastScalarVacuum,
+}
 
 /// Options for the FORM-independent RustRed scalar-integral evaluator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,5 +140,29 @@ impl Vakint {
         MatchedScalarFamily::try_new(integral_specs)?
             .evaluate(settings, numerator, options)
             .map_err(Into::into)
+    }
+}
+
+impl Vakint {
+    /// The kernel value [`Self::rustred_evaluate`] returns, computed by the
+    /// cached fast route, or `None` when the route declines (four loops, an
+    /// unmatched family, unsupported numerators or data, or any error: the
+    /// existing kernel then decides).
+    pub(crate) fn rustred_evaluate_fast(
+        &self,
+        settings: &VakintSettings,
+        numerator: AtomView,
+        integral_specs: &ReplacementRules,
+        options: &RustRedEvaluationOptions,
+    ) -> Option<Atom> {
+        if integral_specs.canonical_topology.get_integral().n_loops == 4 {
+            return None;
+        }
+        let matched = MatchedScalarFamily::try_new(integral_specs).ok()?;
+        let value = fast_path::evaluate(&matched, settings, numerator, options)
+            .ok()
+            .flatten()?;
+        crate::citations::USED_CITATIONS.record(crate::citations::CitationSource::RustRed);
+        Some(value)
     }
 }
