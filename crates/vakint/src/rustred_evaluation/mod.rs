@@ -5,6 +5,7 @@
 //! successful evaluation is not an unrestricted family-closure claim.
 
 mod artifact;
+pub mod fast_laurent;
 mod four_loop;
 mod matching;
 mod materialize;
