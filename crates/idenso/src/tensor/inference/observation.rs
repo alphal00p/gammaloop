@@ -9,7 +9,8 @@ use super::tests::{
 };
 use super::{InferenceResult, InterfaceInference, LeafInference, TensorInferenceError};
 use crate::color::CS;
-use crate::dirac::AGS;
+use crate::dirac::{AGS, BmhvEmbeddings};
+use crate::epsilon::EPSILON_SYMBOL;
 use crate::tensor::TensorProofs;
 use crate::tensor::composition;
 use crate::tensor::composition::ExplicitIndexOccurrences;
@@ -347,6 +348,7 @@ impl InterfaceInference {
                 .collect();
         }
         (head == AGS.gamma0
+            || BmhvEmbeddings::contains(head)
             || Self::is_builtin_tensor(head)
             || (admit_direct_ports && composition::is_tensor_leaf_head(head)))
         .then(|| {
@@ -386,9 +388,7 @@ impl InterfaceInference {
         if !Self::has_special_port_signature(head)
             && function.iter().enumerate().any(|(position, argument)| {
                 !Self::is_constructor_port::<Aind>(argument, slots)
-                    && !(head == AGS.gamma
-                        && function.get_nargs() == 3
-                        && position == 2
+                    && !(Self::consumes_compact_vector(function, position)
                         && Self::is_compact_gamma_vector::<Aind>(argument, slots))
                     && match slots.concrete_component(argument) {
                         Some(component) => component.is_err(),
@@ -411,6 +411,15 @@ impl InterfaceInference {
             }
         }
         Some(ports)
+    }
+
+    /// Whether the argument at `position` can be a compact vector contracted
+    /// with that port: a slash, a Levi-Civita axis or a BMHV embedding axis.
+    fn consumes_compact_vector(function: FunView<'_>, position: usize) -> bool {
+        let head = function.get_symbol();
+        (head == AGS.gamma && function.get_nargs() == 3 && position == 2)
+            || head == *EPSILON_SYMBOL
+            || BmhvEmbeddings::contains(head)
     }
 
     /// A slash consumes one compact vector, with an optional scalar weight.
