@@ -16,18 +16,15 @@ use gammaloop_api::state::ProcessRef;
 use gammaloop_integration_tests::{
     CLIState, SERIAL_TEST_LOCK, clean_test, get_example_cli, get_tests_workspace_path,
 };
-use gammalooprs::integrands::process::ProcessIntegrand;
 use gammalooprs::observables::HistogramSnapshot;
-use gammalooprs::settings::global::VectorPolarizationSumGauge;
 use gammalooprs::uv::lorentz::UvLorentzScheme;
-use gammalooprs::uv::settings::{ApproximationType, FinalIntegrandDimension};
-use gammalooprs::uv::uv_graph::UVE;
-use gammalooprs::uv::{CTIdentifier, CTRenormalizationRule};
-use linnet::half_edge::involution::HedgePair;
 use serde_json::Value;
-use which::which;
+
+use crate::massive_quark_pair::{self, DoubleTriangle};
 
 const GEV_SQUARED_TO_PICOBARN: f64 = 0.389379304e9;
+const TOP_PDG: isize = 6;
+const PHOTON_PDG: isize = 22;
 
 /// Table 2 of the thesis; the remaining electroweak parameters follow from
 /// `G_F`, `alpha(M_Z)` and `M_Z` as in the UFO SM (`MW`, `sw2`).
@@ -625,53 +622,9 @@ fn epem_az_ttx_lo_high_statistics_probe() -> Result<()> {
     Ok(())
 }
 
-/// The NLO generation settings shared with `gamma_star_ttx`'s pole-mass route:
-/// MUV local UV counterterms, the OS top self-energy, threshold subtraction and
-/// Feynman-gauge polarization sums, with the requested Lorentz scheme.
+/// [`massive_quark_pair::nlo_cli`] for the OS top quark, with the width-free Z of table 2.
 fn nlo_cli(test_root: &Path, scheme: UvLorentzScheme) -> Result<CLIState> {
-    let mut cli = get_example_cli(
-        "epem_a_ddx/NLO/epem_a_ddx_NLO.toml",
-        &[],
-        Some(test_root.join("state")),
-        None,
-        true,
-    )?;
-    {
-        let generation = &mut cli.cli_settings.global.generation;
-        generation.orientation_pattern = Default::default();
-        generation.explicit_orientation_sum_only = true;
-        generation
-            .tropical_subgraph_table
-            .disable_tropical_generation = true;
-        generation.threshold_subtraction.enable_thresholds = true;
-        generation.threshold_subtraction.disable_integrated_ct = false;
-        generation.vector_polarization_sum_gauge = VectorPolarizationSumGauge::Feynman;
-        let uv = &mut generation.uv;
-        uv.softct = false;
-        uv.generate_integrated = true;
-        uv.subtract_uv = true;
-        uv.final_integrand = FinalIntegrandDimension::ThreeD;
-        uv.local_uv_cts_from_expanded_4d_integrands = false;
-        uv.renormalization_prescription.log_divergent = ApproximationType::MUV;
-        uv.renormalization_prescription.massive_power_divergent = ApproximationType::MUV;
-        uv.renormalization_prescription.massless_power_divergent = ApproximationType::MUV;
-        uv.renormalization_prescription.overrides = vec![CTRenormalizationRule::new(
-            CTIdentifier::new(
-                [-6, 6].into_iter().collect(),
-                Some([6, 21].into_iter().collect()),
-            ),
-            ApproximationType::OS,
-        )];
-        uv.vakint.normalization = "MSbar".to_string();
-        uv.vakint.additional_normalization = "1".to_string();
-        uv.vakint.form_exe_path = which("form")?.display().to_string();
-        uv.lorentz_scheme = scheme;
-    }
-    cli.default_runtime_settings
-        .subtraction
-        .disable_threshold_subtraction = false;
-    cli.run_command("import model sm-default.json")?;
-    cli.run_command("run set_model_parameters")?;
+    let mut cli = massive_quark_pair::nlo_cli(test_root, TOP_PDG, scheme)?;
     cli.run_command(&format!("set model WZ={}", TABLE_2.z_width))?;
     Ok(cli)
 }
@@ -778,25 +731,6 @@ fn epem_az_ttx_nlo_axial_vertex_needs_a_chiral_scheme() -> Result<()> {
     Ok(())
 }
 
-/// Generation and runtime settings that subtract the thresholds coinciding with physical cuts.
-///
-/// On the vertex-correction supergraphs each two-body `t t~` cut carries a `t t~` threshold of
-/// its one-loop side. Without its counterterm, the threshold's `1/(|q| - |p|)` pole cancels
-/// between the two cuts only in inclusive observables. The counterterm can become pinched by the
-/// soft gluon, so its local part is damped there; this keeps the subtraction exact.
-fn subtract_cut_thresholds(cli: &mut CLIState) {
-    cli.cli_settings
-        .global
-        .generation
-        .threshold_subtraction
-        .skip_thresholds_that_are_cuts = false;
-    cli.default_runtime_settings
-        .subtraction
-        .local_ct_settings
-        .soft_pinch_damping
-        .enabled = true;
-}
-
 /// Per-cut real weights of one momentum-space point of one supergraph, keyed by cut ID.
 fn cut_weights(
     cli: &mut CLIState,
@@ -835,101 +769,6 @@ fn cut_weights(
     Ok(weights)
 }
 
-/// The double-triangle supergraph with the photon on both sides, identified by its structure.
-struct PhotonDoubleTriangle {
-    graph_id: usize,
-    /// Cut IDs of the two `t t~` cuts, through the tops of momentum `p` and `q`.
-    two_body_cuts: [u64; 2],
-    /// Loop signatures of a top on each two-body cut, oriented so that the gluon
-    /// carries their difference.
-    top_signatures: [[f64; 2]; 2],
-}
-
-impl PhotonDoubleTriangle {
-    fn resolve(cli: &CLIState, process: &str) -> Result<Self> {
-        let (process_id, name) = cli.state.find_integrand_ref(
-            Some(&ProcessRef::Unqualified(process.to_string())),
-            Some(&"NLO".to_string()),
-        )?;
-        let resolved = cli.state.process_list.get_integrand(process_id, &name)?;
-        let ProcessIntegrand::CrossSection(integrand) = resolved.require_generated()? else {
-            return Err(eyre!("{process} must be a cross section"));
-        };
-        let mut matches = Vec::new();
-        for (graph_id, term) in integrand.data.graph_terms.iter().enumerate() {
-            let mut edges = BTreeMap::<isize, Vec<_>>::new();
-            for (pair, edge, data) in term.graph.underlying.iter_edges() {
-                let HedgePair::Paired { source, sink } = pair else {
-                    continue;
-                };
-                let pdg = data
-                    .data
-                    .particle_pdg_code(&term.graph.model)
-                    .ok_or_else(|| eyre!("edge {edge} has no PDG code"))?;
-                let mut ends = [source, sink].map(|hedge| term.graph.underlying.node_id(hedge));
-                ends.sort();
-                edges.entry(pdg.abs()).or_default().push((edge, ends));
-            }
-            let count = |pdg| edges.get(&pdg).map_or(0, Vec::len);
-            if (count(6), count(21), count(22)) != (4, 1, 2) {
-                continue;
-            }
-            let (gluon, gluon_ends) = edges[&21][0];
-            // A top parallel to the gluon is a self-energy insertion.
-            if edges[&6].iter().any(|(_, ends)| *ends == gluon_ends) {
-                continue;
-            }
-            let loops = |edge| {
-                term.graph.loop_momentum_basis.edge_signatures[edge]
-                    .internal
-                    .iter()
-                    .map(|sign| f64::from(*sign as i8))
-                    .collect::<Vec<_>>()
-            };
-            let two_body = term
-                .cut_esurface
-                .iter()
-                .enumerate()
-                .filter(|(_, surface)| surface.energies.len() == 2)
-                .map(|(cut, surface)| (cut as u64, loops(surface.energies[0])))
-                .collect::<Vec<_>>();
-            let [(p_cut, p), (q_cut, q)] = two_body.as_slice() else {
-                return Err(eyre!("expected two t t~ cuts, found {two_body:?}"));
-            };
-            let gluon = loops(gluon);
-            let p = [p[0], p[1]];
-            let q = [1.0, -1.0]
-                .map(|sign| [sign * q[0], sign * q[1]])
-                .into_iter()
-                .find(|q| {
-                    [1.0, -1.0]
-                        .iter()
-                        .any(|sign| (0..2).all(|i| gluon[i] == sign * (q[i] - p[i])))
-                })
-                .ok_or_else(|| eyre!("the gluon must carry the difference of the tops"))?;
-            matches.push(Self {
-                graph_id,
-                two_body_cuts: [*p_cut, *q_cut],
-                top_signatures: [p, q],
-            });
-        }
-        let found = matches.len();
-        match matches.pop() {
-            Some(triangle) if found == 1 => Ok(triangle),
-            _ => Err(eyre!("{process} has {found} photon double triangles")),
-        }
-    }
-
-    /// Loop momenta at which the tops of the two cuts carry `p` and `q`.
-    fn loop_momenta(&self, p: [f64; 3], q: [f64; 3]) -> Vec<f64> {
-        let [a, b] = self.top_signatures;
-        let determinant = a[0] * b[1] - a[1] * b[0];
-        let first = array::from_fn::<_, 3, _>(|i| (b[1] * p[i] - a[1] * q[i]) / determinant);
-        let second = array::from_fn::<_, 3, _>(|i| (a[0] * q[i] - b[0] * p[i]) / determinant);
-        [first, second].concat()
-    }
-}
-
 /// On the photon double triangle `|q| = |p|` puts the one-loop side of both two-body cuts on
 /// its `t t~` threshold, at different top directions, and `q -> p` makes the exchanged gluon soft.
 #[test]
@@ -940,9 +779,9 @@ fn epem_az_ttx_nlo_cut_threshold_counterterms_are_soft_pinch_damped() -> Result<
     let test_root = get_tests_workspace_path().join("epem_az_ttx_nlo_cut_threshold_damping");
     clean_test(&test_root);
     let mut cli = nlo_cli(&test_root, UvLorentzScheme::Ndr)?;
-    subtract_cut_thresholds(&mut cli);
+    massive_quark_pair::subtract_cut_thresholds(&mut cli);
     generate_nlo(&mut cli, PROCESS)?;
-    let triangle = PhotonDoubleTriangle::resolve(&cli, PROCESS)?;
+    let triangle = DoubleTriangle::resolve(&cli, PROCESS, TOP_PDG, PHOTON_PDG)?;
     set_runtime(&mut cli, PROCESS, E_CM, true)?;
     cli.run_command(&format!(
         "set process -p {PROCESS} -i NLO kv general.generate_events=true"
@@ -1054,7 +893,7 @@ fn epem_az_ttx_nlo_cut_threshold_counterterms_are_soft_pinch_damped() -> Result<
 /// and signed numerator `N_1` are integrated with the NDR axial vertex, OS top
 /// mass and local threshold subtraction, then combined with an independent LO
 /// run into the unexpanded `A_FB^NLO = (N_0 + N_1)/(D_0 + D_1)`. `N_1` needs the
-/// soft-pinch-damped cut thresholds of [`subtract_cut_thresholds`]: without them
+/// soft-pinch-damped cut thresholds of [`massive_quark_pair::subtract_cut_thresholds`]: without them
 /// the two-body cuts' opposite threshold poles cancel in `D_1` but not in `N_1`.
 #[test]
 #[ignore = "NLO Monte Carlo acceptance; about five hours on ten cores"]
@@ -1069,7 +908,7 @@ fn epem_az_ttx_nlo_forward_backward_asymmetry_matches_the_thesis() -> Result<()>
     let test_root = get_tests_workspace_path().join("epem_az_ttx_nlo_forward_backward_asymmetry");
     clean_test(&test_root);
     let mut cli = nlo_cli(&test_root, UvLorentzScheme::Ndr)?;
-    subtract_cut_thresholds(&mut cli);
+    massive_quark_pair::subtract_cut_thresholds(&mut cli);
     cli.run_command(&format!(
         r#"generate xs e+ e- > t t~ | e+ e- t t~ a z QCD^2==0 QED^2==4 [{{{{1}}}} QCD=0]
             --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
