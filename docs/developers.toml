@@ -541,7 +541,10 @@ end_anchor = "/// Build GammaLoop graphs from DOT text, as in tests and inline f
 # FeynKit's `DiagramEdge` rather than GammaLoop's `apply_dot_attributes`, and
 # `diagnose_source_momenta` substitutes edge-local `eid` before checking momentum bounds
 # so parse/signature errors on edge numerators are not masked. architecture-current records this.
-digest = "d726d0baf9178bce260bd9fea94877fd472b63b7"
+# Reviewed 2026-12-15: extracted `Graph::parse_dot_diagrams` from `from_dot_with` so
+# `Graph::unit_numerator_fixtures` shares the same retired-key and `normalize_compact_slots`
+# front-end; the DOT import boundary and architecture are unchanged.
+digest = "ab86fc7bc9cea6dfba00132b1e137daaf2a53a1f"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/generation/ltd.rs"
