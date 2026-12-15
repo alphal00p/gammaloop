@@ -390,10 +390,11 @@ impl Graph {
         Ok(self.global_prefactor.scoped_product()?.multiply(factor)?)
     }
 
-    pub(crate) fn production_numerator_atom_for_full_3d_expression(&self) -> Atom {
+    pub(crate) fn production_numerator_tensor_for_full_3d_expression(
+        &self,
+    ) -> idenso::tensor::SymbolicTensor<spenso::structure::IndexedStructure> {
         let reduced = self.full_filter().subtract(&self.initial_state_cut);
-        let numerator = self
-            .numerator(&reduced, &self.empty_subgraph())
+        self.numerator(&reduced, &self.empty_subgraph())
             .expect("validated graph numerator must have a compatible tensor interface")
             .state
             .expr
@@ -401,10 +402,15 @@ impl Graph {
                 self.global_numerator()
                     .expect("validated global numerator must be a tensor"),
             )
-            .expect("the complete production numerator must have compatible ports");
-        crate::numerator::AppliedFeynmanRule::from_tensor(numerator)
-            .get_single_atom()
-            .expect("Graph numerator should be available")
+            .expect("the complete production numerator must have compatible ports")
+    }
+
+    pub(crate) fn production_numerator_atom_for_full_3d_expression(&self) -> Atom {
+        crate::numerator::AppliedFeynmanRule::from_tensor(
+            self.production_numerator_tensor_for_full_3d_expression(),
+        )
+        .get_single_atom()
+        .expect("Graph numerator should be available")
     }
 
     pub(crate) fn external_momentum_edge_order(&self) -> Vec<EdgeIndex> {

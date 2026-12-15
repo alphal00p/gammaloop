@@ -2,9 +2,10 @@
 
 use feynkit_amplitude::{Amplitude, AmplitudeError, AmplitudeOptions};
 use feynkit_generator::{
-    Cuts, Loops, Naming, NumeratorOptions, Process, Restrict, Run, TopologyRules,
+    Cuts, FeynmanDiagramRulesExt, Loops, Naming, NumeratorOptions, Process, Restrict, Run,
+    TopologyRules,
 };
-use feynkit_graph::FeynmanDiagram;
+use feynkit_graph::{DotDiagram, FeynmanDiagram};
 use feynkit_model::Model;
 use idenso::IndexTooling;
 use idenso::tensor::{ContractSettings, SymbolicTensor};
@@ -556,4 +557,207 @@ fn one_process_generates_diagrams_amplitudes_and_cross_sections() {
             .into_amplitude(AmplitudeOptions::default()),
         Err(feynkit_generator::GenerationError::IncompleteAmplitude)
     ));
+}
+
+#[test]
+fn external_leg_mass_overrides_reach_the_spin_sums() {
+    let model = Arc::new(
+        Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap(),
+    );
+    let top_mass = Atom::var(symbol!("UFO::MT"));
+    let summed = |mass: &str| {
+        let dot = format!(
+            r#"digraph htt {{
+                ext [style=invis];
+                ext -> a [particle="H"];
+                a -> ext [particle="t"{mass}];
+                a -> ext [particle="t~"{mass}];
+            }}"#
+        );
+        let diagram = DotDiagram::from_dot(Arc::clone(&model), &dot)
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap();
+        let squared = Amplitude::from_diagram(diagram).unwrap().squared().unwrap();
+        let tops = (squared.amplitude().legs().iter())
+            .filter(|leg| model.particle_by_id(leg.particle).unwrap().spin == 2)
+            .collect::<Vec<_>>();
+        assert_eq!(tops.len(), 2);
+        let overridden = (tops.iter()).filter(|leg| leg.mass.is_zero()).count();
+        let tops = tops.iter().map(|leg| leg.index).collect::<Vec<_>>();
+        let expression = squared
+            .sum_spins(&tops, false, &BTreeMap::new(), &BTreeMap::new())
+            .unwrap()
+            .expression()
+            .expression()
+            .expand();
+        (overridden, expression)
+    };
+    let (none, massive) = summed("");
+    let (both, massless) = summed(", mass=0");
+    assert_eq!((none, both), (0, 2));
+    assert!(massive.contains(&top_mass), "{massive}");
+    assert!(!massless.contains(&top_mass), "{massless}");
+    assert_eq!(
+        massless,
+        massive
+            .replace(top_mass.to_pattern())
+            .with(Atom::Zero)
+            .expand()
+    );
+}
+
+/// The tree `initial -> first second` from compact DOT, each leg written as its attributes.
+fn decay(
+    model: &Arc<Model>,
+    name: &str,
+    [initial, first, second]: [&str; 3],
+) -> Arc<FeynmanDiagram> {
+    let dot = format!(
+        r#"digraph {name} {{
+            ext [style=invis];
+            ext -> a [{initial}];
+            a -> ext [{first}];
+            a -> ext [{second}];
+        }}"#
+    );
+    Arc::new(
+        DotDiagram::from_dot(Arc::clone(model), &dot)
+            .unwrap()
+            .apply_feynman_rules()
+            .unwrap(),
+    )
+}
+
+#[test]
+fn implicit_and_stated_equal_external_masses_describe_the_same_legs() {
+    let model = Arc::new(
+        Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap(),
+    );
+    let higgs = r#"particle="H""#;
+    let implicit_tops = decay(
+        &model,
+        "implicit",
+        [higgs, r#"particle="t""#, r#"particle="t~""#],
+    );
+    for (name, top, antitop) in [
+        (
+            "stated",
+            r#"particle="t", mass=MT"#,
+            r#"particle="t~", mass="UFO::MT""#,
+        ),
+        ("mixed", r#"particle="t", mass=MT"#, r#"particle="t~""#),
+    ] {
+        let stated = decay(&model, name, [higgs, top, antitop]);
+        let amplitude = Amplitude::from_diagrams([Arc::clone(&implicit_tops), stated])
+            .unwrap_or_else(|error| panic!("`{name}` tops must combine: {error}"));
+        assert!(
+            (amplitude.legs().iter())
+                .filter(|leg| model.particle_by_id(leg.particle).unwrap().spin == 2)
+                .all(|leg| leg.mass == Atom::var(symbol!("UFO::MT")))
+        );
+    }
+    // A different effective mass is a different external state.
+    let massless_tops = decay(
+        &model,
+        "massless",
+        [higgs, r#"particle="t", mass=0"#, r#"particle="t~", mass=0"#],
+    );
+    assert!(matches!(
+        Amplitude::from_diagrams([Arc::clone(&implicit_tops), massless_tops]),
+        Err(AmplitudeError::DifferentExternals(name)) if name == "massless"
+    ));
+
+    let leptons = [r#"particle="e-""#, r#"particle="e+""#];
+    let implicit_photon = decay(
+        &model,
+        "implicit",
+        [r#"particle="a""#, leptons[0], leptons[1]],
+    );
+    for (name, photon) in [
+        ("zero", r#"particle="a", mass=0"#),
+        ("model_zero", r#"particle="a", mass=ZERO"#),
+    ] {
+        let stated = decay(&model, name, [photon, leptons[0], leptons[1]]);
+        Amplitude::from_diagrams([Arc::clone(&implicit_photon), stated])
+            .unwrap_or_else(|error| panic!("`{name}` photon must combine: {error}"));
+    }
+}
+
+#[test]
+fn massless_and_massive_external_overrides_reach_vector_and_fermion_spin_sums() {
+    let model = Arc::new(
+        Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap(),
+    );
+    let summed = |diagram: Arc<FeynmanDiagram>, spin: i64, average: bool| {
+        let squared = Amplitude::from_diagram(diagram).unwrap().squared().unwrap();
+        let legs = (squared.amplitude().legs().iter())
+            .filter(|leg| model.particle_by_id(leg.particle).unwrap().spin == spin)
+            .map(|leg| leg.index)
+            .collect::<Vec<_>>();
+        squared
+            .sum_spins(&legs, average, &BTreeMap::new(), &BTreeMap::new())
+            .unwrap()
+            .expression()
+            .expression()
+            .expand()
+    };
+
+    // A massless override of an incoming Z boson selects the covariant massless sum,
+    // without the Proca term, averaged over two instead of three states.
+    let leptons = [r#"particle="e-""#, r#"particle="e+""#];
+    let z_mass = Atom::var(symbol!("UFO::MZ"));
+    let massive_z = || {
+        decay(
+            &model,
+            "massive_z",
+            [r#"particle="Z""#, leptons[0], leptons[1]],
+        )
+    };
+    let massless_z = || {
+        decay(
+            &model,
+            "massless_z",
+            [r#"particle="Z", mass=0"#, leptons[0], leptons[1]],
+        )
+    };
+    let [massive, massless] = [massive_z(), massless_z()].map(|z| summed(z, 3, false));
+    assert!(massive.contains(&z_mass), "{massive}");
+    assert!(!massless.contains(&z_mass), "{massless}");
+    assert_eq!(
+        massless,
+        massive
+            .replace(parse!("UFO::MZ^-2").to_pattern())
+            .with(Atom::Zero)
+            .expand()
+    );
+    for (diagram, states, sum) in [(massive_z(), 3, massive), (massless_z(), 2, massless)] {
+        let averaged = summed(diagram, 3, true);
+        assert!((averaged * Atom::num(states) - sum).expand().is_zero());
+    }
+
+    // A massive override of massless neutrinos adds the mass terms of their sums.
+    let neutrino_mass = Atom::var(symbol!("UFO::MT"));
+    let neutrinos = |name, mass| {
+        decay(
+            &model,
+            name,
+            [
+                r#"particle="Z""#,
+                &format!(r#"particle="ve"{mass}"#),
+                &format!(r#"particle="ve~"{mass}"#),
+            ],
+        )
+    };
+    let massless = summed(neutrinos("massless_ve", ""), 2, false);
+    let massive = summed(neutrinos("massive_ve", ", mass=MT"), 2, false);
+    assert!(!massless.contains(&neutrino_mass), "{massless}");
+    assert!(massive.contains(&neutrino_mass), "{massive}");
+    assert_eq!(
+        massless,
+        massive
+            .replace(neutrino_mass.to_pattern())
+            .with(Atom::Zero)
+            .expand()
+    );
 }

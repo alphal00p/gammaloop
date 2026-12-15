@@ -73,11 +73,7 @@ impl PyOnShellEnergy {
                     .find(|(id, _, _)| id.0 == edge_id)
                     .ok_or_else(|| error::DiagramError::new_err("on-shell energy edge is absent"))?
                     .2;
-                let mass = diagram
-                    .model()
-                    .particle_by_id(edge.particle)
-                    .map_err(error::model)?
-                    .symbolic_mass(diagram.model());
+                let mass = edge.effective_mass(diagram.model()).map_err(error::model)?;
                 let squared = (1..=3).fold(mass.pow(2), |sum, axis| {
                     let component = kinematics_symbols::momentum()
                         .call((edge_id, symbol!("spenso::cind").call(axis)));
@@ -598,5 +594,115 @@ impl PySurfaceFactor {
         expand_surfaces: bool,
     ) -> PyResult<Py<TensorExpression>> {
         TensorExpression::from_atom_interface(py, self.atom(expand_surfaces), None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    use feynkit_graph::symbols as graph_symbols;
+    use feynkit_model::Model;
+    use pyo3::prelude::{PyAnyMethods, PyDictMethods};
+    use pyo3::types::PyDict;
+    use symbolica::atom::AtomView;
+
+    use crate::energy::integration::EnergyGraph;
+    use crate::graph::PyFeynmanDiagram;
+
+    /// The squared mass of each internal edge in `diagram.denominator_expression()`.
+    fn denominator_masses(diagram: &FeynmanDiagram) -> BTreeMap<usize, Atom> {
+        let denominator = diagram.denominator_expression().unwrap();
+        let AtomView::Mul(factors) = denominator.as_view() else {
+            panic!("expected a product of denominators: {denominator}");
+        };
+        factors
+            .iter()
+            .map(|factor| {
+                let AtomView::Fun(function) = factor else {
+                    panic!("expected a tagged denominator: {factor}");
+                };
+                assert_eq!(function.get_symbol(), graph_symbols::denominator());
+                let arguments = function.iter().collect::<Vec<_>>();
+                let edge = usize::try_from(arguments[0]).unwrap();
+                (edge, arguments[2].to_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn edge_mass_overrides_reach_cff_and_ltd_on_shell_energies() {
+        Python::initialize();
+        let model = Arc::new(
+            Model::from_json(include_str!("../tests/fixtures/scalars_2p_3p.json")).unwrap(),
+        );
+        let diagram = FeynmanDiagram::from_dot(
+            model,
+            "digraph triangle { edge [particle=scalar_1]; ext [style=invis]; ext -> a; b -> ext; \
+             c -> ext; a -> b [mass=0]; b -> c; c -> a [lmb_id=0]; }",
+        )
+        .unwrap();
+        let masses = denominator_masses(&diagram);
+        let massive = Atom::var(symbol!("UFO::mass_scalar_1")).pow(2);
+        assert_eq!(masses.values().filter(|mass| mass.is_zero()).count(), 1);
+        assert_eq!(masses.values().filter(|mass| **mass == massive).count(), 2);
+
+        let graph = EnergyGraph::new(&diagram).unwrap();
+        for (local, physical) in &graph.indices.internal {
+            let key = graph.parsed.internal_edges[*local].mass_key.as_deref();
+            let expected = if masses[physical].is_zero() {
+                Atom::Zero
+            } else {
+                Atom::var(symbol!("UFO::mass_scalar_1"))
+            };
+            assert_eq!(key, Some(expected.to_canonical_string().as_str()));
+        }
+
+        let at_rest = |definition: &Atom| {
+            [
+                kinematics_symbols::loop_momentum(),
+                kinematics_symbols::external_momentum(),
+            ]
+            .into_iter()
+            .fold(definition.clone(), |expression, momentum| {
+                expression
+                    .replace(
+                        momentum
+                            .call(Atom::var(symbol!("arguments__")))
+                            .to_pattern(),
+                    )
+                    .with(Atom::Zero)
+            })
+            .pow(2)
+            .expand()
+        };
+        Python::attach(|py| {
+            let diagram = Py::new(py, PyFeynmanDiagram::from(diagram)).unwrap();
+            for method in ["cff", "ltd"] {
+                let options = PyDict::new(py);
+                options.set_item("method", method).unwrap();
+                let energies: BTreeMap<usize, PyOnShellEnergy> = diagram
+                    .bind(py)
+                    .call_method("integrate_energy", (), Some(&options))
+                    .unwrap()
+                    .getattr("on_shell_energies")
+                    .unwrap()
+                    .extract()
+                    .unwrap();
+                assert_eq!(
+                    energies.keys().collect::<Vec<_>>(),
+                    masses.keys().collect::<Vec<_>>()
+                );
+                for (edge, energy) in &energies {
+                    assert_eq!(
+                        at_rest(&energy.definition),
+                        masses[edge],
+                        "{method} edge {edge}: {}",
+                        energy.definition
+                    );
+                }
+            }
+        });
     }
 }

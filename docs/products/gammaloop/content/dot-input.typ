@@ -27,7 +27,7 @@ under Numerators and loop bases. GammaLoop refuses a graph whose numerators, pro
 factors together leave a tensor index uncontracted, apart from the colour indices of external
 legs. It finally applies the attributes FeynKit does not
 interpret: `group_id`, `is_group_master`, `params` and `threshold_counterterms` on the graph,
-`dod` on vertices, and `name`, `mass`, `dod`, `momtrop_edge_power` and `vakint_edge_power` on
+`dod` on vertices, and `name`, `dod`, `momtrop_edge_power` and `vakint_edge_power` on
 edges, together with the `dod_autogen` marker of a full export, whose `dod` must equal the
 value GammaLoop generates. The markers `name_autogen` and `num_autogen` of earlier exports are
 no longer read and produce a warning. Any other attribute, in compact or annotated DOT and apart from Graphviz presentation attributes, produces
@@ -235,7 +235,7 @@ reflect the edge IDs in that newly exported DOT. Do not infer kinematic-list pos
   [Node], [`dod`], [Degree-of-divergence override.],
   [Edge], [`particle`, `pdg`], [Model particle name or signed UFO PDG code; every edge needs one.],
   [Edge], [`dir`], [Must agree with the orientation that the particle fixes.],
-  [Edge], [`name`, `mass`], [Optional stable name, and a Symbolica mass replacing the particle's in the propagator denominator; a numerator the model fills in keeps the model's mass, so give `num` to change it there too.],
+  [Edge], [`name`, `mass`], [Optional stable name, and a Symbolica mass replacing the particle's in both the propagator denominator and any model-generated propagator numerator (refused if substitution makes the model propagator singular or if a nonzero mass is given to a massless fermion without an explicit `num`).],
   [Edge], [`lmb_id`], [Loop-momentum slot carried by this internal edge.],
   [Edge], [`num`], [Replaces an internal edge's propagator numerator. External legs carry none: on a leg, any value but `1` is an error.],
   [Edge], [`is_cut`], [Cross-section initial-state tag.],
@@ -285,8 +285,13 @@ A compact graph written only with such one-argument indices still imports: each 
 names `hedge(h, 1)`. A compact graph mixing `hedge(h)` with two-argument indices is refused,
 because the older convention made its `hedge(h, 1)` the second index; convert it by writing
 every index as `hedge(h, k)`. Graphs whose factors are all explicit only need to be
-consistent among themselves. Dummy indices local to one factor use `vertex(v, k)` or
-`edge(e, k)`. The model's projector holds no colour wave functions, so, as in a generated
+consistent among themselves. Dummy indices local to one factor may use plain names such as
+`mu` (each fragment's contracted indices stay private to that fragment) or `vertex(v, k)` /
+`edge(e, k)`. On an internal edge with a coloured particle, an explicit `num` that omits that
+edge's colour indices automatically receives the model's colour identity when each incident
+vertex carries the colour index of its own half-edge. Stating `num_interface`, even as the empty
+`num_interface="[]"` of a scalar, opts out; a short export keeps that statement. The
+model's projector holds no colour wave functions, so, as in a generated
 amplitude, the colour indices of external legs may stay open; evaluating such an amplitude
 needs a colour sum or average. For an incoming quark on half-edge `0` and an incoming antiquark
 on half-edge `1`, the graph attribute
@@ -295,9 +300,23 @@ averages it. Cross sections contract colour by sewing.
 
 For example, `num="GC_11*Q(0,cind(0))"` multiplies a Standard Model coupling by
 the time component of edge 0. Graph, tensor, Dirac, and color function names
-such as `Q`, `cind`, `g`, `mink`, `gamma`, and `t` resolve to their registered
-definitions (`cos(...)` remains the cosine function; write `spenso::cos` for
-the color sextet). Bare scalar names resolve `dim` (`gammalooprs::dim`), `Nc`
+such as `Q`, `cind`, `g`, `mink`, `gamma`, `chain`, `trace`, and `t` resolve to
+their registered definitions (`cos(...)` remains the cosine function; write
+`spenso::cos` for the color sextet; one-argument `gamma(z)` remains Euler's
+Gamma function while three-argument `gamma(bis(4, i), bis(4, j), mink(4, mu))`
+resolves to `spenso::gamma`; inside `chain` and `trace` bodies, bare `in` and
+`out` resolve to Spenso's chain placeholders unless shadowed by graph-local
+`params`). Native Idenso tensor shorthands work directly in DOT expressions:
+compact vectors inside `gamma`, `sigma`, `g`, `♭`, `epsilon`, and `spenso::dot`
+(such as `Q(eid, mink(4))` or linear combinations like
+`2*Q(eid, mink(4)) - P(0, mink(4))`), as well as `chain` and `trace` forms. For
+example, a massless top propagator can be written simply as `mass=0`, which
+updates both the denominator and the model numerator, or as
+`mass=0, num="𝑖*gamma(bis(4,sink(1)),bis(4,source(1)),Q(eid,mink(4)))"` (or with
+`chain(bis(4,sink(1)),bis(4,source(1)),gamma(in,out,Q(eid,mink(4))))`): an
+explicit `num` replaces only the numerator, so the denominator needs the `mass`
+too.
+Bare scalar names resolve `dim` (`gammalooprs::dim`), `Nc`
 (`spenso::Nc`), and parameters or couplings of the loaded model unless shadowed
 by a graph-local `params` declaration or an edge-local `eid`, `source`, or
 `sink`. An explicit namespace such as `example::GC_11` or `UFO::MT` always

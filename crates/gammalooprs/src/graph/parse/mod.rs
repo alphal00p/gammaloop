@@ -112,6 +112,10 @@ impl ParseGraph {
             },
             |_, edge_id, _, data| {
                 let mut edge = ParseEdge::new(data.data.particle, format!("e{}", edge_id.0));
+                // Runtime mass classification reads the model's `ZERO` as `0`.
+                if let Some(mass) = data.data.mass_override() {
+                    edge.particle = edge.particle.override_mass(mass);
+                }
                 edge.is_dummy = data.data.is_dummy;
                 Ok(EdgeData::new(edge, data.orientation))
             },

@@ -955,6 +955,13 @@ impl<'a> BorrowedTensorParts<'a> {
                         .ok()?;
                     inputs.retain_boundary(value, &interface);
                 }
+                AtomView::Fun(function) if function.get_symbol() == SPENSO_TAG.bracket => {
+                    if function.get_nargs() != 1 {
+                        return None;
+                    }
+                    let operand = function.iter().next()?;
+                    pending.push(operand);
+                }
                 AtomView::Fun(function) if function.get_symbol().has_tag(&SPENSO_TAG.broadcast) => {
                     if function.get_nargs() != 1 {
                         return None;

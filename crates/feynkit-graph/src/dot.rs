@@ -264,8 +264,10 @@ impl DotKeys {
     /// Compact edge, shared: FeynKit names an external leg after it; an application may
     /// read it as the edge's name.
     pub const NAME: &'static str = "name";
-    /// Edge key an application owns. The compact reader checks only its presence, to
-    /// explain an edge without a particle, so the registries do not list it.
+    /// Edge, both dialects: a symbolic mass replacing the particle's model mass in the
+    /// propagator denominator and in a numerator the model's rules fill in
+    /// ([`DiagramEdge::mass`](crate::DiagramEdge::mass)). An edge with a mass but no
+    /// particle is refused.
     pub const MASS: &'static str = "mass";
 
     /// The keys of `entity`.
@@ -419,6 +421,12 @@ impl DotDialect {
 pub struct ExplicitFactors {
     pub vertices: BTreeSet<VertexId>,
     pub edges: BTreeSet<EdgeId>,
+    /// The explicit edges of a compact input whose numerator states its
+    /// [`DotKeys::NUM_INTERFACE`], also when it declares no port. FeynKit's generator
+    /// completes the colour identity only on an explicit compact edge numerator without
+    /// a stated interface, so a short export states the interface of these edges, also
+    /// when it is empty, and of no other edge whose ports the reader infers alike.
+    pub stated_edge_interfaces: BTreeSet<EdgeId>,
     pub projector: bool,
 }
 
@@ -510,6 +518,7 @@ impl DotDiagram {
     /// | vertex | `interaction_id`, `interaction` | conditional | the only matching interaction, else `int_id` |
     /// | vertex, edge | `numerator`, `num_interface` | conditional | the model's rule, else `num` |
     /// | edge | `particle` | required | `particle` |
+    /// | edge | `mass` | conditional | the particle's model mass |
     /// | edge | `particle_id`, `pdg`, `directed`, `source_slot`, `target_slot` | inferred | `particle` and the matched rule |
     /// | edge | `external` | inferred | dangling or `is_cut` edges, `name` |
     /// | edge | `is_dummy` | conditional | `is_dummy`; false when absent |
@@ -551,6 +560,7 @@ impl DotDiagram {
             DotKey::inferred(DotKeys::PARTICLE_ID),
             DotKey::inferred(DotKeys::PDG),
             DotKey::required(DotKeys::PARTICLE),
+            DotKey::conditional(DotKeys::MASS),
             DotKey::inferred(DotKeys::DIRECTED),
             DotKey::inferred(DotKeys::SOURCE_SLOT),
             DotKey::inferred(DotKeys::TARGET_SLOT),
@@ -563,8 +573,7 @@ impl DotDiagram {
 
     /// The keys FeynKit reads from compact DOT, besides the annotated spellings of
     /// [`Self::COMPACT_SPELLINGS`]. It shares the edge key [`DotKeys::NAME`] with the
-    /// application and checks only the presence of the application's [`DotKeys::MASS`],
-    /// so the [`DotAttributes`] of a compact input keep every statement.
+    /// application, so the [`DotAttributes`] of a compact input keep every statement.
     ///
     /// Their [`DotKeyInference`] says when a short export
     /// ([`FeynmanDiagram::to_compact_dot_graph`]) writes them. The keys below the
@@ -581,6 +590,7 @@ impl DotDiagram {
     /// | vertex | `int_id` | conditional | the only matching interaction |
     /// | edge | `particle` | required | `pdg` instead |
     /// | edge | `pdg` | inferred | `particle` |
+    /// | edge | `mass` | conditional | the particle's model mass |
     /// | edge | `is_cut` | required | no sewn initial state |
     /// | edge | `is_dummy` | conditional | false |
     /// | edge | `lmb_id` | conditional | the canonical loop basis |
@@ -639,6 +649,7 @@ impl DotDiagram {
         edge: &[
             DotKey::required(DotKeys::PARTICLE),
             DotKey::inferred(DotKeys::PDG),
+            DotKey::conditional(DotKeys::MASS),
             DotKey::conditional(DotKeys::NUM),
             DotKey::conditional(DotKeys::NUM_INTERFACE),
             DotKey::required(DotKeys::IS_CUT),

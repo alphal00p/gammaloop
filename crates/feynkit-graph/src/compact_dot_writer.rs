@@ -33,6 +33,11 @@ struct CompactKeys {
     directed: BTreeSet<EdgeId>,
     source_slots: BTreeSet<EdgeId>,
     target_slots: BTreeSet<EdgeId>,
+    /// The explicit edge numerators whose ports the compact reader would order
+    /// differently. Only these and [`ExplicitFactors::stated_edge_interfaces`] state their
+    /// interface, since a stated interface opts out of the colour completion of
+    /// FeynKit's generator.
+    edge_interfaces: BTreeSet<EdgeId>,
 }
 
 /// The ports of a serialized interface, unless it declares none: the compact reader
@@ -62,6 +67,7 @@ enum CompactDifference {
     VertexNumerator(VertexId),
     Endpoints(EdgeId),
     Particle(EdgeId),
+    Mass(EdgeId),
     Dummy(EdgeId),
     /// The external leg differs only in its name.
     LegName(EdgeId),
@@ -172,6 +178,9 @@ impl CompactKeys {
             CompactDifference::TargetSlot(edge) => {
                 self.target_slots.insert(edge);
             }
+            CompactDifference::EdgeNumerator(edge) => {
+                self.edge_interfaces.insert(edge);
+            }
             // Written whenever they matter, or carried by the DOT structure, so no
             // further key corrects them.
             CompactDifference::SymmetryFactor
@@ -184,8 +193,8 @@ impl CompactKeys {
             | CompactDifference::VertexNumerator(_)
             | CompactDifference::Endpoints(_)
             | CompactDifference::Particle(_)
-            | CompactDifference::Dummy(_)
-            | CompactDifference::EdgeNumerator(_) => {}
+            | CompactDifference::Mass(_)
+            | CompactDifference::Dummy(_) => {}
         }
         Ok(())
     }
@@ -215,6 +224,7 @@ impl Display for CompactDifference {
             }
             Self::Endpoints(edge) => write!(formatter, "the endpoints of edge {}", edge.0),
             Self::Particle(edge) => write!(formatter, "the particle of edge {}", edge.0),
+            Self::Mass(edge) => write!(formatter, "the mass of edge {}", edge.0),
             Self::Dummy(edge) => write!(formatter, "whether edge {} is a dummy", edge.0),
             Self::LegName(edge) => write!(formatter, "the leg name of edge {}", edge.0),
             Self::Leg(edge) => write!(formatter, "the external leg of edge {}", edge.0),
@@ -335,6 +345,7 @@ impl CompactDifference {
                 [
                     (Self::Endpoints(edge), want_ends != got_ends),
                     (Self::Particle(edge), want.particle != got.particle),
+                    (Self::Mass(edge), want.mass != got.mass),
                     (Self::Dummy(edge), want.is_dummy != got.is_dummy),
                     (leg, want.external != got.external),
                     (
@@ -641,6 +652,9 @@ impl FeynmanDiagram {
                     DotKeys::PARTICLE,
                     &self.model.particle_by_id(edge_data.particle)?.name,
                 );
+                if let Some(mass) = &serialized.mass {
+                    data.add_statement(DotKeys::MASS, mass);
+                }
                 let internal = endpoints.source.is_some() && endpoints.target.is_some();
                 if let Some(leg) = edge_data.external.as_ref().filter(|_| internal) {
                     data.add_statement(DotKeys::IS_CUT, leg.connection);
@@ -673,10 +687,13 @@ impl FeynmanDiagram {
                 }
                 if internal && edge_data.external.is_none() && explicit.edges.contains(&id) {
                     data.add_statement(DotKeys::NUM, &serialized.numerator);
-                    if let Some(interface) = declared_ports(&serialized.num_interface) {
+                    let interface = declared_ports(&serialized.num_interface);
+                    if explicit.stated_edge_interfaces.contains(&id)
+                        || keys.edge_interfaces.contains(&id)
+                    {
                         data.add_statement(
                             DotKeys::NUM_INTERFACE,
-                            serde_json::to_string(interface)?,
+                            serde_json::to_string(interface.map_or(&[][..], Vec::as_slice))?,
                         );
                     }
                 }

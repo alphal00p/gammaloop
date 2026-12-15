@@ -1608,12 +1608,16 @@ impl CrossSectionGraph {
             //println!("{extid},{hel:?}");
             let eid = self.graph.loop_momentum_basis.ext_edges[ExternalIndex(extid)];
 
-            let p = self.graph.underlying[eid].particle();
+            let edge = &self.graph.underlying[eid];
+            let p = edge.particle();
+            // A DOT `mass` override of the sewn edge replaces the particle's model mass.
+            let mass = edge.particle.mass_atom(model);
 
             match hel {
                 Helicity::Summed => {
                     let Some(p) = p.resolve(model).polarization_sum(
                         model,
+                        mass,
                         eid,
                         false,
                         generation_settings.vector_polarization_sum_gauge,
@@ -1631,6 +1635,7 @@ impl CrossSectionGraph {
                 Helicity::SummedAveraged => {
                     let Some(p) = p.resolve(model).polarization_sum(
                         model,
+                        mass,
                         eid,
                         true,
                         generation_settings.vector_polarization_sum_gauge,

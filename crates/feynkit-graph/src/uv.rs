@@ -52,8 +52,11 @@ impl FeynmanDiagram {
         let Some(expansion) = self.uv_expansion(subgraph, uv_mass, dimension, edge_powers)? else {
             return Ok(Atom::Zero);
         };
-        let routed = expansion.basis.route_expression(numerator);
+        let numerator = crate::power_counting::expand_shorthands(numerator.as_view())?;
+        let routed = expansion.basis.route_expression(&numerator);
         let scaled = UvExpansion::rescale_loops(&routed, expansion.scale);
+        let scaled =
+            crate::power_counting::expose_scale_from_brackets(scaled.as_view(), expansion.scale)?;
         Ok(expansion
             .expand(&scaled)?
             .replace_multiple(&expansion.restore))
@@ -101,13 +104,15 @@ impl FeynmanDiagram {
                 &local_numerator
             }
         };
-        let numerator = expansion.basis.route_tensor(numerator)?;
+        let numerator = numerator.undo_shorthands()?;
+        let numerator = expansion.basis.route_tensor(&numerator)?;
         let numerator = numerator.map_produced_expression(&HashMap::new(), |node| {
             Ok::<_, TensorInferenceError>(
                 matches!(node, AtomView::Fun(function) if function.get_symbol() == kinematics_symbols::loop_momentum())
                     .then(|| node / expansion.scale),
             )
         })?;
+        let numerator = numerator.expose_scale_from_brackets(expansion.scale)?;
         let mut dependent_constructor = None;
         numerator.expression().visitor(&mut |node| {
             let AtomView::Fun(function) = node else {
@@ -176,12 +181,7 @@ impl FeynmanDiagram {
         let denominator = self.graph.denominator_of(
             &selected.intersection(&self.internal_subgraph()),
             |edge, data| -> Result<Atom, DiagramError> {
-                let mass = self
-                    .model
-                    .particle_by_id(data.particle)?
-                    .symbolic_mass(&self.model)
-                    .replace(symbol!("UFO::ZERO"))
-                    .with(Atom::Zero);
+                let mass = data.effective_mass(&self.model)?;
                 let edge_momentum = kinematics_symbols::momentum().call(edge.0);
                 let momentum = rescale(&edge_momentum);
                 let hard = (&momentum * scale).expand().replace(scale).with(Atom::Zero);

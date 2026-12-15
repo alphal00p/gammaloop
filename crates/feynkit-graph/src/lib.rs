@@ -108,6 +108,7 @@ use spenso::structure::representation::{Minkowski, RepName};
 use spenso::structure::slot::SlotError;
 use symbolica::atom::{Atom, AtomCore, ZeroTestSettings};
 use symbolica::id::ConditionResult;
+use symbolica::symbol;
 use thiserror::Error;
 
 /// The scalar one, built once for unset numerator fragments and products.
@@ -238,6 +239,9 @@ pub struct DiagramEdge {
     pub external: Option<ExternalLeg>,
     pub is_dummy: bool,
     pub particle: ParticleId,
+    /// Optional symbolic mass overriding the model particle's default mass in both
+    /// propagator denominators and model-generated propagator numerators.
+    pub mass: Option<Atom>,
     pub directed: bool,
     /// Immutable local fragment. Clones share its storage; replace the whole
     /// handle to edit it. See [`FeynmanDiagram::with_numerator_fragments`].
@@ -252,10 +256,57 @@ impl DiagramEdge {
             external: None,
             is_dummy: false,
             particle,
+            mass: None,
             directed,
             numerator: Arc::clone(&ONE),
             source_slot: VertexSlot(0),
             target_slot: VertexSlot(0),
+        }
+    }
+
+    /// The mass override with the model's `ZERO` parameter written as `0`, as
+    /// [`Particle::symbolic_mass`] writes a massless particle's mass, so that both
+    /// spellings of a zero override behave alike.
+    ///
+    /// ```
+    /// use feynkit_graph::DiagramEdge;
+    /// use feynkit_model::ParticleId;
+    /// use symbolica::atom::Atom;
+    /// use symbolica::parse;
+    /// let mut edge = DiagramEdge::new(ParticleId::from_index(0), true);
+    /// assert_eq!(edge.mass_override(), None);
+    /// edge.mass = Some(parse!("UFO::ZERO"));
+    /// assert_eq!(edge.mass_override(), Some(Atom::Zero));
+    /// ```
+    pub fn mass_override(&self) -> Option<Atom> {
+        self.mass
+            .as_ref()
+            .map(|mass| mass.replace(symbol!("UFO::ZERO")).with(Atom::Zero))
+    }
+
+    /// The symbolic mass carried by this edge: its [`Self::mass_override`] when set,
+    /// otherwise the model particle's [`Particle::symbolic_mass`], which writes a
+    /// massless particle's mass as `0`.
+    ///
+    /// ```
+    /// use feynkit_graph::DiagramEdge;
+    /// use feynkit_model::Model;
+    /// use symbolica::atom::Atom;
+    /// use symbolica::parse;
+    /// let model = Model::standard_model();
+    /// let top = model.particle_id("t").unwrap();
+    /// let mut edge = DiagramEdge::new(top, true);
+    /// assert_eq!(edge.effective_mass(&model).unwrap(), parse!("UFO::MT"));
+    /// edge.mass = Some(parse!("UFO::ZERO"));
+    /// assert_eq!(edge.effective_mass(&model).unwrap(), Atom::Zero);
+    /// ```
+    ///
+    /// # Errors
+    /// Returns [`ModelError`] when `self.particle` is not present in `model`.
+    pub fn effective_mass(&self, model: &Model) -> Result<Atom, ModelError> {
+        match self.mass_override() {
+            Some(mass) => Ok(mass),
+            None => Ok(model.particle_by_id(self.particle)?.symbolic_mass(model)),
         }
     }
 
@@ -784,6 +835,8 @@ struct DiagramEdgeSerde {
     is_dummy: bool,
     orientation: Orientation,
     particle: ParticleId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mass: Option<String>,
     directed: bool,
     numerator: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2460,6 +2513,9 @@ impl FeynmanDiagram {
         data.add_statement(DotKeys::PARTICLE_ID, edge.particle.index());
         data.add_statement(DotKeys::PDG, particle.pdg_code);
         data.add_statement(DotKeys::PARTICLE, &particle.name);
+        if let Some(mass) = &serialized.mass {
+            data.add_statement(DotKeys::MASS, mass);
+        }
         data.add_statement(DotKeys::DIRECTED, edge.directed);
         data.add_statement(DotKeys::SOURCE_SLOT, edge.source_slot.0);
         data.add_statement(DotKeys::TARGET_SLOT, edge.target_slot.0);
@@ -2724,10 +2780,15 @@ impl FeynmanDiagram {
                     format!("particle {} is {}", particle.index(), resolved.name),
                 ));
             }
+            let mass = statements
+                .get(DotKeys::MASS)
+                .map(|value| Self::parse_expression(Some(&model), DotKeys::MASS, value.clone()))
+                .transpose()?;
             let mut edge = DiagramEdge {
                 external,
                 is_dummy: Self::parsed_attribute(statements, &target, DotKeys::IS_DUMMY)?,
                 particle,
+                mass,
                 directed: Self::parsed_attribute(statements, &target, DotKeys::DIRECTED)?,
                 numerator: fragment(statements, &target, "edge numerator")?.into(),
                 source_slot: VertexSlot(0),
@@ -2811,6 +2872,7 @@ impl FeynmanDiagram {
             vertices: diagram.vertices().map(|(id, _)| id).collect(),
             edges: diagram.edges().map(|(id, _, _)| id).collect(),
             projector: true,
+            ..ExplicitFactors::default()
         };
         // The annotated dialect is already in the finalized frame.
         let source_map = DiagramSourceMap {
@@ -2995,6 +3057,7 @@ impl FeynmanDiagram {
                                 EdgeIndex(id.0),
                             ),
                             particle: edge.particle,
+                            mass: edge.mass.as_ref().map(AtomCore::to_canonical_string),
                             directed: edge.directed,
                             numerator,
                             num_interface: num_interface
@@ -3100,6 +3163,10 @@ impl FeynmanDiagram {
                     external: edge.external,
                     is_dummy: edge.is_dummy,
                     particle: edge.particle,
+                    mass: edge
+                        .mass
+                        .map(|mass| Self::parse_expression(Some(&model), "edge mass", mass))
+                        .transpose()?,
                     directed: edge.directed,
                     numerator: NumeratorInterface::admit(
                         Self::parse_expression(Some(&model), "edge numerator", edge.numerator)?,
@@ -3763,9 +3830,27 @@ mod tests {
                 assert_eq!(incoming.len(), 1);
                 assert_eq!(imported.attributes.edges[incoming[0].0]["mass"], "123");
                 assert_eq!(
-                    imported.diagram.to_json().unwrap(),
-                    baseline.to_json().unwrap()
+                    imported
+                        .diagram
+                        .edges()
+                        .find(|(id, ..)| *id == incoming[0])
+                        .unwrap()
+                        .2
+                        .mass,
+                    Some(Atom::num(123))
                 );
+                let without_mass = imported
+                    .diagram
+                    .map_data(
+                        |_, vertex| vertex.clone(),
+                        |_, _, edge| {
+                            let mut cleared = edge.clone();
+                            cleared.mass = None;
+                            cleared
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(without_mass.to_json().unwrap(), baseline.to_json().unwrap());
             }
         }
     }
@@ -3837,6 +3922,64 @@ mod tests {
         // The outgoing leg completes what the incoming one leaves out.
         assert_eq!(attributes["mass"], "7");
         assert_eq!(attributes["tag"], "out");
+        // So does it complete the typed mass override, which the incoming leg's precedes.
+        assert_eq!(data.mass, Some(Atom::num(7)));
+        let both = DotDiagram::from_dot(
+            scalar_model(),
+            r#"digraph bubble {
+                ext [style=invis];
+                b -> ext [particle="phi", is_cut=0, mass=7];
+                ext -> a [particle="phi", is_cut=0, mass=5];
+                a -> b [particle="phi"];
+                b -> a [particle="phi"];
+            }"#,
+        )
+        .unwrap();
+        let (sewn, _, data) = both.diagram.edges().next().unwrap();
+        assert_eq!(data.mass, Some(Atom::num(5)));
+        assert_eq!(both.attributes.edges[sewn.0]["mass"], "5");
+    }
+
+    #[test]
+    fn compact_dot_short_export_states_recorded_empty_edge_interfaces() {
+        let input = |interface: &str| {
+            format!(
+                r#"digraph bubble {{
+                    ext [style=invis];
+                    ext -> a [particle="phi"];
+                    a -> b [particle="phi", num="2"{interface}];
+                    a -> b [particle="phi"];
+                    b -> ext [particle="phi"];
+                }}"#
+            )
+        };
+        let stated =
+            DotDiagram::from_dot(scalar_model(), &input(r#", num_interface="[]""#)).unwrap();
+        let unstated = DotDiagram::from_dot(scalar_model(), &input("")).unwrap();
+        assert_eq!(stated.explicit.edges, unstated.explicit.edges);
+        assert_eq!(
+            stated.explicit.stated_edge_interfaces,
+            stated.explicit.edges
+        );
+        assert!(unstated.explicit.stated_edge_interfaces.is_empty());
+        for (dot, count) in [(stated, 1), (unstated, 0)] {
+            let short = dot
+                .diagram
+                .to_compact_dot_graph(&dot.explicit)
+                .unwrap()
+                .debug_dot();
+            assert_eq!(
+                short.matches(r#"num_interface="[]""#).count(),
+                count,
+                "{short}"
+            );
+            let reread = DotDiagram::from_dot(scalar_model(), &short).unwrap();
+            assert_eq!(reread.explicit, dot.explicit);
+            assert_eq!(
+                reread.diagram.to_dot().unwrap(),
+                dot.diagram.to_dot().unwrap()
+            );
+        }
     }
 
     #[test]
@@ -5839,8 +5982,25 @@ mod tests {
             .unwrap()
             .with_numerator_prefactor(matrix.clone())
             .with_projector(matrix);
+        let with_mass = one_loop()
+            .map_data(
+                |_, vertex| vertex.clone(),
+                |edge_id, _, edge| {
+                    let mut updated = edge.clone();
+                    if edge_id == EdgeId(0) {
+                        updated.mass = Some(Atom::num(7));
+                    }
+                    updated
+                },
+            )
+            .unwrap();
         let mut emitted = BTreeMap::<_, BTreeSet<_>>::new();
-        for diagram in [ported, cut_scalar_line(), selection_only_scalar_bubble()] {
+        for diagram in [
+            ported,
+            with_mass,
+            cut_scalar_line(),
+            selection_only_scalar_bubble(),
+        ] {
             let parsed: DotGraph = DotGraph::from_string(diagram.to_dot().unwrap()).unwrap();
             let entities = iter::once((DotEntity::Graph, &parsed.global_data.statements))
                 .chain(

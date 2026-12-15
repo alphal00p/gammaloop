@@ -421,8 +421,8 @@ DOT is layered on one linnet `DotGraph`. Linnet is the only DOT writer and parse
 keeps node, edge and half-edge identity: named nodes are written with `id=`, edges with
 their ids and half-edges as ports, so a written graph parses back with the same indices.
 FeynKit owns the diagram keys, registered once in `DotKeys` with the per-dialect sets
-`DotDiagram::{ANNOTATED_KEYS, COMPACT_KEYS}`; GammaLoop owns its runtime keys
-(`RuntimeDotKeys`: grouping, parameters, threshold directives, `dod`, masses, powers,
+`DotDiagram::{ANNOTATED_KEYS, COMPACT_KEYS}` (including edge `mass` overrides); GammaLoop owns its runtime keys
+(`RuntimeDotKeys`: grouping, parameters, threshold directives, `dod`, powers,
 edge names and display-only values). Each layer adds its keys to the same `DotGraph`
 by vertex, edge and half-edge index and consumes only its own keys on import; no layer
 copies attributes between separately parsed graphs.
@@ -482,12 +482,32 @@ aggregate numerator, prefactor and projector contract every index except the
 model's external colour ports. Runtime momentum validation borrows the retained
 tensor payload and scalar factor, checking `Q3` before `Q` edge bounds. If
 FeynKit import fails, source-expression momentum diagnosis reports malformed
-`Q` or `Q3` directly. GammaLoop applies its own group, parameter, degree, mass
+`Q` or `Q3` directly (accepting edge-local `eid` shorthand on edge numerators).
+GammaLoop applies its own group, parameter, degree
 and threshold-counterterm attributes after native rule application; threshold
 edge references follow the finalization source map.
 Compact cross sections pair incoming/outgoing dangling legs using `is_cut` tags.
-An edge mass override changes its propagator denominator, while a numerator
-filled from the model keeps the model mass. Overrides are installed before the parameter and energy map
+An edge `mass` override belongs to FeynKit's `DiagramEdge` and updates both the
+propagator denominator and any model-generated propagator numerator (refusing
+substitutions that make the model propagator singular, through a zero base of a
+non-positive power or a nonfinite value such as `log(0)`, or apply a nonzero mass to
+a structurally massless fermion without an explicit `num`; the model's `ZERO` and `0`
+are the same override). An external leg's spin sum uses the same effective mass, in
+FeynKit amplitudes, whose legs compare by effective mass, and in GammaLoop's sewn cross
+sections. A short export keeps the explicit `num` of an edge whose
+override the model propagator refuses. On compact DOT import, bare non-unary
+`gamma` resolves to `spenso::gamma` (keeping one-argument Euler `gamma(z)`), and
+bare `in`/`out` inside `chain` and `trace` bodies resolve to Spenso's chain
+placeholders unless shadowed by local scalars, so Idenso's native compact-vector,
+dot, chain, and trace shorthands pass straight through to `NumeratorInterface::admit`.
+An explicit edge `num` omitting colour indices automatically receives the
+model's colour identity when each incident vertex carries the colour index of its own
+half-edge,
+unless its `num_interface` is stated; `ExplicitFactors` records stated interfaces, so a
+short export states an empty one again. An annotated import states the interface of each
+edge whose colour a compact reading would complete. Runtime classification reads a `mass=ZERO`
+override as `0`, and only a `UFO`-namespaced mass is read as a model parameter, so a
+graph-local `params` mass is evaluated as written. Mass overrides are installed before the parameter and energy map
 is built; overridden mass evaluators use that completed parameter layout.
 Selection-only cross-section diagrams retain the spectator cuts that selected
 them. They are generated only for a bounded spectator range admitting spectators,

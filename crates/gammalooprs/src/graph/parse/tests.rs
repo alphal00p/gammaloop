@@ -3,8 +3,8 @@ use color_eyre::Result;
 use feynkit_generator::FeynmanDiagramRulesExt;
 use feynkit_graph::routing::MomentumBasis;
 use feynkit_graph::{
-    DiagramEdge, DiagramError, DotDiagram, EdgeEndpoints, EdgeId, FeynmanDiagram,
-    NumeratorInterface, VertexId, symbols,
+    DiagramEdge, DiagramError, DotDiagram, DotDialect, DotKeys, EdgeEndpoints, EdgeId,
+    FeynmanDiagram, NumeratorInterface, VertexId, symbols,
 };
 use idenso::representations::{Bispinor, ColorAdjoint};
 use idenso::tensor::SymbolicTensor;
@@ -16,6 +16,7 @@ use linnet::num_traits::SignOrZero;
 use linnet::parser::DotGraph;
 use serde_json::Error as JsonError;
 use serde_json::ser;
+use spenso::algebra::complex::Complex;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::IndexedStructure;
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
@@ -31,15 +32,26 @@ use symbolica::symbol;
 use typed_index_collections::ti_vec;
 
 use super::Graph;
+// The round-trip helper lives in the serialization tests, whose module name `tests`
+// this module shares.
+use super::serialization::tests as serialization;
 use crate::dot;
+use crate::graph::dot_keys::RuntimeDotKeys;
+use crate::graph::edge::{EdgeMass, PossibleParticle};
 use crate::graph::parse::{IntoGraph, complete_group_parsing};
 use crate::graph::{FeynmanGraph, GraphGroup, GroupId};
 use crate::initialisation::{self, test_initialise};
-use crate::model::Model;
+use crate::model::{Model, ModelGammaLoopExt, UFOSymbol};
+use crate::momentum::Helicity;
 use crate::momentum::sample::LoopIndex;
 use crate::numerator::GlobalPrefactor;
 use crate::processes::DotExportSettings;
-use crate::utils::{self, GS};
+use crate::processes::cross_section::CrossSectionGraph;
+use crate::settings::RuntimeSettings;
+use crate::settings::global::{GenerationSettings, VectorPolarizationSumGauge};
+use crate::settings::runtime::LockedRuntimeSettings;
+use crate::settings::runtime::kinematic::Externals;
+use crate::utils::{self, F, GS};
 use crate::uv::UltravioletGraph;
 use crate::uv::uv_graph::UVE;
 
@@ -2144,6 +2156,107 @@ fn compact_sewn_projector_uses_the_source_half_edge_chart() {
     );
 }
 
+/// The projector of the sewn cross section `source` after summing every external spin
+/// with `helicity` in `gauge`.
+fn sewn_spin_sum(
+    source: &str,
+    model: &Model,
+    helicity: Helicity,
+    gauge: VectorPolarizationSumGauge,
+) -> Atom {
+    let graph = Graph::from_dot(source, model).unwrap().remove(0);
+    let mut cross_section = CrossSectionGraph::new(graph);
+    let mut runtime = RuntimeSettings::default();
+    let Externals::Constant { helicities, .. } = &mut runtime.kinematics.externals;
+    *helicities = vec![helicity; cross_section.graph.loop_momentum_basis.ext_edges.len()];
+    let generation = GenerationSettings {
+        vector_polarization_sum_gauge: gauge,
+        ..Default::default()
+    };
+    cross_section
+        .apply_spin_sum(model, &generation, &LockedRuntimeSettings::from(&runtime))
+        .unwrap();
+    cross_section
+        .graph
+        .global_prefactor
+        .projector
+        .expression()
+        .expand()
+}
+
+#[test]
+fn sewn_cross_section_spin_sums_use_the_edge_mass_override() {
+    test_initialise().unwrap();
+    let model = utils::load_generic_model("sm");
+    let top = |mass: &str| {
+        format!(
+            r#"digraph sewn_top_self_energy {{
+            final_state="t,g"
+            ext[style=invis]
+            ext -> a[id=0 particle=t is_cut=7{mass}]
+            a -> b[id=1 particle=t lmb_id=0]
+            b -> ext[id=2 particle=t is_cut=7{mass}]
+            a -> b[id=3 particle=g]
+        }}"#
+        )
+    };
+    // A massless top's spin sum loses its mass term.
+    let top_mass = Atom::var(symbol!("UFO::MT"));
+    let gauge = VectorPolarizationSumGauge::LightLikeAxial;
+    let massive = sewn_spin_sum(&top(""), &model, Helicity::Summed, gauge);
+    let massless = sewn_spin_sum(&top(" mass=0"), &model, Helicity::Summed, gauge);
+    assert!(massive.contains(&top_mass), "{massive}");
+    assert!(!massless.contains(&top_mass), "{massless}");
+    // Each sum contracts its slashed momentum through its own fresh Lorentz dummy.
+    let lorentz_dummy = |sum: Atom| {
+        sum.replace(parse!("spenso::mink(4, x_)").to_pattern())
+            .with(parse!("spenso::mink(4, gammalooprs::sewn_mu)").to_pattern())
+    };
+    assert_eq!(
+        lorentz_dummy(massless),
+        lorentz_dummy(
+            massive
+                .replace(top_mass.to_pattern())
+                .with(Atom::Zero)
+                .expand()
+        )
+    );
+
+    let z = |mass: &str| {
+        format!(
+            r#"digraph sewn_z_self_energy {{
+            final_state="e-,e+"
+            ext[style=invis]
+            ext -> a[id=0 particle=Z is_cut=7{mass}]
+            a -> b[id=1 particle="e-" lmb_id=0]
+            b -> a[id=2 particle="e-"]
+            b -> ext[id=3 particle=Z is_cut=7{mass}]
+        }}"#
+        )
+    };
+    // A massless Z boson takes the light-like axial sum instead of the Proca sum.
+    let z_mass = Atom::var(symbol!("UFO::MZ"));
+    let massive = sewn_spin_sum(&z(""), &model, Helicity::Summed, gauge);
+    let massless = sewn_spin_sum(&z(" mass=0"), &model, Helicity::Summed, gauge);
+    assert!(massive.contains(&z_mass), "{massive}");
+    assert!(!massless.contains(&z_mass), "{massless}");
+    assert_ne!(
+        massless,
+        massive
+            .replace(parse!("UFO::MZ^-2").to_pattern())
+            .with(Atom::Zero)
+            .expand(),
+        "the massless sum adds the axial terms to `-g`"
+    );
+    // The covariant sum averages a massless Z boson over two instead of three states.
+    let feynman = VectorPolarizationSumGauge::Feynman;
+    let averaged = |mass| sewn_spin_sum(&z(mass), &model, Helicity::SummedAveraged, feynman);
+    assert_eq!(
+        (averaged(" mass=0") * Atom::num(2) - averaged("") * Atom::num(3)).expand(),
+        Atom::Zero
+    );
+}
+
 #[test]
 fn full_numerator_requires_one_q3_structure_argument() {
     test_initialise().unwrap();
@@ -2359,7 +2472,7 @@ fn full_numerator_requires_one_q3_structure_argument() {
             .expect("malformed raw global momentum must be rejected");
         assert!(
             error.to_string().contains("found no edge argument"),
-            "malformed raw global {attribute} must retain source validation: {error:?}"
+            "malformed raw global {attribute} must be rejected: {error:?}"
         );
     }
 
@@ -2868,4 +2981,335 @@ fn runtime_dot_round_trip_keeps_many_distinct_standard_model_rules() {
     assert_ne!(model.fingerprint(), reordered.fingerprint());
     let restored = Graph::from_dot(&exported, &reordered).unwrap().remove(0);
     assert_eq!(many_rule_bindings(&reordered, &restored), expected);
+}
+
+#[test]
+fn edge_mass_and_numerator_shorthand_round_trip_and_match_full_numerator() {
+    test_initialise().unwrap();
+    let model = utils::load_generic_model("sm");
+    let by_mass = Graph::from_dot(&haa_top_loop("mass=0"), &model)
+        .unwrap()
+        .remove(0);
+    let by_slashed = Graph::from_dot(
+        &haa_top_loop(r#"mass=0, num="𝑖*gamma(bis(4,sink(1)),bis(4,source(1)),Q(eid,mink(4)))""#),
+        &model,
+    )
+    .unwrap()
+    .remove(0);
+    let by_chain = Graph::from_dot(
+        &haa_top_loop(
+            r#"mass=0, num="𝑖*chain(bis(4,sink(1)),bis(4,source(1)),gamma(in,out,Q(eid,mink(4))))""#,
+        ),
+        &model,
+    )
+    .unwrap()
+    .remove(0);
+    let by_named_dummy = Graph::from_dot(
+        &haa_top_loop(
+            r#"mass=0, num="𝑖*Q(eid,mink(4,mu))*gamma(bis(4,sink(1)),bis(4,source(1)),mink(4,mu))""#,
+        ),
+        &model,
+    )
+    .unwrap()
+    .remove(0);
+
+    // Every variant computes UV dod cleanly and simplifies to the same full numerator.
+    let full_num = |graph: &Graph, do_gamma_algebra: bool| -> String {
+        let dot = graph
+            .to_dot_graph_with_settings(&DotExportSettings {
+                output_full_numerator: true,
+                do_gamma_algebra,
+                ..Default::default()
+            })
+            .unwrap();
+        dot.global_data.statements["full_num"].clone()
+    };
+    let reference_num = full_num(&by_mass, false);
+    assert!(!reference_num.is_empty());
+    assert_eq!(full_num(&by_slashed, false), reference_num);
+    assert_eq!(full_num(&by_named_dummy, false), reference_num);
+    let gamma_simplified_ref = full_num(&by_mass, true);
+    assert_eq!(full_num(&by_slashed, true), gamma_simplified_ref);
+    assert_eq!(full_num(&by_chain, true), gamma_simplified_ref);
+    assert_eq!(full_num(&by_named_dummy, true), gamma_simplified_ref);
+    // Short export of the `mass=0` graph omits `num`, and both levels round-trip.
+    let short_mass = by_mass
+        .dot_serialize(&DotExportSettings::default())
+        .unwrap();
+    assert!(
+        !short_mass.contains("num="),
+        "short export of mass=0 top must not write an explicit num:\n{short_mass}"
+    );
+    for graph in [&by_mass, &by_slashed, &by_chain, &by_named_dummy] {
+        serialization::assert_levels_round_trip(graph, &model);
+    }
+}
+
+/// A top-loop `H -> a a` graph whose first top edge carries `top_attrs`.
+fn haa_top_loop(top_attrs: &str) -> String {
+    format!(
+        r#"digraph haa {{
+            ext [style=invis];
+            ext -> v0 [particle="H"];
+            v0 -> v1 [particle="t", {top_attrs}];
+            v1 -> v2 [particle="t"];
+            v2 -> v0 [particle="t"];
+            v1 -> ext [particle="a"];
+            v2 -> ext [particle="a"];
+        }}"#
+    )
+}
+
+#[test]
+fn zero_edge_mass_overrides_are_massless_at_runtime() {
+    test_initialise().unwrap();
+    let model = utils::load_generic_model("sm");
+    for mass in ["0", "ZERO"] {
+        let graph = Graph::from_dot(&haa_top_loop(&format!("mass={mass}")), &model)
+            .unwrap()
+            .remove(0);
+        let (_, _, top) = graph
+            .underlying
+            .iter_edges()
+            .find(|(_, _, edge)| {
+                matches!(
+                    edge.data.particle,
+                    PossibleParticle::MassOverriddenParticle { .. }
+                )
+            })
+            .expect("the overridden top edge");
+        assert!(
+            top.data.particle.is_massless(&model),
+            "mass={mass} must classify the top edge as massless"
+        );
+        assert!(!top.data.is_massive(&model), "mass={mass}");
+        assert!(matches!(top.data.mass, EdgeMass::Zero), "mass={mass}");
+    }
+}
+
+/// A top bubble whose first top edge has the graph-local mass `MT`.
+const LOCAL_MT_MASS: &str = r#"digraph local_mt_mass {
+        graph [params="MT"]
+        ext [style=invis]
+        ext -> a [id=0 particle=a]
+        a -> b [id=1 particle=t lmb_id=0 mass="MT"]
+        b -> a [id=2 particle=t]
+        b -> ext [id=3 particle=a]
+    }"#;
+
+#[test]
+fn graph_local_edge_mass_drives_both_numerator_and_mass_value() {
+    test_initialise().unwrap();
+    let model = utils::load_generic_model("sm");
+    let mut graph = Graph::from_dot(LOCAL_MT_MASS, &model).unwrap().remove(0);
+    let local_mt = Atom::var(symbol!("gammalooprs::MT"));
+    let model_mt = Atom::var(symbol!("UFO::MT"));
+    let local_value = Complex::new_re(F(3.0));
+    let local_position = graph
+        .param_builder
+        .pairs
+        .additional_params
+        .value_range
+        .start;
+    graph.param_builder.values[0][local_position] = local_value;
+    let model_value = model
+        .get_symbol_value(UFOSymbol(symbol!("UFO::MT")))
+        .unwrap();
+    assert_ne!(model_value, local_value);
+
+    let mut saw_local = false;
+    let mut saw_model = false;
+    for (_, _, edge) in graph.underlying.iter_edges() {
+        if !edge.data.particle.is_fermion(&model) {
+            continue;
+        }
+        let numerator = edge.data.num.expression();
+        let mass = edge.data.mass_value::<f64>(&model, &graph.param_builder);
+        if let PossibleParticle::MassOverriddenParticle { .. } = edge.data.particle {
+            assert!(
+                numerator.contains(&local_mt) && !numerator.contains(&model_mt),
+                "the local mass must enter the generated numerator: {numerator}"
+            );
+            assert!(matches!(edge.data.mass, EdgeMass::Evaluator(_)));
+            assert_eq!(mass, Some(local_value));
+            saw_local = true;
+        } else {
+            assert!(numerator.contains(&model_mt), "{numerator}");
+            assert_eq!(mass, Some(model_value));
+            saw_model = true;
+        }
+    }
+    assert!(saw_local && saw_model);
+}
+
+/// The overridden edges of `graph` carry the graph-local scalar `local` as their
+/// symbolic mass, and its graph-local value as their numeric mass, which differs from
+/// the model's top mass.
+fn assert_graph_local_edge_mass(mut graph: Graph, model: &Model, local: &Atom) {
+    let local_value = Complex::new_re(F(3.0));
+    let local_params = &graph.param_builder.pairs.additional_params;
+    let local_position = local_params.value_range.start
+        + local_params
+            .params
+            .iter()
+            .position(|param| param == local)
+            .expect("the local mass is a graph parameter");
+    graph.param_builder.values[0][local_position] = local_value;
+    let model_value = model
+        .get_symbol_value(UFOSymbol(symbol!("UFO::MT")))
+        .unwrap();
+    assert_ne!(model_value, local_value);
+    let overridden = graph
+        .underlying
+        .iter_edges()
+        .filter(|(_, _, edge)| {
+            matches!(
+                edge.data.particle,
+                PossibleParticle::MassOverriddenParticle { .. }
+            )
+        })
+        .map(|(_, _, edge)| {
+            assert_eq!(&edge.data.particle.mass_atom(model), local);
+            assert!(matches!(edge.data.mass, EdgeMass::Evaluator(_)));
+            assert_eq!(
+                edge.data.mass_value::<f64>(model, &graph.param_builder),
+                Some(local_value)
+            );
+        })
+        .count();
+    assert_eq!(overridden, 1);
+}
+
+#[test]
+fn annotated_edge_mass_resolves_in_the_graph_local_scope() {
+    test_initialise().unwrap();
+    let model = utils::load_generic_model("sm");
+    let graph = Graph::from_dot(LOCAL_MT_MASS, &model).unwrap().remove(0);
+    let full = DotExportSettings {
+        include_autogenerated_fields: true,
+        ..Default::default()
+    };
+    let annotated = graph.to_dot_graph_with_settings(&full).unwrap();
+    assert_eq!(DotDialect::of(&annotated), DotDialect::Annotated);
+    let params = annotated.global_data.statements[RuntimeDotKeys::PARAMS].clone();
+    // An unqualified graph-local mass, and one the model does not define, keep their
+    // graph-local scope in the annotated dialect, beside its explicit numerators.
+    for (local, params) in [("MT", params.clone()), ("MLOC", format!("{params};MLOC"))] {
+        let mut dot = annotated.clone();
+        dot.global_data
+            .statements
+            .insert(RuntimeDotKeys::PARAMS.to_owned(), params);
+        let edges = dot
+            .iter_edges()
+            .map(|(_, edge, _)| edge)
+            .collect::<Vec<_>>();
+        let mut masses = 0;
+        for edge in edges {
+            let statements = &mut dot.graph[edge].statements;
+            let explicit = statements.contains_key(DotKeys::NUMERATOR);
+            if let Some(mass) = statements.get_mut(DotKeys::MASS) {
+                assert!(explicit);
+                *mass = local.to_owned();
+                masses += 1;
+            }
+        }
+        assert_eq!(masses, 1);
+        let text = dot.debug_dot();
+        let imported = Graph::from_dot(&text, &model).unwrap().remove(0);
+        let symbol = Atom::var(symbol!(&format!("gammalooprs::{local}")));
+        assert_graph_local_edge_mass(imported, &model, &symbol);
+    }
+}
+
+#[test]
+fn edge_numerator_error_with_local_eid_is_not_masked_by_momentum_diagnostics() {
+    test_initialise().unwrap();
+    let model = utils::load_generic_model("sm");
+    let bad = r#"digraph haa_bad_gamma {
+        ext [style=invis];
+        ext -> v0 [particle="H"];
+        v0 -> v1 [particle="t", num="𝑖*Q(eid,mink(4,mu))*gamma(bis(4,sink(1)),bis(4,source(1)))"];
+        v1 -> v2 [particle="t"];
+        v2 -> v0 [particle="t"];
+        v1 -> ext [particle="a"];
+        v2 -> ext [particle="a"];
+    }"#;
+    let err = Graph::from_dot(bad, &model)
+        .err()
+        .expect("bad gamma arity must fail");
+    let message = format!("{err:#}");
+    assert!(
+        message.contains("gamma") && !message.contains("non-canonical edge argument"),
+        "expected gamma arity error rather than masked eid error, got: {message}"
+    );
+}
+
+#[test]
+fn triangle_with_flat_compact_contraction_supports_uv_dod_energy_check_and_feynkit_expansion() {
+    test_initialise().unwrap();
+    let model = utils::load_generic_model("scalars");
+    let dot_with_edge3_num = |num: &str| {
+        triangle_fixture(3, None).replace(
+            "v4 -> v5 [id=3 lmb_id=0]",
+            &format!(r#"v4 -> v5 [id=3 lmb_id=0 num="{num}"]"#),
+        )
+    };
+    let compact_source = dot_with_edge3_num("♭(Q(eid,mink(4)),Q(eid,mink(4)))");
+    let explicit_source =
+        dot_with_edge3_num("Q(eid,mink(4,mu))*Q(eid,mink(4,nu))*♭(mink(4,mu),mink(4,nu))");
+
+    let compact = Graph::from_dot(&compact_source, &model).unwrap().remove(0);
+    let explicit = Graph::from_dot(&explicit_source, &model).unwrap().remove(0);
+    let full = compact.full_filter();
+
+    // 1 loop in 4D with 3 scalar propagators (-6) and quadratic `♭(Q, Q)` (+2):
+    // four-dimensional degree is 4 - 6 + 2 = 0, and energy degree is 0 - 3*1 = -3.
+    let four_d_dod = compact.compute_dod(&full);
+    assert_eq!(four_d_dod, 0);
+    assert_eq!(four_d_dod, explicit.compute_dod(&explicit.full_filter()));
+    let energy_dod = four_d_dod - 3 * compact.n_loops(&full) as i32;
+    assert_eq!(energy_dod, -3);
+    compact
+        .ensure_energy_convergent_cycles(&full)
+        .expect("energy degree -3 must pass cycle convergence check");
+
+    // FeynKit's local UV Taylor expansion materializes the compact contraction before
+    // routing and rescaling, matching the explicitly indexed numerator.
+    let feynkit_model = Arc::new(model.clone());
+    let feynkit_compact = DotDiagram::from_dot(Arc::clone(&feynkit_model), &compact_source)
+        .unwrap()
+        .diagram;
+    let feynkit_explicit = DotDiagram::from_dot(Arc::clone(&feynkit_model), &explicit_source)
+        .unwrap()
+        .diagram;
+    let uv_mass = Atom::var(symbol!("gammalooprs::mUV"));
+    let empty_powers = std::collections::BTreeMap::new();
+    let compact_uv = feynkit_compact
+        .uv_expansion_tensor_of(
+            &feynkit_compact.internal_subgraph(),
+            &uv_mass,
+            4,
+            None,
+            &empty_powers,
+        )
+        .expect("FeynKit UV expansion must materialize compact ♭(Q, Q)");
+    let explicit_uv = feynkit_explicit
+        .uv_expansion_tensor_of(
+            &feynkit_explicit.internal_subgraph(),
+            &uv_mass,
+            4,
+            None,
+            &empty_powers,
+        )
+        .unwrap();
+    assert_eq!(
+        compact_uv
+            .contract(Default::default())
+            .unwrap()
+            .expression(),
+        explicit_uv
+            .contract(Default::default())
+            .unwrap()
+            .expression()
+    );
 }

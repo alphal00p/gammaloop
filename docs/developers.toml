@@ -471,7 +471,17 @@ anchor = "pub struct FeynmanDiagram {"
 # keys checked by reading back, cross sections sewn with is_cut). numerator_source is required
 # in JSON and annotated DOT. architecture-current records the layered design and both levels;
 # FeynmanDiagram ownership is unchanged.
-digest = "37c4fca953051dac60277645e4ce8fe1b544ae4d"
+# Reviewed 2026-12-13 (pending owner confirmation): DiagramEdge now owns optional
+# symbolic mass overrides (`mass: Option<Atom>`), serialized in JSON and both DOT
+# dialects so FeynKit owns `DotKeys::MASS` and updates both denominators and model
+# propagator numerators. architecture-current records this ownership.
+# `DiagramEdge::mass_override` reads the model zero `ZERO` as `0`, sewing keeps the
+# incoming leg's mass first, and `ExplicitFactors::stated_edge_interfaces` records
+# stated edge `num_interface`s (including `[]`) for short export. architecture-current
+# records these.
+# Reviewed 2026-12-14 (pending owner confirmation): `DiagramEdge::effective_mass` gains
+# a doctest linking `Particle::symbolic_mass`; ownership is unchanged.
+digest = "ad621fd9af4957f75ee8ae0d1984f77ed44ecc89"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -519,7 +529,11 @@ end_anchor = "/// Build GammaLoop graphs from DOT text, as in tests and inline f
 # warns and leaves the name as written; a `dod` marked `dod_autogen` must equal the
 # generated value. Runtime-DOT detection is removed: compact input, including the short
 # export, always gets the one-argument slot rule. Dialect dispatch is unchanged.
-digest = "797f5fa02ac6439d7ae7ac3d5e9b64fe954e70f5"
+# Reviewed 2026-12-13 (pending owner confirmation): edge `mass` overrides now live on
+# FeynKit's `DiagramEdge` rather than GammaLoop's `apply_dot_attributes`, and
+# `diagnose_source_momenta` substitutes edge-local `eid` before checking momentum bounds
+# so parse/signature errors on edge numerators are not masked. architecture-current records this.
+digest = "d726d0baf9178bce260bd9fea94877fd472b63b7"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/generation/ltd.rs"

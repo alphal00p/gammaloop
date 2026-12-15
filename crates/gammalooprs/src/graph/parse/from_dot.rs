@@ -17,7 +17,8 @@ use linnet::half_edge::NodeIndex;
 use linnet::half_edge::involution::EdgeIndex;
 use linnet::parser::DotGraph;
 use linnet::parser::set::DotGraphSet;
-use symbolica::atom::Atom;
+use symbolica::atom::{Atom, AtomCore};
+use symbolica::symbol;
 
 use crate::graph::attribute_warnings::warn_about_unknown_attributes;
 use crate::graph::autogen::Autogen;
@@ -39,12 +40,13 @@ impl Graph {
     /// and projector the input omits from the model's Feynman rules. GammaLoop then
     /// applies the attributes FeynKit does not interpret: `group_id`,
     /// `is_group_master`, `params` and `threshold_counterterms` on the graph, `dod` on
-    /// vertices, and `name`, `mass`, `dod`, `momtrop_edge_power` and
-    /// `vakint_edge_power` on edges. An edge's `mass` replaces the particle mass of its
-    /// propagator denominator only; a numerator the model fills in keeps the model's
-    /// mass. The marker `dod_autogen` of a full export keeps the `dod` beside it flagged
-    /// as generated, and that `dod` must equal the generated value. It warns about every
-    /// attribute that neither reads.
+    /// vertices, and `name`, `dod`, `momtrop_edge_power` and `vakint_edge_power` on
+    /// edges. An edge's `mass` overrides the particle's mass in both the propagator
+    /// denominator and any model-generated propagator numerator (and is refused if the
+    /// substituted model numerator becomes singular or if a nonzero mass is given to a
+    /// massless fermion without an explicit `num`). The marker `dod_autogen` of a full
+    /// export keeps the `dod` beside it flagged as generated, and that `dod` must equal
+    /// the generated value. It warns about every attribute that neither reads.
     ///
     /// The product of all numerator fragments, the projector and the factors must
     /// contract every tensor index but the colour indices of external legs, which the
@@ -120,16 +122,32 @@ impl Graph {
     fn diagnose_source_momenta(input: &str, model: &Model) -> Result<()> {
         let set = DotGraphSet::from_string(input).map_err(|error| eyre!("{error}"))?;
         for (graph, global) in set.set.iter().zip(&set.global_data) {
-            let statements = std::iter::once(&global.statements)
-                .chain(graph.iter_nodes().map(|(_, _, vertex)| &vertex.statements))
-                .chain(graph.iter_edges().map(|(_, _, edge)| &edge.data.statements));
             let mut expressions = Vec::new();
-            for statements in statements {
+            for statements in iter::once(&global.statements)
+                .chain(graph.iter_nodes().map(|(_, _, vertex)| &vertex.statements))
+            {
                 for key in [DotKeys::NUM, DotKeys::PROJECTOR, DotKeys::OVERALL_FACTOR] {
                     if let Some(atom) = statements.get(key).and_then(|value| {
                         string_utils::parse_expression_in_scope(value, model, &[]).ok()
                     }) {
                         expressions.push(atom);
+                    }
+                }
+            }
+            for (_, _, edge) in graph.iter_edges() {
+                for key in [DotKeys::NUM, DotKeys::NUMERATOR] {
+                    if let Some(atom) = edge.data.statements.get(key).and_then(|value| {
+                        string_utils::parse_expression_in_scope(
+                            value,
+                            model,
+                            &["eid", "source", "sink"],
+                        )
+                        .ok()
+                    }) {
+                        // Local `eid` is valid shorthand on edge numerators; substitute a
+                        // valid edge index so it does not mask another parse error.
+                        let resolved = atom.replace(symbol!("gammalooprs::eid")).with(Atom::Zero);
+                        expressions.push(resolved);
                     }
                 }
             }
@@ -307,11 +325,6 @@ impl ParseGraph {
             let data = &mut self.graph[EdgeIndex(edge)];
             if let Some(name) = attributes.get(DotKeys::NAME) {
                 data.name.clone_from(name);
-            }
-            if let Some(mass) = attributes.get(DotKeys::MASS) {
-                let mass = string_utils::parse_expression_in_scope(mass, model, &local_scalars)
-                    .context(DotKeys::MASS)?;
-                data.particle = data.particle.clone().override_mass(mass);
             }
             data.dod = dod(attributes).context("edge")?;
             if let Some(power) = attributes.get(RuntimeDotKeys::MOMTROP_EDGE_POWER) {
