@@ -143,15 +143,6 @@ const MONOMIAL_BASIS_MAX_COMPONENT_BYTES: usize = 64 * 1024;
 /// decomposition of a scalar (0-open-port) numerator family such as a global
 /// 2-loop numerator with 3-gluon vertices.
 const MONOMIAL_BASIS_MAX_SCALAR_BYTES: usize = 4 * 1024 * 1024;
-/// Minimum single component body size in bytes before guarding total inlined
-/// call-site footprint.
-const INLINE_COMPONENT_FOOTPRINT_MIN_BODY_BYTES: usize = 256 * 1024;
-/// Minimum distinct call-site argument tuples before guarding total inlined
-/// call-site footprint.
-const INLINE_COMPONENT_FOOTPRINT_MIN_CALLS: usize = 4;
-/// Maximum estimated inlined footprint (`body_bytes * unique_calls`) before
-/// keeping a large multi-call component function non-inlined.
-const INLINE_COMPONENT_FOOTPRINT_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum number of distinct color basis structures pulled out of a single
 /// open-index numerator family before keeping color inside the family.
 const MAX_COLOR_FACTOR_TERMS: usize = 8;
@@ -5384,19 +5375,11 @@ impl EvaluatorStack {
                                     canonical_bodies
                                         .insert(body, (index.clone(), positions.clone()));
                                     let rhs = rebind(body);
-                                    let rhs_bytes = rhs.as_view().get_byte_size();
-                                    let entry_inlining = if inlining == InliningPolicy::Always
-                                        && rhs_bytes >= INLINE_COMPONENT_FOOTPRINT_MIN_BODY_BYTES
-                                        && unique_calls >= INLINE_COMPONENT_FOOTPRINT_MIN_CALLS
-                                        && rhs_bytes.saturating_mul(unique_calls)
-                                            > INLINE_COMPONENT_FOOTPRINT_MAX_BYTES
-                                    {
-                                        InliningPolicy::Never
-                                    } else {
-                                        inlining
-                                    };
+                                    // Each component keeps the family inlining policy, so an
+                                    // inlined body shares its work through caller-scope CSE
+                                    // rather than becoming an opaque per-component call.
                                     generated.push(FnMapEntry {
-                                        inlining: entry_inlining,
+                                        inlining,
                                         is_alias: false,
                                         lhs: FunctionBuilder::new(component_symbol)
                                             .add_args(&tags)
