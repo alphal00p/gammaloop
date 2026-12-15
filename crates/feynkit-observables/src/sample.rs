@@ -136,9 +136,7 @@ impl HistogramAccumulatorState {
                     index
                 }
             };
-            let contribution = grouped.entry(index).or_default();
-            contribution.projected_weight += weight;
-            contribution.entry_count += 1;
+            grouped.entry(index).or_default().add_fill(weight, false);
         }
         let sample = HistogramSample {
             observable_index: 0,

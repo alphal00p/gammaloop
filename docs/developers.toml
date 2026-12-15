@@ -22,6 +22,8 @@ id = "gammaloop-architecture"
 # metadata schema 5, workspace 8 and layout 3) are recorded in architecture-current.typ.
 # Reviewed 2026-12-11: located InconsistentMoments errors, the FloatEnvironment probe and the
 # gradual-underflow assumption of moment validation are recorded in architecture-current.typ.
+# Reviewed 2026-12-15: weighted moment quantities and Neumaier-compensated per-draw bin sums
+# are recorded in architecture-current.typ.
 title = "GammaLoop architecture"
 summary = "Application shell, domain core, state lifecycle, integration and event pipelines, persistence, concurrency, and tests."
 source = "docs/architecture/architecture-current.typ"
@@ -267,7 +269,8 @@ path = "crates/feynkit-observables/src/binning.rs"
 symbol = "feynkit_observables::binning::HistogramGeometry"
 anchor = "pub(crate) struct HistogramGeometry(HistogramDomain);"
 # Reviewed 2026-12-09: continuous lookup agrees with the published edges, and the optional closed upper edge assigns x_max to the last bin; both are documented.
-digest = "cacee69d033f2ee3ef0e5307ed7ee6ec74d50f81"
+# Reviewed 2026-12-15: the moments discrete domain spans bins 0 to n-1 of the quantity's moment basis; continuous lookup is unchanged.
+digest = "5470089a1e8740d98413b2e795dfeea8e00b5fa4"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/definition.rs"
@@ -281,7 +284,8 @@ path = "crates/feynkit-observables/src/classification.rs"
 symbol = "feynkit_observables::EventClassifier"
 anchor = "pub struct EventClassifier<'event, Scalar: ObservableScalar> {"
 # Reviewed 2026-12-08: weight-independent classification shares the compiled histogram program and caches clustering per event.
-digest = "727000aaff47d5304f81ec75a8b5aa08b77b9dca"
+# Reviewed 2026-12-15: classification omits entries with a nonfinite coordinate or weight modifier and returns moment modifiers p_i(x) exactly as accumulation multiplies them.
+digest = "344db823a34ad26a2806abaf5e4a7e5f32e1314e"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/independent/legacy.rs"
@@ -297,7 +301,8 @@ symbol = "feynkit_observables::ObservableBatchDelta"
 anchor = "pub struct ObservableBatchDelta {"
 # Reviewed 2026-12-09: ingress rejects zero-entry bins with content and checks complete covariance totals; banded validation stops at the band edge.
 # Reviewed 2026-12-11: finite moment mismatches return InconsistentMoments located by histogram, entry and check, with the validating thread's subnormal mode; structural failures stay InvalidMoments.
-digest = "97895aed5cee172fc9cf1bd21d4f05be2474ffd3"
+# Reviewed 2026-12-15: same-draw combination sums each bin's parts with Neumaier compensation; moment validation is unchanged.
+digest = "f361e01f39e201a3b8ff988e1f9a102e5c5249b5"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/pending.rs"
@@ -311,14 +316,16 @@ symbol = "feynkit_observables::processing::HistogramObservable"
 anchor = "pub(crate) struct HistogramObservable {"
 # Reviewed 2026-12-08: group-local cluster averaging and its estimator provenance are documented alongside the legacy rule.
 # Reviewed 2026-12-09: bin coordinates use the shared continuous lookup without the AFB endpoint case; cluster averaging is unchanged.
-digest = "8573f2c97327d64b9850afb51283c199b12b67be"
+# Reviewed 2026-12-15: per-draw bin sums and cluster means use Neumaier compensation, entries with nonfinite modifiers count as rejected, and moment histograms require entry_selection all.
+digest = "9dd1dd4384f2f9836c8a34d4951f5981610f6db2"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/quantities.rs"
 symbol = "feynkit_observables::QuantityEvaluator"
 anchor = "pub struct QuantityEvaluator {"
 # Reviewed 2026-12-09: CosTheta optionally selects its beam by PDG and replaces AFB; NaN ordering keys sort after valid entries.
-digest = "115ef87c7064d8586a16520025861a9494897755"
+# Reviewed 2026-12-15: the moments computation fills discrete bin i with modifier p_i(x) for monomial, Legendre or exact explicit polynomial bases; scalar projections are unchanged.
+digest = "f39480c062a0d1b464b42d9056e5eaa2e3d2235e"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning_descriptor.rs"
@@ -384,7 +391,8 @@ digest = "96b59a6f73d7284deb8323b5b84166c6e0c7788d"
 path = "crates/gammalooprs/src/observables/mod.rs"
 symbol = "gammalooprs::observables::EventProcessingRuntime"
 anchor = "pub struct EventProcessingRuntime {"
-digest = "489030b5f1b96a0cbd46911f50d08603abf066c6"
+# Reviewed 2026-12-15: re-exports MomentBasisSettings; event processing is unchanged.
+digest = "4f3cd9d83500778f802fb8ecbf8ccc39d2047eeb"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/events.rs"
@@ -398,7 +406,8 @@ path = "crates/feynkit-observables/src/settings.rs"
 symbol = "feynkit_observables::ObservableSettings"
 anchor = "pub struct ObservableSettings {"
 # Reviewed 2026-12-09: the afb quantity is removed; scalar CosTheta accepts beam_pdg and continuous histograms accept include_upper_edge.
-digest = "1f6fafb088e9660856f46710d82d60bd76694f5f"
+# Reviewed 2026-12-15: computation = moments with a moments basis and the moments discrete domain are added; existing quantity serialization and definition IDs are unchanged.
+digest = "10de80f1a576e27c27f74d3be7a1f2841d5c671b"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/statistics.rs"
@@ -438,7 +447,8 @@ path = "crates/feynkit-observables/src/sample.rs"
 symbol = "feynkit_observables::HistogramAccumulatorState"
 anchor = "impl HistogramAccumulatorState {"
 # Reviewed 2026-12-09: sample filling uses the shared continuous lookup and the upper-edge flag.
-digest = "7a755dabc248dae7c697f1bb93c0f5f6d1aafd13"
+# Reviewed 2026-12-15: sample bins accumulate with Neumaier compensation.
+digest = "2539f00567aca24f8f5fe48d2ce32857404373dd"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/python.rs"

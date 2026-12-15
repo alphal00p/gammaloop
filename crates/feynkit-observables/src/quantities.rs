@@ -4,17 +4,20 @@ use crate::clustering_registry::{ClusteringHandle, CompiledClusteringRegistry};
 use crate::events::{Event, PreparedEvent};
 use crate::settings::QuantitySourceKind;
 use crate::{
-    EntrySelection, FilterQuantity, JetQuantitySettings, ObservablePhase, ObservableValueTransform,
-    PairQuantity, PairingMode, ParticleQuantitySettings, QuantityOrder, QuantityOrdering,
-    QuantitySettings, Result,
+    EntrySelection, FilterQuantity, JetQuantitySettings, MomentBasisSettings, ObservableError,
+    ObservablePhase, ObservableValueTransform, PairQuantity, PairingMode, ParticleQuantitySettings,
+    QuantityOrder, QuantityOrdering, QuantitySettings, Result,
 };
 use feynkit_kinematics::{FourMomentum, KinematicScalar};
 use numerica::domains::float::RealLike;
+use numerica::domains::rational::Rational;
 use serde::Serialize;
 use smallvec::{SmallVec, smallvec};
 use spenso::algebra::complex::Complex;
 use std::cmp::Ordering;
+use std::mem;
 use std::ops::Range;
+use std::result::Result as StdResult;
 
 /// A quantity that can be evaluated without histogramming or a physics process.
 ///
@@ -109,6 +112,23 @@ impl<Scalar: ObservableScalar> ObservableEntry<Scalar> {
             coordinate: ObservableCoordinate::Discrete(bin_id),
         }
     }
+
+    /// A real-weighted entry of moment bin `index`, which [`MomentBasis`]
+    /// guarantees to be a representable bin identifier.
+    fn weighted_discrete(index: usize, weight_modifier: Scalar) -> Self {
+        let zero = weight_modifier.zero();
+        Self {
+            coordinate: ObservableCoordinate::Discrete(
+                isize::try_from(index).expect("compiled moment indices fit isize"),
+            ),
+            weight_modifier: Complex::new(weight_modifier, zero),
+        }
+    }
+
+    /// Whether the multiplicative modifier can produce a finite fill.
+    pub(crate) fn has_finite_weight_modifier(&self) -> bool {
+        self.weight_modifier.re.is_finite() && self.weight_modifier.im.is_finite()
+    }
 }
 
 pub(crate) type ObservableEntries<Scalar> = SmallVec<[ObservableEntry<Scalar>; 8]>;
@@ -163,29 +183,178 @@ impl BeamReference {
     }
 }
 
+/// Per-object scalar projection, sorted before entry selection.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ScalarProjection {
+    pub(crate) quantity: FilterQuantity,
+    pub(crate) ordering: QuantityOrdering,
+    pub(crate) order: QuantityOrder,
+    /// Present exactly for `CosTheta`.
+    pub(crate) beam: Option<BeamReference>,
+}
+
+impl ScalarProjection {
+    fn project<Scalar: ObservableScalar>(
+        &self,
+        momenta: &[&FourMomentum<Scalar>],
+        event: &PreparedEvent<'_, Scalar>,
+    ) -> SmallVec<[Scalar; 8]> {
+        let incoming_beam = self.beam.and_then(|beam| beam.find(event));
+        let mut keyed = momenta
+            .iter()
+            .filter_map(|momentum| {
+                self.quantity
+                    .project_momentum(momentum, incoming_beam)
+                    .map(|value| (self.ordering.scalar_sort_key(momentum, &value), value))
+            })
+            .collect::<SmallVec<[(Scalar, Scalar); 8]>>();
+        sort_by_keys(&mut keyed, self.order);
+        keyed.into_iter().map(|(_, value)| value).collect()
+    }
+}
+
+/// Compiled polynomials of a moments quantity; polynomial `i` fills discrete bin `i`.
+/// Monomials and Legendre polynomials are generated in the event precision.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) enum MomentBasis {
+    Monomial {
+        count: usize,
+    },
+    Legendre {
+        count: usize,
+    },
+    /// Nonempty coefficient lists in ascending powers, exact from finite settings.
+    Polynomials(Vec<Vec<Rational>>),
+}
+
+impl MomentBasis {
+    pub(crate) fn try_new(settings: &MomentBasisSettings) -> Result<Self> {
+        let count = |degree: usize| {
+            isize::try_from(degree).map(|_| degree + 1).map_err(|_| {
+                ObservableError::InvalidDefinition(
+                    "moment degree exceeds the representable bin identifiers".into(),
+                )
+            })
+        };
+        match settings {
+            MomentBasisSettings::Monomial { degree } => Ok(Self::Monomial {
+                count: count(*degree)?,
+            }),
+            MomentBasisSettings::Legendre { degree } => Ok(Self::Legendre {
+                count: count(*degree)?,
+            }),
+            MomentBasisSettings::Polynomials { coefficients } => {
+                if coefficients.is_empty() || coefficients.iter().any(Vec::is_empty) {
+                    return Err(ObservableError::InvalidDefinition(
+                        "moment polynomials must be nonempty lists of coefficients".into(),
+                    ));
+                }
+                coefficients
+                    .iter()
+                    .map(|polynomial| {
+                        polynomial
+                            .iter()
+                            .map(|&coefficient| Rational::try_from(coefficient))
+                            .collect::<StdResult<Vec<_>, _>>()
+                    })
+                    .collect::<StdResult<Vec<_>, _>>()
+                    .map(Self::Polynomials)
+                    .map_err(|error| {
+                        ObservableError::InvalidDefinition(format!(
+                            "moment polynomial coefficients must be finite: {error}"
+                        ))
+                    })
+            }
+        }
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            MomentBasis::Monomial { count } | MomentBasis::Legendre { count } => *count,
+            MomentBasis::Polynomials(polynomials) => polynomials.len(),
+        }
+    }
+
+    /// Append one discrete entry per moment, weighted by the moment's value at `x`.
+    /// A nonfinite `x` makes every modifier nonfinite, including constant moments,
+    /// so the object's moments are omitted together rather than partially filled.
+    fn push_entries<Scalar: ObservableScalar>(
+        &self,
+        x: &Scalar,
+        entries: &mut ObservableEntries<Scalar>,
+    ) {
+        if !x.is_finite() {
+            entries.extend(
+                (0..self.count()).map(|index| ObservableEntry::weighted_discrete(index, x.clone())),
+            );
+            return;
+        }
+        match self {
+            MomentBasis::Monomial { count } => {
+                let mut power = x.one();
+                for index in 0..*count {
+                    if index > 0 {
+                        power *= x;
+                    }
+                    entries.push(ObservableEntry::weighted_discrete(index, power.clone()));
+                }
+            }
+            MomentBasis::Legendre { count } => {
+                // (n + 1) P_{n+1}(x) = (2n + 1) x P_n(x) - n P_{n-1}(x).
+                let mut previous = x.zero();
+                let mut current = x.one();
+                for degree in 0..*count {
+                    entries.push(ObservableEntry::weighted_discrete(degree, current.clone()));
+                    if degree + 1 < *count {
+                        let next = (x.from_usize(2 * degree + 1) * x * &current
+                            - x.from_usize(degree) * &previous)
+                            / x.from_usize(degree + 1);
+                        previous = mem::replace(&mut current, next);
+                    }
+                }
+            }
+            MomentBasis::Polynomials(polynomials) => {
+                for (index, coefficients) in polynomials.iter().enumerate() {
+                    let (leading, lower) = coefficients
+                        .split_last()
+                        .expect("compiled moment polynomials are nonempty");
+                    let value = lower
+                        .iter()
+                        .rev()
+                        .fold(x.from_rational(leading), |value, coefficient| {
+                            value * x + x.from_rational(coefficient)
+                        });
+                    entries.push(ObservableEntry::weighted_discrete(index, value));
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub(crate) enum ResolvedQuantityComputation {
-    Scalar {
-        quantity: FilterQuantity,
-        ordering: QuantityOrdering,
-        order: QuantityOrder,
-        /// Present exactly for `CosTheta`.
-        beam: Option<BeamReference>,
-    },
+    Scalar(ScalarProjection),
     Count,
     Pair {
         quantity: PairQuantity,
         pairing: PairingMode,
         order: QuantityOrder,
     },
+    Moments {
+        projection: ScalarProjection,
+        basis: MomentBasis,
+    },
 }
 
 impl ResolvedQuantityComputation {
     fn coordinate_kind(&self) -> ObservableCoordinateKind {
         match self {
-            ResolvedQuantityComputation::Scalar { .. }
-            | ResolvedQuantityComputation::Pair { .. } => ObservableCoordinateKind::Continuous,
-            ResolvedQuantityComputation::Count => ObservableCoordinateKind::Discrete,
+            ResolvedQuantityComputation::Scalar(_) | ResolvedQuantityComputation::Pair { .. } => {
+                ObservableCoordinateKind::Continuous
+            }
+            ResolvedQuantityComputation::Count | ResolvedQuantityComputation::Moments { .. } => {
+                ObservableCoordinateKind::Discrete
+            }
         }
     }
 
@@ -195,27 +364,11 @@ impl ResolvedQuantityComputation {
         event: &PreparedEvent<'_, Scalar>,
     ) -> ObservableEntries<Scalar> {
         match self {
-            ResolvedQuantityComputation::Scalar {
-                quantity,
-                ordering,
-                order,
-                beam,
-            } => {
-                let incoming_beam = beam.and_then(|beam| beam.find(event));
-                let mut entries = momenta
-                    .iter()
-                    .filter_map(|momentum| {
-                        quantity
-                            .project_momentum(momentum, incoming_beam)
-                            .map(|value| SortableObservableEntry {
-                                sort_key: ordering.scalar_sort_key(momentum, &value),
-                                entry: ObservableEntry::unit_continuous(value),
-                            })
-                    })
-                    .collect::<SmallVec<[SortableObservableEntry<Scalar>; 8]>>();
-                sort_observable_entries(&mut entries, *order);
-                entries.into_iter().map(|entry| entry.entry).collect()
-            }
+            ResolvedQuantityComputation::Scalar(projection) => projection
+                .project(momenta, event)
+                .into_iter()
+                .map(ObservableEntry::unit_continuous)
+                .collect(),
             ResolvedQuantityComputation::Count => {
                 let reference = event_representative_one(event);
                 smallvec![ObservableEntry::unit_discrete(
@@ -229,26 +382,36 @@ impl ResolvedQuantityComputation {
                 order,
             } => match pairing {
                 PairingMode::AllPairs => {
-                    let mut entries = SmallVec::<[SortableObservableEntry<Scalar>; 8]>::new();
+                    let mut keyed = SmallVec::<[(Scalar, Scalar); 8]>::new();
                     for left_index in 0..momenta.len() {
                         for right_index in left_index + 1..momenta.len() {
                             let value =
                                 quantity.project_momenta(momenta[left_index], momenta[right_index]);
-                            entries.push(SortableObservableEntry {
-                                sort_key: value.clone(),
-                                entry: ObservableEntry::unit_continuous(value),
-                            });
+                            keyed.push((value.clone(), value));
                         }
                     }
-                    sort_observable_entries(&mut entries, *order);
-                    entries.into_iter().map(|entry| entry.entry).collect()
+                    sort_by_keys(&mut keyed, *order);
+                    keyed
+                        .into_iter()
+                        .map(|(_, value)| ObservableEntry::unit_continuous(value))
+                        .collect()
                 }
             },
+            ResolvedQuantityComputation::Moments { projection, basis } => {
+                let mut entries = ObservableEntries::new();
+                for value in projection.project(momenta, event) {
+                    basis.push_entries(&value, &mut entries);
+                }
+                entries
+            }
         }
     }
 
     fn supports_misbinning_mitigation(&self) -> bool {
-        !matches!(self, ResolvedQuantityComputation::Count)
+        matches!(
+            self,
+            ResolvedQuantityComputation::Scalar(_) | ResolvedQuantityComputation::Pair { .. }
+        )
     }
 }
 
@@ -482,17 +645,12 @@ fn event_representative_one<Scalar: ObservableScalar>(event: &PreparedEvent<'_, 
         .unwrap_or_else(|| event.weight().re.one())
 }
 
-#[derive(Debug, Clone)]
-struct SortableObservableEntry<Scalar: ObservableScalar> {
-    sort_key: Scalar,
-    entry: ObservableEntry<Scalar>,
-}
-
-fn sort_observable_entries<Scalar: ObservableScalar>(
-    entries: &mut SmallVec<[SortableObservableEntry<Scalar>; 8]>,
+/// Stably sort `(sort key, value)` pairs by their keys; see [`compare_sort_keys`].
+fn sort_by_keys<Scalar: ObservableScalar, Value>(
+    keyed: &mut [(Scalar, Value)],
     order: QuantityOrder,
 ) {
-    entries.sort_by(|lhs, rhs| compare_sort_keys(&lhs.sort_key, &rhs.sort_key, order));
+    keyed.sort_by(|(lhs, _), (rhs, _)| compare_sort_keys(lhs, rhs, order));
 }
 
 /// Order comparable keys in the requested direction, followed by incomparable

@@ -4,6 +4,7 @@ use crate::ObservableValueTransform;
 use crate::binning;
 use crate::binning::HistogramBinPosition;
 use crate::clustering_registry::{ClusteringHandle, CompiledClusteringRegistry};
+use crate::compensated::CompensatedSum;
 use crate::definition::HistogramDefinition;
 use crate::events::{PreparedEvent, PreparedEventGroup, PreparedEventGroupList};
 use crate::quantities;
@@ -13,8 +14,8 @@ use crate::sparse::{BinContribution, HistogramSample};
 use crate::{
     EntrySelection, EventProcessingSettings, HistogramEstimator, HistogramProcessInfo,
     HistogramSettings, HistogramStatisticsSnapshot, ObservableBinEntry, ObservableCoordinate,
-    ObservableError, ObservableScalar, ObservableSettings, QuantitiesSettings, Result,
-    SelectorsSettings,
+    ObservableEntry, ObservableError, ObservableScalar, ObservableSettings, QuantitiesSettings,
+    Result, SelectorsSettings,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -33,19 +34,11 @@ impl PendingBinContribution {
     /// If partial sums overflow, a power-of-two divisor leaves room for every term.
     fn cluster_mean(entries: &[Self], members: &[usize]) -> f64 {
         let sum = |divisor: f64| {
-            let mut total = 0.0_f64;
-            let mut correction = 0.0;
-            for &index in members {
-                let weight = entries[index].projected_weight / divisor;
-                let next = total + weight;
-                correction += if total.abs() >= weight.abs() {
-                    (total - next) + weight
-                } else {
-                    (weight - next) + total
-                };
-                total = next;
-            }
-            total + correction
+            members
+                .iter()
+                .map(|&index| entries[index].projected_weight / divisor)
+                .collect::<CompensatedSum>()
+                .value()
         };
         let count = members.len() as f64;
         let total = sum(1.0);
@@ -58,11 +51,22 @@ impl PendingBinContribution {
     }
 }
 
+/// The fills of one bin within one draw. Their weights are summed with
+/// compensation across cuts, event groups and same-draw parts, so cancelling
+/// fills keep their net.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GroupBinContribution {
-    pub(crate) projected_weight: f64,
+    pub(crate) projected_weight: CompensatedSum,
     pub(crate) entry_count: usize,
     pub(crate) mitigated_fill_count: usize,
+}
+
+impl GroupBinContribution {
+    pub(crate) fn add_fill(&mut self, projected_weight: f64, mitigated: bool) {
+        self.projected_weight.add(projected_weight);
+        self.entry_count += 1;
+        self.mitigated_fill_count += usize::from(mitigated);
+    }
 }
 
 struct HistogramObservableConfig<'a> {
@@ -185,6 +189,14 @@ impl HistogramObservable {
                         observable_name
                     )));
                 }
+                if quantity_settings.moment_basis().is_some()
+                    && settings.entry_selection != EntrySelection::All
+                {
+                    return Err(ObservableError::InvalidDefinition(format!(
+                        "Observable '{}' fills every moment of each selected object, so entry_selection must stay all.",
+                        observable_name
+                    )));
+                }
                 let (min_bin_id, max_bin_id, bin_labels) =
                     binning::resolve_discrete_histogram_layout(
                         quantities,
@@ -257,11 +269,17 @@ impl HistogramObservable {
         Some(self.definition.process_event(event))
     }
 
-    fn bin_coordinate<Scalar: ObservableScalar>(
+    /// The binned coordinate of an entry, or `None` for a nonfinite transformed
+    /// coordinate or weight modifier. Weighted accumulation counts such entries
+    /// in `nan_value_count`; classification omits them.
+    fn bin_entry<Scalar: ObservableScalar>(
         &self,
-        coordinate: &ObservableCoordinate<Scalar>,
+        entry: &ObservableEntry<Scalar>,
     ) -> Option<(f64, HistogramBinPosition)> {
-        match coordinate {
+        if !entry.has_finite_weight_modifier() {
+            return None;
+        }
+        match &entry.coordinate {
             ObservableCoordinate::Continuous(entry_value) => {
                 let transformed =
                     quantities::transform_value(entry_value, self.histogram.value_transform);
@@ -309,7 +327,7 @@ impl HistogramObservable {
             .skip(selected.start)
             .take(selected.len())
             .filter_map(|entry| {
-                self.bin_coordinate(&entry.coordinate)
+                self.bin_entry(&entry)
                     .map(|(_, position)| ObservableBinEntry {
                         position,
                         weight_modifier: entry.weight_modifier,
@@ -354,8 +372,7 @@ impl HistogramScratch {
                 observable.entry_selection,
                 observable.entry_index,
             ) {
-                let Some((value, bin_position)) = observable.bin_coordinate(&entry.coordinate)
-                else {
+                let Some((value, bin_position)) = observable.bin_entry(entry) else {
                     self.statistics.nan_value_count += 1;
                     continue;
                 };
@@ -380,9 +397,10 @@ impl HistogramScratch {
                     }
                 };
                 if !cluster {
-                    let bin = self.grouped_contributions.entry(bin_index).or_default();
-                    bin.entry_count += 1;
-                    bin.projected_weight += projected_weight;
+                    self.grouped_contributions
+                        .entry(bin_index)
+                        .or_default()
+                        .add_fill(projected_weight, false);
                 } else {
                     self.pending_contributions.push(PendingBinContribution {
                         value,
@@ -463,13 +481,10 @@ impl HistogramScratch {
                     );
                 }
                 for contribution in &self.pending_contributions {
-                    let grouped = self
-                        .grouped_contributions
+                    self.grouped_contributions
                         .entry(contribution.bin_index)
-                        .or_default();
-                    grouped.projected_weight += contribution.projected_weight;
-                    grouped.entry_count += 1;
-                    grouped.mitigated_fill_count += usize::from(contribution.mitigated);
+                        .or_default()
+                        .add_fill(contribution.projected_weight, contribution.mitigated);
                 }
             }
         }

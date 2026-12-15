@@ -50,10 +50,12 @@ impl<'event, Scalar: ObservableScalar> EventClassifier<'event, Scalar> {
 
     /// Classify a named observable without inspecting or multiplying the event weight.
     /// Returns `None` for a globally or locally rejected event, and `Some(empty)`
-    /// for a selected event without valid entries. Nonfinite transformed coordinates
-    /// are omitted exactly as in weighted accumulation. Entries are stably sorted
-    /// by canonical bin position: underflow, in-range indices, overflow. Repeats
-    /// retain their quantity order and exact modifier values, including their signs.
+    /// for a selected event without valid entries. Entries with a nonfinite
+    /// transformed coordinate or weight modifier are omitted exactly as in weighted
+    /// accumulation. Entries are stably sorted by canonical bin position: underflow,
+    /// in-range indices, overflow. Repeats retain their quantity order and exact
+    /// modifier values, including their signs; moments quantities return each
+    /// object's polynomial values `p_i(x)` as the modifiers of bins `i`.
     ///
     /// ```
     /// use feynkit_kinematics::FourMomentum;

@@ -1803,6 +1803,12 @@ across named-observable queries; canonical sorted entries preserve repeats and c
 `CosTheta` quantities measure against the second incoming particle or, with `beam_pdg`, the
 first incoming particle with that PDG. Continuous ranges keep half-open boundaries unless
 `include_upper_edge` assigns the upper bound to the last bin.
+`computation = "moments"` expands each object's scalar into discrete bins `0, ..., n - 1`
+with weight modifiers `p_i(x)` from a monomial, Legendre or explicit polynomial basis, so one
+full-covariance histogram records the draw covariance of all moments. A nonfinite scalar makes
+every modifier of its object nonfinite. Classification and accumulation share one entry
+boundary that omits nonfinite coordinates and modifiers; accumulation counts them as
+`nan_value_count`. Moment quantities cannot drive selectors and require `entry_selection = all`.
 Committed receiving statistics, when present, are shared immutably across worker clones.
 Each pending moment family promotes independently to indexed storage at 75% occupancy of its
 configured slots, including when an incoming batch already reaches that occupancy. Promotion
@@ -1932,7 +1938,8 @@ Histogram accumulation is based on:
 
 Each Monte Carlo sample contributes exactly one statistical sample to a
 histogram. Contributions from all retained event groups are summed first
-per bin, and untouched bins are handled implicitly through the
+per bin with Neumaier compensation, which also combines same-draw parts, so cancelling
+bare and counterterm fills keep their net; untouched bins are handled implicitly through the
 histogram-level `sample_count` rather than explicit zero fills.
 Centered moments are authoritative for uncertainty queries, parallel merging and checked
 removal; raw sums are retained for reporting and validated for consistency. Integral
@@ -1969,8 +1976,8 @@ remain intact, and the merge compatibility checks still reject mismatches.
 
 Current built-in quantities include:
 
-- `particle` with `computation = scalar | count | pair`
-- `jet` with `computation = scalar | count | pair`
+- `particle` with `computation = scalar | count | pair | moments`
+- `jet` with `computation = scalar | count | pair | moments`
 - `integral`
 - `graph_id`
 - `graph_group_id`

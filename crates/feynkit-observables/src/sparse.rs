@@ -27,7 +27,7 @@ impl BinContribution {
     pub(crate) fn new(index: usize, contribution: &GroupBinContribution) -> Self {
         Self {
             index,
-            weight: contribution.projected_weight,
+            weight: contribution.projected_weight.value(),
             entry_count: contribution.entry_count,
             mitigated_fill_count: contribution.mitigated_fill_count,
         }
@@ -1243,7 +1243,11 @@ impl ObservableBundleDefinition {
                 .into_iter()
                 .map(|(observable_index, histogram)| HistogramSample {
                     observable_index,
-                    bins: histogram.bins.into_values().collect(),
+                    bins: histogram
+                        .bins
+                        .iter()
+                        .map(|(&index, contribution)| BinContribution::new(index, contribution))
+                        .collect(),
                     statistics: histogram.statistics,
                 })
                 .collect(),
@@ -1277,28 +1281,22 @@ impl ObservableBundleDefinition {
 
 #[derive(Debug, Default)]
 struct HistogramSampleBuilder {
-    bins: BTreeMap<usize, BinContribution>,
+    bins: BTreeMap<usize, GroupBinContribution>,
     statistics: HistogramStatisticsSnapshot,
 }
 
 impl HistogramSampleBuilder {
     fn add(&mut self, sample: &HistogramSample) -> Result<()> {
         for incoming in &sample.bins {
-            let bin = self
-                .bins
-                .entry(incoming.index)
-                .or_insert_with(|| BinContribution {
-                    index: incoming.index,
-                    ..BinContribution::default()
-                });
-            HistogramDeltaBuilder::check_sum(0.0, bin.weight, incoming.weight)?;
+            let bin = self.bins.entry(incoming.index).or_default();
+            HistogramDeltaBuilder::check_sum(0.0, bin.projected_weight.value(), incoming.weight)?;
             HistogramDeltaBuilder::check_count(0, bin.entry_count, incoming.entry_count)?;
             HistogramDeltaBuilder::check_count(
                 0,
                 bin.mitigated_fill_count,
                 incoming.mitigated_fill_count,
             )?;
-            bin.weight += incoming.weight;
+            bin.projected_weight.add(incoming.weight);
             bin.entry_count += incoming.entry_count;
             bin.mitigated_fill_count += incoming.mitigated_fill_count;
         }

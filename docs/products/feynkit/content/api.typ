@@ -112,6 +112,45 @@ $lambda^T Sigma lambda = "Var"(B) + "Var"(F) - 2 "Cov"(B, F)$, using
 `HistogramSnapshot::variance` and `HistogramSnapshot::covariance`. Ratios such as
 $A_"FB" = (F - B) / (F + B)$ follow from the same covariance by linear error propagation.
 
+Smooth angular moments use `computation = "moments"` with a scalar `quantity` and a
+`moments` basis: `monomial` and `legendre` take a `degree`, and `polynomials` takes explicit
+coefficients in ascending powers. Each selected object fills discrete bin $i$ of a
+`domain = { type = "moments" }` histogram with weight modifier $p_i(x)$, so classification
+returns the same signed modifiers that accumulation multiplies by the event weight. The
+single polynomial $1.5 cos theta$ gives the smooth forward-backward numerator, and the three
+monomials $(1, c, c^2)$ give the helicity cross sections
+$sigma_T = 5 M_2 - M_0$, $sigma_L = 2 M_0 - 5 M_2$ and $sigma_A = 2 M_1$ of
+$(3/8)(1 + c^2) sigma_T + (3/4)(1 - c^2) sigma_L + (3/4) c sigma_A$. With full covariance one
+histogram records their exact draw-level covariance:
+
+```toml
+[quantities.top_moments]
+type = "particle"
+pdgs = [6]
+computation = "moments"
+quantity = "CosTheta"
+beam_pdg = 11
+moments = { basis = "monomial", degree = 2 }
+
+[quantities.top_afb]
+type = "particle"
+pdgs = [6]
+computation = "moments"
+quantity = "CosTheta"
+beam_pdg = 11
+moments = { basis = "polynomials", coefficients = [[0.0, 1.5]] }
+
+[observables.top_moments]
+quantity = "top_moments"
+domain = { type = "moments" }
+covariance = { type = "full" }
+```
+
+Moment quantities fill every moment of each object, so their histograms keep
+`entry_selection = "all"` and selectors reject them. Fills of one draw are summed per bin with
+Neumaier compensation across cuts, groups and `combine_same_draw` parts, so large cancelling
+bare and counterterm weights keep their small net.
+
 *Behavior change for existing cards.* A positive finite `misbinning_max_normalized_distance`
 now selects connected-cluster averaging. Previously a distance-only card selected opposite-sign
 pairing. Read the card as a fresh run to use the new estimator. Omit the distance or set it
