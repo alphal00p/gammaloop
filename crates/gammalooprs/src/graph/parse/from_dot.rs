@@ -94,7 +94,7 @@ impl Graph {
             .with_context(|| format!("Could not import graphs from '{}'.", path.display()))
     }
 
-    fn from_dot_with(input: &str, model: &Arc<Model>) -> Result<Vec<Self>> {
+    pub(crate) fn parse_dot_diagrams(input: &str, model: &Arc<Model>) -> Result<Vec<DotDiagram>> {
         let diagnose = |error: DiagramError| {
             Self::diagnose_source_momenta(input, model)
                 .err()
@@ -102,8 +102,7 @@ impl Graph {
         };
         let set = DotGraphSet::from_string(input)
             .map_err(|error| diagnose(DiagramError::DotParse(error.to_string())))?;
-        let diagrams = set
-            .set
+        set.set
             .into_iter()
             .zip(set.global_data)
             .map(|(graph, global_data)| {
@@ -112,8 +111,14 @@ impl Graph {
                 normalize_compact_slots(&mut parsed, model)?;
                 DotDiagram::from_dot_graph(Arc::clone(model), parsed).map_err(&diagnose)
             })
-            .collect::<Result<Vec<_>>>()?;
-        diagrams.iter().map(Self::from_dot_diagram).collect()
+            .collect()
+    }
+
+    fn from_dot_with(input: &str, model: &Arc<Model>) -> Result<Vec<Self>> {
+        Self::parse_dot_diagrams(input, model)?
+            .iter()
+            .map(Self::from_dot_diagram)
+            .collect()
     }
 
     /// Check GammaLoop's momentum conventions on the source expressions of a DOT

@@ -99,11 +99,11 @@ impl crate::graph::Graph {
         input: &str,
         model: &crate::model::Model,
     ) -> eyre::Result<Vec<Self>> {
-        use feynkit_graph::{DotDiagram, ExplicitFactors};
+        use feynkit_graph::ExplicitFactors;
         let unit = |tensor: &idenso::tensor::SymbolicTensor<
             spenso::structure::partial::PartialStructure,
         >| tensor.is_scalar() && tensor.expression().is_one();
-        DotDiagram::from_dot_set(std::sync::Arc::new(model.clone()), input)?
+        Self::parse_dot_diagrams(input, &std::sync::Arc::new(model.clone()))?
             .into_iter()
             .map(|mut dot| {
                 let diagram = &dot.diagram;
