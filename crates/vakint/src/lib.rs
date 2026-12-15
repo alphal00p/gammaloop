@@ -32,7 +32,9 @@ use graph::Graph;
 use idenso::{CookMode, CookSettings};
 #[allow(unused)]
 use log::{debug, info, warn};
-pub use rustred_evaluation::{RustRedEvaluationError, RustRedEvaluationOptions};
+pub use rustred_evaluation::{
+    FastPathShadow, FastPathShadowVerdict, RustRedEvaluationError, RustRedEvaluationOptions,
+};
 
 use regex::Regex;
 use rug::float::Constant;
@@ -2444,6 +2446,24 @@ impl VakintTerm {
         vakint: &Vakint,
         settings: &VakintSettings,
     ) -> Result<(), VakintError> {
+        let served = self.evaluate_integral_with(
+            vakint,
+            settings,
+            rustred_evaluation::ScalarKernel::Existing,
+        )?;
+        debug_assert!(served, "the existing kernel never declines");
+        Ok(())
+    }
+
+    /// [`Self::evaluate_integral`] with the scalar kernel chosen by `kernel`.
+    /// `Ok(false)`: the requested kernel declined; `self` may then hold the
+    /// identified numerator and must be discarded by the caller.
+    pub(crate) fn evaluate_integral_with(
+        &mut self,
+        vakint: &Vakint,
+        settings: &VakintSettings,
+        kernel_choice: rustred_evaluation::ScalarKernel,
+    ) -> Result<bool, VakintError> {
         let mut integral_specs = if let Some(replacement_rules) =
             vakint.topologies.match_topologies_to_user_input(
                 self.integral.as_view(),
@@ -2464,7 +2484,7 @@ impl VakintTerm {
         if terms.0.is_empty() {
             self.numerator = Atom::zero();
             self.integral = Atom::one();
-            return Ok(());
+            return Ok(true);
         }
         // Tensor projection has already completed. Both tensor-reduction
         // modes now share the scalar coefficient boundary: the analytic
@@ -2550,6 +2570,9 @@ impl VakintTerm {
                 VakintError::NoEvaluationMethodFound(self.integral.to_string(), kernel_order)
             })?;
         if let EvaluationMethod::PySecDec(options) = evaluation_approach {
+            if kernel_choice == rustred_evaluation::ScalarKernel::FastScalarVacuum {
+                return Ok(false);
+            }
             let nonvacuum = integral_specs
                 .canonical_topology
                 .get_integral()
@@ -2576,7 +2599,7 @@ impl VakintTerm {
             if numerical_kernel.is_zero() {
                 self.numerator = Atom::zero();
                 self.integral = Atom::one();
-                return Ok(());
+                return Ok(true);
             }
             let mut numerical_settings = settings.clone();
             numerical_settings.integral_normalization_factor =
@@ -2601,14 +2624,28 @@ impl VakintTerm {
             )?
             .to_atom();
             self.integral = Atom::one();
-            return Ok(());
+            return Ok(true);
         }
-        let evaluated = evaluation_approach.evaluate_kernel(
-            vakint,
-            &kernel_settings,
-            kernel.as_view(),
-            &integral_specs,
-        )?;
+        let evaluated = match (kernel_choice, evaluation_approach) {
+            (rustred_evaluation::ScalarKernel::Existing, _) => evaluation_approach
+                .evaluate_kernel(vakint, &kernel_settings, kernel.as_view(), &integral_specs)?,
+            (
+                rustred_evaluation::ScalarKernel::FastScalarVacuum,
+                EvaluationMethod::RustRed(options),
+            ) => {
+                let Some(value) = vakint.rustred_evaluate_fast(
+                    &kernel_settings,
+                    kernel.as_view(),
+                    &integral_specs,
+                    options,
+                ) else {
+                    return Ok(false);
+                };
+                // as `EvaluationMethod::evaluate_kernel` finishes every kernel
+                simplify_real(value.as_view())
+            }
+            (rustred_evaluation::ScalarKernel::FastScalarVacuum, _) => return Ok(false),
+        };
         let restored = evaluated.replace_multiple(
             aliases
                 .iter()
@@ -2629,7 +2666,7 @@ impl VakintTerm {
             self.numerator = Vakint::convert_from_dot_notation(self.numerator.as_view());
         }
         self.integral = Atom::one();
-        Ok(())
+        Ok(true)
     }
 
     pub fn apply_numerator_replacement_rules(

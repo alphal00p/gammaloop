@@ -227,6 +227,23 @@ impl TerminalCatalog {
         Ok(Self { values })
     }
 
+    /// Every terminal key with its exact value as [`Self::materialize`]
+    /// writes it at unit mass without and with master substitution, `None`
+    /// for a numerical Laurent record. Read by the cached fast route.
+    pub(super) fn exact_values(
+        &self,
+    ) -> impl Iterator<Item = (&IntegralKey, Option<(Atom, Atom)>)> + '_ {
+        self.values.iter().map(|(key, value)| {
+            let exact = match value {
+                TerminalValue::ExactMatadBasis(_) => {
+                    Some((value.expression(false), value.expression(true)))
+                }
+                TerminalValue::NumericalLaurent { .. } => None,
+            };
+            (key, exact)
+        })
+    }
+
     pub(super) fn materialize(
         &self,
         family: ArtifactFamily,
