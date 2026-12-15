@@ -366,6 +366,43 @@ mod tests {
     }
 
     #[test]
+    fn evaluator_numerator_family_split_defaults_and_explicit_rule_roundtrip() {
+        use crate::processes::{EvaluatorSettings, NumeratorFamilySplit};
+
+        let defaults_guard = ShowDefaultsGuard::new(false);
+        let defaults: EvaluatorSettings = toml::from_str("").unwrap();
+        assert_eq!(
+            defaults.numerator_family_split,
+            NumeratorFamilySplit::InterfaceSize
+        );
+        assert_eq!(defaults, EvaluatorSettings::default());
+        assert!(
+            !toml::to_string(&defaults)
+                .unwrap()
+                .contains("numerator_family_split")
+        );
+        let settings: EvaluatorSettings =
+            toml::from_str("numerator_family_split = \"formal_support\"\n").unwrap();
+        assert_eq!(
+            settings.numerator_family_split,
+            NumeratorFamilySplit::FormalSupport
+        );
+        let serialized = toml::to_string(&settings).unwrap();
+        assert!(serialized.contains("numerator_family_split = \"formal_support\""));
+        assert_eq!(
+            toml::from_str::<EvaluatorSettings>(&serialized).unwrap(),
+            settings
+        );
+        drop(defaults_guard);
+        let _defaults_guard = ShowDefaultsGuard::new(true);
+        assert!(
+            toml::to_string(&defaults)
+                .unwrap()
+                .contains("numerator_family_split = \"interface_size\"")
+        );
+    }
+
+    #[test]
     fn compile_jit_direct_translation_defaults_and_overrides() {
         use crate::settings::global::GammaloopCompileOptions;
 
