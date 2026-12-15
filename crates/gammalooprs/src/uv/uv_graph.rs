@@ -13,7 +13,7 @@ use linnet::half_edge::{
     },
 };
 use symbolica::{
-    atom::{Atom, AtomCore, Symbol},
+    atom::{Atom, AtomCore, AtomView, Symbol},
     domains::atom::AtomField,
     function,
     poly::series::Series,
@@ -433,6 +433,127 @@ impl Graph {
     }
 }
 
+impl Graph {
+    /// The UV degree of divergence of `subgraph`, by two exact routes.
+    ///
+    /// The structural route ([`Self::structural_dod`]) reads the leading power
+    /// of the rescaling parameter directly off the factorized numerator in one
+    /// pass. It declines (returns `None`) whenever it cannot decide the degree
+    /// exactly; the series route ([`Self::series_dod`]) then runs. With
+    /// `cross_check` set, the series route always runs, so both degrees can
+    /// be compared.
+    fn compute_dod_paths<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
+        &self,
+        subgraph: &S,
+        cross_check: bool,
+    ) -> (Option<i32>, Option<i32>) {
+        let lmb = self.lmb_of(subgraph);
+        let empty = self.underlying.empty_subgraph();
+        let mut numerator = self
+            .numerator(subgraph, &empty)
+            .expect("graph numerator must have a valid tensor interface");
+        numerator.state.expr =
+            numerator.state.expr.undo_shorthands().expect(
+                "UV power-counting shorthand materialization must preserve tensor interfaces",
+            );
+        let numerator = numerator
+            .to_d_dim(GS.dim)
+            .expect("UV power-counting dimension conversion must preserve tensor interfaces")
+            .get_single_atom()
+            .unwrap();
+        let nloops: usize = self.n_loops(subgraph);
+        let structural = self.structural_dod(subgraph, nloops, &lmb, &numerator);
+        let series = (structural.is_none() || cross_check)
+            .then(|| self.series_dod(subgraph, nloops, &lmb, numerator));
+        (structural, series)
+    }
+
+    /// Exact UV degree from the leading rescaling power of the numerator.
+    ///
+    /// [`Self::uv_rescaled`] is a local substitution, so the rescaled
+    /// integrand factorizes into the rescaled numerator times one rescaled
+    /// factor per paired edge. Each zero-mass power-counting denominator
+    /// `den(e, Q, 0, Q^2)` becomes `den'/t^2` with `den'` regular and nonzero
+    /// at `t = 0` (its propagator argument has the constant `Q_hard^2 -
+    /// mUV^2` or `-mUV^2`), so each paired edge contributes exactly `+2` to
+    /// the leading exponent, whether or not the edge carries loop momentum.
+    /// Only the numerator, which already holds the `t^(-4L)` measure after
+    /// rescaling, needs inspection, and that is done structurally by
+    /// [`leading_rescale_order`] without building the denominator or a series.
+    fn structural_dod<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
+        &self,
+        subgraph: &S,
+        nloops: usize,
+        lmb: &LoopMomentumBasis,
+        numerator: &Atom,
+    ) -> Option<i32> {
+        if numerator.is_zero()
+            || numerator.contains_symbol(GS.rescale)
+            || numerator.contains_symbol(GS.den)
+        {
+            return None;
+        }
+        let rescaled = self.uv_rescaled(subgraph.included(), nloops, lmb, lmb, numerator);
+        let (numerator_order, _) = leading_rescale_order(rescaled.as_view(), GS.rescale)?;
+        let paired_edges = self
+            .underlying
+            .iter_edges_of(subgraph)
+            .filter(|(pair, _, _)| pair.is_paired())
+            .count();
+        let leading =
+            numerator_order.checked_add(i64::try_from(paired_edges).ok()?.checked_mul(2)?)?;
+        i32::try_from(leading.checked_neg()?).ok()
+    }
+
+    /// UV degree from the Laurent series of the complete rescaled integrand.
+    fn series_dod<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(
+        &self,
+        subgraph: &S,
+        nloops: usize,
+        lmb: &LoopMomentumBasis,
+        numerator: Atom,
+    ) -> i32 {
+        // Mass terms do not affect the leading UV degree. Building the power-
+        // counting denominator with zero masses keeps this structural query
+        // independent of model resolution while the physical denominator
+        // remains explicitly model-aware.
+        let mut denominator = Atom::one();
+        for (pair, edge_id, _) in self.underlying.iter_edges_of(subgraph) {
+            if pair.is_paired() {
+                denominator *= feynkit_graph::expressions::PropagatorSymbols {
+                    momentum: GS.emr_mom,
+                    denominator: GS.den,
+                }
+                .denominator(edge_id, &Atom::Zero, GS.dim);
+            }
+        }
+        let integrand = numerator / denominator;
+        let rescaled = self.uv_rescaled(subgraph.included(), nloops, lmb, lmb, &integrand);
+        // Power counting predicts the leading term at rescale^-local_dod. The
+        // series through that order holds every lower order exactly, so a
+        // nonzero truncation has the same trailing exponent as the full
+        // series through rescale^1. Only a cancellation of the predicted
+        // order needs the full expansion, whose higher orders grow with every
+        // vertex rule.
+        let predicted = -self.local_dod(subgraph);
+        if predicted < 1
+            && let Ok(series) = rescaled.series(GS.rescale, Atom::Zero, predicted)
+            && !series.is_zero()
+        {
+            let degree = series.get_trailing_exponent();
+            if degree.is_integer()
+                && let Some(value) = degree.numerator().to_i64().and_then(i64::checked_neg)
+                && let Ok(value) = i32::try_from(value)
+            {
+                return value;
+            }
+        }
+        rescaled
+            .trailing_exponent(GS.rescale)
+            .expect("UV momentum power counting failed")
+    }
+}
+
 impl UltravioletGraph for Graph {
     fn ct_identifier(&self, component: &SuBitGraph, model: &Model) -> CTIdentifier {
         self.component_identifier(component, model)
@@ -514,39 +635,16 @@ impl UltravioletGraph for Graph {
     }
 
     fn compute_dod<S: SubGraphLike<Base = SuBitGraph> + SubSetOps>(&self, subgraph: &S) -> i32 {
-        let lmb = self.lmb_of(subgraph);
-        let empty = self.underlying.empty_subgraph();
-        // Mass terms do not affect the leading UV degree. Building the power-
-        // counting denominator with zero masses keeps this structural query
-        // independent of model resolution while the physical denominator
-        // remains explicitly model-aware.
-        let mut denominator = Atom::one();
-        for (pair, edge_id, _) in self.underlying.iter_edges_of(subgraph) {
-            if pair.is_paired() {
-                denominator *= feynkit_graph::expressions::PropagatorSymbols {
-                    momentum: GS.emr_mom,
-                    denominator: GS.den,
-                }
-                .denominator(edge_id, &Atom::Zero, GS.dim);
-            }
-        }
-        let mut numerator = self
-            .numerator(subgraph, &empty)
-            .expect("graph numerator must have a valid tensor interface");
-        numerator.state.expr =
-            numerator.state.expr.undo_shorthands().expect(
-                "UV power-counting shorthand materialization must preserve tensor interfaces",
+        let (structural, series) = self.compute_dod_paths(subgraph, cfg!(test));
+        if let (Some(structural), Some(series)) = (structural, series) {
+            assert_eq!(
+                structural, series,
+                "structural and series UV power counting disagree"
             );
-        let integrand = numerator
-            .to_d_dim(GS.dim)
-            .expect("UV power-counting dimension conversion must preserve tensor interfaces")
-            .get_single_atom()
-            .unwrap()
-            / denominator;
-        let nloops: usize = self.n_loops(subgraph);
-        self.uv_rescaled(subgraph.included(), nloops, &lmb, &lmb, &integrand)
-            .trailing_exponent(GS.rescale)
-            .expect("UV momentum power counting failed")
+        }
+        structural
+            .or(series)
+            .expect("compute_dod_paths returns at least one degree")
     }
 
     fn local_dod<S: SubGraphLike>(&self, subgraph: &S) -> i32 {
@@ -571,6 +669,162 @@ pub trait UVE {
     fn is_massive(&self, model: &crate::model::Model) -> bool;
     fn is_fermion(&self, model: &Model) -> bool;
     fn chemical_potential_atom(&self, model: &Model) -> Option<Atom>;
+}
+
+/// Leading power of `t` near `t = 0`, and its coefficient, read off the
+/// structure of `view` in a single pass.
+///
+/// Products add exponents and sums keep their lowest order. When several
+/// terms of a sum share the lowest order, their coefficients are added and
+/// expanded, so an exact cancellation is detected rather than assumed away.
+/// Returns `None` whenever the order cannot be decided this way: `t` inside a
+/// function argument or a non-integer power, a zero factor, or a cancelling
+/// leading order. Callers then fall back to a full series expansion.
+fn leading_rescale_order(view: AtomView<'_>, t: Symbol) -> Option<(i64, Atom)> {
+    match view {
+        AtomView::Num(number) => (!number.is_zero()).then(|| (0, view.to_owned())),
+        AtomView::Var(variable) => Some(if variable.get_symbol() == t {
+            (1, Atom::one())
+        } else {
+            (0, view.to_owned())
+        }),
+        AtomView::Fun(_) => (!view.contains_symbol(t)).then(|| (0, view.to_owned())),
+        AtomView::Pow(power) => {
+            if !view.contains_symbol(t) {
+                return Some((0, view.to_owned()));
+            }
+            let (base, exponent) = power.get_base_exp();
+            let exponent = i64::try_from(exponent).ok()?;
+            let (order, coefficient) = leading_rescale_order(base, t)?;
+            Some((
+                order.checked_mul(exponent)?,
+                coefficient.pow(Atom::num(exponent)),
+            ))
+        }
+        AtomView::Mul(product) => {
+            let mut order = 0i64;
+            let mut coefficients = Vec::with_capacity(product.get_nargs());
+            for factor in product.iter() {
+                let (factor_order, coefficient) = leading_rescale_order(factor, t)?;
+                order = order.checked_add(factor_order)?;
+                coefficients.push(coefficient);
+            }
+            Some((order, Atom::product(&coefficients)))
+        }
+        AtomView::Add(sum) => {
+            let mut lowest: Option<i64> = None;
+            let mut tied = Vec::new();
+            for term in sum.iter() {
+                let (order, coefficient) = leading_rescale_order(term, t)?;
+                match lowest {
+                    Some(current) if order > current => {}
+                    Some(current) if order == current => tied.push(coefficient),
+                    _ => {
+                        lowest = Some(order);
+                        tied.clear();
+                        tied.push(coefficient);
+                    }
+                }
+            }
+            let lowest = lowest?;
+            let coefficient = if tied.len() == 1 {
+                tied.pop()?
+            } else {
+                Atom::sum(&tied).expand()
+            };
+            (!coefficient.is_zero()).then_some((lowest, coefficient))
+        }
+    }
+}
+
+#[cfg(test)]
+mod power_counting_tests {
+    use super::*;
+    use crate::graph::parse::IntoGraph;
+    use crate::initialisation::test_initialise;
+    use crate::utils::load_generic_model;
+    use symbolica::{parse, symbol};
+
+    fn leading(expression: &str) -> Option<(i64, Atom)> {
+        let t = symbol!("power_counting_tests::t");
+        let expression = parse!(expression.replace('t', "power_counting_tests::t"));
+        leading_rescale_order(expression.as_view(), t)
+    }
+
+    #[test]
+    fn leading_rescale_order_reads_products_sums_and_powers() {
+        test_initialise().unwrap();
+        let (order, coefficient) = leading("x^2/t^3*(y+t)").unwrap();
+        assert_eq!(order, -3);
+        assert_eq!(coefficient, parse!("x^2*y"));
+
+        let (order, coefficient) = leading("(x/t+y)^2 + z/t^2").unwrap();
+        assert_eq!(order, -2);
+        assert_eq!(coefficient, parse!("x^2+z"));
+
+        let (order, coefficient) = leading("f(x)^(1/2)*t^4").unwrap();
+        assert_eq!(order, 4);
+        assert_eq!(coefficient, parse!("f(x)^(1/2)"));
+    }
+
+    #[test]
+    fn leading_rescale_order_declines_undecidable_orders() {
+        test_initialise().unwrap();
+        // A cancelling leading order needs the next order of every term.
+        assert_eq!(leading("(x/t+y)^2 - x^2/t^2"), None);
+        // `t` inside a function or a non-integer power is not polynomial.
+        assert_eq!(leading("f(x*t)"), None);
+        assert_eq!(leading("(x+t)^(1/2)"), None);
+        assert_eq!(leading("0"), None);
+    }
+
+    #[test]
+    fn structural_power_counting_agrees_with_the_series() {
+        test_initialise().unwrap();
+        let model = load_generic_model("scalars");
+        let source = include_str!("../../../../tests/resources/graphs/scalar/dod2_bubble.dot");
+        let edge_3 = "(Q(0,spenso::mink(4,edge(3,1)))+Q(3,spenso::mink(4,edge(3,1))))*-1𝑖*Q(0,spenso::mink(4,edge(3,1)))";
+        assert!(source.contains(edge_3));
+        let marginal = source.replacen(
+            "Q(2,spenso::mink(4,edge(2,1)))",
+            "Q(2,spenso::cind(0))*Q(2,spenso::mink(4,edge(2,1)))",
+            1,
+        );
+        // Same degree, but the leading powers of edge 3 cancel when its rule
+        // is kept unexpanded: `(Q+1)^2 - Q^2`.
+        let cancelling = source.replacen(
+            edge_3,
+            "(Q(3,spenso::cind(0))+1)^2-Q(3,spenso::cind(0))^2",
+            1,
+        );
+
+        for (label, source, expected, must_be_structural) in [
+            ("bubble", source.to_string(), 2, true),
+            ("marginal", marginal, 3, true),
+            ("cancelling", cancelling, 2, false),
+        ] {
+            let graph: Graph = source.into_graph(&model).unwrap();
+            let cycle = graph
+                .spinneys(&graph.no_dummy())
+                .into_iter()
+                .find(|cycle| !cycle.is_empty())
+                .expect("the scalar bubble has one loop-active cycle union")
+                .filter;
+            let (structural, series) = graph.compute_dod_paths(&cycle, true);
+            assert_eq!(series, Some(expected), "{label}: series degree");
+            if must_be_structural {
+                assert_eq!(structural, Some(expected), "{label}: structural degree");
+            } else if let Some(structural) = structural {
+                assert_eq!(structural, expected, "{label}: structural degree");
+            }
+            assert_eq!(graph.compute_dod(&cycle), expected, "{label}");
+
+            // The empty subgraph has no loops and no paired edges.
+            let empty: SuBitGraph = graph.empty_subgraph();
+            let (structural, series) = graph.compute_dod_paths(&empty, true);
+            assert_eq!(structural, series, "{label}: empty subgraph");
+        }
+    }
 }
 
 #[cfg(test)]
