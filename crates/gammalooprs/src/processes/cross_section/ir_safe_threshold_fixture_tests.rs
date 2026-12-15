@@ -26,6 +26,7 @@ use crate::processes::threshold_counterterms::{
 };
 use crate::processes::{CrossSection, DotExportSettings, ProcessDefinition};
 use crate::settings::global::{GenerationSettings, OrientationPattern};
+use crate::settings::runtime::StabilityLevelSetting;
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::utils::fitting::{constant_dropped_fit_points, log_log_slope_constant_dropped};
 use crate::utils::{ArbPrec, F, load_generic_model};
@@ -1888,6 +1889,198 @@ fn gl638_cartesian_structure_and_full_cut_runtime_roundtrip() {
             for (before, after) in before_save.iter().zip(&after_load) {
                 assert_eq!(before.integrand_result, after.integrand_result);
                 assert!(!after.evaluation_metadata.is_nan);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Points which probe existence margins: generic momenta at several scales, and the correlated
+/// approaches to soft threshold intersections down to separations far below `f64` resolution of
+/// the surface equations.
+fn guarded_geometry_points(
+    loop_count: usize,
+    approaches: &[&dyn Fn(f64) -> Vec<ThreeMomentum<F<f64>>>],
+) -> Vec<Vec<ThreeMomentum<F<f64>>>> {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut uniform = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        2.0 * (state >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
+    };
+    let mut points = Vec::new();
+    for scale in [1.0e-3, 1.0, 150.0, 400.0, 1.0e3, 1.0e6] {
+        for _ in 0..40 {
+            points.push(
+                (0..loop_count)
+                    .map(|_| {
+                        ThreeMomentum::new(
+                            F(scale * uniform()),
+                            F(scale * uniform()),
+                            F(scale * uniform()),
+                        )
+                    })
+                    .collect(),
+            );
+        }
+    }
+    for approach in approaches {
+        for exponent in 1..=16 {
+            for sign in [-1.0, 1.0] {
+                points.push(approach(sign * 10.0_f64.powi(-exponent)));
+            }
+        }
+        points.push(approach(0.0));
+    }
+    points
+}
+
+/// Run both canonical passes on every point. An accepted guarded result must carry the same
+/// decisions and the same bits into the center solver as the full pass, and a point which the full
+/// pass cannot resolve must never be accepted.
+fn assert_guarded_geometry_shadows_full(
+    name: &str,
+    integrand: &mut CrossSectionIntegrand,
+    model: &Model,
+    points: &[Vec<ThreeMomentum<F<f64>>>],
+) {
+    let settings = integrand.settings.clone();
+    let graph_term = &mut integrand.data.graph_terms[0];
+    let mut accepted = 0;
+    let mut guarded_times = Vec::new();
+    let mut full_times = Vec::new();
+    for point in points {
+        let shadow = graph_term
+            .shadow_canonical_geometry(point, model, &settings)
+            .unwrap();
+        if let Some(guarded) = shadow.guarded {
+            let full = shadow.full.unwrap_or_else(|error| {
+                panic!("{name}: only the guarded pass accepts {point:?}: {error:#}")
+            });
+            assert_eq!(
+                guarded, full,
+                "{name}: guarded geometry differs at {point:?}"
+            );
+            accepted += 1;
+            guarded_times.push(shadow.guarded_time);
+            full_times.push(shadow.full_time);
+        }
+    }
+    guarded_times.sort_unstable();
+    full_times.sort_unstable();
+    println!(
+        "{name}: guarded geometry accepted {accepted}/{} points without a mismatch; median {:?} guarded, {:?} full",
+        points.len(),
+        guarded_times[accepted / 2],
+        full_times[accepted / 2],
+    );
+    assert!(
+        10 * accepted >= 8 * points.len(),
+        "{name}: the guarded pass must certify ordinary points"
+    );
+}
+
+/// Escalation from an `f64` level, which uses guarded geometry, must reproduce an evaluation which
+/// never had a guarded authority.
+fn assert_escalation_uses_canonical_geometry(
+    name: &str,
+    integrand: &mut CrossSectionIntegrand,
+    model: &Model,
+    point: &[ThreeMomentum<F<f64>>],
+) {
+    let configured = integrand.settings.stability.levels.clone();
+    // Distinct rotated f64 results cannot agree below the f64 resolution.
+    let never_accepted = StabilityLevelSetting {
+        required_precision_for_re: 1.0e-18,
+        required_precision_for_im: 1.0e-18,
+        ..StabilityLevelSetting::default_double()
+    };
+    let [escalated, direct] = [
+        vec![never_accepted, StabilityLevelSetting::default_quad()],
+        vec![StabilityLevelSetting::default_quad()],
+    ]
+    .map(|levels| {
+        let level_count = levels.len();
+        integrand.settings.stability.levels = levels;
+        let result = evaluate_profile_momentum_point_precise(
+            integrand,
+            model,
+            0,
+            None,
+            point.to_vec(),
+            None,
+            false,
+            &F::<ArbPrec>::default().one(),
+        )
+        .unwrap()
+        .try_into_f64()
+        .unwrap();
+        let stability_results = &result.evaluation_metadata.stability_results;
+        assert_eq!(stability_results.len(), level_count);
+        assert!(
+            stability_results
+                .iter()
+                .all(|level| level.estimated_relative_accuracy.is_some()),
+            "{name}: every level must be evaluated"
+        );
+        assert!(!result.evaluation_metadata.is_nan);
+        result.integrand_result
+    });
+    integrand.settings.stability.levels = configured;
+    assert_eq!(escalated, direct, "{name}: escalation changed the result");
+}
+
+#[test]
+fn guarded_threshold_geometry_shadows_canonical_precision() {
+    std::thread::Builder::new()
+        .name("guarded-threshold-geometry".to_string())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            let mut gl638_settings = generation_settings(
+                GL638_FORCE_CUTS[0],
+                "(+,+,+,+,-,-,-,+,-,0,+,0,+,-,+)",
+                false,
+            );
+            gl638_settings.force_cuts = GL638_FORCE_CUTS
+                .iter()
+                .map(|cut| cut.iter().map(|edge| (*edge).to_string()).collect())
+                .collect();
+            for (name, dot, directives, settings) in [
+                ("GL638", GL638_DOT, GL638_FULL_DIRECTIVES, gl638_settings),
+                (
+                    "GL297",
+                    GL297_DOT,
+                    GL297_CURE_DIRECTIVES,
+                    gl297_full_generation_settings(),
+                ),
+            ] {
+                let (mut cross_section, model) =
+                    build_fixture_integrand_with_settings(dot, directives, &settings);
+                let top_mass = model.get_parameter("MT").value.as_ref().unwrap().re;
+                let ProcessIntegrand::CrossSection(integrand) =
+                    cross_section.integrand.as_mut().unwrap()
+                else {
+                    unreachable!("{name} is a cross-section fixture")
+                };
+                integrand.warm_up(&model).unwrap();
+                let points = guarded_geometry_points(
+                    4,
+                    &[
+                        &|lambda| gl638_correlated_soft_threshold_loop_momenta(lambda, top_mass),
+                        &|lambda| gl297_soft_loop_momenta("e13", lambda, top_mass),
+                        &|lambda| {
+                            gl297_correlated_soft_threshold_loop_momenta("e12", lambda, top_mass)
+                        },
+                        &|lambda| {
+                            gl297_correlated_soft_threshold_loop_momenta("e13", lambda, top_mass)
+                        },
+                    ],
+                );
+                assert_guarded_geometry_shadows_full(name, integrand, &model, &points);
+                // An ordinary point at the physical scale, after the two soft blocks.
+                assert_escalation_uses_canonical_geometry(name, integrand, &model, &points[80]);
             }
         })
         .unwrap()

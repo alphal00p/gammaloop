@@ -1,4 +1,11 @@
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::OnceCell,
+    collections::{BTreeMap, BTreeSet},
+    fmt::{self, Display, Formatter},
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use crate::cff::{Esurface, EsurfaceID, OrientationID};
 use bincode_trait_derive::{Decode, Encode};
@@ -20,8 +27,8 @@ use crate::{
     cff::{
         CutCFFIndex,
         esurface::{
-            EsurfaceCollection, ExistingEsurfaceId, ExistingThresholds,
-            esurface_value_is_strictly_inside,
+            EsurfaceCollection, EsurfaceSubspacePlan, ExistingEsurfaceId, ExistingThresholds,
+            KinematicErrorBall, esurface_value_is_strictly_inside,
         },
     },
     graph::{Graph, LmbIndex, LoopMomentumBasis},
@@ -68,7 +75,7 @@ use crate::{
         overlap_subspace::{self, OverlapGroup, OverlapInput, OverlapKinematics, OverlapStructure},
     },
     utils::{
-        ArbPrec, F, FloatLike,
+        ArbPrec, F, FloatLike, Length, RuntimeCache,
         hyperdual_utils::{
             DualOrNot, dualize_dual_t_to_dual_r_t, extract_coefficient_t_duals,
             extract_t_derivatives, extract_t_derivatives_complex, new_constant,
@@ -1375,7 +1382,27 @@ pub(crate) struct LUCounterTerm {
     pub active_right_thresholds: TiVec<CutGroupId, TiVec<RightThresholdId, bool>>,
     pub active_iterated_thresholds: TiVec<CutGroupId, IteratedCtCollection<bool>>,
     pub rstar_dependence_calculator: TiVec<CutGroupId, RstarTDependenceEvaluator>,
+    /// Derived from the static fields above when a point first needs threshold geometry.
+    pub threshold_plan: RuntimeCache<ThresholdPlan>,
 }
+
+/// One generation-active threshold with every property which no kinematic point can change.
+#[derive(Clone, Debug)]
+struct PlannedThreshold {
+    record: GlobalOverlapRecord,
+    group_id: Option<usize>,
+    /// Rank of the complete solve group, ordered by variant group and constrained coordinates.
+    solve_group: usize,
+    prefactor_power: usize,
+    existence: EsurfaceSubspacePlan,
+}
+
+/// The graph's active thresholds per cut group, left before right in local order.
+#[derive(Clone, Debug)]
+pub(crate) struct ThresholdPlan(TiVec<CutGroupId, Vec<PlannedThreshold>>);
+
+/// Existing thresholds with their parent-basis samples, by complete solve group.
+type ThresholdMembers<'a, T> = BTreeMap<usize, Vec<(&'a PlannedThreshold, MomentumSample<T>)>>;
 
 pub(crate) struct LUCountertermEvaluation<T: FloatLike> {
     pub total: Complex<F<T>>,
@@ -1401,6 +1428,105 @@ struct ThresholdSolveGroup<T: FloatLike> {
     records: Vec<GlobalOverlapRecord>,
     overlap: OverlapStructure,
     prefactor_power: usize,
+    /// Member validation of each center, filled when its first counterterm needs it. One group
+    /// instance has fixed centers, native kinematics and probe frame, so the result is shared by
+    /// every member and every cut which dispatches to that center.
+    center_members: Vec<OnceLock<Vec<CenterMember<T>>>>,
+}
+
+/// One complete-group member evaluated at a center with its own solved-cut data.
+#[derive(Debug)]
+struct CenterMember<T: FloatLike> {
+    surface_id: EsurfaceID,
+    value: F<T>,
+    is_inside: bool,
+}
+
+impl<T: FloatLike> Display for CenterMember<T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "local={} value={:+16e} inside={}",
+            self.surface_id.0, self.value, self.is_inside
+        )
+    }
+}
+
+impl<T: FloatLike> ThresholdSolveGroup<T> {
+    fn new(
+        thresholds: EsurfaceCollection,
+        subspace: SubspaceData,
+        kinematics: Vec<MomentumSample<T>>,
+        records: Vec<GlobalOverlapRecord>,
+        overlap: OverlapStructure,
+        prefactor_power: usize,
+    ) -> Self {
+        let center_members = overlap
+            .overlap_groups
+            .iter()
+            .map(|_| OnceLock::new())
+            .collect();
+        Self {
+            thresholds,
+            subspace,
+            kinematics,
+            records,
+            overlap,
+            prefactor_power,
+            center_members,
+        }
+    }
+
+    /// Validate every member with its own solved-cut data, including members
+    /// whose counterterm is dispatched by another cut. `probe_rotation` is the
+    /// frame in which this instance's kinematics were prepared.
+    fn center_members(
+        &self,
+        center_index: usize,
+        all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+        masses: &EdgeVec<F<T>>,
+        probe_rotation: &Rotation,
+        e_cm: &F<T>,
+    ) -> &[CenterMember<T>] {
+        self.center_members[center_index].get_or_init(|| {
+            let lmb = self.subspace.get_lmb(all_lmbs);
+            let center = &self.overlap.overlap_groups[center_index];
+            let active_center = self
+                .subspace
+                .iter_lmb_indices()
+                .map(|index| {
+                    let momentum = center.center[index]
+                        .map(&|value| F(T::from_f64_exact_binary(value.0)))
+                        .rotate(probe_rotation);
+                    (index, momentum)
+                })
+                .collect_vec();
+            center
+                .existing_esurfaces
+                .iter()
+                .map(|&id| {
+                    let surface_id = self.overlap.existing_esurfaces[id];
+                    let sample = &self.kinematics[surface_id.0];
+                    let mut momenta = sample.loop_moms().clone();
+                    for (index, momentum) in &active_center {
+                        momenta[*index] = momentum.clone();
+                    }
+                    let value = self.thresholds[surface_id].compute_from_momenta(
+                        lmb,
+                        masses,
+                        &momenta,
+                        sample.external_moms(),
+                    );
+                    let is_inside = esurface_value_is_strictly_inside(&value, e_cm);
+                    CenterMember {
+                        surface_id,
+                        value,
+                        is_inside,
+                    }
+                })
+                .collect()
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1411,6 +1537,60 @@ pub struct LUSharedOverlaps<T: FloatLike> {
     // particular, foreign-cut complements never disappear during projection.
     left_groups: Vec<(Arc<ThresholdSolveGroup<T>>, usize)>,
     right_groups: Vec<(Arc<ThresholdSolveGroup<T>>, usize)>,
+}
+
+/// Arithmetic which established the canonical geometry of one point.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CanonicalPrecision {
+    /// A lower-precision pass which certifies that every decision and every `f64` rounding agrees
+    /// with the full pass. Uncertain points use the full pass instead.
+    Guarded,
+    /// Unconditional canonical precision.
+    #[default]
+    Full,
+}
+
+/// Geometry which fixes the canonical overlap problem: the accepted cuts, the existing members of
+/// every complete solve group and their solver input. Both canonical precisions produce this
+/// same value before any center is chosen.
+#[derive(Debug)]
+pub(crate) struct CanonicalGeometry {
+    accepted_cuts: TiVec<CutGroupId, bool>,
+    /// Existing thresholds by solve-group rank, in each group's common parent basis.
+    members: BTreeMap<usize, Vec<(GlobalOverlapRecord, OverlapKinematics)>>,
+    edge_masses: EdgeVec<F<f64>>,
+}
+
+/// Center decisions of one complete solve group at the canonical point. Its existing members
+/// identify it: the graph's static plan fixes their common coordinates and channel power.
+#[derive(Clone, Debug)]
+struct CanonicalSolveGroup {
+    records: Vec<GlobalOverlapRecord>,
+    overlap: OverlapStructure,
+}
+
+/// Physical overlap decisions made once in the canonical identity frame. Native
+/// evaluation adopts them and rebuilds only each member's actual fixed data.
+#[derive(Clone, Debug, Default)]
+pub struct CanonicalOverlaps {
+    accepted_cuts: TiVec<CutGroupId, bool>,
+    groups: Vec<CanonicalSolveGroup>,
+    precision: CanonicalPrecision,
+}
+
+impl CanonicalOverlaps {
+    pub(crate) fn precision(&self) -> CanonicalPrecision {
+        self.precision
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reject_first_accepted_cut(&mut self) {
+        *self
+            .accepted_cuts
+            .iter_mut()
+            .find(|accepted| **accepted)
+            .expect("the canonical point has an accepted cut") = false;
+    }
 }
 
 struct PendingLUCountertermComponent<T: FloatLike> {
@@ -1652,48 +1832,425 @@ impl LUCounterTerm {
         ))
     }
 
-    /// Collect all solved cuts before constructing independent physical-cycle groups.
-    /// Local threshold IDs are retained only for residue dispatch; each center's
-    /// multichannel complements continue to refer to the complete solve group.
-    /// Only representative cut samples enter geometry preparation; the caller
-    /// retains its raised LU packets for physical residue evaluation. Additional
-    /// packets may carry different momenta and derivatives; none of those values
-    /// may alter common centers or the foreign-cut data retained by a group.
-    /// Canonical preparation chooses identity-frame centers once; native adoption
-    /// retains those decisions and rebuilds only each member's actual fixed data.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_shared_overlaps<T: FloatLike>(
+    /// Resolve each active threshold's solve group, channel power and existence topology.
+    fn build_threshold_plan(
+        &self,
+        graph: &Graph,
+        all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+    ) -> ThresholdPlan {
+        let active = self
+            .thresholds
+            .iter_enumerated()
+            .flat_map(|(cut_group_id, (left, right))| {
+                let active_left = &self.active_left_thresholds[cut_group_id];
+                let active_right = &self.active_right_thresholds[cut_group_id];
+                let left = (0..left.len())
+                    .filter(|&id| active_left[LeftThresholdId::from(id)])
+                    .map(|id| (ThresholdCountertermSide::Left, id));
+                let right = (0..right.len())
+                    .filter(|&id| active_right[RightThresholdId::from(id)])
+                    .map(|id| (ThresholdCountertermSide::Right, id));
+                left.chain(right)
+                    .map(move |(side, id)| (cut_group_id, side, id))
+            })
+            .map(|(cut_group_id, side, local_threshold_id)| {
+                let variant_id = self.variant_subspaces.as_ref().map(|data| match side {
+                    ThresholdCountertermSide::Left => {
+                        data[cut_group_id].left_variant_ids.raw[local_threshold_id]
+                    }
+                    ThresholdCountertermSide::Right => {
+                        data[cut_group_id].right_variant_ids.raw[local_threshold_id]
+                    }
+                    ThresholdCountertermSide::Amplitude => unreachable!(),
+                });
+                let record = GlobalOverlapRecord {
+                    cut_group_id,
+                    side,
+                    local_threshold_id,
+                    variant_id,
+                };
+                let group_id = variant_id.and_then(|id| {
+                    self.metadata_registry
+                        .as_ref()
+                        .and_then(|registry| registry.variants.get(id.0))
+                        .and_then(|variant| variant.group_id)
+                });
+                let signature = self.threshold_subspace(&record).solve_signature(all_lmbs);
+                (record, (group_id, signature))
+            })
+            .collect_vec();
+        let solve_groups: BTreeSet<_> = active.iter().map(|(_, key)| key).collect();
+
+        let mut plan = ti_vec![Vec::new(); self.thresholds.len()];
+        for (record, key) in &active {
+            let cut_group_id = record.cut_group_id;
+            plan[cut_group_id].push(PlannedThreshold {
+                group_id: key.0,
+                solve_group: solve_groups
+                    .iter()
+                    .position(|group| *group == key)
+                    .expect("every active threshold contributed its solve group"),
+                prefactor_power: self.prefactor_power(record),
+                existence: self.threshold_surface(record).subspace_plan(
+                    self.threshold_subspace(record),
+                    all_lmbs,
+                    graph,
+                ),
+                record: record.clone(),
+            });
+        }
+        ThresholdPlan(plan)
+    }
+
+    fn threshold_surface(&self, record: &GlobalOverlapRecord) -> &Esurface {
+        let (left, right) = &self.thresholds[record.cut_group_id];
+        match record.side {
+            ThresholdCountertermSide::Left => {
+                &left[LeftThresholdId::from(record.local_threshold_id)]
+            }
+            ThresholdCountertermSide::Right => {
+                &right[RightThresholdId::from(record.local_threshold_id)]
+            }
+            ThresholdCountertermSide::Amplitude => unreachable!(),
+        }
+    }
+
+    fn threshold_subspace(&self, record: &GlobalOverlapRecord) -> &SubspaceData {
+        let variants = self
+            .variant_subspaces
+            .as_ref()
+            .map(|data| &data[record.cut_group_id]);
+        let (left, right) = &self.subspaces[record.cut_group_id];
+        match record.side {
+            ThresholdCountertermSide::Left => variants.map_or(left, |data| {
+                &data.left[LeftThresholdId::from(record.local_threshold_id)]
+            }),
+            ThresholdCountertermSide::Right => variants.map_or(right, |data| {
+                &data.right[RightThresholdId::from(record.local_threshold_id)]
+            }),
+            ThresholdCountertermSide::Amplitude => unreachable!(),
+        }
+    }
+
+    /// An even power strictly above every pole order suppresses every
+    /// omitted threshold, including the derivatives of raised residues.
+    fn prefactor_power(&self, record: &GlobalOverlapRecord) -> usize {
+        let helpers = &self.evaluators[record.cut_group_id].threshold_helpers;
+        let num_right = self.thresholds[record.cut_group_id].1.len();
+        let order_of = |index: &CutCFFIndex| match record.side {
+            ThresholdCountertermSide::Left => index.left_threshold_order,
+            ThresholdCountertermSide::Right => index.right_threshold_order,
+            ThresholdCountertermSide::Amplitude => None,
+        };
+        let single = match record.side {
+            ThresholdCountertermSide::Left => {
+                &helpers.left_thresholds[LeftThresholdId::from(record.local_threshold_id)]
+            }
+            ThresholdCountertermSide::Right => {
+                &helpers.right_thresholds[RightThresholdId::from(record.local_threshold_id)]
+            }
+            ThresholdCountertermSide::Amplitude => unreachable!(),
+        };
+        let iterated = helpers
+            .iterated
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| match record.side {
+                ThresholdCountertermSide::Left => index / num_right == record.local_threshold_id,
+                ThresholdCountertermSide::Right => index % num_right == record.local_threshold_id,
+                ThresholdCountertermSide::Amplitude => false,
+            })
+            .flat_map(|(_, evaluator)| evaluator.keys());
+        let order = single
+            .keys()
+            .chain(iterated)
+            .filter_map(order_of)
+            .max()
+            .unwrap_or(1);
+        2 * (order / 2 + 1)
+    }
+
+    fn ensure_threshold_plan(
+        &mut self,
+        graph: &Graph,
+        all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+    ) {
+        if self.threshold_plan.as_ref().is_none() {
+            let plan = self.build_threshold_plan(graph, all_lmbs);
+            self.threshold_plan.set(plan);
+        }
+    }
+
+    fn planned_thresholds(&self, cut_group_id: CutGroupId) -> &[PlannedThreshold] {
+        &self
+            .threshold_plan
+            .as_ref()
+            .expect("threshold geometry prepares its static plan first")
+            .0[cut_group_id]
+    }
+
+    /// Collect the existing thresholds of every solved cut by complete solve group, in the parent
+    /// basis of each threshold's own subspace.
+    fn existing_thresholds<T: FloatLike>(
         &self,
         cut_samples: &[(CutGroupId, &MomentumSample<T>)],
         graph: &Graph,
         masses: &EdgeVec<F<T>>,
         all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
         settings: &RuntimeSettings,
+    ) -> Result<ThresholdMembers<'_, T>> {
+        let e_cm = F::from_f64(settings.kinematics.e_cm);
+        let existence_threshold = F::from_f64(settings.subtraction.esurface_existence_threshold);
+        let mut members = BTreeMap::new();
+        for &(cut_group_id, cut_sample) in cut_samples {
+            let mut native_samples = BTreeMap::new();
+            for planned in self.planned_thresholds(cut_group_id) {
+                let parent = self.threshold_subspace(&planned.record).parent_lmb_index();
+                let lmb = &all_lmbs[parent];
+                let native = native_samples
+                    .entry(parent)
+                    .or_insert_with(|| cut_sample.lmb_transform(&graph.loop_momentum_basis, lmb));
+                if planned
+                    .existence
+                    .classify(
+                        self.threshold_surface(&planned.record),
+                        native.loop_moms(),
+                        native.external_moms(),
+                        lmb,
+                        masses,
+                        &e_cm,
+                        &existence_threshold,
+                    )?
+                    .is_existing()
+                {
+                    members
+                        .entry(planned.solve_group)
+                        .or_insert_with(Vec::new)
+                        .push((planned, native.clone()));
+                }
+            }
+        }
+        Ok(members)
+    }
+
+    /// Classify every active threshold at full canonical precision and round the solver input.
+    /// Only representative cut samples enter geometry preparation; the caller
+    /// retains its raised LU packets for physical residue evaluation. Additional
+    /// packets may carry different momenta and derivatives; none of those values
+    /// may alter common centers or the foreign-cut data retained by a group.
+    pub(crate) fn canonical_geometry(
+        &mut self,
+        cut_samples: &[(CutGroupId, &MomentumSample<ArbPrec>)],
+        graph: &Graph,
+        masses: &EdgeVec<F<ArbPrec>>,
+        all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+        settings: &RuntimeSettings,
+    ) -> Result<CanonicalGeometry> {
+        self.ensure_threshold_plan(graph, all_lmbs);
+        let members = self
+            .existing_thresholds(cut_samples, graph, masses, all_lmbs, settings)?
+            .into_iter()
+            .map(|(solve_group, entries)| {
+                let group_lmb = self
+                    .threshold_subspace(&entries[0].0.record)
+                    .get_lmb(all_lmbs);
+                let entries = entries
+                    .into_iter()
+                    .map(|(planned, native)| {
+                        let sample = native.lmb_transform(
+                            self.threshold_subspace(&planned.record).get_lmb(all_lmbs),
+                            group_lmb,
+                        );
+                        let kinematics = OverlapKinematics {
+                            loop_moms: sample.loop_moms().iter().map(|p| p.to_f64()).collect(),
+                            external_momenta: sample
+                                .external_moms()
+                                .iter()
+                                .map(|p| p.to_f64())
+                                .collect(),
+                            edge_masses: None,
+                        };
+                        (planned.record.clone(), kinematics)
+                    })
+                    .collect();
+                (solve_group, entries)
+            })
+            .collect();
+        Ok(CanonicalGeometry {
+            accepted_cuts: self.accepted_cuts(cut_samples.iter().map(|(cut, _)| *cut)),
+            members,
+            edge_masses: masses.iter().map(|(_, mass)| F(mass.to_f64())).collect(),
+        })
+    }
+
+    /// Establish the same geometry as [`Self::canonical_geometry`] from represented cut samples
+    /// with known errors. Returns `None` unless every existence decision and every rounded solver
+    /// coordinate is the same over the complete error ball.
+    ///
+    /// `source_externals` and `source_masses` are the exact canonical values, which are only
+    /// rounded and never combined with a cut solution.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn guarded_canonical_geometry<T: FloatLike>(
+        &mut self,
+        cut_samples: &[(CutGroupId, MomentumSample<T>, KinematicErrorBall<T>)],
+        source_externals: &ExternalFourMomenta<F<ArbPrec>>,
+        source_masses: &EdgeVec<F<ArbPrec>>,
+        graph: &Graph,
+        masses: &EdgeVec<F<T>>,
+        all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+        settings: &RuntimeSettings,
+    ) -> Option<CanonicalGeometry> {
+        self.ensure_threshold_plan(graph, all_lmbs);
+        let e_cm = F::from_f64(settings.kinematics.e_cm);
+        let existence_threshold = F::from_f64(settings.subtraction.esurface_existence_threshold);
+        let external_momenta: ExternalFourMomenta<F<f64>> =
+            source_externals.iter().map(|p| p.to_f64()).collect();
+        let mut group_lmbs = BTreeMap::new();
+        let mut members = BTreeMap::new();
+        for (cut_group_id, cut_sample, cut_ball) in cut_samples {
+            let terms = cut_sample.loop_moms().len() + cut_sample.external_moms().len();
+            let native_ball = cut_ball.summed(terms);
+            let rounding_error = native_ball.summed(terms).absolute_error();
+            let mut native_samples = BTreeMap::new();
+            for planned in self.planned_thresholds(*cut_group_id) {
+                let parent = self.threshold_subspace(&planned.record).parent_lmb_index();
+                let lmb = &all_lmbs[parent];
+                let native = native_samples
+                    .entry(parent)
+                    .or_insert_with(|| cut_sample.lmb_transform(&graph.loop_momentum_basis, lmb));
+                if !planned.existence.certified_existence(
+                    self.threshold_surface(&planned.record),
+                    native.loop_moms(),
+                    native.external_moms(),
+                    lmb,
+                    masses,
+                    &e_cm,
+                    &existence_threshold,
+                    &native_ball,
+                )? {
+                    continue;
+                }
+                let group_lmb = *group_lmbs.entry(planned.solve_group).or_insert(lmb);
+                let loop_moms = native
+                    .lmb_transform(lmb, group_lmb)
+                    .loop_moms()
+                    .iter()
+                    .map(|p| {
+                        Some(ThreeMomentum::new(
+                            p.px.certified_f64(&rounding_error)?,
+                            p.py.certified_f64(&rounding_error)?,
+                            p.pz.certified_f64(&rounding_error)?,
+                        ))
+                    })
+                    .collect::<Option<_>>()?;
+                members
+                    .entry(planned.solve_group)
+                    .or_insert_with(Vec::new)
+                    .push((
+                        planned.record.clone(),
+                        OverlapKinematics {
+                            loop_moms,
+                            external_momenta: external_momenta.clone(),
+                            edge_masses: None,
+                        },
+                    ));
+            }
+        }
+        Some(CanonicalGeometry {
+            accepted_cuts: self.accepted_cuts(cut_samples.iter().map(|(cut, _, _)| *cut)),
+            members,
+            edge_masses: source_masses
+                .iter()
+                .map(|(_, mass)| F(mass.to_f64()))
+                .collect(),
+        })
+    }
+
+    fn accepted_cuts(&self, accepted: impl Iterator<Item = CutGroupId>) -> TiVec<CutGroupId, bool> {
+        let mut cuts = ti_vec![false; self.thresholds.len()];
+        for cut in accepted {
+            cuts[cut] = true;
+        }
+        cuts
+    }
+
+    /// Choose identity-frame centers for every complete solve group, exactly once per point.
+    pub(crate) fn solve_canonical_overlaps(
+        &self,
+        geometry: CanonicalGeometry,
+        precision: CanonicalPrecision,
+        graph: &Graph,
+        all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+        settings: &RuntimeSettings,
         probe_rotation: &Rotation,
-        canonical: Option<&TiVec<CutGroupId, Option<LUSharedOverlaps<ArbPrec>>>>,
-    ) -> Result<TiVec<CutGroupId, Option<LUSharedOverlaps<T>>>> {
-        if canonical.is_none() && !probe_rotation.is_identity() {
+    ) -> Result<CanonicalOverlaps> {
+        if !probe_rotation.is_identity() {
             return Err(eyre!(
                 "physical overlap centers must be prepared in the canonical identity frame"
             ));
         }
-        // Local dispatch can refer to one complete group more than once. Retain
-        // its canonical occurrence identity, never compare or hash center values.
-        let mut canonical_groups = canonical.map(|locals| {
-            locals
-                .iter()
-                .flatten()
-                .flat_map(|local| local.left_groups.iter().chain(&local.right_groups))
-                .map(|(group, _)| group)
-                .unique_by(|group| Arc::as_ptr(group))
-                .collect_vec()
-        });
-        if let Some(canonical) = canonical
-            && (canonical.len() != self.thresholds.len()
-                || canonical.iter_enumerated().any(|(cut, overlap)| {
-                    overlap.is_some() != cut_samples.iter().any(|(id, _)| *id == cut)
-                }))
-        {
+        let CanonicalGeometry {
+            accepted_cuts,
+            members,
+            edge_masses,
+        } = geometry;
+        let groups = members
+            .into_values()
+            .map(|entries| {
+                let (records, kinematics): (Vec<_>, Vec<_>) = entries.into_iter().unzip();
+                let thresholds: EsurfaceCollection = records
+                    .iter()
+                    .map(|record| self.threshold_surface(record).clone())
+                    .collect_vec()
+                    .into();
+                let existing: ExistingThresholds = thresholds.keys().collect();
+                let input = OverlapInput {
+                    graph,
+                    settings,
+                    subspace: self.threshold_subspace(&records[0]),
+                    threshold_subspaces: None,
+                    lmbs: all_lmbs,
+                    thresholds: &thresholds,
+                    edge_masses: edge_masses.clone(),
+                    surface_kinematics: Some(&kinematics),
+                };
+                let first = &kinematics[0];
+                let overlap = overlap_subspace::find_maximal_overlap(
+                    &input,
+                    &existing,
+                    &first.loop_moms,
+                    &first.external_momenta,
+                    probe_rotation,
+                )?;
+                Ok(CanonicalSolveGroup { records, overlap })
+            })
+            .collect::<Result<_>>()?;
+        Ok(CanonicalOverlaps {
+            accepted_cuts,
+            groups,
+            precision,
+        })
+    }
+
+    /// Collect all solved cuts before constructing independent physical-cycle groups.
+    /// Local threshold IDs are retained only for residue dispatch; each center's
+    /// multichannel complements continue to refer to the complete solve group.
+    /// Only representative cut samples enter geometry preparation, as in
+    /// [`Self::canonical_geometry`]. Canonical preparation chose the identity-frame
+    /// centers once; native adoption retains those decisions and rebuilds only
+    /// each member's actual fixed data.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_shared_overlaps<T: FloatLike>(
+        &mut self,
+        cut_samples: &[(CutGroupId, &MomentumSample<T>)],
+        graph: &Graph,
+        masses: &EdgeVec<F<T>>,
+        all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+        settings: &RuntimeSettings,
+        canonical: &CanonicalOverlaps,
+    ) -> Result<TiVec<CutGroupId, Option<LUSharedOverlaps<T>>>> {
+        self.ensure_threshold_plan(graph, all_lmbs);
+        if canonical.accepted_cuts != self.accepted_cuts(cut_samples.iter().map(|(cut, _)| *cut)) {
             return Err(SamplingEvaluationError::UncertainGeometry {
                 detail: format!(
                     "physical selector/cut membership differs from canonical graph '{}'",
@@ -1702,208 +2259,58 @@ impl LUCounterTerm {
             }
             .into());
         }
-        let mut partitions = BTreeMap::new();
-        let e_cm = F::from_f64(settings.kinematics.e_cm);
-        let existence_threshold = F::from_f64(settings.subtraction.esurface_existence_threshold);
-        for &(cut_group_id, cut_sample) in cut_samples {
-            let variants = self
-                .variant_subspaces
-                .as_ref()
-                .map(|data| &data[cut_group_id]);
-            for side in [
-                ThresholdCountertermSide::Left,
-                ThresholdCountertermSide::Right,
-            ] {
-                let (thresholds, legacy, subspaces, variant_ids, active) = match side {
-                    ThresholdCountertermSide::Left => (
-                        self.thresholds[cut_group_id]
-                            .0
-                            .iter()
-                            .cloned()
-                            .collect_vec(),
-                        &self.subspaces[cut_group_id].0,
-                        variants.map(|data| data.left.raw.as_slice()),
-                        variants.map(|data| data.left_variant_ids.raw.as_slice()),
-                        self.active_left_thresholds[cut_group_id].raw.as_slice(),
-                    ),
-                    ThresholdCountertermSide::Right => (
-                        self.thresholds[cut_group_id]
-                            .1
-                            .iter()
-                            .cloned()
-                            .collect_vec(),
-                        &self.subspaces[cut_group_id].1,
-                        variants.map(|data| data.right.raw.as_slice()),
-                        variants.map(|data| data.right_variant_ids.raw.as_slice()),
-                        self.active_right_thresholds[cut_group_id].raw.as_slice(),
-                    ),
-                    ThresholdCountertermSide::Amplitude => unreachable!(),
-                };
-                for (local_id, surface) in thresholds.into_iter().enumerate() {
-                    if !active[local_id] {
-                        continue;
-                    }
-                    let subspace = subspaces.map_or(legacy, |data| &data[local_id]);
-                    let native = cut_sample
-                        .lmb_transform(&graph.loop_momentum_basis, subspace.get_lmb(all_lmbs));
-                    if !surface
-                        .classify_existence_subspace(
-                            native.loop_moms(),
-                            native.external_moms(),
-                            subspace,
-                            all_lmbs,
-                            graph,
-                            masses,
-                            &e_cm,
-                            &existence_threshold,
-                        )?
-                        .is_existing()
-                    {
-                        continue;
-                    }
-                    let variant_id = variant_ids.map(|ids| ids[local_id]);
-                    let group_id = variant_id.and_then(|id| {
-                        self.metadata_registry
-                            .as_ref()
-                            .and_then(|registry| registry.variants.get(id.0))
-                            .and_then(|variant| variant.group_id)
-                    });
-                    let record = GlobalOverlapRecord {
-                        cut_group_id,
-                        side,
-                        local_threshold_id: local_id,
-                        variant_id,
-                    };
-                    partitions
-                        .entry((group_id, subspace.solve_signature(all_lmbs)))
-                        .or_insert_with(Vec::new)
-                        .push((record, surface, subspace.clone(), native));
-                }
-            }
-        }
-        let mut groups = Vec::new();
-        for ((group_id, signature), entries) in partitions {
-            let subspace = entries[0].2.clone();
+        let members = self.existing_thresholds(cut_samples, graph, masses, all_lmbs, settings)?;
+        // A group without centers cannot be dispatched, so it never counts as adoptable.
+        let mut canonical_groups = canonical
+            .groups
+            .iter()
+            .filter(|group| !group.overlap.overlap_groups.is_empty())
+            .collect_vec();
+        let mut groups = Vec::with_capacity(members.len());
+        for entries in members.into_values() {
+            let group_id = entries[0].0.group_id;
+            let subspace = self.threshold_subspace(&entries[0].0.record).clone();
             let mut thresholds = EsurfaceCollection::new();
-            let mut kinematics = Vec::new();
-            let mut records = Vec::new();
+            let mut kinematics = Vec::with_capacity(entries.len());
+            let mut records = Vec::with_capacity(entries.len());
             let mut prefactor_power = 2;
-            for (record, surface, native_subspace, native) in entries {
-                let order = match record.side {
-                    ThresholdCountertermSide::Left => self.evaluators[record.cut_group_id]
-                        .threshold_helpers
-                        .left_thresholds[LeftThresholdId::from(record.local_threshold_id)]
-                    .keys()
-                    .filter_map(|index| index.left_threshold_order)
-                    .max()
-                    .unwrap_or(1),
-                    ThresholdCountertermSide::Right => self.evaluators[record.cut_group_id]
-                        .threshold_helpers
-                        .right_thresholds[RightThresholdId::from(record.local_threshold_id)]
-                    .keys()
-                    .filter_map(|index| index.right_threshold_order)
-                    .max()
-                    .unwrap_or(1),
-                    ThresholdCountertermSide::Amplitude => unreachable!(),
-                };
-                let num_right = self.thresholds[record.cut_group_id].1.len();
-                let iterated_order = self.evaluators[record.cut_group_id]
-                    .threshold_helpers
-                    .iterated
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| match record.side {
-                        ThresholdCountertermSide::Left => {
-                            index / num_right == record.local_threshold_id
-                        }
-                        ThresholdCountertermSide::Right => {
-                            index % num_right == record.local_threshold_id
-                        }
-                        ThresholdCountertermSide::Amplitude => false,
-                    })
-                    .flat_map(|(_, evaluator)| evaluator.keys())
-                    .filter_map(|index| match record.side {
-                        ThresholdCountertermSide::Left => index.left_threshold_order,
-                        ThresholdCountertermSide::Right => index.right_threshold_order,
-                        ThresholdCountertermSide::Amplitude => None,
-                    })
-                    .max()
-                    .unwrap_or(1);
-                let order = order.max(iterated_order);
-                // An even power strictly above every pole order suppresses every
-                // omitted threshold, including the derivatives of raised residues.
-                prefactor_power = prefactor_power.max(2 * (order / 2 + 1));
-                thresholds.push(surface);
+            for (planned, native) in entries {
+                prefactor_power = prefactor_power.max(planned.prefactor_power);
+                thresholds.push(self.threshold_surface(&planned.record).clone());
                 kinematics.push(native.lmb_transform(
-                    native_subspace.get_lmb(all_lmbs),
+                    self.threshold_subspace(&planned.record).get_lmb(all_lmbs),
                     subspace.get_lmb(all_lmbs),
                 ));
-                records.push(record);
+                records.push(planned.record.clone());
             }
-            let overlap = if let Some(groups) = &mut canonical_groups {
-                let index = groups.iter().position(|group| {
-                    group.records == records
-                        && group.subspace.solve_signature(all_lmbs) == signature
-                        && group.subspace.get_lmb(all_lmbs).loop_edges
-                            == subspace.get_lmb(all_lmbs).loop_edges
-                        && group.prefactor_power == prefactor_power
-                }).ok_or_else(|| SamplingEvaluationError::UncertainGeometry {
-                    detail: format!("physical overlap membership differs from canonical graph '{}' group {:?}, records {:?}", graph.name, group_id, records),
+            let index = canonical_groups
+                .iter()
+                .position(|group| group.records == records)
+                .ok_or_else(|| SamplingEvaluationError::UncertainGeometry {
+                    detail: format!(
+                        "physical overlap membership differs from canonical graph '{}' group {:?}, records {:?}",
+                        graph.name, group_id, records
+                    ),
                 })?;
-                groups.remove(index).overlap.clone()
-            } else {
-                let solver_kinematics = kinematics
-                    .iter()
-                    .map(|sample| OverlapKinematics {
-                        loop_moms: sample.loop_moms().iter().map(|p| p.to_f64()).collect(),
-                        external_momenta: sample
-                            .external_moms()
-                            .iter()
-                            .map(|p| p.to_f64())
-                            .collect(),
-                        edge_masses: None,
-                    })
-                    .collect_vec();
-                let existing: ExistingThresholds = thresholds.keys().collect();
-                let input = OverlapInput {
-                    graph,
-                    settings,
-                    subspace: &subspace,
-                    threshold_subspaces: None,
-                    lmbs: all_lmbs,
-                    thresholds: &thresholds,
-                    edge_masses: masses.iter().map(|(_, mass)| F(mass.to_f64())).collect(),
-                    surface_kinematics: Some(&solver_kinematics),
-                };
-                let first = &solver_kinematics[0];
-                overlap_subspace::find_maximal_overlap(
-                    &input,
-                    &existing,
-                    &first.loop_moms,
-                    &first.external_momenta,
-                    probe_rotation,
-                )?
-            };
+            let overlap = canonical_groups.remove(index).overlap.clone();
             crate::debug_tags!(#integration, #subtraction, #threshold, #inspect, #center;
                 graph = %graph.name, group_id = ?group_id,
-                file.solve_signature = ?signature,
+                canonical_precision = ?canonical.precision,
+                file.solve_signature = ?subspace.solve_signature(all_lmbs),
                 file.instances = ?records.iter().map(|record| (record.cut_group_id, record.side, record.local_threshold_id, record.variant_id)).collect_vec(),
                 centers = overlap.overlap_groups.len(),
                 "prepared complete threshold solve group"
             );
-            groups.push(Arc::new(ThresholdSolveGroup {
+            groups.push(Arc::new(ThresholdSolveGroup::new(
                 thresholds,
                 subspace,
                 kinematics,
                 records,
                 overlap,
                 prefactor_power,
-            }));
+            )));
         }
-        if canonical_groups
-            .as_ref()
-            .is_some_and(|groups| !groups.is_empty())
-        {
+        if !canonical_groups.is_empty() {
             return Err(SamplingEvaluationError::UncertainGeometry {
                 detail: format!(
                     "physical graph '{}' omitted a canonical threshold solve group",
@@ -2079,7 +2486,7 @@ impl LUCounterTerm {
             graph,
             settings,
             left_thresholds,
-            kinematic_point.clone(),
+            kinematic_point,
             left_overlap,
             masses,
             all_lmbs,
@@ -2142,7 +2549,7 @@ impl LUCounterTerm {
             graph,
             settings,
             right_thresholds,
-            kinematic_point.clone(),
+            kinematic_point,
             right_overlap,
             masses,
             all_lmbs,
@@ -2211,19 +2618,24 @@ impl LUCounterTerm {
         let zero = kinematic_point.representative_sample().zero();
         let mut total_result = Complex::new_re(zero.clone());
         let mut completed_components = record_components.then(Vec::new);
-        let mut threshold_multiplier_workspace = self.evaluators[cut_group_id]
-            .threshold_multipliers
-            .as_ref()
-            .map(|collection| {
-                ThresholdMultiplierInputWorkspace::new(collection.layout(), zero.clone())
-            });
-        if threshold_multiplier_workspace.is_some() && variant_subspaces.is_none() {
+        let threshold_multipliers = self.evaluators[cut_group_id].threshold_multipliers.as_ref();
+        if threshold_multipliers.is_some() && variant_subspaces.is_none() {
             return Err(eyre!(
                 "graph '{}' cut group {} has threshold multipliers but no variant/subspace registry",
                 graph.name,
                 cut_group_id.0,
             ));
         }
+        // An accepted cut without an existing threshold has no residue to evaluate.
+        if left_overlap_solutions.is_empty() && right_overlap_solutions.is_empty() {
+            return Ok(LUCountertermEvaluation {
+                total: total_result,
+                components: completed_components,
+            });
+        }
+        let mut threshold_multiplier_workspace = threshold_multipliers.map(|collection| {
+            ThresholdMultiplierInputWorkspace::new(collection.layout(), zero.clone())
+        });
 
         for order in 0..kinematic_point.lu_cut_parameter_cache.len() {
             let mut pending_components = record_components.then(Vec::new);
@@ -2232,9 +2644,8 @@ impl LUCounterTerm {
             for (overlap_group_index, solutions_group) in left_overlap_solutions.iter().enumerate()
             {
                 for solution in solutions_group {
-                    let representative_sample = solution.rstar_sample_for_order(order);
                     let left_threshold_id =
-                        LeftThresholdId::from(representative_sample.get_esurface_id().0);
+                        LeftThresholdId::from(solution.esurface_id_for_order(order).0);
                     self.ensure_active_left_threshold(cut_group_id, left_threshold_id)?;
 
                     let matching_cut_indices = self.evaluators[cut_group_id].integrands
@@ -2258,8 +2669,8 @@ impl LUCounterTerm {
                         );
                         debug!("left threshold parameters");
 
-                        let left_threshold_params: ThresholdParams<T> =
-                            sample.extract_threshold_parameters(true);
+                        sample.debug_threshold_parameters();
+                        let left_threshold_params = sample.threshold_parameters();
                         debug!(
                             "LU left evaluator input: cut_group_id={}, left_threshold_id={}, cut_cff_index={:?}, lu_order={}, r={}, rstar={}",
                             cut_group_id.0,
@@ -2391,7 +2802,7 @@ impl LUCounterTerm {
                             &inverse_transformed_sample,
                             settings.kinematics.externals.get_helicities(),
                             &additional_params,
-                            Some(&left_threshold_params),
+                            Some(left_threshold_params),
                             None,
                             Some(&lu_cut_params),
                         );
@@ -2413,7 +2824,7 @@ impl LUCounterTerm {
                         // applied to the completed helper pieces below.
                         let result_of_this_ct = multiply_dual_or_not_complex(
                             result_of_this_ct,
-                            &sample.value_of_multi_channeling_factor,
+                            &sample.projection.value_of_multi_channeling_factor,
                         );
 
                         debug!(
@@ -2433,7 +2844,7 @@ impl LUCounterTerm {
                                 outputs: threshold_helper_outputs,
                                 evaluation_meta_data,
                             },
-                            &left_threshold_params,
+                            left_threshold_params,
                         );
                         if let Some(pending) = pending_components.as_mut() {
                             let helper_completed_pieces = helper_evaluation.into_pieces();
@@ -2507,9 +2918,8 @@ impl LUCounterTerm {
             for (overlap_group_index, solutions_group) in right_overlap_solutions.iter().enumerate()
             {
                 for solution in solutions_group {
-                    let representative_sample = solution.rstar_sample_for_order(order);
                     let right_threshold_id =
-                        RightThresholdId::from(representative_sample.get_esurface_id().0);
+                        RightThresholdId::from(solution.esurface_id_for_order(order).0);
                     self.ensure_active_right_threshold(cut_group_id, right_threshold_id)?;
 
                     let matching_cut_indices = self.evaluators[cut_group_id].integrands
@@ -2532,8 +2942,8 @@ impl LUCounterTerm {
                             variable_indices.right_threshold,
                         );
                         debug!("right threshold parameters");
-                        let right_threshold_params: ThresholdParams<T> =
-                            sample.extract_threshold_parameters(true);
+                        sample.debug_threshold_parameters();
+                        let right_threshold_params = sample.threshold_parameters();
                         debug!(
                             "LU right evaluator input: cut_group_id={}, right_threshold_id={}, cut_cff_index={:?}, lu_order={}, r={}, rstar={}",
                             cut_group_id.0,
@@ -2666,7 +3076,7 @@ impl LUCounterTerm {
                             settings.kinematics.externals.get_helicities(),
                             &additional_params,
                             None,
-                            Some(&right_threshold_params),
+                            Some(right_threshold_params),
                             Some(&lu_cut_params),
                         );
 
@@ -2687,7 +3097,7 @@ impl LUCounterTerm {
                         // applied to the completed helper pieces below.
                         let result_of_this_ct = multiply_dual_or_not_complex(
                             result_of_this_ct,
-                            &sample.value_of_multi_channeling_factor,
+                            &sample.projection.value_of_multi_channeling_factor,
                         );
 
                         debug!(
@@ -2707,7 +3117,7 @@ impl LUCounterTerm {
                                 outputs: threshold_helper_outputs,
                                 evaluation_meta_data,
                             },
-                            &right_threshold_params,
+                            right_threshold_params,
                         );
                         if let Some(pending) = pending_components.as_mut() {
                             let helper_completed_pieces = helper_evaluation.into_pieces();
@@ -2782,19 +3192,16 @@ impl LUCounterTerm {
                 left_overlap_solutions.iter().enumerate()
             {
                 for left_solution in left_solutions_group {
-                    let left_sample_representative = left_solution.rstar_sample_for_order(order);
+                    let left_threshold_id =
+                        LeftThresholdId::from(left_solution.esurface_id_for_order(order).0);
                     for (right_overlap_group_index, right_solutions_group) in
                         right_overlap_solutions.iter().enumerate()
                     {
                         for right_solution in right_solutions_group {
-                            let right_sample_representative =
-                                right_solution.rstar_sample_for_order(order);
                             let iterated_index = (
-                                LeftThresholdId::from(
-                                    left_sample_representative.get_esurface_id().0,
-                                ),
+                                left_threshold_id,
                                 RightThresholdId::from(
-                                    right_sample_representative.get_esurface_id().0,
+                                    right_solution.esurface_id_for_order(order).0,
                                 ),
                             );
                             self.ensure_active_iterated_threshold(cut_group_id, iterated_index)?;
@@ -2823,10 +3230,8 @@ impl LUCounterTerm {
                                     variable_indices.right_threshold,
                                 );
 
-                                let left_threshold_params: ThresholdParams<T> =
-                                    sample_left.extract_threshold_parameters(false);
-                                let right_threshold_params: ThresholdParams<T> =
-                                    sample_right.extract_threshold_parameters(false);
+                                let left_threshold_params = sample_left.threshold_parameters();
+                                let right_threshold_params = sample_right.threshold_parameters();
                                 debug!(
                                     "LU iterated evaluator input: cut_group_id={}, left_threshold_id={}, right_threshold_id={}, cut_cff_index={:?}, lu_order={}, left_r={}, left_rstar={}, right_r={}, right_rstar={}",
                                     cut_group_id.0,
@@ -3075,8 +3480,11 @@ impl LUCounterTerm {
                                 }
 
                                 let multi_channeling_factor = multiply_dual_or_not_complex(
-                                    sample_left.value_of_multi_channeling_factor.clone(),
-                                    &sample_right.value_of_multi_channeling_factor,
+                                    sample_left
+                                        .projection
+                                        .value_of_multi_channeling_factor
+                                        .clone(),
+                                    &sample_right.projection.value_of_multi_channeling_factor,
                                 );
 
                                 let params = T::get_parameters(
@@ -3086,8 +3494,8 @@ impl LUCounterTerm {
                                     &inverse_transformed_momentum_sample,
                                     settings.kinematics.externals.get_helicities(),
                                     &additional_params,
-                                    Some(&left_threshold_params),
-                                    Some(&right_threshold_params),
+                                    Some(left_threshold_params),
+                                    Some(right_threshold_params),
                                     Some(&lu_cut_params),
                                 );
 
@@ -3119,8 +3527,8 @@ impl LUCounterTerm {
                                         outputs: threshold_helper_outputs,
                                         evaluation_meta_data,
                                     },
-                                    &left_threshold_params,
-                                    &right_threshold_params,
+                                    left_threshold_params,
+                                    right_threshold_params,
                                 );
                                 if let Some(pending) = pending_components.as_mut() {
                                     let helper_completed_pieces = helper_evaluation.into_pieces();
@@ -3259,7 +3667,8 @@ struct CounterTermBuilder<'a, T: FloatLike> {
     all_lmbs: &'a TiVec<LmbIndex, LoopMomentumBasis>,
     settings: &'a RuntimeSettings,
     esurface_collection: &'a EsurfaceCollection,
-    kinematic_point: LUCTKinematicPoint<T>,
+    /// The solved cut in each parent basis used by an existing threshold of this side.
+    transformed_kinematic_points: BTreeMap<LmbIndex, LUCTKinematicPoint<T>>,
     probe_rotation: &'a Rotation,
     cut_group_id: CutGroupId,
     shared_groups: &'a [(Arc<ThresholdSolveGroup<T>>, usize)],
@@ -3271,7 +3680,7 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
         graph: &'a Graph,
         settings: &'a RuntimeSettings,
         esurface_collection: &'a EsurfaceCollection,
-        kinematic_point: LUCTKinematicPoint<T>,
+        kinematic_point: &LUCTKinematicPoint<T>,
         overlap_structure: &'a OverlapStructure,
         masses: &'a EdgeVec<F<T>>,
         all_lmbs: &'a TiVec<LmbIndex, LoopMomentumBasis>,
@@ -3281,6 +3690,17 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
         cut_group_id: CutGroupId,
         shared_groups: &'a [(Arc<ThresholdSolveGroup<T>>, usize)],
     ) -> Self {
+        let mut transformed_kinematic_points = BTreeMap::new();
+        for &surface in &overlap_structure.existing_esurfaces {
+            let parent = threshold_subspaces
+                .map_or(subspace, |subspaces| &subspaces[surface.0])
+                .parent_lmb_index();
+            transformed_kinematic_points
+                .entry(parent)
+                .or_insert_with(|| {
+                    kinematic_point.lmb_transform(&graph.loop_momentum_basis, &all_lmbs[parent])
+                });
+        }
         Self {
             real_mass_vector: masses,
             e_cm: F::from_f64(settings.kinematics.e_cm),
@@ -3288,7 +3708,7 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
             settings,
             esurface_collection,
             overlap_structure,
-            kinematic_point,
+            transformed_kinematic_points,
             all_lmbs,
             subspace,
             threshold_subspaces,
@@ -3310,10 +3730,10 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
     ) -> OverlapBuilder<'a, T> {
         let subspace = self.threshold_subspace(selected_esurface);
         let (shared_group, shared_center) = &self.shared_groups[group_index];
-        let transformed_kinematic_point = self.kinematic_point.lmb_transform(
-            &self.graph.loop_momentum_basis,
-            subspace.get_lmb(self.all_lmbs),
-        );
+        let transformed_kinematic_point = self
+            .transformed_kinematic_points
+            .get(&subspace.parent_lmb_index())
+            .expect("every existing threshold prepared its parent-basis kinematics");
         // A center has only active coordinates. Copy by defining edge instead of
         // transforming its artificial zero complement as a physical sample.
         let mut center = transformed_kinematic_point
@@ -3364,7 +3784,7 @@ struct OverlapBuilder<'a, T: FloatLike> {
     center: LoopMomenta<F<T>>,
     shifted_loop_momenta: LoopMomenta<F<T>>,
     radius: F<T>,
-    transformed_kinematic_point: LUCTKinematicPoint<T>,
+    transformed_kinematic_point: &'a LUCTKinematicPoint<T>,
     shared_group: &'a ThresholdSolveGroup<T>,
     shared_center: usize,
 }
@@ -3420,45 +3840,22 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
             .overlap_builder
             .transformed_kinematic_point
             .representative_sample();
-        let mut center_with_fixed_complement = representative_sample.loop_moms().clone();
-        for loop_index in subspace.iter_lmb_indices() {
-            center_with_fixed_complement[loop_index] =
-                self.overlap_builder.center[loop_index].clone();
-        }
+        let center_with_fixed_complement = || {
+            let mut center = representative_sample.loop_moms().clone();
+            for loop_index in subspace.iter_lmb_indices() {
+                center[loop_index] = self.overlap_builder.center[loop_index].clone();
+            }
+            center
+        };
 
-        let shared = self.overlap_builder.shared_group;
-        let shared_lmb = shared.subspace.get_lmb(lmbs);
-        let shared_center = &shared.overlap.overlap_groups[self.overlap_builder.shared_center];
-        // Validate every member with its own solved-cut data, including members
-        // whose counterterm is dispatched by another cut.
-        let center_surface_values = shared_center
-            .existing_esurfaces
-            .iter()
-            .map(|&id| {
-                let surface_id = shared.overlap.existing_esurfaces[id];
-                let sample = &shared.kinematics[surface_id.0];
-                let mut momenta = sample.loop_moms().clone();
-                for index in shared.subspace.iter_lmb_indices() {
-                    momenta[index] = shared_center.center[index]
-                        .map(&|value| F(T::from_f64_exact_binary(value.0)))
-                        .rotate(self.overlap_builder.counterterm_builder.probe_rotation);
-                }
-                let value = shared.thresholds[surface_id].compute_from_momenta(
-                    shared_lmb,
-                    masses,
-                    &momenta,
-                    sample.external_moms(),
-                );
-                let valid = esurface_value_is_strictly_inside(
-                    &value,
-                    &self.overlap_builder.counterterm_builder.e_cm,
-                );
-                (surface_id, value, valid)
-            })
-            .collect_vec();
-        let all_center_values_valid = center_surface_values
-            .iter()
-            .all(|(_, _, is_valid)| *is_valid);
+        let center_members = self.overlap_builder.shared_group.center_members(
+            self.overlap_builder.shared_center,
+            lmbs,
+            masses,
+            self.overlap_builder.counterterm_builder.probe_rotation,
+            &self.overlap_builder.counterterm_builder.e_cm,
+        );
+        let all_center_values_valid = center_members.iter().all(|member| member.is_inside);
 
         crate::debug_tags!(#integration, #subtraction, #threshold, #inspect, #center;
             stage = "lu_threshold_center_values",
@@ -3468,16 +3865,8 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
             center_provenance = "canonical_identity_center_promoted_and_rotated_natively",
             subspace_loop_indices = ?subspace.iter_lmb_indices().collect_vec(),
             file.active_center = %format!("{}", self.overlap_builder.center),
-            file.center_with_fixed_complement = %format!("{}", center_with_fixed_complement),
-            file.surface_values = %center_surface_values
-                .iter()
-                .map(|(esurface_id, value, is_valid)| format!(
-                    "local={} value={:+16e} inside={}",
-                    esurface_id.0,
-                    value,
-                    is_valid,
-                ))
-                .join("\n"),
+            file.center_with_fixed_complement = %format!("{}", center_with_fixed_complement()),
+            file.surface_values = %center_members.iter().join("\n"),
             "LU threshold center values"
         );
 
@@ -3487,16 +3876,8 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
                 selected_esurface_id = self.esurface_id.0,
                 rotation_id = %self.overlap_builder.counterterm_builder.probe_rotation.method,
                 center_provenance = "canonical_identity_center_promoted_and_rotated_natively",
-                center = %center_with_fixed_complement,
-                surface_values = %center_surface_values
-                    .iter()
-                    .map(|(esurface_id, value, is_valid)| format!(
-                        "local={} value={:+16e} inside={}",
-                        esurface_id.0,
-                        value,
-                        is_valid,
-                    ))
-                    .join("; "),
+                center = %center_with_fixed_complement(),
+                surface_values = %center_members.iter().join("; "),
                 "refusing to evaluate an LU threshold counterterm with an invalid probe-frame overlap center"
             );
             return None;
@@ -3514,21 +3895,15 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
             masses,
         );
 
-        let function = |alpha: &_| {
-            self.esurface.compute_self_and_r_derivative_subspace(
-                alpha,
-                &self.overlap_builder.shifted_loop_momenta,
-                &self.overlap_builder.center,
-                self.overlap_builder
-                    .transformed_kinematic_point
-                    .representative_sample()
-                    .external_moms(),
-                self.overlap_builder.counterterm_builder.real_mass_vector,
-                subspace,
-                lmbs,
-                graph,
-            )
-        };
+        let ray = self.esurface.subspace_ray(
+            &self.overlap_builder.shifted_loop_momenta,
+            &self.overlap_builder.center,
+            representative_sample.external_moms(),
+            masses,
+            subspace,
+            lmbs,
+            graph,
+        );
 
         let zero = raw_alpha_guess.zero();
         let mut alpha_guess = raw_alpha_guess.clone();
@@ -3554,7 +3929,7 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
             radial_root_identity,
             &zero,
             &alpha_guess,
-            function,
+            |alpha| ray.evaluate(alpha),
             &tolerance,
             MAX_ITERATIONS,
             64,
@@ -3636,6 +4011,7 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
             solution,
             alpha,
             alpha_t_dependence,
+            leading_star: OnceCell::new(),
         })
     }
 }
@@ -3646,6 +4022,8 @@ struct RstarSolution<'a, T: FloatLike> {
     /// Authoritative dimensionless projection; physical radii are derived from it.
     alpha: F<T>,
     alpha_t_dependence: Option<HyperDual<F<T>>>,
+    /// The order-zero star without threshold derivatives. Every iterated partner reuses it.
+    leading_star: OnceCell<RstarProjection<T>>,
 }
 
 struct DualRstarGeometry<T: FloatLike> {
@@ -3708,7 +4086,17 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
         embed_t_dual_in_target_shape(&t_dual, &target_shape, t_variable)
     }
 
-    fn dual_geometry_for_order(&self, order: usize) -> DualRstarGeometry<T> {
+    /// Require the cached root and momentum derivatives consumed at this LU order.
+    fn derivative_source_for_order(
+        &self,
+        order: usize,
+    ) -> (&MomentumSample<T>, &LoopMomenta<HyperDual<F<T>>>) {
+        assert!(
+            order <= self.max_supported_order(),
+            "requested LU threshold derivative order {} but only {} orders are cached",
+            order,
+            self.max_supported_order()
+        );
         let source_sample = self
             .esurface_ct_builder
             .overlap_builder
@@ -3718,11 +4106,23 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             .sample
             .dual_loop_moms
             .as_ref()
-            .expect("higher-order LU threshold evaluation requires dual loop momenta")
-            .clone();
+            .expect("higher-order LU threshold evaluation requires dual loop momenta");
+        (source_sample, dual_loop_momenta)
+    }
+
+    /// Identify this threshold for an LU order whose derivative data are available.
+    fn esurface_id_for_order(&self, order: usize) -> EsurfaceID {
+        if order > 0 {
+            self.derivative_source_for_order(order);
+        }
+        self.esurface_ct_builder.esurface_id
+    }
+
+    fn dual_geometry_for_order(&self, order: usize) -> DualRstarGeometry<T> {
+        let (source_sample, dual_loop_momenta) = self.derivative_source_for_order(order);
 
         self.dual_geometry(
-            dual_loop_momenta,
+            dual_loop_momenta.clone(),
             self.truncated_alpha_solution(order),
             source_sample.external_moms(),
             None,
@@ -3950,87 +4350,85 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
         weights[builder.shared_center].clone() / denominator
     }
 
+    fn leading_star(&self) -> RstarProjection<T> {
+        let mut rstar_sample = self
+            .esurface_ct_builder
+            .overlap_builder
+            .transformed_kinematic_point
+            .representative_sample()
+            .clone();
+        rstar_sample.sample.loop_moms = self.base_rstar_loop_momenta();
+        rstar_sample.sample.dual_loop_moms = None;
+
+        let radius = self.esurface_ct_builder.overlap_builder.radius.clone();
+        let radius_star = self.solution.solution.clone();
+        let esurface_derivative = self.solution.derivative_at_solution.clone();
+        let e_cm = &self
+            .esurface_ct_builder
+            .overlap_builder
+            .counterterm_builder
+            .e_cm;
+        let uv_localisation_settings = &self
+            .esurface_ct_builder
+            .overlap_builder
+            .counterterm_builder
+            .settings
+            .subtraction
+            .local_ct_settings
+            .uv_localisation;
+
+        let threshold_params = ThresholdParams {
+            radius: DualOrNot::NonDual(radius.clone()),
+            radius_star: DualOrNot::NonDual(radius_star.clone()),
+            esurface_derivative: DualOrNot::NonDual(esurface_derivative.clone()),
+            uv_damp_plus: DualOrNot::NonDual(evaluate_uv_damper(
+                &radius,
+                &radius_star,
+                e_cm,
+                uv_localisation_settings,
+            )),
+            uv_damp_minus: DualOrNot::NonDual(evaluate_uv_damper(
+                &-radius.clone(),
+                &radius_star,
+                e_cm,
+                uv_localisation_settings,
+            )),
+            h_function: DualOrNot::NonDual(evaluate_integrated_ct_normalisation(
+                &radius,
+                &radius_star,
+                e_cm,
+                &self
+                    .esurface_ct_builder
+                    .overlap_builder
+                    .counterterm_builder
+                    .settings
+                    .subtraction
+                    .integrated_ct_settings,
+            )),
+        };
+
+        let value_of_multi_channeling_factor =
+            DualOrNot::NonDual(self.non_dual_multichanneling_factor(&rstar_sample));
+
+        RstarProjection {
+            rstar_sample,
+            threshold_params,
+            value_of_multi_channeling_factor,
+        }
+    }
+
     fn rstar_sample_for_order<'solution>(
         &'solution self,
         order: usize,
     ) -> RstarSample<'solution, 'a, T> {
-        let base_rstar_loop_momenta = self.base_rstar_loop_momenta();
-
         if order == 0 {
-            let mut rstar_sample = self
-                .esurface_ct_builder
-                .overlap_builder
-                .transformed_kinematic_point
-                .representative_sample()
-                .clone();
-            rstar_sample.sample.loop_moms = base_rstar_loop_momenta;
-            rstar_sample.sample.dual_loop_moms = None;
-
-            let radius = self.esurface_ct_builder.overlap_builder.radius.clone();
-            let radius_star = self.solution.solution.clone();
-            let esurface_derivative = self.solution.derivative_at_solution.clone();
-            let e_cm = &self
-                .esurface_ct_builder
-                .overlap_builder
-                .counterterm_builder
-                .e_cm;
-            let uv_localisation_settings = &self
-                .esurface_ct_builder
-                .overlap_builder
-                .counterterm_builder
-                .settings
-                .subtraction
-                .local_ct_settings
-                .uv_localisation;
-
-            let threshold_params = ThresholdParams {
-                radius: DualOrNot::NonDual(radius.clone()),
-                radius_star: DualOrNot::NonDual(radius_star.clone()),
-                esurface_derivative: DualOrNot::NonDual(esurface_derivative.clone()),
-                uv_damp_plus: DualOrNot::NonDual(evaluate_uv_damper(
-                    &radius,
-                    &radius_star,
-                    e_cm,
-                    uv_localisation_settings,
-                )),
-                uv_damp_minus: DualOrNot::NonDual(evaluate_uv_damper(
-                    &-radius.clone(),
-                    &radius_star,
-                    e_cm,
-                    uv_localisation_settings,
-                )),
-                h_function: DualOrNot::NonDual(evaluate_integrated_ct_normalisation(
-                    &radius,
-                    &radius_star,
-                    e_cm,
-                    &self
-                        .esurface_ct_builder
-                        .overlap_builder
-                        .counterterm_builder
-                        .settings
-                        .subtraction
-                        .integrated_ct_settings,
-                )),
-            };
-
-            let value_of_multi_channeling_factor =
-                DualOrNot::NonDual(self.non_dual_multichanneling_factor(&rstar_sample));
-
             return RstarSample {
                 rstar_solution: self,
-                rstar_sample,
-                threshold_params,
-                value_of_multi_channeling_factor,
+                projection: Cow::Borrowed(self.leading_star.get_or_init(|| self.leading_star())),
             };
         }
 
-        assert!(
-            order <= self.max_supported_order(),
-            "requested LU threshold derivative order {} but only {} orders are cached",
-            order,
-            self.max_supported_order()
-        );
-
+        let base_rstar_loop_momenta = self.base_rstar_loop_momenta();
         let geometry = self.dual_geometry_for_order(order);
         let mut rstar_sample = self
             .esurface_ct_builder
@@ -4091,9 +4489,11 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
 
         RstarSample {
             rstar_solution: self,
-            rstar_sample,
-            threshold_params,
-            value_of_multi_channeling_factor,
+            projection: Cow::Owned(RstarProjection {
+                rstar_sample,
+                threshold_params,
+                value_of_multi_channeling_factor,
+            }),
         }
     }
 
@@ -4172,59 +4572,56 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
 
         RstarSample {
             rstar_solution: self,
-            rstar_sample,
-            threshold_params,
-            value_of_multi_channeling_factor,
+            projection: Cow::Owned(RstarProjection {
+                rstar_sample,
+                threshold_params,
+                value_of_multi_channeling_factor,
+            }),
         }
     }
 }
 
-struct RstarSample<'solution, 'a, T: FloatLike> {
-    rstar_solution: &'solution RstarSolution<'a, T>,
+/// A completed threshold projection, independent of the solution which produced it.
+#[derive(Clone)]
+struct RstarProjection<T: FloatLike> {
     rstar_sample: MomentumSample<T>,
     threshold_params: ThresholdParams<T>,
     value_of_multi_channeling_factor: DualOrNot<Complex<F<T>>>,
 }
 
+struct RstarSample<'solution, 'a, T: FloatLike> {
+    rstar_solution: &'solution RstarSolution<'a, T>,
+    projection: Cow<'solution, RstarProjection<T>>,
+}
+
 impl<'solution, 'a, T: FloatLike> RstarSample<'solution, 'a, T> {
-    fn extract_threshold_parameters(&self, is_first_call: bool) -> ThresholdParams<T> {
-        if is_first_call {
-            let edges_in_esurface = self
-                .rstar_solution
-                .esurface_ct_builder
+    fn threshold_parameters(&self) -> &ThresholdParams<T> {
+        &self.projection.threshold_params
+    }
+
+    fn debug_threshold_parameters(&self) {
+        let builder = &self.rstar_solution.esurface_ct_builder;
+        let params = self.threshold_parameters();
+        debug!("esurface_id: {}", builder.esurface_id.0);
+        debug!(
+            "edges in esurface: {:?}",
+            builder
                 .esurface
                 .energies
                 .iter()
-                .map(|i| {
-                    self.rstar_solution
-                        .esurface_ct_builder
-                        .overlap_builder
-                        .counterterm_builder
-                        .graph[i]
-                        .0
-                        .name
-                        .clone()
-                })
-                .collect_vec();
-
-            debug!("esurface_id: {}", self.get_esurface_id().0);
-            debug!("edges in esurface: {:?}", edges_in_esurface);
-            debug!("radius: {}", self.threshold_params.radius);
-            debug!("radius_star: {}", self.threshold_params.radius_star);
-            debug!(
-                "esurface_derivative: {}",
-                self.threshold_params.esurface_derivative
-            );
-            debug!("uv_damp_plus: {}", self.threshold_params.uv_damp_plus);
-            debug!("uv_damp_minus: {}", self.threshold_params.uv_damp_minus);
-            debug!("h_function: {}", self.threshold_params.h_function);
-            debug!(
-                "value of multi-channeling factor: {}",
-                self.value_of_multi_channeling_factor
-            );
-        }
-
-        self.threshold_params.clone()
+                .map(|&edge| &builder.overlap_builder.counterterm_builder.graph[edge].name)
+                .collect_vec()
+        );
+        debug!("radius: {}", params.radius);
+        debug!("radius_star: {}", params.radius_star);
+        debug!("esurface_derivative: {}", params.esurface_derivative);
+        debug!("uv_damp_plus: {}", params.uv_damp_plus);
+        debug!("uv_damp_minus: {}", params.uv_damp_minus);
+        debug!("h_function: {}", params.h_function);
+        debug!(
+            "value of multi-channeling factor: {}",
+            self.projection.value_of_multi_channeling_factor
+        );
     }
 
     fn get_inverse_transformed_sample(&self) -> MomentumSample<T> {
@@ -4244,11 +4641,9 @@ impl<'solution, 'a, T: FloatLike> RstarSample<'solution, 'a, T> {
             .graph
             .loop_momentum_basis;
 
-        self.rstar_sample.lmb_transform(current_lmb, target_lmb)
-    }
-
-    fn get_esurface_id(&self) -> EsurfaceID {
-        self.rstar_solution.esurface_ct_builder.esurface_id
+        self.projection
+            .rstar_sample
+            .lmb_transform(current_lmb, target_lmb)
     }
 }
 
@@ -4286,7 +4681,7 @@ fn merge_and_inverse_transform<T: FloatLike>(
         right.sample.dual_loop_moms.as_ref(),
     ) {
         (Some(merged_duals), Some(right_duals)) => {
-            let source = &left_builder.transformed_kinematic_point;
+            let source = left_builder.transformed_kinematic_point;
             let order = cut_cff_index.lu_cut_order.expect("iterated LU order") - 1;
             let base_sample = source.sample_for_order(order);
             let target_shape = shape_from_cut_cff_index(cut_cff_index).map(HyperDual::new);
@@ -4334,7 +4729,7 @@ mod tests {
     use crate::observables::events::ThresholdCountertermComponentOccurrence;
     use crate::processes::{CutGroupId, IteratedThresholdPieces, SingleThresholdPieces};
     use crate::utils::{
-        ArbPrec, F, FloatLike, f128,
+        ArbPrec, F, FloatLike, RuntimeCache, f128,
         hyperdual_utils::{DualOrNot, new_from_values, shape_from_cut_cff_index},
     };
     use spenso::algebra::complex::Complex;
@@ -4501,6 +4896,7 @@ mod tests {
             variant_subspaces: None,
             metadata_registry: None,
             rstar_dependence_calculator: TiVec::new(),
+            threshold_plan: RuntimeCache::default(),
             active_cut_groups: ti_vec![false],
             active_left_thresholds: ti_vec![TiVec::new()],
             active_right_thresholds: ti_vec![TiVec::new()],

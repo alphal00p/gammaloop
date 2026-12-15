@@ -19,10 +19,8 @@ use crate::observables::{
     ObservableAccumulationError, ObservableAccumulatorBundle, ObservableFileFormat,
     ObservableSnapshotBundle,
 };
-use crate::processes::{
-    CutGroupId, GraphGenerationStats, GraphGroupSelectionSpec, StandaloneExportSettings,
-};
-use crate::subtraction::lu_counterterm::LUSharedOverlaps;
+use crate::processes::{GraphGenerationStats, GraphGroupSelectionSpec, StandaloneExportSettings};
+use crate::subtraction::lu_counterterm::{CanonicalOverlaps, CanonicalPrecision};
 use crate::utils::{
     ArbPrec, F, FloatLike, RuntimeCache, SamplingFloat, SamplingPrecision, f128,
     format_for_compare_digits, get_n_dim_for_n_loop_momenta,
@@ -3818,12 +3816,14 @@ pub trait GraphTerm {
     /// Prepare physical center decisions at the original Arb point. Geometry
     /// is channel-independent for the same selector-accepted cut set; explicit
     /// channel selectors retain their source metadata. Amplitudes own their
-    /// separate overlap preparation.
+    /// separate overlap preparation. A guarded request falls back to full
+    /// precision whenever it cannot certify the same result.
     fn prepare_physical_overlaps(
         &mut self,
         _sample: &MomentumSample<ArbPrec>,
+        _precision: CanonicalPrecision,
         _context: GraphTermEvaluationContext<'_, '_, ArbPrec>,
-    ) -> Result<Option<TiVec<CutGroupId, Option<LUSharedOverlaps<ArbPrec>>>>> {
+    ) -> Result<Option<CanonicalOverlaps>> {
         Ok(None)
     }
 
@@ -4979,6 +4979,20 @@ enum EvaluationSource<'a> {
 }
 
 impl<'a> EvaluationSource<'a> {
+    /// Read from the prepared canonical draw when one exists.
+    fn with_anchor<'b>(
+        &'b self,
+        anchor: Option<&'b GammaLoopSample<ArbPrec>>,
+    ) -> EvaluationSource<'b>
+    where
+        'a: 'b,
+    {
+        anchor.map_or(*self, |sample| EvaluationSource::Prepared {
+            sample,
+            original: self,
+        })
+    }
+
     fn canonical_sample(&self) -> Option<&'a GammaLoopSample<ArbPrec>> {
         match self {
             Self::Prepared { sample, .. } => Some(sample),
@@ -5533,22 +5547,38 @@ fn evaluate_from_source_precise_with_estimate<I: ProcessIntegrandImpl>(
     let prepared = (|| {
         let mut anchor = source.prepare_draw(integrand, &mut evaluation_metadata)?;
         if let (Some(sample), EvaluationTarget::Physical(model)) = (&mut anchor, target) {
-            sample.prepare_physical_overlaps(integrand, model, &mut evaluation_metadata)?;
+            // Certified lower-precision geometry serves only a first f64 attempt.
+            let starts_native =
+                create_stability_iterator(&integrand.get_settings().stability, use_arb_prec)
+                    .first()
+                    .is_some_and(|level| level.precision == Precision::Double);
+            let precision = if starts_native {
+                CanonicalPrecision::Guarded
+            } else {
+                CanonicalPrecision::Full
+            };
+            sample.prepare_physical_overlaps(
+                integrand,
+                model,
+                precision,
+                &mut evaluation_metadata,
+            )?;
         }
         Ok::<_, eyre::Report>(anchor)
     })();
-    let (anchor, preparation_error) = match prepared {
+    let is_unresolved_preparation = |error: &eyre::Report| {
+        matches!(target, EvaluationTarget::Physical(_))
+            && matches!(
+                error.downcast_ref::<sampling::maps::SamplingEvaluationError>(),
+                Some(
+                    sampling::maps::SamplingEvaluationError::UncertifiedOverlap { .. }
+                        | sampling::maps::SamplingEvaluationError::UncertifiedRoot { .. }
+                )
+            )
+    };
+    let (mut anchor, mut preparation_error) = match prepared {
         Ok(anchor) => (anchor, None),
-        Err(error)
-            if matches!(target, EvaluationTarget::Physical(_))
-                && matches!(
-                    error.downcast_ref::<sampling::maps::SamplingEvaluationError>(),
-                    Some(
-                        sampling::maps::SamplingEvaluationError::UncertifiedOverlap { .. }
-                            | sampling::maps::SamplingEvaluationError::UncertifiedRoot { .. }
-                    )
-                ) =>
-        {
+        Err(error) if is_unresolved_preparation(&error) => {
             // The canonical proposal/center authority must not be changed in a
             // native retry. An unresolved preparation prevents every physical
             // lane; preserve its diagnostic without evaluating partial bodies.
@@ -5557,13 +5587,7 @@ fn evaluate_from_source_precise_with_estimate<I: ProcessIntegrandImpl>(
         Err(error) => return Err(error),
     };
     let original_source = source;
-    let source = match &anchor {
-        Some(sample) => EvaluationSource::Prepared {
-            sample,
-            original: &original_source,
-        },
-        None => original_source,
-    };
+    let source = original_source.with_anchor(anchor.as_ref());
     let (stability_iterator, loop_momenta_escalation) = if preparation_error.is_some() {
         (
             create_stability_iterator(&integrand.get_settings().stability, use_arb_prec),
@@ -5580,6 +5604,25 @@ fn evaluate_from_source_precise_with_estimate<I: ProcessIntegrandImpl>(
     let total_levels = stability_iterator.len();
     for (level_index, stability_level) in stability_iterator.into_iter().enumerate() {
         evaluation_metadata.clear_threshold_counterterm_error();
+        // Every precision above f64 uses fully canonical geometry. Replace a guarded authority
+        // once, before the first such level reads it.
+        if stability_level.precision != Precision::Double
+            && let (Some(sample), EvaluationTarget::Physical(model)) = (&mut anchor, target)
+            && sample.has_guarded_overlaps()
+            && let Err(error) = sample.prepare_physical_overlaps(
+                integrand,
+                model,
+                CanonicalPrecision::Full,
+                &mut evaluation_metadata,
+            )
+        {
+            if !is_unresolved_preparation(&error) {
+                return Err(error);
+            }
+            anchor = None;
+            preparation_error = Some(format!("{error:#}"));
+        }
+        let source = original_source.with_anchor(anchor.as_ref());
         if let Some(error) = &preparation_error {
             evaluation_metadata.record_threshold_counterterm_error(error.clone());
         }
@@ -6712,8 +6755,8 @@ pub(crate) mod tests {
         graph_id: usize,
         channel_id: SamplingChannelId,
     ) -> color_eyre::Result<()> {
-        use super::EvaluationSource;
         use super::gammaloop_sample::unwrap_sample;
+        use super::{CanonicalPrecision, EvaluationSource};
         use crate::integrands::evaluation::EvaluationMetaData;
         use crate::momentum::{Rotatable, Rotation, RotationMethod};
         use crate::utils::QuadFloat;
@@ -6756,7 +6799,12 @@ pub(crate) mod tests {
         let sampling_preparation_time = metadata.canonical_sampling_preparation_time;
         assert!(sampling_preparation_time > std::time::Duration::ZERO);
         assert_eq!(metadata.parameterization_time, sampling_preparation_time);
-        anchor.prepare_physical_overlaps(integrand, model, &mut metadata)?;
+        anchor.prepare_physical_overlaps(
+            integrand,
+            model,
+            CanonicalPrecision::Full,
+            &mut metadata,
+        )?;
         // Clear only the test control's retained host so the physical owner must
         // solve its original Arb cut equation independently at this same point.
         let mut independent = anchor.clone();
@@ -6767,7 +6815,12 @@ pub(crate) mod tests {
             }
         }
         let mut independent_metadata = EvaluationMetaData::new_empty();
-        independent.prepare_physical_overlaps(integrand, model, &mut independent_metadata)?;
+        independent.prepare_physical_overlaps(
+            integrand,
+            model,
+            CanonicalPrecision::Full,
+            &mut independent_metadata,
+        )?;
         let identity = Rotation::new(RotationMethod::Identity);
         let adopted_arb = super::evaluate_single(
             integrand,
@@ -6952,14 +7005,13 @@ pub(crate) mod tests {
         // Losing a canonical accepted cut is not a request to choose a new
         // overlap. The real physical boundary must reject it before CT work.
         let mut incomplete = anchor.clone();
-        let overlaps = std::sync::Arc::make_mut(
+        std::sync::Arc::make_mut(
             incomplete.groups[0].1[0]
                 .physical_overlaps
                 .as_mut()
                 .unwrap(),
-        );
-        let accepted = overlaps.iter_mut().find(|entry| entry.is_some()).unwrap();
-        *accepted = None;
+        )
+        .reject_first_accepted_cut();
         let mut incomplete_metadata = metadata.clone();
         let error = super::evaluate_single(
             integrand,
@@ -7104,7 +7156,12 @@ pub(crate) mod tests {
             candidate_lmb: None,
         };
         let mut raw_anchor = raw_source.prepare_draw(integrand, &mut metadata)?.unwrap();
-        raw_anchor.prepare_physical_overlaps(integrand, model, &mut metadata)?;
+        raw_anchor.prepare_physical_overlaps(
+            integrand,
+            model,
+            CanonicalPrecision::Full,
+            &mut metadata,
+        )?;
         assert!(
             raw_anchor
                 .groups

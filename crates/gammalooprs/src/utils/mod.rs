@@ -3281,6 +3281,13 @@ impl<T: FloatLike> F<T> {
         if self < other { other } else { self }
     }
 
+    /// Round to `f64` only if every value within `absolute_error` has the same representation.
+    pub(crate) fn certified_f64(&self, absolute_error: &F<T>) -> Option<F<f64>> {
+        let lower = (self - absolute_error).into_f64();
+        let upper = (self + absolute_error).into_f64();
+        (lower.is_finite() && lower.to_bits() == upper.to_bits()).then_some(F(lower))
+    }
+
     pub fn negate(&mut self) {
         self.0 = -self.0.clone();
     }

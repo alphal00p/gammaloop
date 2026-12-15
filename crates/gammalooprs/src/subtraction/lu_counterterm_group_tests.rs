@@ -130,15 +130,15 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
     overlap.overlap_groups[1].existing_esurfaces =
         vec![ExistingEsurfaceId::from(0), ExistingEsurfaceId::from(2)];
     overlap.fill_in_complements();
-    let group = Arc::new(ThresholdSolveGroup {
-        thresholds: vec![surface_a.clone(), surface_bc.clone(), surface_bc].into(),
-        subspace: subspaces[0].clone(),
-        kinematics: vec![
+    let group = Arc::new(ThresholdSolveGroup::new(
+        vec![surface_a.clone(), surface_bc.clone(), surface_bc].into(),
+        subspaces[0].clone(),
+        vec![
             point.representative_sample().clone(),
             make_sample::<f64>(100.0, -2.0 * active_sign / fixed_sign, 1.0),
             make_sample::<f64>(-100.0, 0.0, 1.0),
         ],
-        records: (0..3)
+        (0..3)
             .map(|index| GlobalOverlapRecord {
                 cut_group_id: CutGroupId(index),
                 side: ThresholdCountertermSide::Left,
@@ -147,21 +147,21 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
             })
             .collect(),
         overlap,
-        prefactor_power: 2,
-    });
+        2,
+    ));
     // An independently labelled group can have identical coordinates. Its center must not
     // enter this group's denominator, even though both are dispatched by the same cut.
-    let independent = Arc::new(ThresholdSolveGroup {
-        thresholds: vec![surface_a.clone()].into(),
-        subspace: subspaces[0].clone(),
-        kinematics: vec![point.representative_sample().clone()],
-        records: vec![GlobalOverlapRecord {
+    let independent = Arc::new(ThresholdSolveGroup::new(
+        vec![surface_a.clone()].into(),
+        subspaces[0].clone(),
+        vec![point.representative_sample().clone()],
+        vec![GlobalOverlapRecord {
             cut_group_id: CutGroupId(0),
             side: ThresholdCountertermSide::Left,
             local_threshold_id: 1,
             variant_id: None,
         }],
-        overlap: OverlapStructure {
+        OverlapStructure {
             existing_esurfaces: ti_vec![EsurfaceID(0)],
             overlap_groups: vec![OverlapGroup {
                 existing_esurfaces: vec![ExistingEsurfaceId::from(0)],
@@ -169,8 +169,8 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                 center: group.overlap.overlap_groups[1].center.clone(),
             }],
         },
-        prefactor_power: 2,
-    });
+        2,
+    ));
     // Local dispatch sees A and the independent variant. A's channel normalization must still
     // contain both foreign thresholds, although neither local complement contains them.
     let mut local = OverlapStructure {
@@ -204,7 +204,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
         &graph,
         &settings,
         &thresholds,
-        point,
+        &point,
         &local,
         &masses,
         &lmbs,
@@ -246,6 +246,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
             },
             alpha: F(2.0) / overlap_builder.radius,
             alpha_t_dependence: None,
+            leading_star: OnceCell::new(),
         };
         let weight = solution.non_dual_multichanneling_factor(&root_sample);
         assert!((weight.re.0 - expected).abs() < 1e-12);
@@ -395,25 +396,25 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                         center,
                     }],
                 };
-                let shared = Arc::new(ThresholdSolveGroup {
-                    thresholds: vec![surface.clone()].into(),
-                    subspace: full_subspace.clone(),
-                    kinematics: vec![native_sample],
-                    records: vec![GlobalOverlapRecord {
+                let shared = Arc::new(ThresholdSolveGroup::new(
+                    vec![surface.clone()].into(),
+                    full_subspace.clone(),
+                    vec![native_sample],
+                    vec![GlobalOverlapRecord {
                         cut_group_id: CutGroupId(0),
                         side: ThresholdCountertermSide::Left,
                         local_threshold_id: 0,
                         variant_id: None,
                     }],
-                    overlap: overlap.clone(),
-                    prefactor_power: 4,
-                });
+                    overlap.clone(),
+                    4,
+                ));
                 let shared_context = [(Arc::clone(&shared), 0)];
                 let builder = CounterTermBuilder::new(
                     graph,
                     &settings,
                     &shared.thresholds,
-                    point,
+                    &point,
                     &overlap,
                     &projection_masses,
                     &native_lmbs,
@@ -438,30 +439,30 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                         RotationMethod::Pi2Z,
                     ] {
                         let rotation = Rotation::new(method);
-                        let mut rotated_point = builder.kinematic_point.clone();
+                        let mut rotated_point = point.clone();
                         rotated_point.unrescaled_sample =
                             rotated_point.unrescaled_sample.rotate(&rotation, 0, 0);
                         for sample in &mut rotated_point.dualized_momentum_sample_cache {
                             *sample = sample.rotate(&rotation, 0, 0);
                         }
-                        let rotated_group = Arc::new(ThresholdSolveGroup {
-                            thresholds: shared.thresholds.clone(),
-                            subspace: shared.subspace.clone(),
-                            kinematics: shared
+                        let rotated_group = Arc::new(ThresholdSolveGroup::new(
+                            shared.thresholds.clone(),
+                            shared.subspace.clone(),
+                            shared
                                 .kinematics
                                 .iter()
                                 .map(|sample| sample.rotate(&rotation, 0, 0))
                                 .collect(),
-                            records: shared.records.clone(),
-                            overlap: canonical_overlap.clone(),
-                            prefactor_power: shared.prefactor_power,
-                        });
+                            shared.records.clone(),
+                            canonical_overlap.clone(),
+                            shared.prefactor_power,
+                        ));
                         let contexts = [(Arc::clone(&rotated_group), 0)];
                         let rotated_builder = CounterTermBuilder::new(
                             graph,
                             &settings,
                             &rotated_group.thresholds,
-                            rotated_point,
+                            &rotated_point,
                             &canonical_overlap,
                             &projection_masses,
                             &native_lmbs,
@@ -672,25 +673,25 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
         h_function: DualOrNot::NonDual(F(1.0)),
     }];
     runtime_point.lu_cut_esurface_values = vec![DualOrNot::NonDual(F(1.0))];
-    let raised_group = Arc::new(ThresholdSolveGroup {
-        thresholds: group.thresholds.clone(),
-        subspace: group.subspace.clone(),
-        kinematics: group.kinematics.clone(),
-        records: group.records.clone(),
-        overlap: group.overlap.clone(),
-        prefactor_power: 4,
-    });
-    let right_group = Arc::new(ThresholdSolveGroup {
-        thresholds: vec![right_threshold.clone()].into(),
-        subspace: right_subspace.clone(),
-        kinematics: vec![runtime_point.representative_sample().clone()],
-        records: vec![GlobalOverlapRecord {
+    let raised_group = Arc::new(ThresholdSolveGroup::new(
+        group.thresholds.clone(),
+        group.subspace.clone(),
+        group.kinematics.clone(),
+        group.records.clone(),
+        group.overlap.clone(),
+        4,
+    ));
+    let right_group = Arc::new(ThresholdSolveGroup::new(
+        vec![right_threshold.clone()].into(),
+        right_subspace.clone(),
+        vec![runtime_point.representative_sample().clone()],
+        vec![GlobalOverlapRecord {
             cut_group_id: CutGroupId(0),
             side: ThresholdCountertermSide::Right,
             local_threshold_id: 0,
             variant_id: None,
         }],
-        overlap: OverlapStructure {
+        OverlapStructure {
             existing_esurfaces: ti_vec![EsurfaceID(0)],
             overlap_groups: vec![OverlapGroup {
                 existing_esurfaces: vec![ExistingEsurfaceId::from(0)],
@@ -698,8 +699,8 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                 center: group.overlap.overlap_groups[1].center.clone(),
             }],
         },
-        prefactor_power: 2,
-    });
+        2,
+    ));
     let shared = LUSharedOverlaps {
         left: OverlapStructure {
             existing_esurfaces: ti_vec![EsurfaceID(0)],
@@ -823,6 +824,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
         active_right_thresholds: ti_vec![ti_vec![true]],
         active_iterated_thresholds: ti_vec![IteratedCtCollection::new(vec![true], 1, 1)],
         rstar_dependence_calculator: ti_vec![generate_rstar_t_dependence_evaluator(0).unwrap()],
+        threshold_plan: RuntimeCache::default(),
     };
     let [unrecorded, recorded] = [false, true].map(|record_components| {
         counterterm
