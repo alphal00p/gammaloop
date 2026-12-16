@@ -459,14 +459,17 @@ impl RadialRootDiagnostics {
             tolerance,
             e_cm,
         );
+        // Both endpoints of an exhausted bracket are held to the same center depth.
+        let half_center_depth = bracket_is_exhausted
+            .then(|| -f_x_and_df_x(inside_radius).0 / inside_radius.from_i64(2));
         // The exhausted bracket resolves the root only to its endpoint separation.
         // Its Newton correction may therefore exceed the original energy-residual target
         // divided by the derivative by at most that width; no fixed ulp multiplier is used.
         let accepts_resolution =
             |candidate: &NewtonIterationResult<T>, observation: &RadialRootObservation| {
-                if !bracket_is_exhausted {
+                let Some(half_center_depth) = &half_center_depth else {
                     return false;
-                }
+                };
                 let residual = candidate.error_of_function.abs();
                 let derivative = candidate.derivative_at_solution.abs();
                 let epsilon = inside_radius.epsilon();
@@ -477,10 +480,10 @@ impl RadialRootDiagnostics {
                 if correction_is_resolved {
                     resolution_residual_limit += roundoff * magnitude(&candidate.solution);
                 }
-                let half_center_depth = -f_x_and_df_x(inside_radius).0 / residual.from_i64(2);
                 let accepted = is_finite(&resolution_residual_limit)
                     && observation.values_are_finite()
                     && observation.bracket_is_valid
+                    && candidate.solution > *inside_radius
                     && candidate.solution > inside_radius.zero()
                     && candidate.derivative_at_solution > inside_radius.zero()
                     && observation
@@ -488,7 +491,7 @@ impl RadialRootDiagnostics {
                         .as_ref()
                         .is_some_and(|consistency| consistency.is_valid)
                     && residual <= resolution_residual_limit
-                    && residual <= half_center_depth;
+                    && residual <= *half_center_depth;
                 if accepted {
                     debug!(
                         radial_root = %identity,
@@ -1598,6 +1601,75 @@ mod tests {
             error,
             SafeguardedNewtonError::DidNotConverge { .. }
         ));
+    }
+
+    /// A convex ray that is flat at the center and steep at its root has a center depth that is
+    /// independent of the slope. Every other acceptance condition then holds on both sides of the
+    /// depth limit.
+    #[test]
+    fn half_the_center_depth_alone_limits_a_resolved_residual() {
+        let root = F(1.0);
+        let slope = F(1.0);
+        let residual = F(1e-10);
+        let magnitude = F(1e300);
+        let tolerance = F(ROOT_TOLERANCE as f64);
+        let e_cm = F(1.0);
+        let evaluate = |radius: &F<f64>, depth: F<f64>| {
+            let noise = if *radius < root { -residual } else { residual };
+            let value = slope * (radius - root) + noise;
+            if value > -depth {
+                (value, slope)
+            } else {
+                (-depth, F(0.0))
+            }
+        };
+        let solve = |depth| {
+            RadialRootDiagnostics::default().solve_with_magnitude(
+                &RadialRootIdentity::new("steep root of a shallow center".into()),
+                &F(0.0),
+                &F(2.0),
+                |radius| evaluate(radius, depth),
+                |_| magnitude,
+                &tolerance,
+                200,
+                64,
+                &e_cm,
+            )
+        };
+
+        let accepted = solve(residual * F(2.1)).unwrap();
+        assert!((accepted.solution - root).abs() <= F(f64::EPSILON));
+
+        let shallow_depth = residual * F(1.9);
+        let error = solve(shallow_depth).unwrap_err();
+        let SafeguardedNewtonError::DidNotConverge {
+            result,
+            lower_bound,
+            upper_bound,
+        } = error
+        else {
+            panic!("expected rejection by the center depth, got {error:?}");
+        };
+        let midpoint = (lower_bound + upper_bound) / F(2.0);
+        assert!(midpoint == lower_bound || midpoint == upper_bound);
+
+        // The correction is resolved, the residual is within the magnitude target, and the local
+        // slopes agree. Only the depth of the center rejects this root.
+        let rejected_residual = result.error_of_function.abs();
+        let epsilon = F(f64::EPSILON);
+        assert!(
+            rejected_residual * F(4.0)
+                <= epsilon.sqrt() * result.derivative_at_solution * result.solution
+        );
+        assert!(rejected_residual <= epsilon * tolerance * (e_cm + magnitude));
+        assert!(
+            LocalRootConsistency::check(&result, &F(0.0), &|radius: &F<f64>| evaluate(
+                radius,
+                shallow_depth
+            ))
+            .is_valid
+        );
+        assert!(rejected_residual > shallow_depth / F(2.0));
     }
 
     /// Roundoff that hides more than half of the digits of the root still requires a higher
