@@ -1,0 +1,21 @@
+digraph serial_os_top_self_energies {
+  // The quark line of the NNLO e+ e- > t t~ master graph GL001, with its native
+  // edge numbers: two one-loop top self-energies in series between two photon
+  // vertices. All of e2, e7 and e8 carry the same momentum (the t^3 topology).
+  // The internal line e2 is the crown coordinate of the component {e5, e6},
+  // whose on-shell point is owned by its incoming line e8, and it is also the
+  // live propagator next to the completed sibling {e3, e4}.
+  num = "1"
+  ext [style=invis]
+
+  ext -> v4 [id=0 particle=a]
+  v5 -> ext [id=1 particle=a]
+  v1 -> v0 [id=2 particle=t]
+  v0 -> v2 [id=3 particle=t lmb_id=0]
+  v0 -> v2 [id=4 particle=g]
+  v3 -> v1 [id=5 particle=t lmb_id=1]
+  v1 -> v3 [id=6 particle=g]
+  v2 -> v5 [id=7 particle=t]
+  v4 -> v3 [id=8 particle=t lmb_id=2]
+  v5 -> v4 [id=9 particle=t]
+}
