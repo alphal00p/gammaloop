@@ -862,9 +862,15 @@ impl CookSettings {
             .map_err(|error| CookingError::Symbolica(format!("{error:?}")))
     }
 
+    /// Content-addressed name of a reversibly cooked function.
+    ///
+    /// The canonical string is hashed, not the raw atom data: that data holds
+    /// process-local symbol ids, so saved states from separate processes could
+    /// give one name to different sources and then refuse to load together.
     fn reversible_name(&self, source: AtomView<'_>, tags: &[String]) -> String {
         let mut hasher = blake3::Hasher::new();
-        hasher.update(source.get_data());
+        hasher.update(source.to_canonical_string().as_bytes());
+        hasher.update(&[0]);
         for tag in tags {
             hasher.update(tag.as_bytes());
             hasher.update(&[0]);
@@ -1164,6 +1170,29 @@ mod tests {
         assert!(symbol.has_tag("idenso::reversible_index"));
         assert_eq!(symbol.get_data(), &UserData::Atom(parse_lit!(f(0))));
         assert_eq!(cooked.uncook_with_settings(&settings), expr);
+    }
+
+    /// Saved states are read back beside states from other processes, whose symbol
+    /// ids differ. The literals pin names that depend on the source text only.
+    #[test]
+    fn reversible_names_are_independent_of_process_local_symbol_ids() {
+        test_initialize();
+        let settings = CookSettings::reversible();
+        for (source, name) in [
+            (
+                parse_lit!(cook_name_head(cook_name_first)),
+                "cooked_e10ebb51f1749e4517097291",
+            ),
+            (
+                parse_lit!(cook_name_head(cook_name_second)),
+                "cooked_6e2d54c5fafc285383fc5ef2",
+            ),
+        ] {
+            let cooked = source.cook_with_settings(&settings);
+            let symbol = cooked.as_view().get_symbol().unwrap();
+            assert_eq!(symbol.get_stripped_name(), name);
+            assert_eq!(symbol.get_data(), &UserData::Atom(source));
+        }
     }
 
     #[test]
