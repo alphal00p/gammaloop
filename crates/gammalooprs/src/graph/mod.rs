@@ -871,7 +871,9 @@ pub use edge::Edge;
 pub mod hedge_data;
 pub use hedge_data::HedgeData;
 pub(crate) mod three_d_source;
-pub(crate) use three_d_source::{ExactUvSubLmbFrame, FourDDenominator, GraphThreeDSource};
+pub(crate) use three_d_source::{
+    DeferredSourceOwners, ExactUvSubLmbFrame, FourDDenominator, GraphThreeDSource,
+};
 pub mod vertex;
 pub use vertex::Vertex;
 

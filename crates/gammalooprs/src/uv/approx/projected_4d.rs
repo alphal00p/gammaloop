@@ -1,11 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Neg;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use color_eyre::Result;
 use eyre::eyre;
-use linnet::half_edge::subgraph::SubSetLike;
+use linnet::half_edge::subgraph::{Inclusion, SubSetLike};
 use spenso::structure::slot::IsAbstractSlot;
 use symbolica::atom::{Atom, AtomCore, Indeterminate};
 use symbolica::id::Replacement;
@@ -16,13 +16,15 @@ use crate::cff::CutCFFIndex;
 use crate::cff::generation::{PreparationKey, PreparationValue};
 use crate::debug_tags;
 use crate::graph::cuts::CutSet;
-use crate::graph::{ExactUvSubLmbFrame, Graph};
+use crate::graph::{DeferredSourceOwners, ExactUvSubLmbFrame, Graph};
 use crate::integrands::process::param_builder::FnMapEntry;
 use crate::numerator::energy_degree::{EnergyPowerAnalyzer, EnergyPowerCapMap};
 use crate::utils::GS;
 use crate::uv::approx::direct_3d::DirectResidueBranches;
 use crate::uv::approx::local_3d::Localizer;
-use crate::uv::approx::local_4d::{CanonicalUvSector, FourDSector, Local4dCts};
+use crate::uv::approx::local_4d::{
+    CanonicalUvSector, FourDSector, Local4dCts, OnShellProjectionPoint,
+};
 use crate::uv::{Integrands, UVgenerationSettings};
 
 /// Projected local-4D Taylor coefficients. They omit the untouched outer CFF,
@@ -174,6 +176,89 @@ impl<'a> Projected4dApproximation<'a> {
     }
 }
 
+impl CanonicalUvSector {
+    /// Components in contour order. Children normally precede their parents, so
+    /// that the crown energies emitted by a child are mapped by its parent. A
+    /// parent whose external coordinates include a loop edge of the child emits
+    /// that child energy itself and has to precede it. Disjoint components
+    /// share no coordinate and keep their stored order.
+    fn projection_order(&self) -> VecDeque<usize> {
+        let encloses = |parent: usize, child: usize| {
+            let (parent, child) = (
+                &self.active_components[parent].1,
+                &self.active_components[child].1,
+            );
+            parent != child && parent.includes(child)
+        };
+        let emits_child_energy = |parent: usize, child: usize| {
+            let external = &self.active_components[parent].2.ext_edges;
+            self.active_components[child]
+                .2
+                .loop_edges
+                .iter()
+                .any(|edge| external.contains(edge))
+        };
+        let mut remaining = (0..self.active_components.len()).collect::<Vec<_>>();
+        let mut order = VecDeque::with_capacity(remaining.len());
+        while !remaining.is_empty() {
+            let blocked_by_parent = |child: usize| {
+                remaining
+                    .iter()
+                    .any(|parent| encloses(*parent, child) && emits_child_energy(*parent, child))
+            };
+            let follows_children = |parent: usize| {
+                !remaining
+                    .iter()
+                    .any(|child| encloses(parent, *child) && !emits_child_energy(parent, *child))
+            };
+            // Strict scope inclusion makes the first relation acyclic. Chains
+            // which violate only the customary child-first order still run.
+            let next = remaining
+                .iter()
+                .position(|index| !blocked_by_parent(*index) && follows_children(*index))
+                .or_else(|| {
+                    remaining
+                        .iter()
+                        .position(|index| !blocked_by_parent(*index))
+                })
+                .expect("a component of maximal scope has no enclosing component");
+            order.push_back(remaining.remove(next));
+        }
+        order
+    }
+
+    /// The edges owned by components inside `component` which are still `pending`.
+    fn deferred_owners(
+        &self,
+        graph: &Graph,
+        component: usize,
+        pending: &VecDeque<usize>,
+        points: &[OnShellProjectionPoint],
+    ) -> DeferredSourceOwners {
+        let scope = &self.active_components[component].1;
+        let mut deferred = DeferredSourceOwners::default();
+        for &child in pending {
+            let (owners, child_scope, lmb) = &self.active_components[child];
+            if child_scope == scope || !scope.includes(child_scope) {
+                continue;
+            }
+            let at_fixed_point = points.iter().any(|point| point.component == child);
+            for (pair, edge, data) in graph.iter_edges_of(owners) {
+                if pair.is_paired() && !data.data.is_dummy {
+                    deferred.owners.insert(edge);
+                    if lmb.loop_edges.contains(&edge) {
+                        deferred.loop_carriers.insert(edge);
+                    }
+                    if at_fixed_point {
+                        deferred.fixed_point_owners.insert(edge);
+                    }
+                }
+            }
+        }
+        deferred
+    }
+}
+
 impl Localizer<'_> {
     /// Project one typed Taylor sector in the independent sub-LMB retained by
     /// each active component. Denominator ownership selects the component;
@@ -204,7 +289,7 @@ impl Localizer<'_> {
             .iter_edges_of(&graph.initial_state_cut)
             .chain(graph.iter_edges_of(&graph.tree_edges))
             .map(|(_, edge, _)| edge)
-            .collect::<std::collections::BTreeSet<_>>();
+            .collect::<BTreeSet<_>>();
         let mut terms = Vec::new();
         for term in &sector.terms {
             // Raw physical ownership is diagnostic provenance, separate from
@@ -282,9 +367,9 @@ impl Localizer<'_> {
         // ordinary numerator used to prepare the next source. A zero leading
         // coefficient in one row can therefore overestimate that row's rank,
         // but cannot understate any expression subsequently sampled.
-        for (component, (_, source_scope, coordinate_lmb)) in
-            sector.active_components.iter().enumerate()
-        {
+        let mut pending = sector.projection_order();
+        while let Some(component) = pending.pop_front() {
+            let (_, source_scope, coordinate_lmb) = &sector.active_components[component];
             let mut composition_time = Duration::ZERO;
             // A coefficient position has the same formal name throughout this
             // wave. Different affine meanings remain visible in the ordinary
@@ -332,6 +417,7 @@ impl Localizer<'_> {
                     "Preparing shared factorized local-4D child numerator"
                 );
                 context.projected_component_requests += 1;
+                let deferred = sector.deferred_owners(graph, component, &pending, on_shell_points);
                 let fixed_external_momenta = on_shell_points
                     .iter()
                     .filter(|point| point.component == component)
@@ -350,7 +436,7 @@ impl Localizer<'_> {
                 } else {
                     ExactUvSubLmbFrame::TaylorVacuum
                 };
-                let (mut cff, _) = graph.cff_from_4d_denominators_in_uv_sub_lmb(
+                let (mut cff, _) = graph.cff_from_4d_denominators_before_deferred_owners(
                     denominators,
                     uv_edges.iter().copied(),
                     boundaries,
@@ -362,6 +448,7 @@ impl Localizer<'_> {
                     Some(&mut *context),
                     &active_classes,
                     &fixed_external_momenta,
+                    &deferred,
                 )?;
                 cff.energy_degree_bound_report.physical_parent_bounds =
                     raw_reports[component].clone().into_generation_bounds();
@@ -442,8 +529,8 @@ impl Localizer<'_> {
                 // requests. Equal remaining class IDs retain the same exact
                 // frame and denominator witness; never concatenate witnesses.
                 denominators[component].clear();
-                classes.retain(|class| class.component > component);
-                powers.retain(|class, _| sector.class(*class).component > component);
+                classes.retain(|class| class.component != component);
+                powers.retain(|class, _| sector.class(*class).component != component);
                 reports[component] = Default::default();
                 // Equal scalar spellings are insufficient for ranked zeros or
                 // differently ordered open ports. Keep the complete interface.
@@ -712,8 +799,10 @@ mod tests {
     use crate::dot;
     use crate::graph::LMBext;
     use crate::initialisation::test_initialise;
+    use crate::numerator::AppliedFeynmanRule;
     use crate::settings::global::OrientationPattern;
     use crate::utils::W_;
+    use crate::utils::symbols::UvMomentumProvenanceRole;
     use crate::uv::approx::integrated::Integrated;
     use crate::uv::approx::local_4d::{FourDSector, Full4dCts, on_shell_forest_tests, uv_limit};
     use crate::uv::approx::{ForestNodeLike, OrientationProjection, Rooted, UVCtx};
@@ -723,6 +812,8 @@ mod tests {
     use itertools::Itertools;
     use linnet::half_edge::involution::EdgeIndex;
     use linnet::half_edge::subgraph::{InternalSubGraph, SuBitGraph, SubSetOps};
+    use spenso::network::tags::SPENSO_TAG;
+    use spenso::structure::representation::{Minkowski, RepName};
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use symbolica::atom::{AtomCore, FunctionBuilder};
@@ -1376,7 +1467,7 @@ mod tests {
                     term.source_witness
                         .iter()
                         .map(|denominator| denominator.mass_squared.clone())
-                        .collect::<std::collections::BTreeSet<_>>(),
+                        .collect::<BTreeSet<_>>(),
                     std::collections::BTreeSet::from([Atom::Zero, branch_mass.pow(2)]),
                 );
             }
@@ -2627,6 +2718,225 @@ mod tests {
                 .together()
                 .is_zero()
         );
+        Ok(())
+    }
+
+    /// A soft parent keeps its loop coordinate on a child-owned edge, so its
+    /// external shift is the child's loop energy. Its contour therefore comes
+    /// first, and reads only the crown part of child-owned carriers.
+    #[test]
+    fn parent_loop_on_a_child_edge_matches_the_quotient_chart() -> Result<()> {
+        test_initialise()?;
+        let mut graph: Graph = dot!(digraph parent_loop_on_child_edge { graph [projector=1]
+            edge [particle="scalar_1" num=1];
+            node [num=1];
+            a -> b [id=0 lmb_id=0];
+            a -> b [id=1 lmb_id=1];
+            a -> b [id=2];
+        }, "scalars")?;
+        let full = graph.full_filter();
+        let child_filter = graph
+            .get_edge_subgraph(EdgeIndex(0))
+            .union(&graph.get_edge_subgraph(EdgeIndex(1)));
+        let child = InternalSubGraph::cleaned_filter_optimist(child_filter, graph.as_ref());
+        let child_lmb = Spinney::new(child.clone(), &graph, &graph.loop_momentum_basis)?
+            .ok_or_else(|| eyre!("the child bubble has no compatible sub-LMB"))?
+            .lmb;
+        let [child_loop] = child_lmb.loop_edges.raw.as_slice() else {
+            panic!("the child is a one-loop bubble");
+        };
+        let child_loop = *child_loop;
+        let parent_loop = EdgeIndex(1 - usize::from(child_loop));
+        let parent_edge = EdgeIndex(2);
+        let quotient = graph.shrunken_sub_lmb(
+            &full,
+            &child,
+            graph.dummy_stripped_external_flows_of(&InternalSubGraph::cleaned_filter_optimist(
+                full.clone(),
+                graph.as_ref(),
+            )),
+            None,
+        )?;
+        assert_eq!(quotient.loop_edges.raw, [parent_edge]);
+        let mut soft = graph.loop_momentum_basis.clone();
+        let demoted = soft
+            .loop_edges
+            .iter_enumerated()
+            .find_map(|(index, edge)| (*edge == child_loop).then_some(index))
+            .ok_or_else(|| eyre!("the child loop is a coordinate of the graph"))?;
+        soft.put_loop_to_ext(demoted);
+        assert_eq!(soft.loop_edges.raw, [parent_loop]);
+        assert!(soft.ext_edges.contains(&child_loop));
+
+        let momentum = |edge: EdgeIndex| function!(GS.emr_mom, usize::from(edge));
+        let tagged = |owner: EdgeIndex, role: UvMomentumProvenanceRole, hard: Atom| {
+            function!(
+                GS.emr_mom,
+                GS.uv_momentum_provenance_tag(usize::from(owner), role, hard),
+                GS.cind(0)
+            )
+        };
+        let fixed = UvMomentumProvenanceRole::PhysicalSourceFixed;
+        let hard = tagged(
+            child_loop,
+            UvMomentumProvenanceRole::DenominatorDerived,
+            momentum(child_loop),
+        );
+        let index = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
+        let pole = |owner: EdgeIndex, momentum: Atom, mass_squared: i64| {
+            let vector = GS.indexed_momentum(&momentum, std::slice::from_ref(&index));
+            let polynomial = function!(SPENSO_TAG.dot, &vector, &vector) - mass_squared;
+            GS.den(usize::from(owner), momentum, mass_squared, polynomial)
+        };
+        let poles = pole(child_loop, momentum(child_loop), 3).pow(-2)
+            * pole(parent_loop, -momentum(child_loop), 3).pow(-1)
+            * pole(parent_edge, momentum(parent_edge), 5).pow(-3);
+        // The three momenta of this vacuum graph sum to zero. Only the
+        // spelling of the crown carriers differs between the two numerators. The
+        // soft chart also meets the bare energy of its own loop coordinate, which
+        // the completed quotient chart can only write in tagged momenta.
+        let numerator = |crown: Atom, physical: Atom, live: Atom| {
+            (&hard + 2)
+                * (tagged(parent_edge, fixed, momentum(parent_edge)) + 3)
+                * (crown + &hard + 5)
+                * (physical + 7)
+                * (live + 11)
+                * &poles
+        };
+        let parent_crown = tagged(parent_edge, fixed, -momentum(parent_edge));
+        let quotient_numerator = numerator(
+            parent_crown.clone(),
+            &parent_crown - &hard,
+            &parent_crown - &hard,
+        );
+        let soft_numerator = numerator(
+            tagged(
+                parent_loop,
+                fixed,
+                momentum(child_loop) + momentum(parent_loop),
+            ),
+            tagged(parent_loop, fixed, momentum(parent_loop)),
+            GS.emr_mom(parent_loop, GS.cind(0)),
+        );
+
+        let cutset = CutSet::empty(graph.n_hedges());
+        let pattern = OrientationPattern::default();
+        let production = Default::default();
+        let options = graph.denominator_only_cff_3d_expression_options();
+        let localizer = Localizer::new(
+            &cutset,
+            OrientationProjection::exact(&production, &options, &pattern, false),
+        );
+        let mut values = Vec::new();
+        for (coefficient, parent_lmb, order) in [
+            (quotient_numerator, quotient, [0, 1]),
+            (soft_numerator, soft, [1, 0]),
+        ] {
+            let canonical = FourDSector::new(
+                AppliedFeynmanRule::new(coefficient)?.expr,
+                vec![
+                    (
+                        child.filter.clone(),
+                        child.filter.clone(),
+                        child_lmb.clone(),
+                    ),
+                    (
+                        graph.get_edge_subgraph(parent_edge),
+                        full.clone(),
+                        parent_lmb,
+                    ),
+                ],
+                Vec::new(),
+            )
+            .canonical_projection(&graph)?;
+            assert_eq!(canonical.projection_order(), order);
+            let mut context = Local4dProjectionContext {
+                certify_denominator_reconstruction: true,
+                ..Default::default()
+            };
+            let projected = localizer
+                .project_factorized_taylor_sector(&mut graph, &canonical, &mut context)?
+                .resolved()?;
+            assert!(context.denominator_reconstruction_certificates > 0);
+            let mut value = projected
+                .iter()
+                .map(|(_, coefficient)| coefficient.clone())
+                .sum::<Atom>();
+            // E(child) = 2 and E(parent) = 3 on this collinear point.
+            for (edge, x) in [(child_loop, 1), (parent_edge, 2), (parent_loop, -3)] {
+                for (component, coordinate) in [(1, x), (2, 0), (3, 0)] {
+                    value = value
+                        .replace(GS.emr_mom(edge, GS.cind(component)))
+                        .with(Atom::num(coordinate));
+                }
+            }
+            values.push(value.together());
+        }
+        let [quotient, soft] = values.as_slice() else {
+            unreachable!("one value per chart")
+        };
+        // With <k0^2> = -E^2/3 and <k0^4> = E^4 on a cubic pole, the numerator
+        // averages to 2976.
+        assert!(!quotient.is_zero());
+        assert!(
+            (soft - quotient).together().is_zero(),
+            "the parent chart changed the two-loop residue: {soft} != {quotient}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn parent_precedes_only_the_child_whose_energy_it_emits() -> Result<()> {
+        test_initialise()?;
+        let graph: Graph = dot!(digraph mixed_component_order { graph [projector=1]
+            edge [particle="scalar_1" num=1];
+            node [num=1];
+            a -> b [id=0 lmb_id=0];
+            a -> b [id=1];
+            b -> c [id=4 lmb_id=2];
+            c -> d [id=2 lmb_id=1];
+            c -> d [id=3];
+            d -> a [id=5];
+        }, "scalars")?;
+        let children = [[0, 1], [2, 3]]
+            .map(|edges| {
+                let [first, second] = edges.map(|edge| graph.get_edge_subgraph(EdgeIndex(edge)));
+                let child =
+                    InternalSubGraph::cleaned_filter_optimist(first.union(&second), graph.as_ref());
+                let lmb = Spinney::new(child.clone(), &graph, &graph.loop_momentum_basis)?
+                    .ok_or_else(|| eyre!("a child bubble has no compatible sub-LMB"))?
+                    .lmb;
+                Ok((child.filter.clone(), child.filter, lmb))
+            })
+            .into_iter()
+            .collect::<Result<Vec<_>>>()?;
+        let full = graph.full_filter();
+        let shell = full.subtract(&children[0].1).subtract(&children[1].1);
+        let order = |demoted: &[usize]| -> Result<VecDeque<usize>> {
+            let mut lmb = graph.loop_momentum_basis.clone();
+            for &child in demoted {
+                let child_loop = children[child].2.loop_edges.raw[0];
+                let index = lmb
+                    .loop_edges
+                    .iter_enumerated()
+                    .find_map(|(index, edge)| (*edge == child_loop).then_some(index))
+                    .ok_or_else(|| eyre!("a child loop is a coordinate of the graph"))?;
+                lmb.put_loop_to_ext(index);
+            }
+            let mut components = children.clone();
+            components.push((shell.clone(), full.clone(), lmb));
+            Ok(FourDSector::new(
+                AppliedFeynmanRule::new(Atom::one())?.expr,
+                components,
+                Vec::new(),
+            )
+            .canonical_projection(&graph)?
+            .projection_order())
+        };
+        assert_eq!(order(&[])?, [0, 1, 2]);
+        assert_eq!(order(&[0])?, [1, 2, 0]);
+        assert_eq!(order(&[1])?, [0, 2, 1]);
+        assert_eq!(order(&[0, 1])?, [2, 0, 1]);
         Ok(())
     }
 }

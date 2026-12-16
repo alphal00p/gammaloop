@@ -10,7 +10,8 @@ use crate::cff::surface::{
     HybridSurfaceID, LinearEnergyExpr, LinearSurface, LinearSurfaceID, LinearSurfaceKind,
 };
 use crate::graph::{
-    ExactUvSubLmbFrame, FeynmanGraph, FourDDenominator, Graph, GraphThreeDSource, LoopMomentumBasis,
+    DeferredSourceOwners, ExactUvSubLmbFrame, FeynmanGraph, FourDDenominator, Graph,
+    GraphThreeDSource, LoopMomentumBasis,
 };
 use crate::numerator::energy_degree::{
     EnergyPowerAnalyzer, EnergyPowerAssignmentPlan, EnergyReference,
@@ -470,6 +471,7 @@ pub(crate) struct ExactCffPreparationKey {
     pub(super) boundary_hedges: Vec<Hedge>,
     pub(super) coordinates: Option<(LoopMomentumBasis, ExactUvSubLmbFrame)>,
     pub(super) fixed_external_momenta: BTreeMap<EdgeIndex, Atom>,
+    pub(super) deferred_owners: DeferredSourceOwners,
     pub(super) classes: Vec<CanonicalUvDenominatorClass>,
     pub(super) numerator: Atom,
     pub(super) options: Generate3DExpressionOptions,
@@ -491,6 +493,7 @@ impl ExactCffPreparationKey {
                 .values()
                 .map(|momentum| 64 + momentum.as_view().get_byte_size())
                 .sum::<usize>()
+            + self.deferred_owners.accounted_bytes()
             + self
                 .coordinates
                 .as_ref()
@@ -599,6 +602,7 @@ impl Graph {
             .chain(&bridge_edges)
             .copied()
             .chain(source.factorized_external_emr_edges())
+            .chain(source.deferred_owners().iter().copied())
             .collect::<HashSet<_>>();
         let contracted_source = source.contract_subgraph();
         for (_, edge_id, _) in self.iter_edges_of(&contracted_source) {

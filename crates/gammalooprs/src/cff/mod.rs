@@ -24,8 +24,8 @@ use crate::cff::surface::{GammaLoopSurfaceCache, LinearEnergyExpr};
 use crate::graph::cuts::CutSet;
 use crate::graph::three_d_source::{ExactSourceEnergyMapper, ExactSourceMappingContext};
 use crate::graph::{
-    ExactUvSubLmbFrame, FeynmanGraph, FourDDenominator, Graph, GraphThreeDSource,
-    LoopMomentumBasis, get_cff_inverse_energy_product_impl,
+    DeferredSourceOwners, ExactUvSubLmbFrame, FeynmanGraph, FourDDenominator, Graph,
+    GraphThreeDSource, LoopMomentumBasis, get_cff_inverse_energy_product_impl,
 };
 use crate::numerator::energy_degree::{
     EnergyPowerAnalyzer, EnergyPowerAssignmentPlan, PlannedEnergyExpression,
@@ -269,6 +269,13 @@ impl PlannedExactSourceNumerator {
             // The existing source mapper remains the only authority for exact
             // OSE aliases and affine external shifts, including UV class IDs.
             let basis = self.mapper.source_energy_atom(&unit);
+            // A loop coordinate which every residue translates by the same
+            // external energy must cancel that translation in the body. As an
+            // argument it would leave a spurious rank in the external contour.
+            if kind == 1 && values.windows(2).all(|pair| pair[0] == pair[1]) {
+                *samples.get_mut(&slot).unwrap() += &values[0] * basis;
+                continue;
+            }
             // The scope is part of the formal itself, so expression-local
             // persistence retains it even after this family is recomposed.
             let parameter = coefficient.call_args([scope.clone(), Atom::num(parameters.len())]);
@@ -1037,6 +1044,7 @@ impl Graph {
             context,
             &[],
             &BTreeMap::new(),
+            &DeferredSourceOwners::default(),
         )
     }
 
@@ -1069,6 +1077,41 @@ impl Graph {
             context,
             classes,
             fixed_external_momenta,
+            &DeferredSourceOwners::default(),
+        )
+    }
+
+    /// Generate the exact CFF of an enclosing component before the components it
+    /// contains. Payloads of `deferred` owners stay factorized coefficients, and
+    /// their loop coordinates remain external momenta of this source.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn cff_from_4d_denominators_before_deferred_owners(
+        &mut self,
+        denominators: &[FourDDenominator],
+        uv_edges: impl IntoIterator<Item = EdgeIndex>,
+        uv_boundary_hedges: impl IntoIterator<Item = Hedge>,
+        sub_lmb: &LoopMomentumBasis,
+        frame: ExactUvSubLmbFrame,
+        cutset: &CutSet,
+        options: &Generate3DExpressionOptions,
+        analysis_numerator: &Atom,
+        context: Option<&mut Local4dProjectionContext>,
+        classes: &[CanonicalUvDenominatorClass],
+        fixed_external_momenta: &BTreeMap<EdgeIndex, Atom>,
+        deferred: &DeferredSourceOwners,
+    ) -> Result<(CutCFF, linnet::half_edge::subgraph::SuBitGraph)> {
+        self.cff_from_4d_denominators_in_uv_coordinates(
+            denominators,
+            uv_edges,
+            uv_boundary_hedges,
+            Some((sub_lmb, frame)),
+            cutset,
+            options,
+            analysis_numerator,
+            context,
+            classes,
+            fixed_external_momenta,
+            deferred,
         )
     }
 
@@ -1085,6 +1128,7 @@ impl Graph {
         context: Option<&mut Local4dProjectionContext>,
         classes: &[CanonicalUvDenominatorClass],
         fixed_external_momenta: &BTreeMap<EdgeIndex, Atom>,
+        deferred: &DeferredSourceOwners,
     ) -> Result<(CutCFF, linnet::half_edge::subgraph::SuBitGraph)> {
         let (
             generated,
@@ -1115,6 +1159,7 @@ impl Graph {
                     .collect(),
                 coordinates: coordinates.map(|(lmb, frame)| (lmb.clone(), frame)),
                 fixed_external_momenta: fixed_external_momenta.clone(),
+                deferred_owners: deferred.clone(),
                 classes: classes.to_vec(),
                 numerator: analysis_numerator.clone(),
                 options: options.clone(),
@@ -1163,7 +1208,8 @@ impl Graph {
                         key.boundary_hedges.iter().copied(),
                     )?
                 }
-                .with_fixed_external_momenta(&key.fixed_external_momenta)?;
+                .with_fixed_external_momenta(&key.fixed_external_momenta)?
+                .with_deferred_owners(&key.deferred_owners);
                 #[cfg(test)]
                 if let Some(context) = context.as_deref_mut()
                     && context.certify_denominator_reconstruction

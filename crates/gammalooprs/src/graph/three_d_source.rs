@@ -33,7 +33,7 @@ use crate::numerator::energy_degree::{
     EnergyPowerAssignmentPlan, EnergyReference, EquivalentEnergyCandidates, PlannedEnergyExpression,
 };
 use crate::utils::symbols::{UvDenominatorClassId, UvMomentumProvenanceRole};
-use crate::utils::{GS, W_};
+use crate::utils::{GS, W_, external_energy_atom_from_index};
 use crate::uv::approx::local_4d::CanonicalUvDenominatorClass;
 use crate::uv::uv_graph::UVE;
 
@@ -68,6 +68,7 @@ pub(crate) struct GraphThreeDSource<'a> {
     // an inactive loop to be discarded by the child residue map.
     exact_coordinates: Option<(LoopMomentumBasis, ExactUvSubLmbFrame)>,
     fixed_external_momenta: BTreeMap<EdgeIndex, Atom>,
+    deferred_owners: DeferredSourceOwners,
     exact_denominators: Option<&'a [FourDDenominator]>,
     exact_signatures: Vec<MomentumSignature>,
     // Exact incidence is inherited from the source graph. An unexpanded exact
@@ -111,6 +112,58 @@ pub(crate) struct FourDDenominator {
     pub(crate) full_expr: Atom,
 }
 
+/// Edges of enclosed Taylor components whose contours are integrated after this
+/// source. The quotient basis of an enclosing component can place its loop on
+/// a child-owned edge, so edge ownership alone does not tell which contour an
+/// energy belongs to. This source takes the part of a child-owned momentum which
+/// depends on its own coordinates and leaves the child's loop part tagged.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct DeferredSourceOwners {
+    /// Every edge owned by a later component.
+    pub(crate) owners: BTreeSet<EdgeIndex>,
+    /// Owned edges which are also loop coordinates of their own component. Such
+    /// an edge is an external coordinate here, and its energy is an integration
+    /// variable of the later contour.
+    pub(crate) loop_carriers: BTreeSet<EdgeIndex>,
+    /// Owners whose component was evaluated at its own fixed crown point. Crown
+    /// coordinates in their payloads stand for that point, not for a momentum
+    /// routed through this source.
+    pub(crate) fixed_point_owners: BTreeSet<EdgeIndex>,
+}
+
+impl DeferredSourceOwners {
+    pub(crate) fn accounted_bytes(&self) -> usize {
+        (self.owners.len() + self.loop_carriers.len() + self.fixed_point_owners.len())
+            * (std::mem::size_of::<EdgeIndex>() + 32)
+    }
+
+    /// Whether a payload belongs entirely to the later contour. The hard Taylor
+    /// roles depend on the child's loops alone, whereas a physical carrier on a
+    /// child-owned edge can be a crown momentum routed through this source.
+    fn keeps_payload(&self, owner: EdgeIndex, role: UvMomentumProvenanceRole) -> bool {
+        self.owners.contains(&owner)
+            && (self.fixed_point_owners.contains(&owner)
+                || role != UvMomentumProvenanceRole::PhysicalSourceFixed)
+    }
+
+    /// The unindexed momentum by which this source refers to a later loop
+    /// coordinate. Emitting it bare would leave an energy that the later
+    /// contour samples outside its certified occurrence assignment.
+    fn carrier(&self, edge: EdgeIndex) -> Option<Atom> {
+        self.loop_carriers.contains(&edge).then(|| {
+            let edge = usize::from(edge);
+            function!(
+                GS.emr_mom,
+                GS.uv_momentum_provenance_tag(
+                    edge,
+                    UvMomentumProvenanceRole::PhysicalSourceFixed,
+                    function!(GS.emr_mom, edge),
+                )
+            )
+        })
+    }
+}
+
 type ExactSourceEdgeCoordinates = (EdgeIndex, Vec<Rational>, Vec<(EdgeIndex, SignOrZero)>);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -140,6 +193,7 @@ pub(crate) struct ExactSourceEnergyMapper {
     cut_alias_edges: AHashSet<EdgeIndex>,
     exact_ose_replacements: Vec<Replacement>,
     fixed_external_momenta: BTreeMap<EdgeIndex, Atom>,
+    deferred_owners: DeferredSourceOwners,
 }
 
 /// Exact immutable mapping identity. Source incidence is certified separately;
@@ -156,6 +210,7 @@ pub(crate) struct ExactSourceMappingContext {
     cut_alias_edges: BTreeSet<EdgeIndex>,
     on_shell_replacements: Vec<(Atom, Atom)>,
     fixed_external_momenta: BTreeMap<EdgeIndex, Atom>,
+    deferred_owners: DeferredSourceOwners,
 }
 
 impl ExactSourceMappingContext {
@@ -203,6 +258,7 @@ impl ExactSourceMappingContext {
                 })
                 .sum::<usize>()
             + self.cut_alias_edges.len() * (std::mem::size_of::<EdgeIndex>() + 32)
+            + self.deferred_owners.accounted_bytes()
             + self
                 .fixed_external_momenta
                 .values()
@@ -221,6 +277,29 @@ impl ExactSourceMappingContext {
 }
 
 impl ExactSourceEnergyMapper {
+    /// Coordinate membership is authoritative after a pinch, except for the
+    /// payloads of a component which still has its own contour ahead.
+    fn owns_payload(&self, owner: EdgeIndex) -> bool {
+        !self.deferred_owners.owners.contains(&owner)
+            && self
+                .edge_coordinates
+                .iter()
+                .any(|(edge, _, _)| *edge == owner)
+    }
+
+    /// The spatial part of an indexed affine momentum, edge by edge.
+    fn spatial_momentum(momentum: &Atom, index: AtomView<'_>) -> Atom {
+        momentum.replace_map(|view, _, output| {
+            if let AtomView::Fun(momentum) = view
+                && momentum.get_symbol() == GS.emr_mom
+                && momentum.get_nargs() == 2
+                && momentum.get(1) == index
+            {
+                **output = function!(GS.emr_vec, momentum.get(0), index);
+            }
+        })
+    }
+
     fn assigned_occurrence(
         &self,
         reference: EnergyReference,
@@ -278,7 +357,7 @@ impl ExactSourceEnergyMapper {
                     (EnergyReference::UvClass(class), hard.clone())
                 } else if let Some((owner, role, hard)) = GS.uv_momentum_provenance_data(momentum.get(0)) {
                     if role == UvMomentumProvenanceRole::DenominatorDerivedSoft
-                        || !self.edge_coordinates.iter().any(|(edge, _, _)| *edge == owner) { return; }
+                        || !self.owns_payload(owner) { return; }
                     // An absent pole is lowered to fixed retained occurrences
                     // by source preparation, before this assignment boundary.
                     if role == UvMomentumProvenanceRole::PhysicalSourceFixed
@@ -337,6 +416,7 @@ impl ExactSourceEnergyMapper {
             cut_alias_edges: self.cut_alias_edges.iter().copied().collect(),
             on_shell_replacements,
             fixed_external_momenta: self.fixed_external_momenta.clone(),
+            deferred_owners: self.deferred_owners.clone(),
         })
     }
 
@@ -386,10 +466,27 @@ impl ExactSourceEnergyMapper {
     }
 
     pub(crate) fn source_energy_atom(&self, energy: &LinearEnergyExpr) -> Atom {
-        self.bind_source_externals(
+        let source = self.bind_source_externals(
             &energy
                 .to_atom_gs(&[])
                 .replace_multiple(&self.exact_ose_replacements),
+        );
+        self.deferred_owners
+            .loop_carriers
+            .iter()
+            .fold(source, |source, edge| {
+                source
+                    .replace(external_energy_atom_from_index(*edge))
+                    .with(self.external_energy(*edge))
+            })
+    }
+
+    /// The energy of one external coordinate, bound to its fixed point or
+    /// attributed to the later contour which integrates it.
+    fn external_energy(&self, edge: EdgeIndex) -> Atom {
+        self.deferred_owners.carrier(edge).map_or_else(
+            || self.bind_source_externals(&external_energy_atom_from_index(edge)),
+            |carrier| GS.indexed_momentum(&carrier, &[GS.cind(0)]),
         )
     }
 
@@ -594,23 +691,31 @@ impl ExactSourceEnergyMapper {
                 if let AtomView::Fun(momentum) = view
                     && momentum.get_symbol() == GS.emr_mom
                     && momentum.get_nargs() == 2
-                    && let Ok(owner) = usize::try_from(momentum.get(0))
                     && let AtomView::Fun(index) = momentum.get(1)
                     && index.get_symbol() == LibraryRep::from(Minkowski {}).symbol()
                 {
-                    let owner = EdgeIndex(owner);
-                    **output = GS.emr_vec(owner, momentum.get(1))
-                        + GS.emr_mom(owner, GS.cind(0)) * GS.energy_delta(momentum.get(1));
+                    let carrier = momentum.get(0);
+                    let spatial = if usize::try_from(carrier).is_ok() {
+                        Self::spatial_momentum(&view.to_owned(), momentum.get(1))
+                    } else if let Some((owner, _, hard)) = GS.uv_momentum_provenance_data(carrier)
+                        && self.deferred_owners.owners.contains(&owner)
+                    {
+                        Self::spatial_momentum(
+                            &GS.indexed_momentum(&hard, &[momentum.get(1).to_owned()]),
+                            momentum.get(1),
+                        )
+                    } else {
+                        return;
+                    };
+                    **output = spatial
+                        + function!(GS.emr_mom, carrier, GS.cind(0))
+                            * GS.energy_delta(momentum.get(1));
                 }
             });
             let fixed_energies = self
                 .fixed_external_momenta
                 .keys()
-                .map(|edge| {
-                    self.bind_source_externals(&crate::utils::external_energy_atom_from_index(
-                        *edge,
-                    ))
-                })
+                .map(|edge| self.bind_source_externals(&external_energy_atom_from_index(*edge)))
                 .collect::<Vec<_>>();
             let is_energy = |view: AtomView<'_>| {
                 fixed_energies
@@ -621,7 +726,8 @@ impl ExactSourceEnergyMapper {
                     && (energy.get_symbol() == parameter
                         || ((energy.get_symbol() == GS.emr_mom
                             || energy.get_symbol() == GS.loop_mom)
-                            && usize::try_from(energy.get(0)).is_ok()
+                            && (usize::try_from(energy.get(0)).is_ok()
+                                || GS.uv_momentum_provenance_data(energy.get(0)).is_some())
                             && energy.get(1) == GS.cind(0).as_view())))
             };
             split
@@ -691,7 +797,7 @@ impl ExactSourceEnergyMapper {
                     hard.clone()
                 } else if let Some((owner, role, hard)) = GS.uv_momentum_provenance_data(momentum.get(0)) {
                     if role == UvMomentumProvenanceRole::DenominatorDerivedSoft
-                        || !self.edge_coordinates.iter().any(|(edge, _, _)| *edge == owner) { return; }
+                        || !self.owns_payload(owner) { return; }
                     hard
                 } else { return; };
                 **output = self.bind_source_externals(
@@ -844,8 +950,7 @@ impl ExactSourceEnergyMapper {
         }
         let external_shift = |terms: &[(EdgeIndex, SignOrZero)]| {
             terms.iter().fold(Atom::Zero, |sum, (edge, sign)| {
-                let energy = self
-                    .bind_source_externals(&crate::utils::external_energy_atom_from_index(*edge));
+                let energy = self.external_energy(*edge);
                 match sign {
                     SignOrZero::Zero => sum,
                     SignOrZero::Plus => sum + energy,
@@ -875,10 +980,13 @@ impl ExactSourceEnergyMapper {
                 let owned = if let Some(class) = GS.uv_class_data(denominator.get(0)) {
                     self.uv_classes.contains_key(&class)
                 } else {
+                    // An enclosed component was completed before the point was
+                    // imposed, so its blocks are evaluated there as well.
                     usize::try_from(denominator.get(0)).is_ok_and(|owner| {
                         self.edge_coordinates
                             .iter()
                             .any(|(edge, _, _)| *edge == EdgeIndex(owner))
+                            || self.deferred_owners.owners.contains(&EdgeIndex(owner))
                     })
                 };
                 if owned {
@@ -907,7 +1015,7 @@ impl ExactSourceEnergyMapper {
                 }
                 // Coordinate membership remains authoritative after a pinch:
                 // absence of a pole cannot remove a fixed affine carrier.
-                if !self.edge_coordinates.iter().any(|(edge, _, _)| *edge == owner) {
+                if !self.owns_payload(owner) {
                     **output = Atom::from(momentum.to_owned());
                     return;
                 }
@@ -999,20 +1107,7 @@ impl ExactSourceEnergyMapper {
                 **output = signed_energy;
                 return;
             }
-            let spatial = erased.replace_map(|hard_view, _, hard_output| {
-                let AtomView::Fun(hard_momentum) = hard_view else {
-                    return;
-                };
-                if hard_momentum.get_symbol() == GS.emr_mom
-                    && hard_momentum.get_nargs() == 2
-                    && hard_momentum.get(1) == index
-                {
-                    **hard_output = FunctionBuilder::new(GS.emr_vec)
-                        .add_arg(hard_momentum.get(0))
-                        .add_arg(hard_momentum.get(1))
-                        .finish();
-                }
-            });
+            let spatial = Self::spatial_momentum(&erased, index);
             **output = self.bind_source_externals(&spatial)
                 + signed_energy * GS.energy_delta(index.to_owned());
         });
@@ -1154,6 +1249,18 @@ impl<'a> GraphThreeDSource<'a> {
         }
         self.fixed_external_momenta = bindings.clone();
         Ok(self)
+    }
+
+    /// Edges whose numerator payloads are coefficients of this contour. Their
+    /// untagged energies were lifted to occurrences of this source beforehand.
+    pub(crate) fn deferred_owners(&self) -> &BTreeSet<EdgeIndex> {
+        &self.deferred_owners.owners
+    }
+
+    /// Retain the payloads of enclosed components which are integrated later.
+    pub(crate) fn with_deferred_owners(mut self, deferred: &DeferredSourceOwners) -> Self {
+        self.deferred_owners = deferred.clone();
+        self
     }
 
     pub(crate) fn new(
@@ -1327,6 +1434,7 @@ impl<'a> GraphThreeDSource<'a> {
             exact_uv_boundary_hedges: Vec::new(),
             exact_coordinates: None,
             fixed_external_momenta: BTreeMap::new(),
+            deferred_owners: DeferredSourceOwners::default(),
             exact_denominators: None,
             exact_signatures: Vec::new(),
             exact_parsed: None,
@@ -1799,6 +1907,7 @@ impl<'a> GraphThreeDSource<'a> {
             exact_uv_boundary_hedges,
             exact_coordinates: coordinates.map(|(lmb, frame)| (lmb.clone(), frame)),
             fixed_external_momenta: BTreeMap::new(),
+            deferred_owners: DeferredSourceOwners::default(),
             exact_denominators: Some(denominators),
             exact_signatures,
             exact_parsed: None,
@@ -2267,7 +2376,26 @@ impl<'a> GraphThreeDSource<'a> {
             cut_alias_edges: self.initial_state_cut_edges.clone(),
             exact_ose_replacements,
             fixed_external_momenta: self.fixed_external_momenta.clone(),
+            deferred_owners: self.deferred_owners.clone(),
         }
+    }
+
+    /// The edge of an untagged temporal momentum owned by a later component. No
+    /// occurrence here owns it, so whatever it routes through this source has to
+    /// be lifted before the numerator is bounded.
+    fn bare_deferred_energy(&self, view: AtomView<'_>) -> Option<EdgeIndex> {
+        let AtomView::Fun(momentum) = view else {
+            return None;
+        };
+        if momentum.get_symbol() != GS.emr_mom || momentum.get_nargs() != 2 {
+            return None;
+        }
+        let edge = EdgeIndex(usize::try_from(momentum.get(0)).ok()?);
+        let index = momentum.get(1);
+        let temporal = index == GS.cind(0).as_view()
+            || matches!(index, AtomView::Fun(index)
+                if index.get_symbol() == LibraryRep::from(Minkowski {}).symbol());
+        (temporal && self.deferred_owners.owners.contains(&edge)).then_some(edge)
     }
 
     /// Express completed hard carriers without a pole in the retained source
@@ -2301,8 +2429,11 @@ impl<'a> GraphThreeDSource<'a> {
                 )
                 && self.uv_edges.contains(&owner)
                 && !owners.contains(&owner)
+                && !self.deferred_owners.keeps_payload(owner, role)
             {
                 missing.insert((owner, hard));
+            } else if let Some(edge) = self.bare_deferred_energy(view) {
+                missing.insert((edge, function!(GS.emr_mom, usize::from(edge))));
             }
         });
         if missing.is_empty() {
@@ -2356,6 +2487,19 @@ impl<'a> GraphThreeDSource<'a> {
                         })
                 })
                 .collect::<Vec<_>>();
+            // A later component keeps every payload which this source cannot see.
+            if self.deferred_owners.owners.contains(&owner)
+                && active.iter().all(|coordinate| *coordinate == 0)
+                && signature
+                    .external_signature
+                    .iter()
+                    .zip(&self.coordinate_lmb().ext_edges)
+                    .all(|(coefficient, edge)| {
+                        *coefficient == 0 || !self.fixed_external_momenta.contains_key(edge)
+                    })
+            {
+                continue;
+            }
             let coefficients = if loop_count == 0 {
                 Vec::new()
             } else {
@@ -2402,15 +2546,20 @@ impl<'a> GraphThreeDSource<'a> {
                 ));
             }
             // This untagged shift leaves the carrier's payload. Bind it here,
-            // while it is still known to belong to the component.
+            // while it is still known to belong to the component. A later loop
+            // coordinate instead keeps its provenance for its own contour.
             lift += residual.replace_map(|view, _, output| {
                 if let AtomView::Fun(momentum) = view
                     && momentum.get_symbol() == GS.emr_mom
                     && momentum.get_nargs() == 1
                     && let Ok(edge) = usize::try_from(momentum.get(0))
-                    && let Some(fixed) = self.fixed_external_momenta.get(&EdgeIndex(edge))
+                    && let Some(value) = self
+                        .fixed_external_momenta
+                        .get(&EdgeIndex(edge))
+                        .cloned()
+                        .or_else(|| self.deferred_owners.carrier(EdgeIndex(edge)))
                 {
-                    **output = fixed.clone();
+                    **output = value;
                 }
             });
             replacements.insert((owner, hard), lift);
@@ -2429,6 +2578,7 @@ impl<'a> GraphThreeDSource<'a> {
                         | UvMomentumProvenanceRole::DenominatorDerived
                         | UvMomentumProvenanceRole::PhysicalSourceFixed
                 )
+                && !self.deferred_owners.keeps_payload(owner, role)
                 && let Some(lift) = replacements.get(&(owner, hard))
             {
                 let indices = momentum
@@ -2438,7 +2588,11 @@ impl<'a> GraphThreeDSource<'a> {
                     .collect::<Vec<_>>();
                 return Some(GS.indexed_momentum(lift, &indices));
             }
-            None
+            self.bare_deferred_energy(view)
+                .and_then(|edge| {
+                    replacements.get(&(edge, function!(GS.emr_mom, usize::from(edge))))
+                })
+                .map(|lift| GS.indexed_momentum(lift, &[momentum.get(1).to_owned()]))
         };
         let mut fixed_affine_blocks = BTreeSet::new();
         let prepared = numerator.replace_map(|view, _, output| {
@@ -5635,6 +5789,7 @@ mod tests {
             source_edge_occurrences: BTreeMap::new(),
             cut_alias_edges: AHashSet::new(),
             fixed_external_momenta: BTreeMap::new(),
+            deferred_owners: DeferredSourceOwners::default(),
             exact_ose_replacements: vec![Replacement::new(
                 crate::utils::ose_atom_from_index(exact_ose_edge).to_pattern(),
                 exact_energy.to_pattern(),
@@ -5719,6 +5874,7 @@ mod tests {
             )]),
             cut_alias_edges: AHashSet::new(),
             fixed_external_momenta: BTreeMap::new(),
+            deferred_owners: DeferredSourceOwners::default(),
             exact_ose_replacements: Vec::new(),
         };
 
@@ -5775,6 +5931,7 @@ mod tests {
             )]),
             cut_alias_edges: AHashSet::new(),
             fixed_external_momenta: BTreeMap::new(),
+            deferred_owners: DeferredSourceOwners::default(),
             exact_ose_replacements: occurrences
                 .iter()
                 .map(|occurrence| {
@@ -5826,6 +5983,7 @@ mod tests {
             )]),
             cut_alias_edges: AHashSet::new(),
             fixed_external_momenta: BTreeMap::new(),
+            deferred_owners: DeferredSourceOwners::default(),
             exact_ose_replacements: occurrences
                 .iter()
                 .map(|occurrence| {
@@ -5881,6 +6039,7 @@ mod tests {
                 )]),
                 cut_alias_edges: AHashSet::new(),
                 fixed_external_momenta: BTreeMap::new(),
+                deferred_owners: DeferredSourceOwners::default(),
                 exact_ose_replacements: occurrences
                     .iter()
                     .map(|occurrence| {
@@ -5995,6 +6154,7 @@ mod tests {
                     )]),
                     cut_alias_edges: AHashSet::new(),
                     fixed_external_momenta: BTreeMap::new(),
+                    deferred_owners: DeferredSourceOwners::default(),
                     exact_ose_replacements: occurrences
                         .iter()
                         .map(|occurrence| {
@@ -6494,6 +6654,7 @@ mod tests {
             )]),
             cut_alias_edges: AHashSet::new(),
             fixed_external_momenta: BTreeMap::new(),
+            deferred_owners: DeferredSourceOwners::default(),
             exact_ose_replacements: occurrences
                 .iter()
                 .map(|occurrence| {
@@ -6584,6 +6745,7 @@ mod tests {
                 .collect(),
             cut_alias_edges: AHashSet::new(),
             fixed_external_momenta: BTreeMap::new(),
+            deferred_owners: DeferredSourceOwners::default(),
             exact_ose_replacements: Vec::new(),
         };
         let contacts = [
@@ -6793,6 +6955,7 @@ mod tests {
             )]),
             cut_alias_edges: AHashSet::new(),
             fixed_external_momenta: BTreeMap::new(),
+            deferred_owners: DeferredSourceOwners::default(),
             exact_ose_replacements: vec![
                 Replacement::new(
                     crate::utils::ose_atom_from_index(literal_occurrence).to_pattern(),
@@ -6936,6 +7099,7 @@ mod tests {
             )]),
             cut_alias_edges: AHashSet::from([cut_edge]),
             fixed_external_momenta: BTreeMap::new(),
+            deferred_owners: DeferredSourceOwners::default(),
             exact_ose_replacements: Vec::new(),
         };
         let edge_energy_map = [
