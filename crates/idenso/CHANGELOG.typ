@@ -41,6 +41,12 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 - `GammaScheme::Ndr` applies anticommutation on open words and retains ambiguous odd
   axial traces. `Larin` provides bare axial-current and pseudoscalar insertions.
   `Kks` evaluates ordered axial traces at a caller-specified reading point.
+- `EpsilonConvention` (`ImaginaryMinus` default / FORM, `ImaginaryPlus`,
+  `RealPlus` / Peskin–Schroeder, and `RealMinus` / Bjorken–Drell / UFO) configures
+  the four-dimensional Minkowski Levi-Civita normalization on `AlgebraSettings`,
+  `contract_epsilon4_with_convention`, and `KksTrace::evaluate_with_epsilon_convention`.
+  Linear-in-epsilon Dirac/Larin/KKS rules and Minkowski epsilon-pair contractions
+  scale together while Euclidean and color epsilons keep `+det g`.
 - The BMHV scheme of the gamma algebra, `GammaScheme::Bmhv(BmhvSpaces)`: barred
   (`mink(4)`), hatted (`mink(dh)`) and full (`mink(d)`) Minkowski slots, canonical
   BMHV words, trace factorisation, the embedding tensors `spenso::PiBar` /

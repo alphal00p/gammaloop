@@ -34,7 +34,7 @@ use symbolica_utils::PatternReplacement;
 
 use crate::{
     W_,
-    epsilon::epsilon4,
+    epsilon::{EpsilonConvention, epsilon4},
     representations::Bispinor,
     shorthands::{
         bracket::BracketNormalizer,
@@ -325,6 +325,7 @@ impl GammaSimplifySettings {
         dummies.reserve_indices(expr.as_view());
         DiracSimplifier {
             settings: self,
+            epsilon_convention: EpsilonConvention::default(),
             output,
         }
         .rewrite_expression(expr.as_view(), &dummies)
@@ -392,7 +393,7 @@ impl DiracSimplifier<'_> {
         {
             **out = rewritten;
         } else if self.settings.scheme == GammaScheme::Larin
-            && let Some(rewritten) = Larin::lower_leaf(f, dummies)
+            && let Some(rewritten) = Larin::lower_leaf(f, dummies, self.epsilon_convention)
         {
             **out = rewritten;
         }
@@ -669,6 +670,7 @@ struct TerminalTrace<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DiracSimplifier<'settings> {
     settings: &'settings GammaSimplifySettings,
+    epsilon_convention: EpsilonConvention,
     output: trace_kernel::TraceOutput,
 }
 
@@ -676,6 +678,7 @@ impl SymbolicTensor<PartialStructure> {
     pub(crate) fn simplify_gamma_parts(
         &self,
         settings: GammaSimplifySettings,
+        epsilon_convention: EpsilonConvention,
         collect_coefficients: bool,
         settled: &mut crate::tensor::simplification::observation::SettledRegions,
         max_passes: Option<usize>,
@@ -765,6 +768,7 @@ impl SymbolicTensor<PartialStructure> {
                     loop {
                         let next = DiracSimplifier {
                             settings: &settings,
+                            epsilon_convention,
                             output,
                         }
                         .rewrite_expression(current.as_view(), &dummies);
@@ -798,6 +802,7 @@ impl SymbolicTensor<PartialStructure> {
                 } else {
                     let simplifier = DiracSimplifier {
                         settings: &settings,
+                        epsilon_convention,
                         output,
                     };
                     if settings.evaluate_traces
@@ -886,6 +891,7 @@ impl<'settings> DiracSimplifier<'settings> {
     pub(crate) fn new(settings: &'settings GammaSimplifySettings) -> Self {
         Self {
             settings,
+            epsilon_convention: EpsilonConvention::default(),
             output: trace_kernel::TraceOutput::Factored,
         }
     }
@@ -1584,7 +1590,7 @@ impl<'settings> DiracSimplifier<'settings> {
         }
         let compact = !axial && indices.iter().all(|&index| !is_minkowski_slot(index));
         let result = if !compact && repeated == 0 && (axial || four_dimensional) {
-            trace_kernel::evaluate(&indices, axial, output)?
+            trace_kernel::evaluate(&indices, axial, output, self.epsilon_convention)?
         } else {
             let terminal = trace!(rep; std::iter::empty::<Atom>());
             let trace_unit = Self::simplify_trace_terminal(terminal.as_view())?;
@@ -1644,7 +1650,12 @@ impl<'settings> DiracSimplifier<'settings> {
         }
 
         if self.settings.scheme == GammaScheme::Larin && Larin::chiral_word(factors) {
-            return Larin::lower_word(DiracWord::Chain(*start, *end), factors, dummies);
+            return Larin::lower_word(
+                DiracWord::Chain(*start, *end),
+                factors,
+                dummies,
+                self.epsilon_convention,
+            );
         }
 
         if let GammaScheme::Bmhv(spaces) = self.settings.scheme {
@@ -1710,7 +1721,7 @@ impl<'settings> DiracSimplifier<'settings> {
                 (self.settings.expand_three_gamma_epsilon
                     && self.settings.scheme != GammaScheme::Larin)
                     .then(|| {
-                        Self::four_dim_three_gamma_epsilon_expansion(
+                        self.four_dim_three_gamma_epsilon_expansion(
                             DiracWord::Chain(*start, *end),
                             &factors,
                             dummies,
@@ -2071,8 +2082,10 @@ impl DiracSimplifier<'_> {
     /// Expands three 4D gammas into metric terms plus an epsilon-gamma5 term:
     /// `gamma(mu) gamma(nu) gamma(rho) -> g(mu,nu) gamma(rho)
     /// - g(mu,rho) gamma(nu) + g(nu,rho) gamma(mu)
-    /// - epsilon(mu,nu,rho,sigma) gamma(sigma) gamma5`.
+    /// - factor * epsilon(mu,nu,rho,sigma) gamma(sigma) gamma5`, where `factor`
+    /// is [`EpsilonConvention::minkowski_linear_factor`].
     fn four_dim_three_gamma_epsilon_expansion(
+        self,
         word: DiracWord<'_>,
         factors: &[DiracFactor<'_>],
         dummies: &ParseState<AbstractIndex>,
@@ -2101,7 +2114,7 @@ impl DiracSimplifier<'_> {
                 .pattern(dummies.fresh_index().to_atom());
 
             // The chain normal form keeps gamma5 to the right of ordinary gammas.
-            let epsilon_term = Atom::num(-1)
+            let epsilon_term = -self.epsilon_convention.minkowski_linear_factor()
                 * word.build(Self::chain_factors(
                     factors,
                     i,
@@ -2569,7 +2582,12 @@ impl DiracSimplifier<'_> {
             .unwrap_or(factors);
 
         if self.settings.scheme == GammaScheme::Larin && Larin::chiral_word(&factors) {
-            return Larin::lower_word(DiracWord::Trace(rep), &factors, dummies);
+            return Larin::lower_word(
+                DiracWord::Trace(rep),
+                &factors,
+                dummies,
+                self.epsilon_convention,
+            );
         }
 
         if let GammaScheme::Bmhv(spaces) = self.settings.scheme {
@@ -2776,7 +2794,12 @@ impl DiracSimplifier<'_> {
         let four_dimensional = has_four_dimensional_trace_rep(rep)
             && Self::gamma_mink_index_sequence_for(FOUR_DIM_CHISHOLM, &factors).is_some();
         if four_dimensional
-            && let Some(result) = trace_kernel::evaluate(&trace_mink_indices, false, self.output)
+            && let Some(result) = trace_kernel::evaluate(
+                &trace_mink_indices,
+                false,
+                self.output,
+                self.epsilon_convention,
+            )
         {
             return Some(result);
         }
@@ -2995,13 +3018,15 @@ impl DiracSimplifier<'_> {
         {
             return Some(reduced);
         }
-        if let Some(result) = trace_kernel::evaluate(&mink_indices, true, self.output) {
+        if let Some(result) =
+            trace_kernel::evaluate(&mink_indices, true, self.output, self.epsilon_convention)
+        {
             return Some(result);
         }
 
         // The ordinary pairing recurrence does not apply with one gamma5.
         // Reduce a triple using the same 4D identity as the short kernels.
-        Self::four_dim_three_gamma_epsilon_expansion(word, factors, dummies)
+        self.four_dim_three_gamma_epsilon_expansion(word, factors, dummies)
     }
 
     fn reduce_gamma5_trace_pair(

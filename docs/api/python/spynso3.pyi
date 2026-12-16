@@ -5117,7 +5117,7 @@ class TensorExpression(Expression):
         >>> gamma.shape[:2]
         (4, 4)
         """
-    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, gamma_scheme: typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']] = None, bmhv_dimension: typing.Optional[Expression] = None, bmhv_hat_dimension: typing.Optional[Expression] = None, bmhv_four_dimensional: typing.Optional[typing.Sequence[Expression]] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
+    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, gamma_scheme: typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']] = None, bmhv_dimension: typing.Optional[Expression] = None, bmhv_hat_dimension: typing.Optional[Expression] = None, bmhv_four_dimensional: typing.Optional[typing.Sequence[Expression]] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, epsilon_convention: typing.Optional[typing.Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
         r"""
         Reduce enabled tensor identities and their required index contractions.
 
@@ -5249,6 +5249,19 @@ class TensorExpression(Expression):
             In the supported fundamental/adjoint spaces this gives
             C_F=(N**2-1)/(2*N) and C_A=N. The dimension comes from the representation:
             this does not set every color space to SU(3) or reduce arbitrary groups.
+        epsilon_convention : {"imaginary_minus", "imaginary_plus", "real_plus", "real_minus"}, optional
+            Normalization of the four-dimensional Minkowski Levi-Civita tensor
+            spenso::epsilon in metric signature (+, -, -, -) with
+            gamma5 = i gamma^0 gamma^1 gamma^2 gamma^3; defaults to
+            "imaginary_minus" (FORM: eps^{0123} = -i, Tr[gamma5 gamma^mu gamma^nu
+            gamma^rho gamma^sigma] = +4 eps^{mu nu rho sigma}, Minkowski eps*eps = +det g).
+            "imaginary_plus" flips the sign (eps^{0123} = +i, Tr = -4 eps, eps*eps = +det g).
+            "real_plus" uses the real Peskin-Schroeder / FeynCalc convention
+            (eps^{0123} = +1, Tr = -4i eps, Minkowski eps*eps = -det g).
+            "real_minus" uses the real Bjorken-Drell / UFO convention
+            (eps^{0123} = -1, eps_{0123} = +1, Tr = +4i eps, Minkowski eps*eps = -det g).
+            Euclidean and color Levi-Civita tensors always contract with +det g.
+            Requires gamma=True or epsilon=True.
         max_steps_per_domain : int or None, default None
             Optional nonnegative limit on successful planner transformations in each
             active expression domain. None imposes no automatic work limit. This is
@@ -11144,7 +11157,7 @@ def formatted(expression: Expression, show_dimensions: typing.Optional[builtins.
     >>> output = formatted(expression)
     """
 
-def kks_trace(representation: Representation, *factors: TensorExpression | Expression, reading_point: builtins.int) -> TensorExpression:
+def kks_trace(representation: Representation, *factors: TensorExpression | Expression, reading_point: builtins.int, epsilon_convention: typing.Optional[typing.Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']] = None) -> TensorExpression:
     r"""
     Evaluate an ordered fermion loop at its prescribed KKS reading point.
 
@@ -11159,6 +11172,9 @@ def kks_trace(representation: Representation, *factors: TensorExpression | Expre
         Zero-based position of the first matrix to read, or zero for an empty
         word. Choose an admissible point using the graph and its UV subgraphs.
         If the prescription requires an average, combine the individual readings.
+    epsilon_convention : {"imaginary_minus", "imaginary_plus", "real_plus", "real_minus"}, optional
+        Minkowski Levi-Civita convention for four-dimensional axial traces;
+        defaults to "imaginary_minus". See TensorExpression.simplify_algebra.
 
     Returns
     -------

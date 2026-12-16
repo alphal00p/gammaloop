@@ -58,6 +58,11 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 - `TensorExpression.larin_axial_current(d)` and `TensorExpression.larin_pseudoscalar(d)`
   construct the two bare Larin insertions. `kks_trace(spin, *factors, reading_point=i)`
   evaluates an ordered fermion loop starting at the given matrix.
+- `epsilon_convention` on `TensorExpression.simplify_algebra` (when `gamma=True` or
+  `epsilon=True`) and `kks_trace` selects the Minkowski Levi-Civita normalization:
+  `"imaginary_minus"` (default, FORM `eps^{0123} = -i`), `"imaginary_plus"` (`+i`),
+  `"real_plus"` (`+1`, Peskin–Schroeder / FeynCalc), or `"real_minus"` (`-1`,
+  Bjorken–Drell / UFO).
 - MathML output loads the full STIX Two Math font from a pinned CDN URL when
   it is not installed locally. Expressions share the font download and contain
   no embedded font bytes.

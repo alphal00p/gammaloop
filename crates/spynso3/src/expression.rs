@@ -2499,6 +2499,19 @@ impl TensorExpression {
     ///     In the supported fundamental/adjoint spaces this gives
     ///     C_F=(N**2-1)/(2*N) and C_A=N. The dimension comes from the representation:
     ///     this does not set every color space to SU(3) or reduce arbitrary groups.
+    /// epsilon_convention : {"imaginary_minus", "imaginary_plus", "real_plus", "real_minus"}, optional
+    ///     Normalization of the four-dimensional Minkowski Levi-Civita tensor
+    ///     spenso::epsilon in metric signature (+, -, -, -) with
+    ///     gamma5 = i gamma^0 gamma^1 gamma^2 gamma^3; defaults to
+    ///     "imaginary_minus" (FORM: eps^{0123} = -i, Tr[gamma5 gamma^mu gamma^nu
+    ///     gamma^rho gamma^sigma] = +4 eps^{mu nu rho sigma}, Minkowski eps*eps = +det g).
+    ///     "imaginary_plus" flips the sign (eps^{0123} = +i, Tr = -4 eps, eps*eps = +det g).
+    ///     "real_plus" uses the real Peskin-Schroeder / FeynCalc convention
+    ///     (eps^{0123} = +1, Tr = -4i eps, Minkowski eps*eps = -det g).
+    ///     "real_minus" uses the real Bjorken-Drell / UFO convention
+    ///     (eps^{0123} = -1, eps_{0123} = +1, Tr = +4i eps, Minkowski eps*eps = -det g).
+    ///     Euclidean and color Levi-Civita tensors always contract with +det g.
+    ///     Requires gamma=True or epsilon=True.
     /// max_steps_per_domain : int or None, default None
     ///     Optional nonnegative limit on successful planner transformations in each
     ///     active expression domain. None imposes no automatic work limit. This is
@@ -2651,7 +2664,7 @@ impl TensorExpression {
     /// >>> bmhv = dict(color=False, gamma_scheme="bmhv", bmhv_dimension=d, bmhv_hat_dimension=dh)
     /// >>> hat_metric = sp.TensorExpression.g(sp.Representation.mink(dh))
     /// >>> assert word.simplify_algebra(**bmhv) == 4 * hat_metric("mu", "nu")
-    #[pyo3(signature=(*, gamma=true, color=true, epsilon=false, contract="fully", representations=None, collect_coefficients=true, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, gamma_scheme=None, bmhv_dimension=None, bmhv_hat_dimension=None, bmhv_four_dimensional=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, max_steps_per_domain=None))]
+    #[pyo3(signature=(*, gamma=true, color=true, epsilon=false, contract="fully", representations=None, collect_coefficients=true, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, gamma_scheme=None, bmhv_dimension=None, bmhv_hat_dimension=None, bmhv_four_dimensional=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, epsilon_convention=None, max_steps_per_domain=None))]
     #[allow(clippy::too_many_arguments)]
     fn simplify_algebra(
         &self,
@@ -2681,6 +2694,8 @@ impl TensorExpression {
         color_evaluate_traces: Option<bool>,
         color_expand_fierz: Option<bool>,
         color_substitute_cof_dimension_invariants: Option<bool>,
+        #[gen_stub(override_type(type_repr="typing.Optional[typing.Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']]", imports=("typing")))]
+        epsilon_convention: Option<&str>,
         max_steps_per_domain: Option<usize>,
     ) -> PyResult<Py<Self>> {
         let settings = crate::simplification::algebra_settings(
@@ -2703,6 +2718,7 @@ impl TensorExpression {
             color_evaluate_traces,
             color_expand_fierz,
             color_substitute_cof_dimension_invariants,
+            epsilon_convention,
             max_steps_per_domain,
         )?;
         let declared = match (
@@ -5132,6 +5148,9 @@ fn trace(
 ///     Zero-based position of the first matrix to read, or zero for an empty
 ///     word. Choose an admissible point using the graph and its UV subgraphs.
 ///     If the prescription requires an average, combine the individual readings.
+/// epsilon_convention : {"imaginary_minus", "imaginary_plus", "real_plus", "real_minus"}, optional
+///     Minkowski Levi-Civita convention for four-dimensional axial traces;
+///     defaults to "imaginary_minus". See TensorExpression.simplify_algebra.
 ///
 /// Returns
 /// -------
@@ -5152,7 +5171,7 @@ fn trace(
 #[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[track_usage(crate::record_usage, on_success)]
 #[pyfunction]
-#[pyo3(signature = (representation, *factors, reading_point))]
+#[pyo3(signature = (representation, *factors, reading_point, epsilon_convention=None))]
 fn kks_trace(
     py: Python<'_>,
     representation: SpensoRepresentation,
@@ -5161,7 +5180,11 @@ fn kks_trace(
         PyTuple,
     >,
     reading_point: usize,
+    #[gen_stub(override_type(type_repr = "typing.Optional[typing.Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']]", imports = ("typing")))]
+    epsilon_convention: Option<&str>,
 ) -> PyResult<Py<TensorExpression>> {
+    let epsilon_convention =
+        crate::simplification::epsilon_convention_from_str(epsilon_convention)?.unwrap_or_default();
     let factors = factors
         .iter()
         .map(|factor| structured_operand(&factor, "kks_trace()"))
@@ -5227,10 +5250,11 @@ fn kks_trace(
             _ => all_named = false,
         }
     }
-    let value = KksTrace::evaluate(
+    let value = KksTrace::evaluate_with_epsilon_convention(
         representation.representation.to_symbolic([]).as_view(),
         &word,
         reading_point,
+        epsilon_convention,
     )
     .map_err(|error| PyValueError::new_err(error.to_string()))?;
     // Ordinary closure establishes the checked tensor interface, including
