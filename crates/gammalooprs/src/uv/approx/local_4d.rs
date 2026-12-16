@@ -79,6 +79,11 @@ pub(crate) struct FourDSector {
     /// a certified enclosing QCD soft operation likewise omits its zero integral.
     /// Enclosing operators still act on the complete `atom`.
     scheme_integrand: Option<SymbolicTensor<IndexedStructure>>,
+    /// Signed on-shell remainder -(O - U O) of the OS operation that produced
+    /// this sector. A degree-two MUV parent restricts its soft cograph
+    /// rearrangement to this part; every other operation ignores it, and
+    /// enclosing results do not inherit it.
+    on_shell_remainder: Option<SymbolicTensor<IndexedStructure>>,
     /// A nonzero S branch occurred in this contribution's ancestry. Retained
     /// soft coordinates require canonical routing and restrict supported parent
     /// schemes, even after later cancellations. Parent operators act once on `atom`;
@@ -567,11 +572,20 @@ impl FourDSector {
         self
     }
 
+    fn with_on_shell_remainder(mut self, atom: SymbolicTensor<IndexedStructure>) -> Self {
+        self.on_shell_remainder = Some(atom);
+        self
+    }
+
     pub(crate) fn accounted_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.atom.expression().as_view().get_byte_size()
             + self
                 .scheme_integrand
+                .as_ref()
+                .map_or(0, |atom| atom.expression().as_view().get_byte_size())
+            + self
+                .on_shell_remainder
                 .as_ref()
                 .map_or(0, |atom| atom.expression().as_view().get_byte_size())
             + self.inherited_loop_edges.capacity() * std::mem::size_of::<EdgeIndex>()
@@ -638,6 +652,7 @@ impl FourDSector {
             has_soft_ancestry: false,
             has_on_shell_ancestry: false,
             scheme_integrand: None,
+            on_shell_remainder: None,
             atom,
             active_components,
             frozen_lmbs,
@@ -2444,7 +2459,16 @@ impl Graph {
                 .skip(1)
                 .map(|index| index.to_owned())
                 .collect::<Vec<_>>();
-            let fixed_point = GS.resolve_os_momenta(&GS.indexed_momentum(&fixed_point, &indices));
+            let fixed_point = GS.indexed_momentum(&fixed_point, &indices);
+            // S keeps the typed point in the denominator polynomial, as in its
+            // momentum metadata, so the on-shell projection lifts both to the
+            // same source-crown coordinate; the exact source resolves it when
+            // it binds its externals. U lowers it here as before.
+            let fixed_point = if soft_expansion {
+                fixed_point
+            } else {
+                GS.resolve_os_momenta(&fixed_point)
+            };
             let soft = soft.replace_map(|view, _, output| {
                 if let AtomView::Fun(soft_momentum) = view
                     && soft_momentum.get_symbol() == GS.emr_mom
@@ -3264,12 +3288,26 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
     if scheme == ApproximationType::OS && current.dod() != 1 {
         return Err(eyre!("OS requires a degree-one quark self-energy"));
     }
+    // A positive-degree MUV parent over OS needs a soft cograph rearrangement
+    // of the child's on-shell remainder whose integral vanishes; that zero is
+    // derived only for the Ward-certified two-loop QCD insertion.
+    let ward_certified_muv_over_os = scheme == ApproximationType::MUV
+        && current.dod() == 2
+        && given.renormalization_scheme() == ApproximationType::OS
+        && given.dod() == 1
+        && ctx.graph.has_qcd_self_energy_insertion_ward_identity(
+            ctx.model,
+            current.subgraph(),
+            given.subgraph(),
+        );
     if integrand.0.has_on_shell_ancestry
         && (scheme == ApproximationType::PolePart
-            || (scheme == ApproximationType::MUV && current.dod() > 0))
+            || (scheme == ApproximationType::MUV
+                && current.dod() > 0
+                && !ward_certified_muv_over_os))
     {
         return Err(eyre!(
-            "component {} cannot apply {scheme} to a completed OS refinement before its mixed soft and integrated policy is validated",
+            "component {} cannot apply {scheme} to a completed OS refinement before its mixed soft and integrated policy is validated; a positive-degree MUV parent requires degree two and the canonical-QCD self-energy-insertion Ward certificate",
             current.subgraph().string_label(),
         ));
     }
@@ -3337,7 +3375,7 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                     Some(co_graph) => co_graph.clone(),
                     None => co_graph.insert(grow_factor(ctx, current, given)?).clone(),
                 };
-                let grown = finalize(sector.atom.clone().multiply(co_graph)?)?;
+                let grown = finalize(sector.atom.clone().multiply(co_graph.clone())?)?;
                 let soft_route = matches!(scheme, ApproximationType::IR | ApproximationType::OS)
                     || sector.has_soft_ancestry
                     || sector.has_on_shell_ancestry;
@@ -3397,6 +3435,7 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                 }
                 let taylor_started = Instant::now();
                 let mut scheme_integrand = None;
+                let mut on_shell_remainder = None;
                 let (result, coordinate_lmb, provenance_branches) = if soft_route {
                     let input = Full4dCts(FourDSectors::new(vec![sector.clone()], Vec::new())?);
                     let lmb = compatible_lmb(ctx, current, given, &input)?;
@@ -3427,6 +3466,28 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                             // certified bubble. Keep S locally; its analytic
                             // correction requires only the vacuum U-US piece.
                             // This does not apply to the bare two-loop family.
+                            // U S[WY] = U[WY] for the on-shell remainder W of a
+                            // local child, so U - US acts only on the vacuum
+                            // child X - W, without fixed points or velocity.
+                            let vacuum = match &sector.on_shell_remainder {
+                                Some(remainder) => {
+                                    let vacuum_child = finalize(
+                                        sector
+                                            .atom
+                                            .try_sub(remainder)?
+                                            .multiply(co_graph.clone())?,
+                                    )?;
+                                    hat_t_raw_with_provenance(
+                                        &vacuum_child,
+                                        ctx,
+                                        current,
+                                        given,
+                                        &lmb,
+                                    )?
+                                    .2
+                                }
+                                None => vacuum,
+                            };
                             scheme_integrand = Some(finalize(vacuum)?);
                         }
                         (raw, provenance)
@@ -3464,6 +3525,45 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                             (Local4dBranch::U, &ordinary),
                             (Local4dBranch::O, &on_shell),
                             (Local4dBranch::UO, &overlap),
+                            (Local4dBranch::Combined, &combined),
+                        ]
+                        .into_iter()
+                        .map(|(branch, atom)| Local4dBranchProvenance {
+                            branch,
+                            byte_size: atom.expression().as_view().get_byte_size(),
+                        })
+                        .collect();
+                        scheme_integrand = Some(finalize(vacuum)?);
+                        on_shell_remainder = Some(finalize(on_shell.try_sub(&overlap)?)?);
+                        (combined, provenance)
+                    } else if ward_certified_muv_over_os
+                        && let Some(remainder) = &sector.on_shell_remainder
+                    {
+                        // Positive-degree MUV over the completed OS child
+                        // X = U_1 + W, with W = O - U_1 O, acts as
+                        // U[XY] + S[WY] - U S[WY]. U alone matches the hard
+                        // cograph with the child loop fixed only on U_1, whose
+                        // child coefficient is homogeneous in its loop and the
+                        // vacuum mass; S supplies that limit for W. The
+                        // certified insertion integrates W to a multiple of the
+                        // identity, a mass-like insertion whose q^0 and q^1
+                        // soft jet vanishes, so S stays local and U - US is
+                        // the analytic input. U S[WY] = U[WY], since W starts
+                        // at second order, so that input is U of the vacuum
+                        // child X - W = -U_1 alone: pure MUV, with no fixed
+                        // point or velocity left for the vacuum integration.
+                        let ordinary = t_raw(&grown, ctx, current, given, &lmb)?;
+                        let vacuum_child =
+                            finalize(sector.atom.try_sub(remainder)?.multiply(co_graph.clone())?)?;
+                        let vacuum = t_raw(&vacuum_child, ctx, current, given, &lmb)?;
+                        let remainder = finalize(remainder.clone().multiply(co_graph.clone())?)?;
+                        let soft = tilde_t_raw(&remainder, ctx, current, given, &lmb)?;
+                        let overlap = t_raw(&soft, ctx, current, given, &lmb)?;
+                        let combined = ordinary.try_sub(&overlap)?.try_add(&soft)?;
+                        let provenance = [
+                            (Local4dBranch::U, &ordinary),
+                            (Local4dBranch::S, &soft),
+                            (Local4dBranch::US, &overlap),
                             (Local4dBranch::Combined, &combined),
                         ]
                         .into_iter()
@@ -3607,6 +3707,17 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                     );
                     projected =
                         projected.with_scheme_integrand(signed_vacuum.with_algebra_result(marked)?);
+                }
+                if let Some(remainder) = on_shell_remainder {
+                    let signed_remainder = -remainder;
+                    let marked = marker.apply(
+                        UvOperation::Approx,
+                        marker_current.subgraph(),
+                        marker_given.subgraph(),
+                        signed_remainder.expression(),
+                    );
+                    projected = projected
+                        .with_on_shell_remainder(signed_remainder.with_algebra_result(marked)?);
                 }
                 // Normalize the selected result once. Descendants act on this
                 // completed signed sector; ordinary controls are built in tests.

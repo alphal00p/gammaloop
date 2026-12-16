@@ -8450,3 +8450,54 @@ soft_ir_uv.total > 0 && soft_ir_uv.resolved > 0 && soft_ir_uv.failed == 0
         });
     }
 }
+
+/// The degree-two bottom-loop gluon self-energy over a one-loop OS bottom
+/// self-energy reaches CFF on the projected-4D route, with its MUV parent and
+/// with the Ward-certified IR partner, and is UV finite pointwise in every
+/// loop subset.
+#[test]
+fn degree_two_gluon_parents_over_os_bottom_self_energy_are_uv_finite() -> Result<()> {
+    const PROCESS: &str = "local_muv_gluon_self_energy_with_os_bottom_self_energy";
+    const INTEGRAND: &str = "projected";
+    for (label, ir_gluon, seed) in [("muv", false, 9410), ("ir", true, 9411)] {
+        let test_name = format!("degree_two_gluon_parent_over_os_bottom_{label}");
+        let mut cli = unique_test_workspace(&test_name)?.into_cli(
+            Some("local_muv_gluon_self_energy_with_os_bottom_self_energy.toml".into()),
+            Some(test_name.clone()),
+        )?;
+        if ir_gluon {
+            // Boundary identifiers are signed by flow, so one gluon two-point
+            // component can have any of these three external sets.
+            let overrides = &mut cli
+                .cli_settings
+                .global
+                .generation
+                .uv
+                .renormalization_prescription
+                .overrides;
+            for gluons in [vec![-21, 21], vec![21], vec![-21]] {
+                overrides.push(CTRenormalizationRule::new(
+                    CTIdentifier::new(gluons.into_iter().collect(), None),
+                    ApproximationType::IR,
+                ));
+            }
+        }
+        cli.run_command("run generate")?;
+        let analysis = Profile::UltraViolet(UltraVioletProfile {
+            process: Some(ProcessRef::Unqualified(PROCESS.to_string())),
+            integrand_name: Some(INTEGRAND.to_string()),
+            min_scale_exponent: UV_PROFILE_MIN_SCALE_EXPONENT,
+            max_scale_exponent: UV_PROFILE_MAX_SCALE_EXPONENT,
+            n_points: 12,
+            seed: Some(seed),
+            ..Default::default()
+        })
+        .run(&mut cli.state, &cli.cli_settings)?
+        .unwrap_uv();
+        let verdict = analysis.pass_fail(-0.9);
+        println!("{label}: {verdict}");
+        assert_eq!(verdict.total, 3, "{label}: both loops and their union");
+        assert!(verdict.failures.is_empty(), "{label}: {verdict}");
+    }
+    Ok(())
+}
