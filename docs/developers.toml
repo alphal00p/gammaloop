@@ -777,7 +777,10 @@ end_anchor = "\n#[debug_instrument]\npub(crate) fn to_vakint_integrand<"
 # The conventional context passes the retained tensor through unchanged; the BMHV
 # context identifies its barred ports before the residual guard. The UV note
 # records both schemes.
-digest = "cc37a553cf98b3bbc2d5c6ca6f5dd37ef3c9b8b3"
+# Reviewed 2026-12-16: the residual guard also exempts the loop-independent
+# Levi-Civita spectator tensor left on an open fermion line by an NDR-Larin
+# closed-loop trace. The UV note records the NDR-Larin scheme.
+digest = "6598de79ffc23c749a632e523c14397b9ce64086"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
