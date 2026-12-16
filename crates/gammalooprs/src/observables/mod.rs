@@ -10,6 +10,9 @@ use std::borrow::Cow;
 use std::result::Result as StdResult;
 
 pub mod events;
+mod native;
+#[cfg(test)]
+mod native_precision_tests;
 pub use events::{
     AdditionalWeightKey, CutInfo, Event, EventGroup, EventGroupList, GenericAdditionalWeightInfo,
     GenericEvent, GenericEventGroup, GenericEventGroupList,
@@ -28,15 +31,16 @@ pub use feynkit_observables::{
     IndependentEstimateContribution, IndependentEstimateLayout, JetAlgorithm, JetClustering,
     JetClusteringSettings, JetQuantitySettings, MomentBasisSettings, ObservableAccumulationError,
     ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBinAccumulator,
-    ObservableBinEntry, ObservableBundleDefinition, ObservableDefinitionId, ObservableError,
-    ObservableFileFormat, ObservableHistogramStatistics, ObservableMemoryEstimate, ObservablePhase,
-    ObservableSample, ObservableSettings, ObservableSnapshotBundle, ObservableValueTransform,
-    ObservablesSettings, PairQuantity, PairingMode, ParticleQuantitySettings,
-    PreparedObservableMerge, QuantitiesSettings, QuantityComputation, QuantityComputationSettings,
-    QuantityOrder, QuantityOrdering, QuantitySettings, RebinningDescriptor,
-    SelectorDefinitionSettings, SelectorReduction, SelectorSettings, SelectorsSettings,
-    UncertaintyStatus, ValueRangeSelectorSettings,
+    ObservableBinEntry, ObservableBundleDefinition, ObservableClassificationWithMargin,
+    ObservableDefinitionId, ObservableError, ObservableFileFormat, ObservableHistogramStatistics,
+    ObservableMemoryEstimate, ObservablePhase, ObservableSample, ObservableSettings,
+    ObservableSnapshotBundle, ObservableValueTransform, ObservablesSettings, PairQuantity,
+    PairingMode, ParticleQuantitySettings, PreparedObservableMerge, QuantitiesSettings,
+    QuantityComputation, QuantityComputationSettings, QuantityOrder, QuantityOrdering,
+    QuantitySettings, RebinningDescriptor, SelectorDefinitionSettings, SelectorReduction,
+    SelectorSettings, SelectorsSettings, UncertaintyStatus, ValueRangeSelectorSettings,
 };
+pub(crate) use native::NativeEventGroups;
 
 /// Application adapter: resolves model defaults and translates diagnostic events.
 ///

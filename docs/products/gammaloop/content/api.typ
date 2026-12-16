@@ -340,6 +340,11 @@ format as FeynKit's standalone bindings and Rust methods. JSON remains available
 Unsupported versions, wrong payload kinds, truncation, and trailing bytes are errors; compatibility
 with the receiving definition is checked at merge.
 
+Rust callers holding an `EvaluationResult` or `SampleEvaluationResult` use
+`result.prepare_observable_sample(&mut accumulator, &coefficient)` or `accumulate_observables`.
+Evaluations accepted above `f64` precision keep their native events for these calls, so bins keep
+nets that the reported `event_groups` cannot resolve. Results whose events were modified are rejected.
+
 To assemble contributions from the same draw, use `accumulator.prepare_sample(result, coefficient)`
 on raw evaluation results, `accumulator.combine_same_draw(parts)`, and
 `accumulator.accumulate_contribution(complete)`. `ObservableSample` also supports binary and JSON

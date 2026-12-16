@@ -146,10 +146,7 @@ fn accumulate_results(
     );
     let mut accumulator = observable_accumulator(cli)?;
     for sample in &results.samples {
-        accumulator.accumulate_sample(
-            &sample.evaluation.event_groups,
-            &sample.evaluation.integrator_weight,
-        )?;
+        sample.accumulate_observables(&mut accumulator, &sample.evaluation.integrator_weight)?;
     }
     Ok(accumulator.snapshot_bundle()?)
 }
@@ -1735,10 +1732,7 @@ fn lu_rust_xspace_integrator_weights_scale_observable_histograms() -> Result<()>
     );
     receiver.merge_delta(&sparse.observables)?;
     for sample in &weighted_results.samples {
-        expected.accumulate_sample(
-            &sample.evaluation.event_groups,
-            &sample.evaluation.integrator_weight,
-        )?;
+        sample.accumulate_observables(&mut expected, &sample.evaluation.integrator_weight)?;
     }
     expected.accumulate_sample(&[], &F(2.0))?;
     assert_eq!(receiver.snapshot_bundle(), expected.snapshot_bundle()?);

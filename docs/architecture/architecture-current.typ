@@ -1478,17 +1478,30 @@ The user-facing contract and worked GL297/GL638 examples live in
   `new_observable_accumulator()` reuses the compiled definitions in an independent reducer.
   `accumulate_sample(groups, coefficient)` applies the explicit outer weight once and
   sums correlated fills before squaring. Zero coefficients still count one attempted sample.
+  It works at the precision of the groups it receives. `EvaluationResult` and
+  `SampleEvaluationResult` report events in f64, where weights that cancel beyond f64 precision
+  leave only rounding errors. When the evaluating integrand has observables and accepts a sample
+  in quadruple or arbitrary precision, both results therefore keep its native events in process
+  memory, without additional weights and outside every serialized form.
+  `prepare_observable_sample(runtime, coefficient)` and `accumulate_observables` on either result
+  sum the native events, or the f64 events of a double-precision sample. They promote the binary64
+  coefficient exactly and reject results whose reported events no longer match the native ones.
+  The native integrator, the sample-evaluation commands and the Python accumulator use them;
+  `clear_events()` drops both payloads. Consumers that pass the reported `event_groups` to
+  `accumulate_sample` remain limited to f64 cancellations, as are exported event lists.
   The native integrator explicitly performs this accumulation after evaluation; numerical
   caches and stability diagnostics remain attached to the evaluator.
   Native batch evaluation currently retains event contributions until the complete batch
   has been evaluated, then accumulates them. Peak event storage therefore depends on batch
-  size; separating evaluation from accumulation does not itself require this buffering.
+  size, and includes the native events of samples accepted above f64 precision; separating
+  evaluation from accumulation does not itself require this buffering.
 + Raw snapshots merge independent draws within a population. Summing independent
   population estimates is a distinct operation: it sums means and variances while keeping
   sample counts separate. The derived estimates cannot be used as raw checkpoints.
   Rust and Python continuous/discrete fill helpers share sample-level grouping, including
   underflow, overflow and empty samples.
   `feynkit-observables` `compensated.rs` owns the compensated sums of one draw and its bins;
+  gammalooprs `observables/native.rs` owns the retained native events;
   `observables/sample.rs` owns sample-level fill reduction and its errors;
   `observables/estimates.rs` owns the independent-population estimate combination.
 + `havana_integrate` runs iterative Monte Carlo updates, merges
