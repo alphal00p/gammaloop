@@ -843,7 +843,13 @@ impl<'a> FamilyCallSurvey<'a> {
         match view {
             AtomView::Fun(call) => {
                 let mut called = self.visit_all(call.iter());
-                if let Some(&tag_count) = self.tag_counts.get(&call.get_symbol()) {
+                let tag_count = self.tag_counts.get(&call.get_symbol()).copied();
+                if tag_count.is_some() || !is_structural_function(view) {
+                    // The tensor network never contracts a bridge inside a scalar
+                    // function or a family call, registered or not.
+                    self.blocked_from_bridge_split.extend(&called);
+                }
+                if let Some(tag_count) = tag_count {
                     let tags = call.iter().take(tag_count).map(|a| a.to_owned()).collect();
                     if let Some(&family) = self.families.get(&(call.get_symbol(), tags))
                         && call.get_nargs() == tag_count + self.definitions[family].args.len()
@@ -854,12 +860,8 @@ impl<'a> FamilyCallSurvey<'a> {
                                 call.iter().skip(tag_count).map(|a| a.to_owned()).collect(),
                             );
                         }
-                        self.blocked_from_bridge_split.extend(&called);
                         called.insert(family);
                     }
-                } else if !is_structural_function(view) {
-                    // The tensor network never contracts a bridge inside a scalar function.
-                    self.blocked_from_bridge_split.extend(&called);
                 }
                 called
             }

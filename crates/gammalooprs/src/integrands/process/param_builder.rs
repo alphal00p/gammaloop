@@ -3,8 +3,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Display;
 use std::ops::Deref;
 
+use bincode::de::Decoder;
 use bincode::enc::Encoder;
-use bincode::error::EncodeError;
+use bincode::error::{DecodeError, EncodeError};
 use bincode::{Decode, Encode};
 
 use color_eyre::Result;
@@ -131,16 +132,35 @@ pub trait ParamBuilderGraph {
 
 macro_rules! define_gamma_loop_pairs {
     ($($vis:vis $field:ident),+ $(,)?) => {
-        #[derive(Clone, bincode_trait_derive::Encode, bincode_trait_derive::Decode)]
-        #[trait_decode(trait = GammaLoopContext)]
-        #[derive(Default)]
+        #[derive(Clone, Default)]
         pub struct GammaLoopPairs {
             $($vis $field: ParamValuePairs,)+
             /// Positions in `model_parameters` that the model declares complex:
             /// every coupling and every complex-typed parameter. Evaluators
             /// never treat these as real inputs, whatever value they held at
             /// generation, so a runtime update may make them complex.
+            ///
+            /// Derived from the model: the encoding omits it and decoding
+            /// recomputes it from the context's model.
             complex_model_parameters: BTreeSet<usize>,
+        }
+
+        impl Encode for GammaLoopPairs {
+            fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+                $(self.$field.encode(encoder)?;)+
+                Ok(())
+            }
+        }
+
+        impl<C: GammaLoopContext> Decode<C> for GammaLoopPairs {
+            fn decode<D: Decoder<Context = C>>(decoder: &mut D) -> Result<Self, DecodeError> {
+                let mut pairs = Self {
+                    $($field: Decode::decode(decoder)?,)+
+                    complex_model_parameters: BTreeSet::new(),
+                };
+                pairs.refresh_complex_model_parameters(decoder.context().get_model());
+                Ok(pairs)
+            }
         }
 
         const GAMMA_LOOP_PAIR_COUNT: usize =
@@ -341,13 +361,18 @@ impl GammaLoopPairs {
     }
 
     pub(crate) fn update_model(&mut self, model: &Model) {
+        self.model_parameters = model.generate_params().into_iter().collect();
+        self.refresh_complex_model_parameters(model);
+    }
+
+    /// Recompute which of the current `model_parameters` `model` declares complex.
+    fn refresh_complex_model_parameters(&mut self, model: &Model) {
         let real_parameters: BTreeSet<Atom> = model
             .parameters()
             .iter()
             .filter(|parameter| parameter.parameter_type == ParameterType::Real)
             .map(|parameter| Atom::from(UFOSymbol::from(&parameter.name)))
             .collect();
-        self.model_parameters = model.generate_params().into_iter().collect();
         self.complex_model_parameters = self
             .model_parameters
             .params
@@ -2577,13 +2602,16 @@ mod tests {
         assert_eq!(builder.values[0][0], Complex::new(F(13.0), F(2.0)));
     }
 
-    #[test]
-    fn declared_complex_model_parameters_stay_complex_inputs() {
+    fn param_card(card: &str) -> InputParamCard<F<f64>> {
+        InputParamCard::from_str(card.into(), "toml").unwrap()
+    }
+
+    /// The SM with real CKM values and a builder holding its model parameters.
+    fn real_ckm_model_and_builder() -> (Model, ParamBuilder<f64>) {
         test_initialise().unwrap();
-        let card = |card: &str| InputParamCard::<F<f64>>::from_str(card.into(), "toml").unwrap();
         let mut model = load_generic_model("sm");
         model
-            .apply_param_card(&card(
+            .apply_param_card(&param_card(
                 "lamWS = [0.2253, 0.0]\nAWS = [0.808, 0.0]\nrhoWS = [0.132, 0.0]\netaWS = [0.0, 0.0]",
             ))
             .unwrap();
@@ -2592,37 +2620,101 @@ mod tests {
         let param_count = builder.pairs.update_ranges();
         builder.values = vec![vec![Complex::new_re(F(0.0)); param_count]];
         builder.initialize_model_values(&model).unwrap();
-        let position = |name: &str| {
-            let atom = Atom::from(UFOSymbol::from(name));
-            builder.pairs.model_parameters.value_range.start
-                + builder
-                    .pairs
-                    .model_parameters
-                    .params
-                    .iter()
-                    .position(|param| *param == atom)
-                    .unwrap()
-        };
-        let (mt, ckm, gc) = (position("MT"), position("CKM1x3"), position("GC_10"));
+        (model, builder)
+    }
+
+    fn model_parameter_slot(builder: &ParamBuilder<f64>, name: &str) -> usize {
+        let atom = Atom::from(UFOSymbol::from(name));
+        let parameters = &builder.pairs.model_parameters;
+        parameters.value_range.start
+            + parameters
+                .params
+                .iter()
+                .position(|param| *param == atom)
+                .unwrap()
+    }
+
+    /// Slots that evaluators built from `builder` treat as real inputs.
+    fn real_inputs(builder: &ParamBuilder<f64>) -> Vec<usize> {
+        builder
+            .pairs
+            .real_param_indices(1, builder.values[0].len(), Some(&builder.values[0]))
+    }
+
+    #[test]
+    fn declared_complex_model_parameters_stay_complex_inputs() {
+        let (mut model, mut builder) = real_ckm_model_and_builder();
+        let [mt, ckm, gc] =
+            ["MT", "CKM1x3", "GC_10"].map(|name| model_parameter_slot(&builder, name));
         assert!(!builder.values[0][ckm].re.is_zero() && builder.values[0][ckm].im.is_zero());
         assert!(builder.values[0][gc].im.is_zero());
 
         // Only parameters the model declares real are real inputs, even when a
         // coupling or a complex-typed CKM entry happens to be real now.
-        let reals = builder.pairs.real_param_indices(
-            1,
-            param_count,
-            builder.values.first().map(Vec::as_slice),
-        );
+        let reals = real_inputs(&builder);
         assert!(reals.contains(&mt));
         assert!(!reals.contains(&ckm) && !reals.contains(&gc));
 
         // A CP-violating CKM phase therefore updates the builder.
         model
-            .apply_param_card(&card("etaWS = [0.341, 0.0]"))
+            .apply_param_card(&param_card("etaWS = [0.341, 0.0]"))
             .unwrap();
         builder.update_model_values(&model).unwrap();
         assert!(!builder.values[0][ckm].im.is_zero());
+    }
+
+    #[test]
+    fn bincode_roundtrip_recomputes_complex_model_parameters() {
+        let (mut model, builder) = real_ckm_model_and_builder();
+        assert!(!builder.pairs.complex_model_parameters.is_empty());
+
+        // The state format holds only the parameter groups, in declaration order.
+        let encoded_groups: Vec<u8> = (&builder.pairs)
+            .into_iter()
+            .flat_map(|pair| bincode::encode_to_vec(pair, config::standard()).unwrap())
+            .collect();
+        assert_eq!(
+            bincode::encode_to_vec(&builder.pairs, config::standard()).unwrap(),
+            encoded_groups
+        );
+
+        let encoded = bincode::encode_to_vec(&builder, config::standard()).unwrap();
+        let mut state = Vec::new();
+        State::export(&mut state).unwrap();
+        let state_map = State::import(&mut Cursor::new(state), None).unwrap();
+        let (mut restored, consumed): (ParamBuilder<f64>, _) =
+            bincode::decode_from_slice_with_context(
+                &encoded,
+                config::standard(),
+                GammaLoopContextContainer {
+                    state_map: &state_map,
+                    model: &Arc::new(model.clone()),
+                },
+            )
+            .unwrap();
+        assert_eq!(consumed, encoded.len());
+        assert_eq!(
+            restored.pairs.complex_model_parameters,
+            builder.pairs.complex_model_parameters
+        );
+        assert_eq!(
+            bincode::encode_to_vec(&restored, config::standard()).unwrap(),
+            encoded
+        );
+
+        let reals = real_inputs(&restored);
+        assert_eq!(reals, real_inputs(&builder));
+        let [mt, ckm, gc] =
+            ["MT", "CKM1x3", "GC_10"].map(|name| model_parameter_slot(&restored, name));
+        assert!(reals.contains(&mt));
+        assert!(!reals.contains(&ckm) && !reals.contains(&gc));
+
+        // A loaded builder still accepts a CP-violating CKM phase.
+        model
+            .apply_param_card(&param_card("etaWS = [0.341, 0.0]"))
+            .unwrap();
+        restored.update_model_values(&model).unwrap();
+        assert!(!restored.values[0][ckm].im.is_zero());
     }
 
     #[test]
