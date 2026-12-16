@@ -276,14 +276,16 @@ anchor = "pub(crate) struct HistogramGeometry(HistogramDomain);"
 # Reviewed 2026-12-09: continuous lookup agrees with the published edges, and the optional closed upper edge assigns x_max to the last bin; both are documented.
 # Reviewed 2026-12-16: discrete domains without fields are matched as empty struct variants; layout resolution is unchanged.
 # Reviewed 2026-12-15: the moments discrete domain spans bins 0 to n-1 of the quantity's moment basis; continuous lookup is unchanged.
-digest = "e71f6bb33f2f377d7eac42df9bd957e8875fb774"
+# Reviewed 2026-12-16: bins report normalized distances to their sharp edges; lookup is unchanged.
+digest = "6bc322d87ce77bd215d4dcd311f698088bbf3e1b"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/definition.rs"
 symbol = "feynkit_observables::ObservableBundleDefinition"
 anchor = "pub struct ObservableBundleDefinition {"
 # Reviewed 2026-12-09: protocol 5 adds include_upper_edge to histogram identity and removes the AFB forward-backward definition.
-digest = "fa271028e0afe5b09d64a7d0439e0c406db90493"
+# Reviewed 2026-12-16: the compiled program keeps global selector names outside the serialized definition, so IDs are unchanged.
+digest = "7906f18092f7f7163eb80a9444c4ea03ec1364a6"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/classification.rs"
@@ -291,7 +293,8 @@ symbol = "feynkit_observables::EventClassifier"
 anchor = "pub struct EventClassifier<'event, Scalar: ObservableScalar> {"
 # Reviewed 2026-12-08: weight-independent classification shares the compiled histogram program and caches clustering per event.
 # Reviewed 2026-12-15: classification omits entries with a nonfinite coordinate or weight modifier and returns moment modifiers p_i(x) exactly as accumulation multiplies them.
-digest = "344db823a34ad26a2806abaf5e4a7e5f32e1314e"
+# Reviewed 2026-12-16: classify_with_margin and boundary_distances report every applicable sharp selector bound and bin edge; moment bins have none.
+digest = "d51f1f81cb8bc98adcdc67f18697e1ba84d2de81"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/independent/legacy.rs"
@@ -324,7 +327,8 @@ anchor = "pub(crate) struct HistogramObservable {"
 # Reviewed 2026-12-08: group-local cluster averaging and its estimator provenance are documented alongside the legacy rule.
 # Reviewed 2026-12-09: bin coordinates use the shared continuous lookup without the AFB endpoint case; cluster averaging is unchanged.
 # Reviewed 2026-12-15: per-draw bin sums and cluster means use Neumaier compensation at event precision and round once per bin, entries with nonfinite modifiers count as rejected, and moment histograms require entry_selection all.
-digest = "a3c5fb7b2fd972c4136def5f0a848f65c15c3959"
+# Reviewed 2026-12-16: classification optionally records boundary distances; accumulation is unchanged.
+digest = "0a67a4c81c77776c9c2a71423b55d554d50e300a"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/quantities.rs"
@@ -332,7 +336,8 @@ symbol = "feynkit_observables::QuantityEvaluator"
 anchor = "pub struct QuantityEvaluator {"
 # Reviewed 2026-12-09: CosTheta optionally selects its beam by PDG and replaces AFB; NaN ordering keys sort after valid entries.
 # Reviewed 2026-12-15: the moments computation fills discrete bin i with modifier p_i(x) for monomial, Legendre or exact explicit polynomial bases; scalar projections are unchanged. Unsupported degrees fail at compilation, and fill products avoid premature underflow and overflow.
-digest = "fe11ce524c63bbcafbc8e534625dc6369d1bc80a"
+# Reviewed 2026-12-16: quantities expose their attainable value domain, which decides which thresholds are sharp.
+digest = "eb2b937107600bcb16ff56e478ef6537a0f4af18"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning_descriptor.rs"
@@ -416,7 +421,8 @@ anchor = "pub struct ObservableSettings {"
 # Reviewed 2026-12-09: the afb quantity is removed; scalar CosTheta accepts beam_pdg and continuous histograms accept include_upper_edge.
 # Reviewed 2026-12-16: discrete bin domains reject unknown fields; field-less domains are empty struct variants because Serde ignores unknown fields of internally tagged unit variants. Valid TOML and JSON spellings are unchanged.
 # Reviewed 2026-12-15: computation = moments with a moments basis and the moments discrete domain are added; existing TOML and JSON settings, sample and delta transport and definition IDs stay compatible. Native positional bincode of QuantityComputationSettings gains the moments field, so earlier encodings do not decode.
-digest = "0a2afb7e2f37b9d72dbd3612424405785c8ed28f"
+# Reviewed 2026-12-16: scalar and pair quantities declare their attainable value domain; the schema is unchanged.
+digest = "7747bbb782cd4757a12e3d67cd6020a42974faa1"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/statistics.rs"
@@ -462,7 +468,8 @@ anchor = "impl HistogramAccumulatorState {"
 # Reviewed 2026-12-09: sample filling uses the shared continuous lookup and the upper-edge flag.
 # Reviewed 2026-12-15: sample bins share the compensated SampleBins of event draws.
 # Reviewed 2026-12-16: only tests of subnormal weights under gradual underflow were added.
-digest = "16cc1f6c808aef13a875e29fa72375b5c1d76201"
+# Reviewed 2026-12-16: adds an overflow regression test; filling is unchanged.
+digest = "f70646d2b9cbae3bb5b338319ff514a9239db182"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/python.rs"

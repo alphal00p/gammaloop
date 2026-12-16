@@ -2,6 +2,7 @@
 
 use crate::definition::CompiledBundle;
 use crate::events::PreparedEvent;
+use crate::processing::HistogramObservable;
 use crate::{Event, HistogramBinPosition, ObservableError, ObservableScalar, Result};
 use spenso::algebra::complex::Complex;
 
@@ -12,6 +13,61 @@ use spenso::algebra::complex::Complex;
 pub struct ObservableBinEntry<Scalar: ObservableScalar> {
     pub position: HistogramBinPosition,
     pub weight_modifier: Complex<Scalar>,
+}
+
+/// A named observable's classification of one event, with the event's normalized distances to
+/// every sharp boundary of that classification.
+/// See [`EventClassifier::classify_with_margin`] for the boundaries and their normalization.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObservableClassificationWithMargin<Scalar: ObservableScalar> {
+    /// The result of [`EventClassifier::classify`]: `None` for a rejected event.
+    pub entries: Option<Vec<ObservableBinEntry<Scalar>>>,
+    /// The smallest dimensionless distance to a sharp boundary, or `None` if no sharp boundary
+    /// applies to the event.
+    pub margin: Option<Scalar>,
+    /// Every individual dimensionless distance to an applicable sharp boundary (global selectors,
+    /// non-duplicate local selectors, and each sharp edge of every classified continuous bin),
+    /// retained without `min` reduction so smooth product kernels remain kink-free.
+    pub boundary_distances: Vec<Scalar>,
+}
+
+/// Nonnegative distances to every applicable sharp boundary of one classification.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BoundaryMargin<Scalar> {
+    distances: Vec<Scalar>,
+}
+
+impl<Scalar> Default for BoundaryMargin<Scalar> {
+    fn default() -> Self {
+        Self {
+            distances: Vec::new(),
+        }
+    }
+}
+
+impl<Scalar: ObservableScalar> BoundaryMargin<Scalar> {
+    pub(crate) fn include(&mut self, distances: impl IntoIterator<Item = Scalar>) {
+        self.distances.extend(distances);
+    }
+
+    pub(crate) fn minimum(&self) -> Option<Scalar> {
+        let mut smallest: Option<&Scalar> = None;
+        for distance in &self.distances {
+            if smallest.is_none_or(|current| distance < current) {
+                smallest = Some(distance);
+            }
+        }
+        smallest.cloned()
+    }
+
+    pub(crate) fn distances(&self) -> &[Scalar] {
+        &self.distances
+    }
+
+    pub(crate) fn into_parts(self) -> (Option<Scalar>, Vec<Scalar>) {
+        let minimum = self.minimum();
+        (minimum, self.distances)
+    }
 }
 
 /// A borrowed event prepared for classification against multiple named observables.
@@ -26,6 +82,8 @@ pub struct EventClassifier<'event, Scalar: ObservableScalar> {
     compiled: &'event CompiledBundle,
     prepared: PreparedEvent<'event, Scalar>,
     passes_global_selectors: bool,
+    /// The margin of every global selector, computed on first request.
+    global_selector_margin: Option<BoundaryMargin<Scalar>>,
 }
 
 impl<'event, Scalar: ObservableScalar> EventClassifier<'event, Scalar> {
@@ -39,6 +97,7 @@ impl<'event, Scalar: ObservableScalar> EventClassifier<'event, Scalar> {
             compiled,
             prepared,
             passes_global_selectors,
+            global_selector_margin: None,
         }
     }
 
@@ -46,6 +105,21 @@ impl<'event, Scalar: ObservableScalar> EventClassifier<'event, Scalar> {
     /// Histogram-specific selectors are applied separately by [`Self::classify`].
     pub fn passes_global_selectors(&self) -> bool {
         self.passes_global_selectors
+    }
+
+    /// Look up a named observable and prepare the clustering its quantity and selectors use.
+    fn prepared_observable(&mut self, name: &str) -> Result<&'event HistogramObservable> {
+        let compiled = self.compiled;
+        let observable = compiled
+            .histograms
+            .get(name)
+            .ok_or_else(|| ObservableError::UnknownObservable(name.to_owned()))?;
+        for handle in observable.required_clustering_handles() {
+            compiled
+                .clustering
+                .prepare_event(&mut self.prepared, handle);
+        }
+        Ok(observable)
     }
 
     /// Classify a named observable without inspecting or multiplying the event weight.
@@ -82,20 +156,135 @@ impl<'event, Scalar: ObservableScalar> EventClassifier<'event, Scalar> {
     /// Returns [`ObservableError::UnknownObservable`] for an unconfigured name,
     /// even if global selectors rejected the event.
     pub fn classify(&mut self, name: &str) -> Result<Option<Vec<ObservableBinEntry<Scalar>>>> {
-        let observable = self
-            .compiled
-            .histograms
-            .get(name)
-            .ok_or_else(|| ObservableError::UnknownObservable(name.to_owned()))?;
+        let observable = self.prepared_observable(name)?;
         if !self.passes_global_selectors {
             return Ok(None);
         }
-        for handle in observable.required_clustering_handles() {
-            self.compiled
-                .clustering
-                .prepare_event(&mut self.prepared, handle);
-        }
         Ok(observable.classify_event(&self.prepared))
+    }
+
+    /// The smallest normalized distance of the event to a sharp bound of a global value-range
+    /// selector, whether or not the selector passes; `None` without such a bound.
+    /// See [`Self::classify_with_margin`] for the normalization.
+    ///
+    /// ```
+    /// use feynkit_kinematics::FourMomentum;
+    /// use feynkit_observables::{Event, EventMetadata, EventProcessingRuntime,
+    ///     EventProcessingSettings};
+    /// use spenso::algebra::complex::Complex;
+    /// let settings: EventProcessingSettings = serde_json::from_str(r#"{
+    ///   "quantities": {"pt": {"type": "particle", "pdgs": [1], "quantity": "PT"}},
+    ///   "selectors": {"hard": {"quantity": "pt", "selector": "value_range", "min": 10.0}}
+    /// }"#)?;
+    /// let runtime = EventProcessingRuntime::from_settings(&settings)?;
+    /// let event = Event::new(vec![], vec![FourMomentum::from_args(13.0, 12.0, 0.0, 5.0)],
+    ///     vec![], vec![1], Complex::new(1.0, 0.0), EventMetadata::default())?;
+    /// // One-sided cuts are normalized by the magnitude of their bound: (12 - 10) / 10.
+    /// assert_eq!(runtime.event_classifier(&event).selector_boundary_margin(), Some(0.2));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn selector_boundary_margin(&mut self) -> Option<Scalar> {
+        self.ensure_global_selector_margin().minimum()
+    }
+
+    /// Every normalized distance of the event to a sharp bound of a global value-range selector,
+    /// retained individually without `min` reduction. See [`Self::selector_boundary_margin`].
+    pub fn selector_boundary_distances(&mut self) -> &[Scalar] {
+        self.ensure_global_selector_margin().distances()
+    }
+
+    fn ensure_global_selector_margin(&mut self) -> &BoundaryMargin<Scalar> {
+        if self.global_selector_margin.is_none() {
+            let compiled = self.compiled;
+            let mut margin = BoundaryMargin::default();
+            for selector in &compiled.selectors {
+                if let Some(handle) = selector.required_clustering_handle() {
+                    compiled
+                        .clustering
+                        .prepare_event(&mut self.prepared, handle);
+                }
+                selector.passes_with_margin(&self.prepared, &mut margin);
+            }
+            self.global_selector_margin = Some(margin);
+        }
+        self.global_selector_margin
+            .as_ref()
+            .expect("global selector margin was just initialized")
+    }
+
+    /// Classify a named observable as [`Self::classify`] does, together with the event's
+    /// normalized distance to the nearest sharp boundary of that classification.
+    ///
+    /// The margin is the smallest of these dimensionless distances:
+    /// - for every bound of a global or histogram-local value-range selector, whether or
+    ///   not the event passes: `|x - bound| / scale`. The scale is the selector's width
+    ///   `max - min` when it has both bounds, else the attainable extent beyond its single
+    ///   bound (`1 - min` for `CosTheta >= min`), else the magnitude of that bound, else one;
+    /// - for every classified continuous entry of a selected event, `|x - edge| / width` for
+    ///   each edge of its bin, with the uniform bin width of the histogram. Flow bins have a
+    ///   single edge, `x_min` or `x_max`, so this is `(x_min - x) / width` below the range.
+    ///
+    /// Distances use the transformed coordinate in the precision of the event, while bins
+    /// are assigned from its binary64 rounding. Within that rounding of an edge, the
+    /// classified side may therefore differ from the sign of `x - edge`; the margin is
+    /// nearly zero there either way.
+    ///
+    /// Only sharp boundaries count: values on both sides of them must be attainable by the
+    /// quantity. `CosTheta` lies in `[-1, 1]`, so an edge or bound at `-1` is never sharp, and
+    /// neither is `1` when the last bin includes its upper edge or a selector accepts `x <= 1`.
+    /// Transverse momentum, mass and `DeltaR` are never negative, so a lower edge or bound at
+    /// zero is not sharp either. Discrete coordinates, including the bins of moments
+    /// quantities, and count or discrete-range selectors have no continuous boundary, and a selector over several entries contributes every
+    /// entry's distance, which bounds the distance at which its decision can change.
+    ///
+    /// ```
+    /// use feynkit_kinematics::FourMomentum;
+    /// use feynkit_observables::{Event, EventMetadata, EventProcessingRuntime,
+    ///     EventProcessingSettings, HistogramBinPosition};
+    /// use spenso::algebra::complex::Complex;
+    /// let settings: EventProcessingSettings = serde_json::from_str(r#"{
+    ///   "quantities": {"cos": {"type": "particle", "pdgs": [6], "quantity": "CosTheta",
+    ///     "beam_pdg": 11}},
+    ///   "observables": {"hemispheres": {"quantity": "cos", "x_min": -1.0, "x_max": 1.0,
+    ///     "n_bins": 2, "include_upper_edge": true}}
+    /// }"#)?;
+    /// let runtime = EventProcessingRuntime::from_settings(&settings)?;
+    /// let top = |pz: f64| Event::new(
+    ///     vec![FourMomentum::from_args(1.0, 0.0, 0.0, 1.0)],
+    ///     vec![FourMomentum::from_args(2.0, (1.0 - pz * pz).sqrt(), 0.0, pz)],
+    ///     vec![11], vec![6], Complex::new(1.0, 0.0), EventMetadata::default());
+    /// let near_edge = top(0.25)?;
+    /// let classified = runtime.event_classifier(&near_edge).classify_with_margin("hemispheres")?;
+    /// assert_eq!(classified.entries.unwrap()[0].position, HistogramBinPosition::InRange(1));
+    /// assert!((classified.margin.unwrap() - 0.25).abs() < 1e-15);
+    /// // The forward direction is far from the only sharp edge, cos θ = 0.
+    /// let forward = top(1.0)?;
+    /// let classified = runtime.event_classifier(&forward).classify_with_margin("hemispheres")?;
+    /// assert_eq!(classified.margin, Some(1.0));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns [`ObservableError::UnknownObservable`] for an unconfigured name,
+    /// even if global selectors rejected the event.
+    pub fn classify_with_margin(
+        &mut self,
+        name: &str,
+    ) -> Result<ObservableClassificationWithMargin<Scalar>> {
+        let observable = self.prepared_observable(name)?;
+        let mut margin = self.ensure_global_selector_margin().clone();
+        let entries = observable.classify_event_with_margin(
+            &self.prepared,
+            self.passes_global_selectors,
+            &self.compiled.global_selector_names,
+            &mut margin,
+        );
+        let (minimum, boundary_distances) = margin.into_parts();
+        Ok(ObservableClassificationWithMargin {
+            entries,
+            margin: minimum,
+            boundary_distances,
+        })
     }
 }
 

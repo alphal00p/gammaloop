@@ -1882,6 +1882,13 @@ full-covariance histogram records the draw covariance of all moments. A nonfinit
 every modifier of its object nonfinite. Classification and accumulation share one entry
 boundary that omits nonfinite coordinates and modifiers; accumulation counts them as
 `nan_value_count`. Moment quantities cannot drive selectors and require `entry_selection = all`.
+`classify_with_margin` and `selector_boundary_margin` additionally report, at the event
+precision, the distance to the nearest sharp boundary that decides the result: active bin edges
+in units of the bin width, and selector bounds in units of the selected range or, for a one-sided
+bound, of the extent the quantity can reach beyond it. `boundary_distances` keeps every one of
+these distances without the minimum, counting a selector that is both global and local once.
+Edges that no value in the natural domain of the quantity can cross, such as `CosTheta` at ±1,
+do not count, and discrete binnings, including moment bins, have no margin.
 Committed receiving statistics, when present, are shared immutably across worker clones.
 Each pending moment family promotes independently to indexed storage at 75% occupancy of its
 configured slots, including when an incoming batch already reaches that occupancy. Promotion

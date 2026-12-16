@@ -2,7 +2,7 @@
 
 use crate::projections;
 use crate::quantities::{
-    BeamReference, MomentBasis, ResolvedQuantityComputation, ScalarProjection,
+    BeamReference, MomentBasis, ResolvedQuantityComputation, ScalarProjection, ValueDomain,
 };
 use crate::{CovarianceMode, HistogramEstimator, ObservableError, ObservableScalar, Result};
 use bincode_trait_derive::{Decode, Encode};
@@ -161,6 +161,21 @@ impl FilterQuantity {
             FilterQuantity::Py => Some(momentum.spatial.py.clone()),
             FilterQuantity::Pz => Some(momentum.spatial.pz.clone()),
             FilterQuantity::Mass => Some(momentum.mass_squared().norm().sqrt()),
+        }
+    }
+
+    /// Values attainable by construction: `CosTheta` is clamped to `[-1, 1]`, while transverse
+    /// momentum and mass are norms. Other components and rapidities are unbounded.
+    pub(crate) fn value_domain(&self) -> ValueDomain {
+        match self {
+            FilterQuantity::CosThetaP => ValueDomain::COSINE,
+            FilterQuantity::PT | FilterQuantity::Mass => ValueDomain::NON_NEGATIVE,
+            FilterQuantity::Energy
+            | FilterQuantity::Rapidity
+            | FilterQuantity::PseudoRapidity
+            | FilterQuantity::Px
+            | FilterQuantity::Py
+            | FilterQuantity::Pz => ValueDomain::UNBOUNDED,
         }
     }
 }
@@ -362,6 +377,13 @@ impl PairQuantity {
     ) -> Scalar {
         match self {
             PairQuantity::DeltaR => projections::delta_r(left, right),
+        }
+    }
+
+    /// Angular separations are non-negative.
+    pub(crate) fn value_domain(&self) -> ValueDomain {
+        match self {
+            PairQuantity::DeltaR => ValueDomain::NON_NEGATIVE,
         }
     }
 }
