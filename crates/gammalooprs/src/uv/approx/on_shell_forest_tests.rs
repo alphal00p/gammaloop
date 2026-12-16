@@ -1149,6 +1149,32 @@ pub(crate) fn three_loop_quark_fixture()
     Ok((oracle.graph, parent, child, root))
 }
 
+/// A completed MUV vertex inside an IR gluon self-energy inside an OS quark
+/// self-energy. Returns the chain from its innermost component outwards.
+pub(crate) fn soft_gluon_chain_fixture() -> Result<(Graph, [OwnedForestNode; 3], OwnedForestNode)> {
+    let oracle = ForestOracle::new(include_str!(
+        "../../../../../tests/resources/graphs/local_muv_vertex_in_soft_gluon_in_top_self_energy.dot"
+    ))?;
+    let node = |edges: &'static [usize], degree, scheme, topo_order| -> Result<_> {
+        let mut node = Component {
+            edges,
+            degree,
+            scheme,
+            on_shell: None,
+        }
+        .node(&oracle.graph)?;
+        node.topo_order = topo_order;
+        Ok(node)
+    };
+    let chain = [
+        node(&[3, 6, 7], 0, ApproximationType::MUV, 1)?,
+        node(&[3, 4, 5, 6, 7], 2, ApproximationType::IR, 2)?,
+        node(&[2, 3, 4, 5, 6, 7, 8, 9], 1, ApproximationType::OS, 3)?,
+    ];
+    let root = oracle.root();
+    Ok((oracle.graph, chain, root))
+}
+
 pub(crate) fn disjoint_quark_fixture()
 -> Result<(Graph, OwnedForestNode, OwnedForestNode, OwnedForestNode)> {
     let oracle = ForestOracle::new(include_str!(

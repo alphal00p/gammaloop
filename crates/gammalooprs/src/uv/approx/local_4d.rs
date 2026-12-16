@@ -14,7 +14,8 @@ use linnet::half_edge::subgraph::{Inclusion, InternalSubGraph, SuBitGraph, SubSe
 use serde::{Deserialize, Serialize};
 use spenso::structure::slot::{DummyAind, IsAbstractSlot};
 use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
-use symbolica::atom::{AtomCore, AtomView};
+use symbolica::atom::{AddView, AtomCore, AtomType, AtomView};
+use symbolica::coefficient::CoefficientView;
 use symbolica::prelude::*;
 
 use crate::debug_tags;
@@ -1008,11 +1009,11 @@ impl CanonicalUvSector {
                 full_expr
             };
         });
-        // Signed frame changes can leave opposite additive factors, including
-        // bases of integer powers. Choose one literal base without expanding
+        // Signed frame changes can leave opposite or rescaled additive factors,
+        // including bases of integer powers. Choose one literal base without expanding
         // numerator products or powers. Power bases are handled at the power
         // node so fractional powers retain their branch-sensitive original form.
-        let result = Self::canonicalize_additive_signs(result);
+        let result = Self::canonicalize_additive_content(result);
         // Sign normalization can regroup a split shell term, e.g. cancel the
         // projector branches of a completed OS child that an enclosing
         // degree-zero operation evaluated at a vanishing point. Account for
@@ -1023,35 +1024,25 @@ impl CanonicalUvSector {
         }
     }
 
-    fn canonicalize_additive_signs(result: Atom) -> Atom {
-        fn negate_add_terms(add: symbolica::atom::AddView<'_>) -> Atom {
-            let mut sum = Atom::Zero;
-            for term in add.iter() {
-                sum -= term;
-            }
-            sum
-        }
-
-        fn flatten_negated_add_summands(add: symbolica::atom::AddView<'_>) -> Atom {
+    /// Give every sum one literal scale: flatten numeric multiples of nested
+    /// sums and divide out the exact coefficient of the leading term. Two
+    /// factorizations which only place a sign or a common number differently
+    /// become identical, without distributing a numerator product or power.
+    fn canonicalize_additive_content(result: Atom) -> Atom {
+        fn flatten_scaled_summands(add: AddView<'_>) -> Atom {
             let mut sum = Atom::Zero;
             for term in add.iter() {
                 if let AtomView::Mul(product) = term {
                     let mut factors = product.iter();
                     if let (Some(first), Some(second), None) =
                         (factors.next(), factors.next(), factors.next())
+                        && let (scale @ AtomView::Num(_), AtomView::Add(inner))
+                        | (AtomView::Add(inner), scale @ AtomView::Num(_)) = (first, second)
                     {
-                        let negated_inner = match (first, second) {
-                            (coeff, AtomView::Add(inner)) | (AtomView::Add(inner), coeff)
-                                if i64::try_from(coeff) == Ok(-1) =>
-                            {
-                                Some(inner)
-                            }
-                            _ => None,
-                        };
-                        if let Some(inner) = negated_inner {
-                            sum += negate_add_terms(inner);
-                            continue;
+                        for term in inner.iter() {
+                            sum += term * scale;
                         }
+                        continue;
                     }
                 }
                 sum += term;
@@ -1059,17 +1050,57 @@ impl CanonicalUvSector {
             sum
         }
 
+        /// The coefficient of one summand, unless dividing by it could round.
+        fn exact_coefficient(term: AtomView<'_>) -> Option<Atom> {
+            let number = match term {
+                AtomView::Num(_) => Some(term),
+                AtomView::Mul(product) => product
+                    .iter()
+                    .find(|factor| matches!(factor, AtomView::Num(_))),
+                _ => None,
+            };
+            let Some(AtomView::Num(number)) = number else {
+                return Some(Atom::one());
+            };
+            matches!(
+                number.get_coeff_view(),
+                CoefficientView::Natural(..) | CoefficientView::Large(..)
+            )
+            .then(|| number.as_view().to_owned())
+        }
+
+        /// The scale of a sum and the sum divided by it. The order of summands
+        /// ignores their coefficients, so a scaled sum has the same leading term.
+        fn primitive(add: AddView<'_>) -> (Atom, Atom) {
+            let sum = flatten_scaled_summands(add);
+            let AtomView::Add(terms) = sum.as_view() else {
+                return (Atom::one(), sum);
+            };
+            let coefficients = terms
+                .iter()
+                .map(exact_coefficient)
+                .collect::<Option<Vec<_>>>();
+            let scale = match coefficients.as_deref() {
+                Some([leading, ..]) => leading.clone(),
+                _ => {
+                    let opposite = Atom::add_many(terms.iter().map(|term| -term));
+                    return if opposite < sum {
+                        (Atom::num(-1), opposite)
+                    } else {
+                        (Atom::one(), sum)
+                    };
+                }
+            };
+            let monic = Atom::add_many(terms.iter().map(|term| term / scale.as_view()));
+            (scale, monic)
+        }
+
         result.replace_map_bottom_up(|view, context, output| {
             if let AtomView::Add(add) = view
-                && context.parent_type != Some(symbolica::atom::AtomType::Pow)
+                && context.parent_type != Some(AtomType::Pow)
             {
-                let base = flatten_negated_add_summands(add);
-                if let AtomView::Add(base_add) = base.as_view() {
-                    let opposite = negate_add_terms(base_add);
-                    **output = if opposite < base { -opposite } else { base };
-                } else {
-                    **output = base;
-                }
+                let (scale, sum) = primitive(add);
+                **output = scale * sum;
                 return;
             }
             let AtomView::Pow(power) = view else {
@@ -1078,21 +1109,11 @@ impl CanonicalUvSector {
             let Ok(exponent) = i64::try_from(power.get_exp()) else {
                 return;
             };
-            let AtomView::Add(base_add) = power.get_base() else {
+            let AtomView::Add(base) = power.get_base() else {
                 return;
             };
-            let base = flatten_negated_add_summands(base_add);
-            if let AtomView::Add(base_add) = base.as_view() {
-                let opposite = negate_add_terms(base_add);
-                if opposite < base {
-                    **output =
-                        Atom::num(if exponent % 2 == 0 { 1 } else { -1 }) * opposite.pow(exponent);
-                    return;
-                }
-            }
-            if base.as_view() != power.get_base() {
-                **output = base.pow(exponent);
-            }
+            let (scale, sum) = primitive(base);
+            **output = scale.pow(exponent) * sum.pow(exponent);
         })
     }
 
@@ -12300,7 +12321,7 @@ mod tests {
     }
 
     #[test]
-    fn canonicalize_additive_signs_normalizes_factorizations_in_single_pass() {
+    fn canonicalize_additive_content_normalizes_factorizations_in_single_pass() {
         let a = Atom::var(symbol!("local_4d_sign_test::a"));
         let b = Atom::var(symbol!("local_4d_sign_test::b"));
         let c = Atom::var(symbol!("local_4d_sign_test::c"));
@@ -12311,11 +12332,11 @@ mod tests {
         // under repeated `expand_num`) must canonicalize identically and idempotently.
         let prod_lhs = -(&a - &b) * (&c - &d) + &e;
         let prod_rhs = (-&a + &b) * (&c - &d) + &e;
-        let canon_prod_lhs = CanonicalUvSector::canonicalize_additive_signs(prod_lhs.clone());
-        let canon_prod_rhs = CanonicalUvSector::canonicalize_additive_signs(prod_rhs);
+        let canon_prod_lhs = CanonicalUvSector::canonicalize_additive_content(prod_lhs.clone());
+        let canon_prod_rhs = CanonicalUvSector::canonicalize_additive_content(prod_rhs);
         assert_eq!(canon_prod_lhs, canon_prod_rhs);
         assert_eq!(
-            CanonicalUvSector::canonicalize_additive_signs(canon_prod_lhs.clone()),
+            CanonicalUvSector::canonicalize_additive_content(canon_prod_lhs.clone()),
             canon_prod_lhs
         );
         assert_eq!((&canon_prod_lhs - &prod_lhs).expand(), Atom::Zero);
@@ -12324,22 +12345,51 @@ mod tests {
         let flat_lhs = &a - &b + &c;
         let flat_rhs = -(-&a + &b) + &c;
         assert_eq!(
-            CanonicalUvSector::canonicalize_additive_signs(flat_lhs),
-            CanonicalUvSector::canonicalize_additive_signs(flat_rhs)
+            CanonicalUvSector::canonicalize_additive_content(flat_lhs),
+            CanonicalUvSector::canonicalize_additive_content(flat_rhs)
         );
 
         // Opposite additive factorizations and odd/even powers map to identical
         // canonical forms without expanding products.
         let lhs = (&a - &b) * (&c - &d).pow(3) + (&a + &c).pow(2);
         let rhs = -(-&a + &b) * (-&c + &d).pow(3) * Atom::num(-1) + (-&a - &c).pow(2);
-        let canon_lhs = CanonicalUvSector::canonicalize_additive_signs(lhs.clone());
-        let canon_rhs = CanonicalUvSector::canonicalize_additive_signs(rhs);
+        let canon_lhs = CanonicalUvSector::canonicalize_additive_content(lhs.clone());
+        let canon_rhs = CanonicalUvSector::canonicalize_additive_content(rhs);
         assert_eq!(canon_lhs, canon_rhs);
         assert_eq!(
-            CanonicalUvSector::canonicalize_additive_signs(canon_lhs.clone()),
+            CanonicalUvSector::canonicalize_additive_content(canon_lhs.clone()),
             canon_lhs
         );
         assert_eq!((&canon_lhs - &lhs).expand(), Atom::Zero);
+
+        // Collecting a nested sum can move its common number, as a ghost triangle
+        // inside the top self-energy does between the source and its projection.
+        let two = Atom::num(2);
+        let source = -&e * (&d * (-(&two * &a) - &two * &b + &two * &c) + &two * &a * &c);
+        let projected = &e * (-(&two * &d) * (-&a - &b + &c) - &two * &a * &c);
+        assert_ne!(source, projected);
+        let canonical = CanonicalUvSector::canonicalize_additive_content(source.clone());
+        assert_eq!(
+            canonical,
+            CanonicalUvSector::canonicalize_additive_content(projected)
+        );
+        assert_eq!((&canonical - &source).expand(), Atom::Zero);
+        // A different relative number is a different numerator.
+        assert_ne!(
+            canonical,
+            CanonicalUvSector::canonicalize_additive_content(
+                -&e * (&d * (-(&two * &a) - &two * &b + &two * &c) + &a * &c)
+            )
+        );
+        // Inexact coefficients keep their digits; only the sign is chosen.
+        let inexact = (&a * Atom::num(0.3) + &two * &b) * &c;
+        let opposite = -(-(&a * Atom::num(0.3)) - &two * &b) * &c;
+        let canonical = CanonicalUvSector::canonicalize_additive_content(inexact.clone());
+        assert_eq!(
+            canonical,
+            CanonicalUvSector::canonicalize_additive_content(opposite)
+        );
+        assert_eq!(canonical.expand(), inexact.expand());
     }
 }
 

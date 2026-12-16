@@ -998,6 +998,37 @@ mod tests {
             .assert_nested_physical_families(on_shell_forest_tests::nested_quark_fixture(true)?)
     }
 
+    /// A completed vertex and gluon subtraction reaches the OS projector as a
+    /// factorized numerator over its point. Canonical projection certifies that
+    /// numerator before any of the three contours is closed.
+    #[test]
+    fn muv_vertex_in_ir_gluon_in_os_quark_physical_families_project_to_cff() -> Result<()> {
+        test_initialise()?;
+        let (mut graph, chain, root) = on_shell_forest_tests::soft_gluon_chain_fixture()?;
+        let settings = UVgenerationSettings {
+            generate_integrated: false,
+            ..Default::default()
+        };
+        let mut completed = Full4dCts::from_factorized_local(&Local4dCts::root());
+        let mut local = Local4dCts::root();
+        let mut given = &root;
+        for current in &chain {
+            let ctx = UVCtx::new(&graph, &graph.model, &settings);
+            local = uv_limit(&completed, &ctx, current, given, current, given)?;
+            completed = Full4dCts::from_factorized_local(&local);
+            given = current;
+        }
+        let mut context = Local4dProjectionContext {
+            certify_denominator_reconstruction: true,
+            ..Default::default()
+        };
+        context
+            .assert_physical_family(&mut graph, &local, chain.len())
+            .map_err(|error| eyre!("{}: {error:#}", graph.name))?;
+        assert!(context.denominator_reconstruction_certificates > 0);
+        Ok(())
+    }
+
     #[test]
     fn disjoint_os_quark_physical_families_project_to_cff() -> Result<()> {
         test_initialise()?;
