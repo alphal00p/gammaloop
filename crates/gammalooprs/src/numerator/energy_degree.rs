@@ -22,6 +22,39 @@ use crate::uv::UltravioletGraph;
 // Bound native CFF trials while sharing the same budget for hard and soft dispatch.
 const ENERGY_ASSIGNMENT_PROPOSAL_BUDGET: usize = 3;
 
+// Native CFF localizes a loop energy through its last denominator only up to
+// this degree; a higher degree leaves an unlocalized contact quotient.
+const LOCALIZABLE_CONTACT_DEGREE: usize = 2;
+
+/// Ranks a soft-momentum routing proposal, lowest first.
+///
+/// The leading key is the total degree above [`LOCALIZABLE_CONTACT_DEGREE`] on
+/// the edges that bound the CFF source, so routings that every denominator can
+/// localize precede those pushing an edge to degree three. Initial-state cut
+/// edges are external aliases of that source and carry no contact capacity.
+/// The descending degree envelope of all active edges then orders the rest.
+fn soft_routing_rank(
+    degrees: &EnergyPowerCapMap<EnergyReference>,
+    active_edges: &BTreeSet<EdgeIndex>,
+    cut_edges: &BTreeSet<EdgeIndex>,
+) -> (usize, Vec<usize>) {
+    let degree = |edge: &EdgeIndex| {
+        degrees
+            .degrees
+            .get(&EnergyReference::Physical(*edge))
+            .copied()
+            .unwrap_or(0)
+    };
+    let contact_excess = active_edges
+        .iter()
+        .filter(|edge| !cut_edges.contains(edge))
+        .map(|edge| degree(edge).saturating_sub(LOCALIZABLE_CONTACT_DEGREE))
+        .sum();
+    let mut envelope = active_edges.iter().map(degree).collect::<Vec<_>>();
+    envelope.sort_unstable_by(|left, right| right.cmp(left));
+    (contact_excess, envelope)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EnergyPowerCapMap<K = EdgeIndex> {
     degrees: BTreeMap<K, usize>,
@@ -2078,19 +2111,15 @@ impl Graph {
                 .collect::<Result<Vec<_>, _>>()?,
         );
         let mut proposals = planned.soft_momentum_assignments(&alternatives)?;
+        let cut_edges = self
+            .iter_edges_of(&self.initial_state_cut)
+            .map(|(_, edge, _)| edge)
+            .collect::<BTreeSet<_>>();
         proposals.sort_by_cached_key(|(degrees, assignments)| {
-            let mut envelope = active_edges
-                .iter()
-                .map(|edge| {
-                    degrees
-                        .degrees
-                        .get(&EnergyReference::Physical(*edge))
-                        .copied()
-                        .unwrap_or(0)
-                })
-                .collect::<Vec<_>>();
-            envelope.sort_unstable_by(|left, right| right.cmp(left));
-            (envelope, assignments.clone())
+            (
+                soft_routing_rank(degrees, &active_edges, &cut_edges),
+                assignments.clone(),
+            )
         });
         // The bounded search uses the certified basis/Pareto class only to
         // propose candidates. Actual native map count selects between them before
@@ -2291,15 +2320,15 @@ impl Graph {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use crate::dot;
     use crate::graph::{Graph, LMBext};
     use crate::initialisation::test_initialise;
     use crate::momentum::SignOrZero;
     use crate::numerator::energy_degree::{
-        EnergyCandidateFamily, EnergyPowerAnalysisError, EnergyPowerAnalyzer, EnergyReference,
-        EquivalentEnergyCandidates,
+        EnergyCandidateFamily, EnergyPowerAnalysisError, EnergyPowerAnalyzer, EnergyPowerCapMap,
+        EnergyReference, EquivalentEnergyCandidates, soft_routing_rank,
     };
     use crate::utils::symbols::{UvDenominatorClassId, UvMomentumProvenanceRole};
     use crate::utils::{GS, W_};
@@ -3575,5 +3604,33 @@ mod tests {
                 assert_eq!(collapsed.collect_factors(), expression.collect_factors());
             }
         }
+    }
+
+    #[test]
+    fn soft_routing_rank_tries_localizable_contacts_before_cut_alias_degree() {
+        let degrees = |pairs: &[(usize, usize)]| EnergyPowerCapMap {
+            degrees: pairs
+                .iter()
+                .map(|(edge, degree)| (EnergyReference::Physical(EdgeIndex(*edge)), *degree))
+                .collect(),
+        };
+        let active = (0..4).map(EdgeIndex).collect::<BTreeSet<_>>();
+        let cut = [EdgeIndex(0), EdgeIndex(1)]
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let rank = |pairs: &[(usize, usize)]| soft_routing_rank(&degrees(pairs), &active, &cut);
+
+        // Routing the soft energy onto a cut alias keeps both CFF edges
+        // localizable, although its full envelope (4, 2, 2, 0) exceeds the
+        // loop routing's (3, 3, 1, 0).
+        let through_cut = rank(&[(0, 4), (2, 2), (3, 2)]);
+        let through_loop = rank(&[(0, 1), (2, 3), (3, 3)]);
+        assert_eq!(through_cut, (0, vec![4, 2, 2, 0]));
+        assert_eq!(through_loop, (2, vec![3, 3, 1, 0]));
+        assert!(through_cut < through_loop);
+        // Localizable routings keep the envelope order; the excess sums every
+        // degree above two.
+        assert!(rank(&[(2, 1), (3, 2)]) < rank(&[(2, 2), (3, 2)]));
+        assert_eq!(rank(&[(1, 5), (2, 3), (3, 4)]).0, 3);
     }
 }

@@ -2343,3 +2343,56 @@ fn contracted_uv_source_directions_use_late_residue_key_selectors() -> Result<()
     );
     Ok(())
 }
+
+#[test]
+fn soft_routing_selection_skips_unlocalized_energy_contacts() -> Result<()> {
+    use super::residue_localizer::{is_unlocalized_energy_contact, select_fewest_source_maps};
+    use color_eyre::Report;
+    use three_dimensional_reps::GenerationError;
+
+    // The production report wraps the native error in graph context.
+    let unlocalized = || {
+        Report::new(GenerationError::UnlocalizedEnergyContact {
+            variable: 2,
+            power: 1,
+        })
+        .wrap_err("cff expression generation failed for a soft routing proposal")
+    };
+    assert!(is_unlocalized_energy_contact(&unlocalized()));
+    assert!(!is_unlocalized_energy_contact(&eyre!("unrelated failure")));
+    // `None` marks a routing that leaves an unlocalized contact.
+    let generate = |_: usize, proposal: &Option<usize>| proposal.ok_or_else(unlocalized);
+
+    let selected =
+        select_fewest_source_maps([None, Some(5), None, Some(3), Some(3)], generate, |maps| {
+            *maps
+        })?
+        .expect("a later proposal localizes");
+    assert_eq!((selected.index, selected.source_maps), (3, 3));
+    assert_eq!(selected.proposal, Some(3));
+
+    let error = select_fewest_source_maps([None, None], generate, |maps| *maps)
+        .err()
+        .expect("no proposal localizes");
+    assert!(is_unlocalized_energy_contact(&error));
+    assert!(
+        select_fewest_source_maps(Vec::<Option<usize>>::new(), generate, |maps| *maps)?.is_none()
+    );
+
+    // Any other generation failure still aborts the selection.
+    let error = select_fewest_source_maps(
+        [false, true],
+        |_, localizable: &bool| {
+            if *localizable {
+                Ok(1)
+            } else {
+                Err(eyre!("unrelated failure"))
+            }
+        },
+        |maps| *maps,
+    )
+    .err()
+    .expect("unrelated errors are not skipped");
+    assert!(!is_unlocalized_energy_contact(&error));
+    Ok(())
+}

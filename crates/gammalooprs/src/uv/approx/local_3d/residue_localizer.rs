@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use color_eyre::Result;
+use color_eyre::{Report, Result};
 use eyre::eyre;
 use linnet::half_edge::{
     involution::{EdgeIndex, EdgeVec, Orientation},
@@ -11,7 +11,7 @@ use linnet::half_edge::{
 };
 use symbolica::atom::Atom;
 use three_dimensional_reps::{
-    CffGenerationContext, Generate3DExpressionOptions, GeneratedThreeDExpression,
+    CffGenerationContext, Generate3DExpressionOptions, GeneratedThreeDExpression, GenerationError,
 };
 
 use crate::{
@@ -561,37 +561,47 @@ impl<'a> Localizer<'a> {
         contract_edges.sort_unstable();
         contract_edges.dedup();
         let setup_time = setup_started.elapsed();
-        let mut selected: Option<(usize, usize, Vec<Atom>, GeneratedThreeDExpression)> = None;
-        for (proposal, numerator) in proposals.into_iter().enumerate() {
-            let started = std::time::Instant::now();
-            let analysis = numerator
-                .iter()
-                .fold(Atom::one(), |product, factor| product * factor);
-            let generated = graph.generate_raw_3d_expression_for_integrand(
-                &contract_edges,
-                &options,
-                Some(&analysis),
-            )?;
-            let map_count = generated.expression.orientations.len();
-            debug_tags!(#generation, #profile, #uv, #summary;
-                stage = "outer_cff_routing_proposal",
-                proposal,
-                native_source_maps = map_count,
-                bounds = ?generated.source_energy_degree_bounds,
-                elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
-                "Scored bounded soft-momentum routing proposal"
-            );
-            // These are actual native source rows. Selected host/map branches
-            // can differ after cuts; rank proposal order only breaks count ties.
-            if selected
-                .as_ref()
-                .is_none_or(|(best, _, _, _)| map_count < *best)
-            {
-                selected = Some((map_count, proposal, numerator, generated));
-            }
-        }
-        let (native_source_maps, selected_proposal, numerator, generated) =
-            selected.expect("soft routing always supplies a baseline");
+        // These are actual native source rows. Selected host/map branches
+        // can differ after cuts; rank proposal order only breaks count ties.
+        let SelectedProposal {
+            source_maps: native_source_maps,
+            index: selected_proposal,
+            proposal: numerator,
+            generated,
+        } = select_fewest_source_maps(
+            proposals,
+            |proposal, numerator: &Vec<Atom>| {
+                let started = std::time::Instant::now();
+                let analysis = numerator
+                    .iter()
+                    .fold(Atom::one(), |product, factor| product * factor);
+                let generated = graph.generate_raw_3d_expression_for_integrand(
+                    &contract_edges,
+                    &options,
+                    Some(&analysis),
+                );
+                match &generated {
+                    Ok(generated) => debug_tags!(#generation, #profile, #uv, #summary;
+                        stage = "outer_cff_routing_proposal",
+                        proposal,
+                        native_source_maps = generated.expression.orientations.len(),
+                        bounds = ?generated.source_energy_degree_bounds,
+                        elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+                        "Scored bounded soft-momentum routing proposal"
+                    ),
+                    Err(error) => debug_tags!(#generation, #profile, #uv, #summary;
+                        stage = "outer_cff_routing_proposal",
+                        proposal,
+                        error = %error,
+                        elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+                        "Rejected bounded soft-momentum routing proposal"
+                    ),
+                }
+                generated
+            },
+            |generated: &GeneratedThreeDExpression| generated.expression.orientations.len(),
+        )?
+        .expect("soft routing always supplies a baseline");
         // This enclosing timer includes every discarded proposal, including
         // preparation and destruction. The nested raw-generation event keeps
         // the winner's native generation separate from selection overhead.
@@ -825,4 +835,66 @@ impl<'a> Localizer<'a> {
             Atom::one()
         }
     }
+}
+
+/// The generated soft-momentum routing proposal with the fewest native
+/// source maps.
+pub(super) struct SelectedProposal<P, G> {
+    pub(super) source_maps: usize,
+    pub(super) index: usize,
+    pub(super) proposal: P,
+    pub(super) generated: G,
+}
+
+/// Generates every proposal and keeps the one with the fewest native source
+/// maps; earlier proposals win ties.
+///
+/// A routing can leave a loop energy whose last denominator carries more than
+/// two powers, which no contact term localizes. Such a proposal is skipped, and
+/// its error is returned only when no proposal localizes. Every other
+/// generation error aborts the selection.
+pub(super) fn select_fewest_source_maps<P, G>(
+    proposals: impl IntoIterator<Item = P>,
+    mut generate: impl FnMut(usize, &P) -> Result<G>,
+    source_maps: impl Fn(&G) -> usize,
+) -> Result<Option<SelectedProposal<P, G>>> {
+    let mut selected: Option<SelectedProposal<P, G>> = None;
+    let mut unlocalized = None;
+    for (index, proposal) in proposals.into_iter().enumerate() {
+        let generated = match generate(index, &proposal) {
+            Ok(generated) => generated,
+            Err(error) if is_unlocalized_energy_contact(&error) => {
+                unlocalized = Some(error);
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let count = source_maps(&generated);
+        if selected
+            .as_ref()
+            .is_none_or(|best| count < best.source_maps)
+        {
+            selected = Some(SelectedProposal {
+                source_maps: count,
+                index,
+                proposal,
+                generated,
+            });
+        }
+    }
+    match (selected, unlocalized) {
+        (None, Some(error)) => Err(error),
+        (selected, _) => Ok(selected),
+    }
+}
+
+/// Recognizes the native CFF rejection of an unlocalized energy contact
+/// anywhere in a contextual error chain.
+pub(super) fn is_unlocalized_energy_contact(error: &Report) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<GenerationError>(),
+            Some(GenerationError::UnlocalizedEnergyContact { .. })
+        )
+    })
 }
