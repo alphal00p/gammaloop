@@ -294,8 +294,18 @@ impl RadialRootObservation {
 ///
 /// At an exhausted sign bracket, the energy residual target is augmented by the energy
 /// change across that one representable radius interval: `|f| <= tau*epsilon*E_cm + |f'|*width`.
-/// Acceptance also requires local sign/slope consistency. This is a numerical root-resolution check under the solver's
-/// continuity assumption, not a forward-error bound for an arbitrary callback.
+/// Acceptance also requires local sign/slope consistency, and a residual of at most half the depth
+/// of the center, as in direct convergence. This is a numerical root-resolution check under the
+/// solver's continuity assumption, not a forward-error bound for an arbitrary callback.
+///
+/// The roundoff of an energy sum scales with the magnitude `S(r)` of its terms, which can exceed
+/// `E_cm` at any precision. A caller which knows `S` supplies it to
+/// [`Self::solve_with_magnitude`]. The target then grows to
+/// `|f| <= tau*epsilon*(E_cm + S(r)) + |f'|*width`, provided that the Newton correction is
+/// resolved: `4 |f/f'| <= sqrt(epsilon) * r`. The consistency probes then lie outside the
+/// roundoff, and the root keeps about half of the active digits. A noisier root still fails, so a
+/// higher precision decides it.
+///
 /// If the last candidate remains uncertified, the other exhausted-bracket endpoint
 /// is checked under the same policy, without changing any already accepted result.
 ///
@@ -356,6 +366,7 @@ impl RadialRootDiagnostics {
         self.current_occurrences.clear();
     }
 
+    /// Solve for a function whose terms are at most of the order of `e_cm`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn solve<T: FloatLike>(
         &mut self,
@@ -363,6 +374,34 @@ impl RadialRootDiagnostics {
         inside_radius: &F<T>,
         outside_radius_guess: &F<T>,
         f_x_and_df_x: impl Fn(&F<T>) -> (F<T>, F<T>),
+        tolerance: &F<T>,
+        max_iterations: usize,
+        max_bracket_expansions: usize,
+        e_cm: &F<T>,
+    ) -> Result<NewtonIterationResult<T>, SafeguardedNewtonError<T>> {
+        self.solve_with_magnitude(
+            identity,
+            inside_radius,
+            outside_radius_guess,
+            f_x_and_df_x,
+            F::zero,
+            tolerance,
+            max_iterations,
+            max_bracket_expansions,
+            e_cm,
+        )
+    }
+
+    /// Solve for a function whose terms sum in magnitude to `magnitude(r)`, which can exceed
+    /// `e_cm`. The magnitude is evaluated only for the endpoints of an exhausted bracket.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn solve_with_magnitude<T: FloatLike>(
+        &mut self,
+        identity: &RadialRootIdentity,
+        inside_radius: &F<T>,
+        outside_radius_guess: &F<T>,
+        f_x_and_df_x: impl Fn(&F<T>) -> (F<T>, F<T>),
+        magnitude: impl Fn(&F<T>) -> F<T>,
         tolerance: &F<T>,
         max_iterations: usize,
         max_bracket_expansions: usize,
@@ -425,10 +464,21 @@ impl RadialRootDiagnostics {
         // divided by the derivative by at most that width; no fixed ulp multiplier is used.
         let accepts_resolution =
             |candidate: &NewtonIterationResult<T>, observation: &RadialRootObservation| {
-                let resolution_residual_limit = inside_radius.epsilon() * tolerance * e_cm
-                    + candidate.derivative_at_solution.abs() * &bracket_width;
-                let accepted = bracket_is_exhausted
-                    && is_finite(&resolution_residual_limit)
+                if !bracket_is_exhausted {
+                    return false;
+                }
+                let residual = candidate.error_of_function.abs();
+                let derivative = candidate.derivative_at_solution.abs();
+                let epsilon = inside_radius.epsilon();
+                let roundoff = &epsilon * tolerance;
+                let mut resolution_residual_limit = &roundoff * e_cm + &derivative * &bracket_width;
+                let correction_is_resolved = &residual * residual.from_i64(4)
+                    <= epsilon.sqrt() * &derivative * candidate.solution.abs();
+                if correction_is_resolved {
+                    resolution_residual_limit += roundoff * magnitude(&candidate.solution);
+                }
+                let half_center_depth = -f_x_and_df_x(inside_radius).0 / residual.from_i64(2);
+                let accepted = is_finite(&resolution_residual_limit)
                     && observation.values_are_finite()
                     && observation.bracket_is_valid
                     && candidate.solution > inside_radius.zero()
@@ -437,7 +487,8 @@ impl RadialRootDiagnostics {
                         .local_consistency
                         .as_ref()
                         .is_some_and(|consistency| consistency.is_valid)
-                    && candidate.error_of_function.abs() <= resolution_residual_limit;
+                    && residual <= resolution_residual_limit
+                    && residual <= half_center_depth;
                 if accepted {
                     debug!(
                         radial_root = %identity,
@@ -1404,6 +1455,176 @@ mod tests {
             !LocalRootConsistency::check(&result, &F(0.0), &function).is_valid,
             "an exhausted bracket and a sufficiently small residual do not certify a discontinuity"
         );
+    }
+
+    /// A linear energy sum whose terms round to `residual` on either side of its root, as captured
+    /// at an exhausted bracket. The center is at `radius = 0` with the given depth.
+    struct CapturedRoot<T: FloatLike> {
+        root: F<T>,
+        depth: F<T>,
+        residual: F<T>,
+    }
+
+    impl<T: FloatLike> CapturedRoot<T> {
+        fn new(root: &F<T>, derivative: &F<T>, residual: F<T>) -> Self {
+            Self {
+                root: root.clone(),
+                depth: root * derivative,
+                residual,
+            }
+        }
+
+        fn derivative(&self) -> F<T> {
+            &self.depth / &self.root
+        }
+
+        fn evaluate(&self, radius: &F<T>) -> (F<T>, F<T>) {
+            let derivative = self.derivative();
+            let value = if radius == &radius.zero() {
+                -self.depth.clone()
+            } else {
+                let offset = (radius - &self.root) * &derivative;
+                if radius < &self.root {
+                    offset - &self.residual
+                } else {
+                    offset + &self.residual
+                }
+            };
+            (value, derivative)
+        }
+
+        /// Solve with the smallest magnitude that a ray with this derivative can have.
+        fn solve(
+            &self,
+            diagnostics: &mut RadialRootDiagnostics,
+            magnitude: impl Fn(&F<T>) -> F<T>,
+        ) -> Result<NewtonIterationResult<T>, SafeguardedNewtonError<T>> {
+            let two = self.root.from_i64(2);
+            diagnostics.solve_with_magnitude(
+                &RadialRootIdentity::new("captured threshold root".into()),
+                &self.root.zero(),
+                &(&self.root * two),
+                |radius| self.evaluate(radius),
+                magnitude,
+                &self.root.from_i64(ROOT_TOLERANCE),
+                40,
+                64,
+                &self.root.from_i64(500),
+            )
+        }
+
+        fn assert_resolved_only_with_its_magnitude(&self) {
+            let error = self
+                .solve(&mut RadialRootDiagnostics::default(), F::zero)
+                .unwrap_err();
+            let SafeguardedNewtonError::DidNotConverge {
+                lower_bound,
+                upper_bound,
+                ..
+            } = error
+            else {
+                panic!("expected an exhausted bracket, got {error:?}");
+            };
+            let midpoint = (&lower_bound + &upper_bound) / self.root.from_i64(2);
+            assert!(midpoint == lower_bound || midpoint == upper_bound);
+
+            let resolved = self
+                .solve(&mut RadialRootDiagnostics::default(), |radius| {
+                    radius * self.derivative()
+                })
+                .unwrap();
+            assert!(resolved.solution == lower_bound || resolved.solution == upper_bound);
+            assert!((&resolved.solution - &self.root).abs() <= upper_bound - lower_bound);
+            let strict_limit =
+                self.root.epsilon() * self.root.from_i64(ROOT_TOLERANCE) * self.root.from_i64(500);
+            assert!(resolved.error_of_function.abs() > strict_limit);
+        }
+    }
+
+    /// GL004 in an ultraviolet limit, captured at `f64` with `e_cm = 500`.
+    #[test]
+    fn roundoff_magnitude_resolves_a_captured_f64_threshold_root() {
+        CapturedRoot::new(
+            &F(1647.205332209585),
+            &F(0.15870839299027484),
+            F(8.640199666842818e-12),
+        )
+        .assert_resolved_only_with_its_magnitude();
+    }
+
+    /// GL115_b in an infrared limit, captured at the last precision with `e_cm = 500`. No higher
+    /// precision could rescue this root.
+    #[test]
+    fn roundoff_magnitude_resolves_a_captured_arb_threshold_root() {
+        CapturedRoot::new(
+            &F::<ArbPrec>::from_f64(411.618983),
+            &F::from_f64(1.214715),
+            F("9.174354e-297".parse::<ArbPrec>().unwrap()),
+        )
+        .assert_resolved_only_with_its_magnitude();
+    }
+
+    /// A magnitude of any size never admits a residual beyond half the depth of the center.
+    #[test]
+    fn roundoff_magnitude_does_not_admit_a_residual_beyond_half_the_center_depth() {
+        let residual = F(8.640199666842818e-12);
+        let solve = |depth| {
+            CapturedRoot {
+                root: F(1647.205332209585),
+                depth,
+                residual,
+            }
+            .solve(&mut RadialRootDiagnostics::default(), |_| F(1e300))
+        };
+        // The slope is set by the depth. This residual is resolved for the first depth only.
+        assert!(solve(F(1.0)).is_ok());
+        assert!(solve(residual * F(1.9)).is_err());
+
+        // The bracket is one representable interval next to the center.
+        let error = RadialRootDiagnostics::default()
+            .solve_with_magnitude(
+                &RadialRootIdentity::new("center of an exhausted bracket".into()),
+                &F(0.0),
+                &F(f64::from_bits(1)),
+                |x| (F(1e300) * x - F(1e-100), F(1e300)),
+                |_| F(1e300),
+                &F(ROOT_TOLERANCE as f64),
+                2000,
+                64,
+                &F(1.0),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            SafeguardedNewtonError::DidNotConverge { .. }
+        ));
+    }
+
+    /// Roundoff that hides more than half of the digits of the root still requires a higher
+    /// precision, even when the stated magnitude explains it.
+    #[test]
+    fn roundoff_magnitude_leaves_an_unresolved_root_to_a_higher_precision() {
+        fn solve<T: FloatLike>(
+            diagnostics: &mut RadialRootDiagnostics,
+            relative_noise: f64,
+        ) -> Result<NewtonIterationResult<T>, SafeguardedNewtonError<T>> {
+            // The same noise in units of each roundoff.
+            let root = F::<T>::from_f64(0.75);
+            let noise =
+                F::<T>::from_f64(relative_noise) / F::from_f64(f64::EPSILON) * root.epsilon();
+            CapturedRoot::new(&root, &root.from_i64(500), noise * root.from_i64(375))
+                .solve(diagnostics, |_| root.from_i64(1_000_000_000_000))
+        }
+
+        // The boundary is a relative Newton correction of sqrt(epsilon) / 4, about 3.7e-9.
+        let mut diagnostics = RadialRootDiagnostics::default();
+        assert!(solve::<f64>(&mut diagnostics, 3e-9).is_ok());
+        let mut diagnostics = RadialRootDiagnostics::default();
+        assert!(matches!(
+            solve::<f64>(&mut diagnostics, 5e-9),
+            Err(SafeguardedNewtonError::DidNotConverge { .. })
+        ));
+        assert!(solve::<f128>(&mut diagnostics, 5e-9).is_ok());
     }
 
     #[test]

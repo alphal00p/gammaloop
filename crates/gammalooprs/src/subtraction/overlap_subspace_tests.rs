@@ -3,6 +3,7 @@ use crate::cff::VertexSet;
 use crate::cff::esurface::{Esurface, esurface_value_is_strictly_inside};
 use crate::dot;
 use crate::initialisation::test_initialise;
+use crate::momentum::sample::ExternalIndex;
 use crate::momentum::{FourMomentum, Rotatable, RotationMethod};
 use crate::utils::newton_solver::{RadialRootDiagnostics, RadialRootIdentity};
 use crate::utils::{ArbPrec, FloatLike};
@@ -615,6 +616,98 @@ fn every_accepted_center_opens_the_threshold_root_bracket() {
         }
         assert!(accepted_below_tolerance > 0);
     }
+}
+
+/// A threshold with a fixed complement of two loop momenta which are far above `e_cm` and cancel
+/// in `k1 + k2`. The roundoff of the routed momentum then exceeds the tolerance in units of `e_cm`
+/// at every precision, even when the radial energy `r |f'|` is added to `e_cm`.
+#[test]
+fn threshold_roots_converge_far_in_the_ultraviolet() {
+    fn failures_with_radial_energy<T: FloatLike>(fixture: &CancellingComplement) -> usize {
+        let zero = F::<T>::default();
+        let f = |value: i64| zero.from_i64(value);
+        let e_cm = f(500);
+        let tolerance = F::from_f64(fixture.settings.subtraction.radial_root_residual_tolerance);
+        let origin = || ThreeMomentum::new(zero.clone(), zero.clone(), zero.clone());
+        // The energies are |k0| and |k0 + k1 + k2|, up to the sign of k0.
+        let surface = Esurface {
+            energies: vec![EdgeIndex::from(2), EdgeIndex::from(5)],
+            external_shift: vec![(EdgeIndex::from(0), -1)],
+            vertex_set: VertexSet::dummy(),
+        };
+        let mut failures = 0;
+        for draw in 0..400 {
+            let boost = ThreeMomentum::new(f(60), f(-41), f(23));
+            let large = ThreeMomentum::new(f(1_600_000 + 37 * draw), f(-900_000), f(700_000));
+            let half = boost.clone() * (zero.one() / f(2));
+            let displacement = LoopMomenta::from_iter([
+                ThreeMomentum::new(f(3 + draw % 7), f(5), f(-2)),
+                boost.clone() - large.clone(),
+                large,
+            ]);
+            let route = &fixture.lmbs[LmbIndex::from(0)].edge_signatures[EdgeIndex::from(5)];
+            // The two energies share the boost, so their sum is smallest halfway.
+            let sign = if route.internal[LoopIndex(0)] == route.internal[LoopIndex(1)] {
+                -zero.one()
+            } else {
+                zero.one()
+            };
+            let center = LoopMomenta::from_iter([half * &sign, origin(), origin()]);
+            // The pair has an invariant mass of e_cm.
+            let mut externals = CancellingComplement::externals::<T>(0.0);
+            externals[ExternalIndex(0)].temporal.value =
+                (boost.norm_squared() + &e_cm * &e_cm).sqrt();
+            let masses = fixture.masses();
+            let ray = surface.subspace_ray(
+                &displacement,
+                &center,
+                &externals,
+                &masses,
+                &fixture.subspace,
+                &fixture.lmbs,
+                &fixture.graph,
+            );
+            let identity = RadialRootIdentity::new("ultraviolet threshold".to_string());
+            let solve = |magnitude: &dyn Fn(&F<T>) -> F<T>| {
+                RadialRootDiagnostics::default().solve_with_magnitude(
+                    &identity,
+                    &zero,
+                    &f(100),
+                    |radius| ray.evaluate(radius),
+                    magnitude,
+                    &tolerance,
+                    40,
+                    64,
+                    &e_cm,
+                )
+            };
+            let root = solve(&|radius| ray.summed_magnitude(radius))
+                .unwrap_or_else(|error| panic!("draw {draw}: {error}"));
+            let radial_energy = &root.solution * &root.derivative_at_solution;
+            assert!(ray.summed_magnitude(&root.solution) >= radial_energy);
+            // The exact radius follows from the invariant mass M of the pair: with k = P/2 + r v,
+            // 4 r^2 (E^2 v^2 - (P.v)^2) = E^2 M^2.
+            let velocity = displacement[LoopIndex(0)].clone();
+            let energy_squared = boost.norm_squared() + &e_cm * &e_cm;
+            let longitudinal = boost * &velocity;
+            let expected = (&energy_squared * &e_cm * &e_cm
+                / (f(4)
+                    * (&energy_squared * velocity.norm_squared() - &longitudinal * &longitudinal)))
+                .sqrt();
+            let relative_error = (&root.solution - &expected).abs() / &expected;
+            let roundoff = zero.epsilon() * (&e_cm + ray.summed_magnitude(&root.solution));
+            assert!(
+                relative_error <= f(2) * &tolerance * roundoff / &radial_energy,
+                "draw {draw}: {relative_error}"
+            );
+            failures += usize::from(solve(&|radius| radius * ray.evaluate(radius).1).is_err());
+        }
+        failures
+    }
+
+    let fixture = CancellingComplement::new();
+    assert!(failures_with_radial_energy::<f64>(&fixture) > 0);
+    assert!(failures_with_radial_energy::<ArbPrec>(&fixture) > 0);
 }
 
 /// Every energy occurrence and shift coefficient adds its full magnitude, without cancellation.

@@ -3953,6 +3953,8 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
         // Some residual is expected when Newton stagnates at the representable value nearest the
         // root. Direct convergence uses the active precision; the shared diagnostics may also
         // certify a residual-limited higher-precision result against the preceding precision.
+        // The routed momenta can exceed `e_cm` by orders of magnitude, so the ray also states the
+        // scale of its roundoff.
         let tolerance = F::from_f64(
             self.overlap_builder
                 .counterterm_builder
@@ -3960,16 +3962,19 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
                 .subtraction
                 .radial_root_residual_tolerance,
         );
-        let mut solution = match evaluation_metadata.radial_root_diagnostics.solve(
-            radial_root_identity,
-            &zero,
-            &alpha_guess,
-            |alpha| ray.evaluate(alpha),
-            &tolerance,
-            MAX_ITERATIONS,
-            64,
-            &self.overlap_builder.counterterm_builder.e_cm,
-        ) {
+        let mut solution = match evaluation_metadata
+            .radial_root_diagnostics
+            .solve_with_magnitude(
+                radial_root_identity,
+                &zero,
+                &alpha_guess,
+                |alpha| ray.evaluate(alpha),
+                |alpha| ray.summed_magnitude(alpha),
+                &tolerance,
+                MAX_ITERATIONS,
+                64,
+                &self.overlap_builder.counterterm_builder.e_cm,
+            ) {
             Ok(solution) => solution,
             Err(error) => {
                 warn!(

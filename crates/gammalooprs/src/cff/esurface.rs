@@ -1031,6 +1031,42 @@ impl<T: FloatLike> EsurfaceSubspaceRay<'_, T> {
 
         (energy_sum + &self.shift, derivative)
     }
+
+    /// Sum the magnitudes of all terms that enter [`Self::evaluate`] at this radius: the shift, and
+    /// for each energy its mass and the L1 norms of the displacement, center and external parts of
+    /// its momentum. Unlike the value, derivative and energies, this sum has no cancellation, so
+    /// it sets the scale of their roundoff. It is at least `radius * |derivative|`.
+    pub(crate) fn summed_magnitude(&self, radius: &F<T>) -> F<T> {
+        let norm = |p: &ThreeMomentum<F<T>>| p.px.abs() + p.py.abs() + p.pz.abs();
+        let mut magnitude = self.shift.abs();
+        for active in &self.energies {
+            magnitude += active.mass_squared.sqrt();
+            for ((loop_index, displacement), sign) in self
+                .displacement
+                .iter_enumerated()
+                .zip(active.signature.internal.iter())
+            {
+                if !sign.is_sign() {
+                    continue;
+                }
+                magnitude += if self.subspace.contains_loop_index(loop_index) {
+                    norm(displacement) * radius.abs() + norm(&self.center[loop_index])
+                } else {
+                    norm(displacement)
+                };
+            }
+            for (external, sign) in self
+                .spatial_externals
+                .iter()
+                .zip(active.signature.external.iter())
+            {
+                if sign.is_sign() {
+                    magnitude += norm(external);
+                }
+            }
+        }
+        magnitude
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
