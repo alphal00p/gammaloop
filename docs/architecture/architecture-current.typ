@@ -1484,6 +1484,7 @@ The user-facing contract and worked GL297/GL638 examples live in
   sample counts separate. The derived estimates cannot be used as raw checkpoints.
   Rust and Python continuous/discrete fill helpers share sample-level grouping, including
   underflow, overflow and empty samples.
+  `feynkit-observables` `compensated.rs` owns the compensated sums of one draw and its bins;
   `observables/sample.rs` owns sample-level fill reduction and its errors;
   `observables/estimates.rs` owns the independent-population estimate combination.
 + `havana_integrate` runs iterative Monte Carlo updates, merges
@@ -1871,6 +1872,12 @@ across named-observable queries; canonical sorted entries preserve repeats and c
 `CosTheta` quantities measure against the second incoming particle or, with `beam_pdg`, the
 first incoming particle with that PDG. Continuous ranges keep half-open boundaries unless
 `include_upper_edge` assigns the upper bound to the last bin.
+`computation = "moments"` expands each object's scalar into discrete bins `0, ..., n - 1`
+with weight modifiers `p_i(x)` from a monomial, Legendre or explicit polynomial basis, so one
+full-covariance histogram records the draw covariance of all moments. A nonfinite scalar makes
+every modifier of its object nonfinite. Classification and accumulation share one entry
+boundary that omits nonfinite coordinates and modifiers; accumulation counts them as
+`nan_value_count`. Moment quantities cannot drive selectors and require `entry_selection = all`.
 Committed receiving statistics, when present, are shared immutably across worker clones.
 Each pending moment family promotes independently to indexed storage at 75% occupancy of its
 configured slots, including when an incoming batch already reaches that occupancy. Promotion
@@ -1903,7 +1910,9 @@ unchanged. Status rendering does not construct histogram snapshots merely to ins
 
 `ObservableBundleDefinition::combine_same_draw` assembles prepared, fully weighted contributions
 before the shared moment kernel. It validates contributions without squaring partial weights;
-inputs must belong to one draw and contain complete mitigation groups.
+inputs must belong to one draw and contain complete mitigation groups. It compensates the sum of
+the parts' binary64 bin weights, which cannot recover residuals lost when each part was rounded;
+cancelling fills therefore belong in one prepared part. An overflowing compensated sum is rejected.
 Only the final assembled sample advances the attempt count.
 Binary sample and delta transport share one versioned codec across Rust and both Python hosts;
 decoding rejects wrong payload kinds, unsupported versions, truncation, and trailing bytes.
@@ -2001,7 +2010,12 @@ Histogram accumulation is based on:
 
 Each Monte Carlo sample contributes exactly one statistical sample to a
 histogram. Contributions from all retained event groups are summed first
-per bin, and untouched bins are handled implicitly through the
+per bin at the widest precision of their events, with Neumaier compensation, and rounded to binary64
+once, so cancelling bare and counterterm fills keep their net. Each fill raises weight, modifier
+and coefficient to the widest precision among them and multiplies its
+smallest and largest factors first, so weight, modifier and coefficient cannot underflow or
+overflow before their product does. The per-draw integral and dyadic totals add the rounded bins
+with the same compensation. Untouched bins are handled implicitly through the
 histogram-level `sample_count` rather than explicit zero fills.
 Centered moments are authoritative for uncertainty queries, parallel merging and checked
 removal; raw sums are retained for reporting and validated for consistency. Integral
@@ -2045,8 +2059,8 @@ remain intact, and the merge compatibility checks still reject mismatches.
 
 Current built-in quantities include:
 
-- `particle` with `computation = scalar | count | pair`
-- `jet` with `computation = scalar | count | pair`
+- `particle` with `computation = scalar | count | pair | moments`
+- `jet` with `computation = scalar | count | pair | moments`
 - `integral`
 - `graph_id`
 - `graph_group_id`

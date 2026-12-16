@@ -43,7 +43,8 @@ impl ObservableStorageUsage {
 
 impl ObservableSettings {
     /// Estimate statistical storage without allocating the observable. A resolved
-    /// bin count is needed only for process-dependent discrete domains.
+    /// bin count is needed only for process-dependent discrete domains and for the
+    /// moments domain, whose bin count is the moment count of its referenced quantity.
     ///
     /// ```
     /// use feynkit_observables::ObservableSettings;
@@ -72,6 +73,15 @@ impl ObservableSettings {
                     .ok_or_else(|| {
                         ObservableError::InvalidDefinition("invalid discrete bin range".into())
                     })?,
+                DiscreteBinDomainSettings::Moments {} => {
+                    resolved_discrete_bins.ok_or_else(|| {
+                        ObservableError::InvalidDefinition(
+                            "provide the resolved bin count for this moments domain: it is the \
+                             moment count of the referenced moments quantity"
+                                .into(),
+                        )
+                    })?
+                }
                 _ => resolved_discrete_bins.ok_or_else(|| {
                     ObservableError::InvalidDefinition(
                         "provide the resolved bin count for this process-dependent discrete domain"

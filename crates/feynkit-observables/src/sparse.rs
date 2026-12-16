@@ -1,9 +1,9 @@
 //! Sparse sample contributions and addable batch sufficient statistics.
 
+use crate::compensated::{CompensatedSum, SampleBins};
 use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment, Resolution};
 use crate::definition::PROTOCOL_VERSION;
 use crate::pending::PendingMoments;
-use crate::processing::GroupBinContribution;
 use crate::{
     CovarianceMode, HistogramAccumulatorState, HistogramDefinition, HistogramStatisticsSnapshot,
     MomentLocation, ObservableAccumulatorBundle, ObservableBundleDefinition,
@@ -21,17 +21,6 @@ pub struct BinContribution {
     pub weight: f64,
     pub entry_count: usize,
     pub mitigated_fill_count: usize,
-}
-
-impl BinContribution {
-    pub(crate) fn new(index: usize, contribution: &GroupBinContribution) -> Self {
-        Self {
-            index,
-            weight: contribution.projected_weight,
-            entry_count: contribution.entry_count,
-            mitigated_fill_count: contribution.mitigated_fill_count,
-        }
-    }
 }
 
 /// Sparse entries and diagnostics for one observable in one independent draw.
@@ -243,13 +232,15 @@ impl HistogramDelta {
                 mitigated_fill_count: bin.mitigated_fill_count,
             })
             .collect();
-        let in_range = sample
-            .bins
-            .iter()
-            .filter(|bin| bin.index < bin_count)
-            .map(|bin| bin.weight)
-            .sum::<f64>();
-        let total = sample.bins.iter().map(|bin| bin.weight).sum::<f64>();
+        let mut in_range = CompensatedSum::<f64>::default();
+        let mut total = CompensatedSum::<f64>::default();
+        for bin in &sample.bins {
+            total.add(&bin.weight);
+            if bin.index < bin_count {
+                in_range.add(&bin.weight);
+            }
+        }
+        let [in_range, total] = [in_range, total].map(|sum| sum.value());
         let mut cross_moments = Vec::new();
         for (position, left) in sample.bins.iter().enumerate() {
             if left.weight == 0.0 {
@@ -276,7 +267,7 @@ impl HistogramDelta {
                 }
             }
         }
-        let mut node_sums = BTreeMap::<usize, f64>::new();
+        let mut node_sums = BTreeMap::<usize, CompensatedSum<f64>>::new();
         if covariance == CovarianceMode::Dyadic {
             let leaves = bin_count.next_power_of_two();
             for bin in sample
@@ -286,7 +277,7 @@ impl HistogramDelta {
             {
                 let mut node = (leaves + bin.index) / 2;
                 while node != 0 {
-                    *node_sums.entry(node).or_default() += bin.weight;
+                    node_sums.entry(node).or_default().add(&bin.weight);
                     node /= 2;
                 }
             }
@@ -297,6 +288,7 @@ impl HistogramDelta {
             cross_moments,
             dyadic_moments: node_sums
                 .into_iter()
+                .map(|(node, sum)| (node, sum.value()))
                 .filter(|(_, sum)| *sum != 0.0)
                 .map(|(node, sum)| DyadicMomentDelta {
                     node,
@@ -1226,6 +1218,16 @@ impl ObservableBundleDefinition {
     /// The caller must guarantee that inputs belong to the same draw and are
     /// delivered once. Each input must contain complete mitigation groups;
     /// splitting a group loses proximity information and cannot be repaired here.
+    ///
+    /// Each part carries one binary64 weight per bin, already rounded from its
+    /// event-precision sum. Combination sums these rounded weights with compensation,
+    /// so cancellation between parts keeps their net, but it cannot recover what each
+    /// part lost when it was rounded: `[2^53, 1]` and `[-2^53]` give one as a single
+    /// draw and zero as two parts. Prepare fills that cancel, such as a bare weight
+    /// and its counterterm, in one [`EventProcessingRuntime::prepare_sample`] call.
+    ///
+    /// [`EventProcessingRuntime::prepare_sample`]: crate::EventProcessingRuntime::prepare_sample
+    ///
     /// Inputs and definition are unchanged on failure. No second moments are formed.
     ///
     /// ```
@@ -1268,7 +1270,7 @@ impl ObservableBundleDefinition {
                 .into_iter()
                 .map(|(observable_index, histogram)| HistogramSample {
                     observable_index,
-                    bins: histogram.bins.into_values().collect(),
+                    bins: histogram.bins.to_contributions(),
                     statistics: histogram.statistics,
                 })
                 .collect(),
@@ -1300,30 +1302,29 @@ impl ObservableBundleDefinition {
     }
 }
 
+/// The parts of one draw for one histogram. Their bin weights are summed with the same
+/// compensation as the fills within each part.
 #[derive(Debug, Default)]
 struct HistogramSampleBuilder {
-    bins: BTreeMap<usize, BinContribution>,
+    bins: SampleBins<f64>,
     statistics: HistogramStatisticsSnapshot,
 }
 
 impl HistogramSampleBuilder {
     fn add(&mut self, sample: &HistogramSample) -> Result<()> {
         for incoming in &sample.bins {
-            let bin = self
-                .bins
-                .entry(incoming.index)
-                .or_insert_with(|| BinContribution {
-                    index: incoming.index,
-                    ..BinContribution::default()
-                });
-            HistogramDeltaBuilder::check_sum(0.0, bin.weight, incoming.weight)?;
+            let bin = self.bins.bin_mut(incoming.index, &incoming.weight);
             HistogramDeltaBuilder::check_count(0, bin.entry_count, incoming.entry_count)?;
             HistogramDeltaBuilder::check_count(
                 0,
                 bin.mitigated_fill_count,
                 incoming.mitigated_fill_count,
             )?;
-            bin.weight += incoming.weight;
+            bin.projected_weight.add(&incoming.weight);
+            // The recursive sum can stay finite while its correction rounds it to infinity.
+            if !bin.projected_weight.value().is_finite() {
+                return Err(ObservableError::InvalidMoments);
+            }
             bin.entry_count += incoming.entry_count;
             bin.mitigated_fill_count += incoming.mitigated_fill_count;
         }

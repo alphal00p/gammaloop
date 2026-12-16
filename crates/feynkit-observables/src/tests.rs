@@ -312,6 +312,10 @@ fn discrete_bin_domains_reject_unknown_fields() {
             r#"{ type = "sampling_channel_ids" }"#,
             DiscreteBinDomainSettings::SamplingChannelIds {},
         ),
+        (
+            r#"{ type = "moments" }"#,
+            DiscreteBinDomainSettings::Moments {},
+        ),
     ];
     for (domain, expected) in valid {
         let settings: ObservableSettings =

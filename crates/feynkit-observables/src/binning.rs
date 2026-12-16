@@ -377,6 +377,21 @@ pub(crate) fn resolve_discrete_histogram_layout(
             })?;
             (0, labels.len() as isize - 1)
         }
+        DiscreteBinDomainSettings::Moments {} => {
+            let basis = quantity_settings.moment_basis().ok_or_else(|| {
+                ObservableError::InvalidDefinition(format!(
+                    "Observable '{}' uses the moments domain, but its quantity does not compute moments.",
+                    observable_name
+                ))
+            })?;
+            let max_bin_id = isize::try_from(basis.moment_count()).map_err(|_| {
+                ObservableError::InvalidDefinition(format!(
+                    "Observable '{}' has more moments than representable bin identifiers.",
+                    observable_name
+                ))
+            })? - 1;
+            (0, max_bin_id)
+        }
     };
     if max_bin_id < min_bin_id {
         return Err(ObservableError::InvalidDefinition(format!(

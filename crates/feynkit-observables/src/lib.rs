@@ -15,6 +15,7 @@ mod binning;
 mod classification;
 pub mod clustering;
 mod clustering_registry;
+mod compensated;
 mod correlations;
 mod definition;
 mod error;
@@ -66,12 +67,12 @@ pub use settings::{
     ContinuousHistogramSettings, CountRangeSelectorSettings, DiscreteBinDomainSettings,
     DiscreteBinLabelsSettings, DiscreteBinOrdering, DiscreteHistogramSettings,
     DiscreteRangeSelectorSettings, EntrySelection, FilterQuantity, HistogramProcessInfo,
-    HistogramSettings, JetClusteringSettings, JetQuantitySettings, ObservableFileFormat,
-    ObservablePhase, ObservableSettings, ObservableValueTransform, ObservablesSettings,
-    PairQuantity, PairingMode, ParticleQuantitySettings, QuantitiesSettings, QuantityComputation,
-    QuantityComputationSettings, QuantityOrder, QuantityOrdering, QuantitySettings,
-    SelectorDefinitionSettings, SelectorReduction, SelectorSettings, SelectorsSettings,
-    ValueRangeSelectorSettings,
+    HistogramSettings, JetClusteringSettings, JetQuantitySettings, MomentBasisSettings,
+    ObservableFileFormat, ObservablePhase, ObservableSettings, ObservableValueTransform,
+    ObservablesSettings, PairQuantity, PairingMode, ParticleQuantitySettings, QuantitiesSettings,
+    QuantityComputation, QuantityComputationSettings, QuantityOrder, QuantityOrdering,
+    QuantitySettings, SelectorDefinitionSettings, SelectorReduction, SelectorSettings,
+    SelectorsSettings, ValueRangeSelectorSettings,
 };
 pub use sparse::{
     BinContribution, BinMomentDelta, CrossMomentDelta, DyadicMomentDelta, HistogramDelta,

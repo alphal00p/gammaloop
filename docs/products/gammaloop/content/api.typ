@@ -343,7 +343,8 @@ with the receiving definition is checked at merge.
 To assemble contributions from the same draw, use `accumulator.prepare_sample(result, coefficient)`
 on raw evaluation results, `accumulator.combine_same_draw(parts)`, and
 `accumulator.accumulate_contribution(complete)`. `ObservableSample` also supports binary and JSON
-transport. Each part must contain complete mitigation groups and its complete weight.
+transport. Each part must contain complete mitigation groups and its complete weight. Part
+weights are already rounded to `f64`, so evaluate cancelling contributions in the same part.
 Independent draws must not use this operation; merge their deltas instead. No group- or draw-ID
 inference, scheduling, or retry deduplication is performed by the observable layer.
 
