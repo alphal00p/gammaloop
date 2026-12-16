@@ -4,8 +4,10 @@ use feynkit_kinematics::symbols as kinematics_symbols;
 #[cfg(test)]
 use serde_json::json;
 use std::cell::{OnceCell, Ref, RefCell};
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::hash::Hash;
 use std::ops::Neg;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -644,6 +646,8 @@ struct NativeSamples<'a> {
     diagram: &'a FeynmanDiagram,
     options: &'a GraphGroupingOptions,
     evaluated: RefCell<Vec<SymbolicTensor<PartialStructure>>>,
+    /// The leading samples at one point of the model parameters, which refute most pairs.
+    point: ParameterPointSamples,
 }
 
 impl<'a> NativeSamples<'a> {
@@ -658,7 +662,14 @@ impl<'a> NativeSamples<'a> {
             diagram,
             options,
             evaluated: RefCell::new(evaluated),
+            point: ParameterPointSamples::default(),
         }
+    }
+
+    /// These samples with their values at the parameter point.
+    fn with_point(mut self, point: ParameterPointSamples) -> Self {
+        self.point = point;
+        self
     }
 
     /// The first `count` samples, or all of them if there are fewer.
@@ -681,6 +692,107 @@ impl<'a> NativeSamples<'a> {
         Ok(Ref::map(self.evaluated.borrow(), |evaluated| {
             &evaluated[..count]
         }))
+    }
+}
+
+/// The leading samples of a numerator at one exact integer point of the model parameters, or
+/// no values when the numerator has none there (see [`Self::of`]).
+///
+/// A sample is a rational function of the model parameters, which are independent variables to
+/// its exact comparisons. Substituting integers for them is a ring homomorphism, so it keeps
+/// every polynomial identity between samples: a sample whose value at the point is nonzero is
+/// nonzero, and numerators whose values at the point are not proportional are not proportional.
+/// These are proofs, not statistical tests. The converse does not hold, so a vanishing value
+/// or proportional values decide nothing and leave the decision, and every recorded ratio, to
+/// the exact samples. A value is a number instead of an expression in the couplings, so it costs
+/// a fraction of the exact sample.
+#[derive(Clone, Debug, Default)]
+struct ParameterPointSamples(Vec<Atom>);
+
+impl ParameterPointSamples {
+    /// The first `count` samples of `numerator` at the parameter point. There are none if the
+    /// samples already substitute numbers for the parameters, if the numerator has open color
+    /// ports or symbolic momentum components, or if a value is not an exact finite number, such
+    /// as with a decimal coupling or a vanishing denominator.
+    fn of(
+        numerator: &SymbolicTensor<PartialStructure>,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        run: &Run,
+        count: usize,
+    ) -> Result<Self, GroupingError> {
+        let count = count.min(options.number_of_numerical_samples);
+        if count == 0
+            || options.fully_numerical_substitution
+            || numerator.is_zero()
+            || !numerator.structure().logical_slots().is_empty()
+            || has_momentum_components(numerator, true)
+        {
+            return Ok(Self::default());
+        }
+        let used = numerator.expression().get_all_symbols(true);
+        let point = diagram
+            .model()
+            .parameters()
+            .iter()
+            .map(|parameter| format!("UFO::{}", parameter.name))
+            .filter_map(|name| {
+                let symbol = symbol!(&name);
+                used.contains(&symbol).then(|| {
+                    let hash = sample_hash(&name, options.numerical_sample_seed, 0);
+                    Replacement::new(Atom::var(symbol), Atom::num(hash % 9973 + 2))
+                })
+            })
+            .collect::<Vec<_>>();
+        let evaluator = SampleEvaluator::new(numerator, diagram, options, 0)?;
+        let values = run
+            .map_ordered((0..count).collect(), |sample| {
+                let value = evaluator.evaluate_at(diagram, options, sample, None, &point)?;
+                Ok::<_, GroupingError>(
+                    canonical_scalar(value.expression()).filter(|value| {
+                        value.is_finite() && value.get_all_symbols(true).is_empty()
+                    }),
+                )
+            })
+            .into_iter()
+            .collect::<Result<Option<Vec<_>>, _>>()?;
+        Ok(Self(values.unwrap_or_default()))
+    }
+
+    /// Whether the value of `sample` proves that the sample does not vanish.
+    fn proves_nonzero(&self, sample: usize) -> bool {
+        self.0.get(sample).is_some_and(|value| !value.is_zero())
+    }
+
+    /// Whether the values prove that no ratio of `mode` relates the two numerators.
+    fn refutes(&self, master: &Self, mode: ComparisonMode) -> bool {
+        // Values outside the canonical domain would prove nothing.
+        let differ =
+            |difference: Atom| canonical_scalar(&difference).is_some_and(|value| !value.is_zero());
+        let pairs = || self.0.iter().zip(&master.0);
+        let unequal = || pairs().any(|(candidate, master)| differ(candidate - master));
+        match mode {
+            ComparisonMode::Identical => unequal(),
+            ComparisonMode::UpToSign => {
+                unequal() && pairs().any(|(candidate, master)| differ(candidate + master))
+            }
+            // One ratio relates every pair of samples exactly when all cross products agree.
+            ComparisonMode::UpToScalar => {
+                pairs().enumerate().any(|(index, (candidate, master))| {
+                    pairs()
+                        .skip(index + 1)
+                        .any(|(next_candidate, next_master)| {
+                            differ(candidate * next_master - next_candidate * master)
+                        })
+                })
+            }
+        }
+    }
+
+    /// Whether both numerators have values and these leave open that a ratio of `mode` relates
+    /// them.
+    fn admits(&self, master: &Self, mode: ComparisonMode) -> bool {
+        !self.0.is_empty() && !master.0.is_empty() && !self.refutes(master, mode)
     }
 }
 
@@ -738,6 +850,28 @@ impl PreparedNumerator {
         Some(degrees)
     }
 
+    /// Every sample: those that zero detection evaluated and the missing ones, evaluated
+    /// through one evaluator.
+    fn all_samples(
+        &self,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        run: &Run,
+    ) -> Result<Vec<SymbolicTensor<PartialStructure>>, GroupingError> {
+        let mut samples = self.samples.clone();
+        if samples.len() < options.number_of_numerical_samples {
+            let evaluator =
+                SampleEvaluator::new(&self.sample_source, diagram, options, samples.len())?;
+            let missing = (samples.len()..options.number_of_numerical_samples).collect();
+            for sample in run.map_ordered(missing, |sample| {
+                evaluator.evaluate(diagram, options, sample, None)
+            }) {
+                samples.push(sample?);
+            }
+        }
+        Ok(samples)
+    }
+
     fn finite_samples_equal(left: &Atom, right: &Atom) -> bool {
         let difference = (left - right).collect_factors();
         if difference.is_zero() {
@@ -769,6 +903,119 @@ impl PreparedNumerator {
                     .collect::<Vec<_>>();
                 factor.replace_multiple(&replacements).is_zero()
             })
+        })
+    }
+}
+
+/// Results that depend on their key alone, shared between the diagrams of a run. Diagrams that
+/// differ by the flavour of a quark line with equal couplings and mass have equal numerators,
+/// so most expensive results are needed several times.
+///
+/// Workers never wait for each other, which could deadlock a work-stealing pool: two of them
+/// may compute the same result at once, and either one is kept.
+struct SharedResults<K, V>(Mutex<HashMap<K, V>>);
+
+impl<K, V> Default for SharedResults<K, V> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<K: Eq + Hash, V: Clone> SharedResults<K, V> {
+    fn get_or_compute<E>(&self, key: K, compute: impl FnOnce(&K) -> Result<V, E>) -> Result<V, E> {
+        let known = self
+            .0
+            .lock()
+            .expect("shared results lock poisoned")
+            .get(&key)
+            .cloned();
+        if let Some(known) = known {
+            return Ok(known);
+        }
+        let value = compute(&key)?;
+        self.0
+            .lock()
+            .expect("shared results lock poisoned")
+            .insert(key, value.clone());
+        Ok(value)
+    }
+}
+
+/// Everything that the samples of a numerator depend on within one run: the numerator and
+/// what its sample library holds, the number of loop momenta and the external momenta and
+/// wavefunctions.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SampledNumerator {
+    numerator: SymbolicTensor<PartialStructure>,
+    loops: usize,
+    /// The connection, state and particle of every external edge, and whether it has a source
+    /// and a target.
+    externals: Vec<(usize, ExternalState, ParticleId, [bool; 2])>,
+}
+
+impl SampledNumerator {
+    fn of(numerator: &SymbolicTensor<PartialStructure>, diagram: &FeynmanDiagram) -> Self {
+        let mut externals = diagram
+            .edges()
+            .filter_map(|(_, endpoints, edge)| {
+                let leg = edge.external.as_ref()?;
+                let ends = [endpoints.source.is_some(), endpoints.target.is_some()];
+                Some((leg.connection, leg.state, edge.particle, ends))
+            })
+            .collect::<Vec<_>>();
+        externals.sort_unstable();
+        Self {
+            numerator: numerator.clone(),
+            loops: diagram.loop_momentum_basis().loop_edges.len(),
+            externals,
+        }
+    }
+}
+
+/// What zero detection reads of the samples of a numerator.
+#[derive(Clone)]
+struct LeadingSamples {
+    /// The exact samples that were needed, from the first.
+    exact: Vec<SymbolicTensor<PartialStructure>>,
+    point: ParameterPointSamples,
+    /// Whether every sample vanishes.
+    vanish: bool,
+}
+
+impl LeadingSamples {
+    /// Read the samples of `numerator`, compared in `mode`, in order up to the first that does
+    /// not vanish; comparisons evaluate the others when they read them ([`NativeSamples`]). A
+    /// nonzero value at the parameter point proves that a sample does not vanish without
+    /// evaluating it exactly.
+    fn of(
+        numerator: &SymbolicTensor<PartialStructure>,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        run: &Run,
+        mode: ComparisonMode,
+    ) -> Result<Self, GroupingError> {
+        let point =
+            ParameterPointSamples::of(numerator, diagram, options, run, deciding_samples(mode))?;
+        let mut exact = Vec::new();
+        let mut vanish = options.number_of_numerical_samples > 0;
+        for sample in 0..options.number_of_numerical_samples {
+            if point.proves_nonzero(sample) {
+                vanish = false;
+                break;
+            }
+            let value = evaluate_tensor_sample(numerator, diagram, options, sample)?;
+            let vanishes = sample_vanishes(&value)
+                .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+            exact.push(value);
+            if !vanishes {
+                vanish = false;
+                break;
+            }
+        }
+        Ok(Self {
+            exact,
+            point,
+            vanish,
         })
     }
 }
@@ -896,6 +1143,8 @@ pub(crate) fn group_diagrams_with_beam_images(
         Grouping::None => false,
     };
     let progress = Mutex::new((0usize, 0usize));
+    // The simplified numerator of each complete one, or `None` if it vanishes.
+    let simplified_numerators = SharedResults::default();
     let prepare = |(source_diagram, pair): (usize, DiagramPair)| {
         if generation_options.cancellation_requested() {
             // Keep unchecked inputs on cancellation. Their preparation is
@@ -985,35 +1234,39 @@ pub(crate) fn group_diagrams_with_beam_images(
             },
             ..Default::default()
         };
-        let simplified = complete.simplify_algebra(&algebra).map_err(&color_error)?;
-        let is_zero = if compares_numerators {
-            simplified
-                .coefficients_are_zero(TensorCollectFilter::Reps(color_reps))
-                .map_err(&color_error)?
-                .is_true()
-        } else {
-            // Retain the existing conservative exact-zero policy. Color-only
-            // algebra keeps unselected tensor factors in their native owner.
-            simplified
-                .expression()
-                .collect_factors()
-                .check_zero_with(
-                    &ZeroTestSettings::default()
-                        .finite_field_samples(0)
-                        .numerical_samples(0)
-                        .exact_fallback(false),
-                )
-                .is_true()
+        let simplify = |complete: &SymbolicTensor<PartialStructure>| {
+            let simplified = complete.simplify_algebra(&algebra).map_err(&color_error)?;
+            let is_zero = if compares_numerators {
+                simplified
+                    .coefficients_are_zero(TensorCollectFilter::Reps(color_reps))
+                    .map_err(&color_error)?
+                    .is_true()
+            } else {
+                // Retain the existing conservative exact-zero policy. Color-only
+                // algebra keeps unselected tensor factors in their native owner.
+                simplified
+                    .expression()
+                    .collect_factors()
+                    .check_zero_with(
+                        &ZeroTestSettings::default()
+                            .finite_field_samples(0)
+                            .numerical_samples(0)
+                            .exact_fallback(false),
+                    )
+                    .is_true()
+            };
+            Ok::<_, GroupingError>((!is_zero).then_some(simplified))
         };
+        let simplified = simplified_numerators.get_or_compute(complete, simplify)?;
         #[cfg(test)]
         cp_merge_diagnostic::record(|| {
             json!({
-                "stage": "numerator_admission", "source": source_index(source_diagram), "zero": is_zero,
+                "stage": "numerator_admission", "source": source_index(source_diagram), "zero": simplified.is_none(),
             })
         });
-        if is_zero {
+        let Some(simplified) = simplified else {
             return Ok(None);
-        }
+        };
         let sample_source = if let Some(options) = grouping_options {
             let routed = normalize_momentum_routing(diagram, &simplified).map_err(&color_error)?;
             // A sewn diagram keyed by its loop inversion is compared at -k, in the frame of
@@ -1202,6 +1455,7 @@ pub(crate) fn group_diagrams_with_beam_images(
         .into_iter()
         .map(|image| image.map(|image| image.map(|(pair, _, numerator)| (pair, numerator))))
         .collect::<Result<Vec<_>, GroupingError>>()?;
+    drop(simplified_numerators);
     // An image prepared after cancellation holds the placeholder numerator of `prepare` and
     // could match, and then cancel, a real group. Cancellation is never withdrawn, so no
     // placeholder exists unless it is still requested; the interrupted result then keeps
@@ -1228,70 +1482,128 @@ pub(crate) fn group_diagrams_with_beam_images(
     // may finish out of order, but callbacks and the first error retain serial
     // input order. An error leaves its slot empty, stopping further progress.
     let sampling_progress = SamplingProgress::new(total, zero_numerator_count);
+    let framing = Framing {
+        model,
+        options,
+        mode,
+        symmetrize_left_right,
+        run: generation_options,
+        leading: SharedResults::default(),
+    };
     let samples = generation_options.map_ordered(
         retained.iter().zip(&mut prepared).enumerate().collect(),
         |(index, (pair, numerator))| {
             let diagram = pair.comparison();
-            let (canonical, denominators, zero_samples) =
-                comparison_frame(diagram, numerator, model, options, symmetrize_left_right)?;
+            let frame = framing.frame(diagram, numerator)?;
             #[cfg(test)]
             cp_merge_diagnostic::record(|| {
                 json!({
                     "stage": "group_frame", "source": source_index(source_diagrams[index]),
-                    "vertices": canonical.vertex_map,
-                    "swapped": canonical.left_right_swapped,
+                    "vertices": frame.topology.vertex_map,
+                    "swapped": frame.topology.left_right_swapped,
                 })
             });
-            sampling_progress.complete(index, zero_samples, generation_options);
-            Ok::<_, GroupingError>((canonical, denominators, zero_samples))
+            sampling_progress.complete(index, frame.zero_samples, generation_options);
+            Ok::<_, GroupingError>(frame)
         },
     );
     let image_samples = generation_options.map_ordered(images.iter_mut().collect(), |image| {
         image
             .as_mut()
-            .map(|(pair, numerator)| {
-                comparison_frame(
-                    pair.comparison(),
-                    numerator,
-                    model,
-                    options,
-                    symmetrize_left_right,
-                )
-            })
+            .map(|(pair, numerator)| framing.frame(pair.comparison(), numerator))
             .transpose()
     });
+    drop(framing);
     let mut buckets = BTreeMap::<BucketKey, Vec<usize>>::new();
     let mut canonical_frames = Vec::with_capacity(retained.len());
-    for (index, sample) in samples.into_iter().enumerate() {
-        let (canonical, denominators, zero_samples) = sample?;
+    let mut points = Vec::with_capacity(retained.len());
+    for (index, frame) in samples.into_iter().enumerate() {
+        let ComparisonFrame {
+            topology,
+            denominators,
+            zero_samples,
+            point,
+        } = frame?;
         if zero_samples {
             zero_numerator_count += 1;
         } else {
             buckets
                 .entry((
                     classes.map(|classes| classes[source_diagrams[index]]),
-                    canonical.key.clone(),
+                    topology.key.clone(),
                     denominators,
                 ))
                 .or_default()
                 .push(index);
         }
-        canonical_frames.push(canonical);
+        canonical_frames.push(topology);
+        points.push(point);
     }
     // An image with vanishing samples cannot join a group of nonzero numerators.
     let mut image_frames = Vec::with_capacity(images.len());
-    for (index, sample) in image_samples.into_iter().enumerate() {
-        image_frames.push(match sample? {
-            Some((canonical, denominators, false)) => {
+    let mut image_points = Vec::with_capacity(images.len());
+    for (index, frame) in image_samples.into_iter().enumerate() {
+        let (frame, point) = match frame? {
+            Some(frame) if !frame.zero_samples => {
                 let key = (
                     classes.map(|classes| classes[source_diagrams[index]]),
-                    canonical.key.clone(),
-                    denominators,
+                    frame.topology.key.clone(),
+                    frame.denominators,
                 );
-                Some((key, canonical))
+                (Some((key, frame.topology)), frame.point)
             }
-            Some((_, _, true)) | None => None,
-        });
+            _ => (None, ParameterPointSamples::default()),
+        };
+        image_frames.push(frame);
+        image_points.push(point);
+    }
+    // Numerators that their values at the parameter point do not tell apart are compared, and
+    // almost always merged, at every exact sample. These are the expensive samples, so they are
+    // evaluated in parallel here; the comparisons below, whose order fixes the masters, run
+    // serially and evaluate only what is still missing.
+    let mut compared_exactly = vec![false; retained.len()];
+    for indices in buckets.values() {
+        for (position, &candidate) in indices.iter().enumerate() {
+            for &master in &indices[..position] {
+                if points[candidate].admits(&points[master], mode) {
+                    compared_exactly[candidate] = true;
+                    compared_exactly[master] = true;
+                }
+            }
+        }
+    }
+    let mut exactly_sampled = Vec::<(usize, Vec<usize>)>::new();
+    #[allow(
+        clippy::mutable_key_type,
+        reason = "SymbolicTensor equality and hashing exclude its mutable proof caches"
+    )]
+    let mut known = HashMap::<SampledNumerator, usize>::new();
+    for index in (0..retained.len()).filter(|&index| compared_exactly[index]) {
+        let sampled =
+            SampledNumerator::of(&prepared[index].sample_source, retained[index].comparison());
+        match known.entry(sampled) {
+            Entry::Occupied(entry) => exactly_sampled[*entry.get()].1.push(index),
+            Entry::Vacant(entry) => {
+                entry.insert(exactly_sampled.len());
+                exactly_sampled.push((index, Vec::new()));
+            }
+        }
+    }
+    drop(known);
+    let completed = generation_options.map_ordered(exactly_sampled, |(index, copies)| {
+        let samples = prepared[index].all_samples(
+            retained[index].comparison(),
+            options,
+            generation_options,
+        )?;
+        Ok::<_, GroupingError>((index, copies, samples))
+    });
+    for samples in completed {
+        let (index, copies, samples) = samples?;
+        for copy in copies {
+            prepared[copy].samples.clone_from(&samples);
+        }
+        prepared[index].samples = samples;
     }
     // The native samples of every compared numerator and beam image, from those zero
     // detection evaluated.
@@ -1302,9 +1614,9 @@ pub(crate) fn group_diagrams_with_beam_images(
     let native = prepared
         .iter()
         .zip(&retained)
-        .zip(evaluated)
-        .map(|((numerator, pair), evaluated)| {
-            NativeSamples::new(numerator, pair.comparison(), options, evaluated)
+        .zip(evaluated.into_iter().zip(points))
+        .map(|((numerator, pair), (evaluated, point))| {
+            NativeSamples::new(numerator, pair.comparison(), options, evaluated).with_point(point)
         })
         .collect::<Vec<_>>();
     let image_evaluated = images
@@ -1317,13 +1629,14 @@ pub(crate) fn group_diagrams_with_beam_images(
         .collect::<Vec<_>>();
     let image_native = images
         .iter()
-        .zip(image_evaluated)
-        .map(|(image, evaluated)| {
+        .zip(image_evaluated.into_iter().zip(image_points))
+        .map(|(image, (evaluated, point))| {
             image
                 .as_ref()
                 .zip(evaluated)
                 .map(|((pair, numerator), evaluated)| {
                     NativeSamples::new(numerator, pair.comparison(), options, evaluated)
+                        .with_point(point)
                 })
         })
         .collect::<Vec<_>>();
@@ -1842,37 +2155,52 @@ pub(crate) fn group_diagrams_with_beam_images(
     })
 }
 
-/// The bucketing frame of one prepared comparison diagram: its canonical topology, whether
-/// every numerical sample vanishes, and its routed propagators. The samples are stored in
-/// `numerator`.
-fn comparison_frame(
-    diagram: &FeynmanDiagram,
-    numerator: &mut PreparedNumerator,
-    model: &Model,
-    options: &GraphGroupingOptions,
+/// The bucketing frame of one prepared comparison diagram.
+struct ComparisonFrame {
+    topology: CanonicalTopology,
+    denominators: RoutedDenominators,
+    /// Whether every numerical sample vanishes.
+    zero_samples: bool,
+    point: ParameterPointSamples,
+}
+
+/// What the frames of one grouping share.
+struct Framing<'a> {
+    model: &'a Model,
+    options: &'a GraphGroupingOptions,
+    mode: ComparisonMode,
     symmetrize_left_right: bool,
-) -> Result<(CanonicalTopology, RoutedDenominators, bool), GroupingError> {
-    let canonical = canonical_topology(diagram, model, options, symmetrize_left_right)?;
-    // The samples are read in order up to the first that does not vanish; comparisons
-    // evaluate the others when they read them ([`NativeSamples`]).
-    numerator.samples.clear();
-    let mut zero_samples = options.number_of_numerical_samples > 0;
-    for sample in 0..options.number_of_numerical_samples {
-        numerator.samples.push(evaluate_tensor_sample(
-            &numerator.sample_source,
-            diagram,
-            options,
-            sample,
-        )?);
-        if !sample_vanishes(&numerator.samples[sample])
-            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
-        {
-            zero_samples = false;
-            break;
-        }
+    run: &'a Run,
+    leading: SharedResults<SampledNumerator, LeadingSamples>,
+}
+
+impl Framing<'_> {
+    /// The frame of one prepared comparison diagram. The exact samples that zero detection
+    /// reads are stored in `numerator`.
+    fn frame(
+        &self,
+        diagram: &FeynmanDiagram,
+        numerator: &mut PreparedNumerator,
+    ) -> Result<ComparisonFrame, GroupingError> {
+        let (model, options, symmetrize) = (self.model, self.options, self.symmetrize_left_right);
+        let topology = canonical_topology(diagram, model, options, symmetrize)?;
+        let LeadingSamples {
+            exact,
+            point,
+            vanish,
+        } = self.leading.get_or_compute(
+            SampledNumerator::of(&numerator.sample_source, diagram),
+            |sampled| LeadingSamples::of(&sampled.numerator, diagram, options, self.run, self.mode),
+        )?;
+        numerator.samples = exact;
+        let denominators = routed_denominators(diagram, model, options, symmetrize)?;
+        Ok(ComparisonFrame {
+            topology,
+            denominators,
+            zero_samples: vanish,
+            point,
+        })
     }
-    let denominators = routed_denominators(diagram, model, options, symmetrize_left_right)?;
-    Ok((canonical, denominators, zero_samples))
 }
 
 /// Test hooks of the cross-routing search on the calling thread: force the per-pair search,
@@ -3778,10 +4106,6 @@ impl SampleEvaluator {
         sample: usize,
         moved: Option<MovedPoint<'_>>,
     ) -> Result<SymbolicTensor<PartialStructure>, GroupingError> {
-        if let Some(empty) = &self.empty {
-            return Ok(empty.clone());
-        }
-        let library = tensor_sample_library_at(diagram, options, sample, moved)?;
         let scalar_replacements = if options.fully_numerical_substitution {
             diagram
                 .model()
@@ -3802,6 +4126,22 @@ impl SampleEvaluator {
         } else {
             Vec::new()
         };
+        self.evaluate_at(diagram, options, sample, moved, &scalar_replacements)
+    }
+
+    /// [`Self::evaluate`] with `scalar_replacements` applied to the model parameters.
+    fn evaluate_at(
+        &self,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        sample: usize,
+        moved: Option<MovedPoint<'_>>,
+        scalar_replacements: &[Replacement],
+    ) -> Result<SymbolicTensor<PartialStructure>, GroupingError> {
+        if let Some(empty) = &self.empty {
+            return Ok(empty.clone());
+        }
+        let library = tensor_sample_library_at(diagram, options, sample, moved)?;
         let functions = Self::functions();
         let color_replacements = [
             Replacement::new(Atom::var(CS.nc), Atom::num(3)),
@@ -3814,7 +4154,7 @@ impl SampleEvaluator {
         for (color, network) in &self.sectors {
             let mut network = network.clone();
             for scalar in &mut network.store.scalar {
-                *scalar = scalar.replace_multiple(&scalar_replacements);
+                *scalar = scalar.replace_multiple(scalar_replacements);
             }
             network
                 .execute::<Sequential, MinResultRank, _, _, _>(&library, &functions)
@@ -4168,7 +4508,7 @@ fn tensor_evaluation_error(
     }
 }
 
-fn sample_value(expression: &str, seed: u16, sample: usize) -> i64 {
+fn sample_hash(expression: &str, seed: u16, sample: usize) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64
         ^ u64::from(seed)
         ^ (sample as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
@@ -4176,6 +4516,11 @@ fn sample_value(expression: &str, seed: u16, sample: usize) -> i64 {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
+    hash
+}
+
+fn sample_value(expression: &str, seed: u16, sample: usize) -> i64 {
+    let hash = sample_hash(expression, seed, sample);
     let magnitude = (hash % 29 + 2) as i64;
     if hash & (1 << 63) == 0 {
         magnitude
@@ -4223,6 +4568,9 @@ fn compare(
         } else {
             Some(ratio)
         });
+    }
+    if candidate.point.refutes(&master.point, mode) {
+        return Ok(None);
     }
     // The leading samples reject most pairs. A pair they accept, or leave undecided, is
     // decided on all samples, where any sample that is not finite rejects it, as when all are
@@ -4883,6 +5231,7 @@ mod tests {
     use std::time::Duration;
     use symbolica::atom::SymbolBuilder;
     use symbolica::atom::ZeroTestSettings;
+    use symbolica::parse;
     use symbolica::wrap_symbol;
 
     use feynkit_graph::{
@@ -8662,6 +9011,145 @@ mod tests {
             .unwrap()
             .is_none()
         );
+    }
+
+    #[test]
+    fn parameter_point_values_refute_only_what_exact_samples_refute() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let run = Run::default().threads(1);
+        let scalars = scalar_names(&model);
+        let (mass, other) = (parse!("UFO::M"), parse!("UFO::N"));
+        let at_point =
+            |name: &str| Atom::num(sample_hash(name, options.numerical_sample_seed, 0) % 9973 + 2);
+        let ratio = mass.pow(2) / &other;
+        // `coefficient * Q.e` in one of two routings, between which no ratio exists.
+        let numerator = |name: &str, shifted: bool, coefficient: &Atom| {
+            let diagram = scaled_shifted_bubble(&model, name, shifted, 1);
+            let projected = diagram
+                .numerator()
+                .unwrap()
+                .multiply(diagram.projector())
+                .unwrap();
+            let routed = super::normalize_momentum_routing(&diagram, &projected).unwrap();
+            let sample_source = routed
+                .with_produced_expression(coefficient * routed.expression())
+                .unwrap();
+            let prepared = PreparedNumerator {
+                exact: sample_source.clone(),
+                sample_source,
+                samples: Vec::new(),
+            };
+            (diagram, prepared)
+        };
+        let vanishing = &mass - at_point("UFO::M");
+        let numerators = [
+            numerator("g0", true, &Atom::one()),
+            numerator("g1", true, &ratio),
+            numerator("g2", true, &-Atom::one()),
+            numerator("g3", false, &Atom::one()),
+            numerator("g4", false, &(&mass + &other)),
+            // Vanishes at the parameter point, although it is no zero numerator.
+            numerator("g5", true, &vanishing),
+        ];
+        let leading = |index: usize, mode: ComparisonMode| {
+            let (diagram, prepared) = &numerators[index];
+            LeadingSamples::of(&prepared.sample_source, diagram, &options, &run, mode).unwrap()
+        };
+        for mode in [
+            ComparisonMode::Identical,
+            ComparisonMode::UpToSign,
+            ComparisonMode::UpToScalar,
+        ] {
+            for candidate in 0..numerators.len() {
+                for master in 0..numerators.len() {
+                    let native = |index: usize| {
+                        let (diagram, prepared) = &numerators[index];
+                        NativeSamples::new(prepared, diagram, &options, Vec::new())
+                    };
+                    let compared = |candidate: &NativeSamples<'_>, master: &NativeSamples<'_>| {
+                        super::compare(candidate, master, mode, &options, &scalars, |error| {
+                            GroupingError::TopologyConstruction(error.to_string())
+                        })
+                        .unwrap()
+                    };
+                    let exactly = compared(&native(candidate), &native(master));
+                    let points = [candidate, master].map(|index| leading(index, mode).point);
+                    let refuted = points[0].refutes(&points[1], mode);
+                    assert!(!(refuted && exactly.is_some()), "{candidate} {master}");
+                    let [screened_candidate, screened_master] = [candidate, master]
+                        .map(|index| native(index).with_point(leading(index, mode).point));
+                    assert_eq!(compared(&screened_candidate, &screened_master), exactly);
+                    // A refuted pair evaluates no exact sample.
+                    assert_eq!(
+                        screened_candidate.evaluated.borrow().is_empty(),
+                        refuted,
+                        "{candidate} {master}"
+                    );
+                }
+            }
+        }
+        // The recorded ratio is the exact one, and two routings are told apart at the point.
+        let mode = ComparisonMode::UpToScalar;
+        let points = (0..numerators.len())
+            .map(|index| leading(index, mode))
+            .collect::<Vec<_>>();
+        assert!(points[1].point.admits(&points[0].point, mode));
+        assert!(points[3].point.refutes(&points[0].point, mode));
+        assert!(
+            points[1]
+                .point
+                .refutes(&points[0].point, ComparisonMode::UpToSign)
+        );
+        // A value that is not zero spares the exact sample; one that is zero decides nothing.
+        assert!(
+            points[..5]
+                .iter()
+                .all(|leading| leading.exact.is_empty() && !leading.vanish)
+        );
+        assert_eq!((points[5].exact.len(), points[5].vanish), (1, false));
+        assert!(!points[5].point.refutes(&points[0].point, mode));
+    }
+
+    #[test]
+    fn parameter_point_needs_exact_closed_numerical_samples() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions::default();
+        let run = Run::default().threads(1);
+        let diagram = diagram(&model, "g0", "1", 25, 25);
+        let values = |expression: &str, options: &GraphGroupingOptions| {
+            let numerator = SymbolicTensor::from_produced_parts(
+                parse!(expression),
+                PartialStructure::from_logical_slots([]),
+            )
+            .unwrap();
+            ParameterPointSamples::of(&numerator, &diagram, options, &run, 2)
+                .unwrap()
+                .0
+        };
+        assert_eq!(values("UFO::M^2/UFO::N + 2^(1/2)", &options).len(), 2);
+        // A decimal coefficient, a symbol that is no parameter, and an undefined value.
+        assert!(values("0.5*UFO::M", &options).is_empty());
+        assert!(values("UFO::M*feynkit_grouping_test::x", &options).is_empty());
+        let pole = sample_hash("UFO::M", options.numerical_sample_seed, 0) % 9973 + 2;
+        assert!(values(&format!("1/(UFO::M-{pole})"), &options).is_empty());
+        // The samples themselves substitute numbers already.
+        let numerical = GraphGroupingOptions {
+            fully_numerical_substitution: true,
+            ..options
+        };
+        assert!(values("UFO::M^2", &numerical).is_empty());
+    }
+
+    #[test]
+    fn shared_results_are_computed_once_and_errors_are_not_kept() {
+        let shared = SharedResults::<u8, u8>::default();
+        assert_eq!(shared.get_or_compute(1, |_| Err("failed")), Err("failed"));
+        assert_eq!(shared.get_or_compute(1, |key| Ok::<_, ()>(key + 1)), Ok(2));
+        assert_eq!(shared.get_or_compute(1, |_| Err("not called")), Ok(2));
     }
 
     #[test]

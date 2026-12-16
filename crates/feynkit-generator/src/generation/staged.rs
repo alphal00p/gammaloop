@@ -26,7 +26,8 @@ use linnet::half_edge::generate::{GenerationError as EnumerationError, PlanRepor
 use linnet::half_edge::generate::{PlanCriterion, PlanRole, PlanStage};
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::{
-    IntoParallelIterator, IntoParallelRefIterator, ParallelIterator, ParallelSliceMut,
+    IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator, ParallelIterator,
+    ParallelSliceMut,
 };
 use std::collections::HashSet;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
@@ -485,6 +486,10 @@ impl Run {
     /// for a single thread and on WebAssembly. The output order never depends on the thread
     /// count. Every item is mapped, so callers read failures in item order and report the first
     /// one, as a serial loop would.
+    ///
+    /// Items are diagrams, whose costs differ by orders of magnitude while neighbours, such as the
+    /// flavours of one graph, cost alike. Each one is therefore a job of its own, so that no
+    /// worker is left with a run of expensive ones.
     pub(crate) fn map_ordered<T: Send, U: Send>(
         &self,
         items: Vec<T>,
@@ -492,7 +497,7 @@ impl Run {
     ) -> Vec<U> {
         #[cfg(not(target_arch = "wasm32"))]
         if !self.on_caller() {
-            return items.into_par_iter().map(map).collect();
+            return items.into_par_iter().with_max_len(1).map(map).collect();
         }
         items.into_iter().map(map).collect()
     }
