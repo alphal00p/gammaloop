@@ -1645,6 +1645,14 @@
   read("../src/subgraph.typ"),
   "subgraph",
 )
+#let overlays-reference = _show-reference(
+  read("../src/overlays.typ"),
+  "overlays",
+)
+#let legend-reference = _show-reference(
+  read("../src/legend.typ"),
+  "legend",
+)
 
 #let manual = [
   #linnest-guide
@@ -1663,6 +1671,8 @@
   #layout-reference
   #drawing-reference
   #subgraph-reference
+  #overlays-reference
+  #legend-reference
 ]
 
 #manual
