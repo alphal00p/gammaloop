@@ -145,17 +145,20 @@ cograph or an external-state projector is outside this check.
   (hep-ph/0504190, Eqs. 11-15; arXiv:1611.07942, section 3.2). A subgraph
   whose chiral factors all sit on open lines is admitted and reduced exactly
   as under `ndr`. A subgraph whose chiral factors all sit on closed fermion
-  loops is admitted when each such connected component has one or two loops,
+  loops is admitted when each such connected component has one to three loops,
   each closed loop carries one chiral factor per monomial, that factor belongs
   to an axial-vector current `gamma^mu gamma5` of a vector boson leaving the
   subgraph, and no boson joins two vertices of the same closed chiral loop.
-  This covers the one-loop `Z g g` triangle and the two-loop singlet
-  `Z q q~` vertex that encloses it. A subgraph with chiral factors on both
-  open lines and closed loops, three or more loops around a closed chiral loop,
+  This covers the one-loop `Z g g` triangle, the two-loop singlet `Z q q~`
+  vertex that encloses it and their three-loop QCD corrections outside the
+  closed current, such as a gluon exchanged along the open line or a third
+  gluon between the loop and the line. A subgraph with chiral factors on both
+  open lines and closed loops, four or more loops around a closed chiral loop,
   several axial currents on one loop (whose Levi-Civita tensors would need a
-  pairing prescription), a pseudoscalar closed-loop vertex, or a correction
-  across the closed current (which needs Larin's finite non-singlet `Z_5`) is
-  refused with a typed error. `ndr` keeps refusing every closed chiral loop.
+  pairing prescription), a pseudoscalar closed-loop vertex, a correction
+  across the closed current (which needs Larin's finite non-singlet `Z_5`) or
+  a three-loop component around the closed loop with a degree of divergence
+  above one, such as the `Z Z` double triangle, is refused with a typed error. `ndr` keeps refusing every closed chiral loop.
 - `bmhv` admits one recognized insertion: a one-loop subgraph whose only
   chiral factor is a single vertex with a current leaving the subgraph, on a
   fermion line with a vector-boson exchange, such as the QCD vertex correction
@@ -195,9 +198,17 @@ a finite singlet renormalization: the two-loop singlet pole
 `Z_5^s` restoration `3 C_F T_R / 4 (alpha_s/(2 pi))^2` of one closed flavour do
 not depend on its mass, so they cancel in an anomaly-free doublet sum such as
 the third-generation `t + b` contribution to `Z -> b b~`. The scheme is
-qualified for such doublet sums; a single-flavour singlet current, three-loop
-closed chiral components and corrections across the closed current remain open
-extensions.
+qualified for such doublet sums. The same holds through three loops: every
+nonvanishing admitted component around the closed axial loop has a degree of
+divergence of at most one, so its counterterms are polynomials of at most first
+degree in the loop mass, and the trace of the odd Larin current keeps only its
+even powers, so no counterterm depends on it. The power-divergent one- and
+two-loop components, `Z` mixing with a photon or a gluon through the closed
+loop, vanish by Furry's theorem, color or the Levi-Civita tensor of one
+momentum; at three loops the degree is checked. A single-flavour singlet current and
+corrections across the closed current, whose finite non-singlet `Z_5^{ns}`
+restoration multiplies the mass-dependent lower-order singlet amplitude and
+does not cancel in the doublet, remain open extensions.
 
 A closed chiral trace leaves Levi-Civita tensors in the four-dimensional
 local counterterms, with rescaled momenta among their arguments. Before the

@@ -27,9 +27,28 @@ use crate::uv::UltravioletGraph;
 const MAX_NDR_LOOPS: usize = 3;
 
 /// The largest loop order of one connected component with a closed chiral
-/// fermion loop that the NDR-Larin scheme admits: the one-loop axial triangle
-/// and the two-loop singlet vertex that encloses it.
-const MAX_LARIN_LOOPS: usize = 2;
+/// fermion loop that the NDR-Larin scheme admits: the one-loop axial triangle,
+/// the two-loop singlet vertex that encloses it, and its three-loop QCD
+/// corrections outside the closed current. A nonvanishing admitted component
+/// has a degree of divergence of at most one, see [`MAX_LARIN_DEGREE`], and the
+/// trace keeps only even powers of the loop mass, so each of its counterterms
+/// is independent of that mass and cancels in an anomaly-free doublet sum.
+const MAX_LARIN_LOOPS: usize = 3;
+
+/// The largest superficial degree of divergence of a three-loop connected
+/// component with a closed chiral fermion loop that the NDR-Larin scheme
+/// admits. Its counterterms are then polynomials of degree at most one in the
+/// loop mass, in which the odd Larin trace keeps no mass term, so they cancel
+/// in an anomaly-free doublet sum. A power-divergent three-loop two-point
+/// component, the `Z Z` exchange of two gluons between two axial triangles,
+/// would leave a counterterm quadratic in the loop mass. The power-divergent
+/// one- and two-loop components, the `Z` mixing with a photon or a gluon
+/// through one closed loop, vanish by Furry's theorem, the trace of a single
+/// color generator or a Levi-Civita tensor of one momentum.
+const MAX_LARIN_DEGREE: i32 = 1;
+
+/// The loop order from which [`MAX_LARIN_DEGREE`] bounds a closed component.
+const MIN_LARIN_DEGREE_LOOPS: usize = 3;
 
 /// Where the admitted chiral factors of an NDR-Larin subgraph sit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,11 +90,12 @@ pub(super) fn admit_ndr(
 /// [`admit_ndr`]. Otherwise every chiral component closes its chiral factors
 /// into fermion loops: at most [`MAX_LARIN_LOOPS`] loops per component, one
 /// chiral factor per closed loop and monomial, each an axial-vector current of
-/// a vector boson leaving the subgraph, and no boson exchanged between two
+/// a vector boson leaving the subgraph, no boson exchanged between two
 /// vertices of the same closed chiral loop, whose correction to the current
-/// would need Larin's finite non-singlet renormalization. Open and closed
-/// chiral factors in one subgraph are refused: one Dirac scheme reduces the
-/// whole analytic numerator.
+/// would need Larin's finite non-singlet renormalization, and a degree of
+/// divergence of at most [`MAX_LARIN_DEGREE`] per three-loop component. Open
+/// and closed chiral factors in one subgraph are refused: one Dirac scheme
+/// reduces the whole analytic numerator.
 pub(super) fn admit_ndr_larin(
     graph: &Graph,
     subgraph: &SuBitGraph,
@@ -113,6 +133,10 @@ pub(super) fn admit_ndr_larin(
             if insertions.corrects_loop(graph, &component, line) {
                 return Err(LarinRefusal::CurrentCorrection);
             }
+        }
+        let degree = graph.compute_dod(&component);
+        if loops >= MIN_LARIN_DEGREE_LOOPS && degree > MAX_LARIN_DEGREE {
+            return Err(LarinRefusal::PowerDivergent(degree));
         }
         closed = true;
     }

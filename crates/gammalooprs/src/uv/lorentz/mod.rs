@@ -33,7 +33,8 @@
 //!   while the axial-vector current of a closed fermion loop is lowered to
 //!   Idenso's typed Larin current `epsilon(mu, a, b, c) gamma^a gamma^b
 //!   gamma^c / 6` before its cyclic trace is reduced. It admits the one-loop
-//!   axial triangle and the two-loop singlet vertex that encloses it. The
+//!   axial triangle, the two-loop singlet vertex that encloses it and their
+//!   three-loop QCD corrections outside the closed current. The
 //!   integrated counterterm is the MS-bar subtraction of the Larin-continued
 //!   numerator, with no finite singlet renormalization: the singlet pole and
 //!   finite `Z_5^s` restoration of a closed loop are independent of its mass
@@ -116,7 +117,7 @@ pub enum UvLorentzScheme {
     #[serde(rename = "ndr")]
     Ndr,
     /// NDR on open fermion lines and Larin's axial current on the closed
-    /// fermion loops of one- and two-loop singlet subgraphs, without a finite
+    /// fermion loops of one- to three-loop singlet subgraphs, without a finite
     /// singlet renormalization; qualified for anomaly-free doublet sums.
     #[serde(rename = "ndr_larin")]
     NdrLarin,
@@ -262,7 +263,7 @@ impl fmt::Display for NdrRefusal {
 /// ```
 /// use gammalooprs::uv::lorentz::{LarinRefusal, NdrRefusal};
 ///
-/// assert!(LarinRefusal::Multiloop(3).to_string().contains("3 loops"));
+/// assert!(LarinRefusal::Multiloop(4).to_string().contains("4 loops"));
 /// let line = LarinRefusal::Line(NdrRefusal::MultipleInsertionsOnLine(2));
 /// assert!(line.to_string().contains("open fermion line"));
 /// ```
@@ -270,7 +271,8 @@ impl fmt::Display for NdrRefusal {
 pub enum LarinRefusal {
     /// An open line or spinor path that the NDR admission refuses.
     Line(NdrRefusal),
-    /// A connected component with a closed chiral loop has more than two loops.
+    /// A connected component with a closed chiral loop has more than three
+    /// loops.
     Multiloop(usize),
     /// Chiral factors on open lines and on closed loops of the same subgraph.
     OpenAndClosedChiral,
@@ -283,6 +285,10 @@ pub enum LarinRefusal {
     /// A boson joins two vertices of the closed chiral loop: a correction to
     /// the closed current that needs Larin's finite non-singlet `Z_5`.
     CurrentCorrection,
+    /// The three-loop connected component around the closed chiral loop has
+    /// this superficial degree of divergence, above one: its counterterm may
+    /// depend on the loop mass and survive the anomaly-free doublet sum.
+    PowerDivergent(i32),
 }
 
 impl fmt::Display for LarinRefusal {
@@ -291,7 +297,7 @@ impl fmt::Display for LarinRefusal {
             Self::Line(reason) => reason.fmt(f),
             Self::Multiloop(loops) => write!(
                 f,
-                "a closed chiral fermion loop lies in a connected component with {loops} loops; one and two loops are qualified"
+                "a closed chiral fermion loop lies in a connected component with {loops} loops; one to three loops are qualified"
             ),
             Self::OpenAndClosedChiral => write!(
                 f,
@@ -308,6 +314,10 @@ impl fmt::Display for LarinRefusal {
             Self::CurrentCorrection => write!(
                 f,
                 "a boson joins two vertices of a closed chiral fermion loop, whose current correction needs the finite non-singlet Z_5"
+            ),
+            Self::PowerDivergent(degree) => write!(
+                f,
+                "the three-loop component around a closed chiral fermion loop has degree of divergence {degree}, whose counterterm may depend on the loop mass; at most one is qualified"
             ),
         }
     }
@@ -329,7 +339,7 @@ impl fmt::Display for LarinRefusal {
 pub enum LorentzError {
     /// The conventional scheme has no `gamma5` prescription.
     #[error(
-        "Cannot analytically integrate UV subgraph {subgraph} of graph '{graph}': {source_location} contains {symbol}. Gamma5 and chiral projectors are unsupported in d-dimensional analytic UV numerator algebra under the conventional Lorentz scheme; uv.lorentz_scheme = \"ndr\" admits chiral factors on open fermion lines of one- to three-loop subgraphs, uv.lorentz_scheme = \"ndr_larin\" also admits closed-loop axial currents of one- and two-loop singlet subgraphs, and uv.lorentz_scheme = \"bmhv\" admits one-loop non-singlet axial insertions."
+        "Cannot analytically integrate UV subgraph {subgraph} of graph '{graph}': {source_location} contains {symbol}. Gamma5 and chiral projectors are unsupported in d-dimensional analytic UV numerator algebra under the conventional Lorentz scheme; uv.lorentz_scheme = \"ndr\" admits chiral factors on open fermion lines of one- to three-loop subgraphs, uv.lorentz_scheme = \"ndr_larin\" also admits closed-loop axial currents of one- to three-loop singlet subgraphs, and uv.lorentz_scheme = \"bmhv\" admits one-loop non-singlet axial insertions."
     )]
     ConventionalChiral {
         subgraph: String,
