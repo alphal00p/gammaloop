@@ -192,6 +192,11 @@ filter = '''
 '''
 threads-required = "num-test-threads"
 
+# Evaluates frozen draws on every Rayon thread.
+[[profile.default.overrides]]
+filter = "package(gammaloop-integration-tests) and binary(=test_observable_sector_closure) and test(=observable_sectors_close_on_the_analytic_nlo_top_distributions)"
+threads-required = "num-test-threads"
+
 [[profile.default.overrides]]
 filter = "package(gammaloop-integration-tests) and binary(=uv) and test(/^(local_os_performance_nested_(explicit|orientation)_direct|paper_appendix_b1_os_child_direct_dispatch_keeps_mixed_prescriptions)$/)"
 threads-required = 8
