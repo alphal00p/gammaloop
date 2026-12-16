@@ -282,7 +282,56 @@ domain = { type = "single_bin" }
     let HistogramSettings::Discrete(histogram) = settings.histogram else {
         panic!("expected discrete histogram");
     };
-    assert_eq!(histogram.domain, DiscreteBinDomainSettings::SingleBin);
+    assert_eq!(histogram.domain, DiscreteBinDomainSettings::SingleBin {});
+}
+
+#[test]
+fn discrete_bin_domains_reject_unknown_fields() {
+    let valid = [
+        (
+            r#"{ type = "explicit_range", min = -1, max = 2 }"#,
+            DiscreteBinDomainSettings::ExplicitRange { min: -1, max: 2 },
+        ),
+        (
+            r#"{ type = "single_bin" }"#,
+            DiscreteBinDomainSettings::SingleBin {},
+        ),
+        (
+            r#"{ type = "graph_ids" }"#,
+            DiscreteBinDomainSettings::GraphIds {},
+        ),
+        (
+            r#"{ type = "graph_group_ids" }"#,
+            DiscreteBinDomainSettings::GraphGroupIds {},
+        ),
+        (
+            r#"{ type = "orientation_ids" }"#,
+            DiscreteBinDomainSettings::OrientationIds {},
+        ),
+        (
+            r#"{ type = "sampling_channel_ids" }"#,
+            DiscreteBinDomainSettings::SamplingChannelIds {},
+        ),
+    ];
+    for (domain, expected) in valid {
+        let settings: ObservableSettings =
+            toml::from_str(&format!("quantity = \"integral\"\ndomain = {domain}\n"))
+                .unwrap_or_else(|error| panic!("{domain}: {error}"));
+        let HistogramSettings::Discrete(histogram) = settings.histogram else {
+            panic!("expected discrete histogram for {domain}");
+        };
+        assert_eq!(histogram.domain, expected);
+        let reparsed: DiscreteBinDomainSettings =
+            toml::from_str(&toml::to_string(&expected).unwrap()).unwrap();
+        assert_eq!(reparsed, expected);
+
+        let with_unknown = format!("{}, extra = 1 }}", domain.trim_end_matches(" }"));
+        let error = toml::from_str::<ObservableSettings>(&format!(
+            "quantity = \"integral\"\ndomain = {with_unknown}\n"
+        ))
+        .expect_err(&format!("unknown field accepted in {with_unknown}"));
+        assert!(error.to_string().contains("extra"), "{error}");
+    }
 }
 
 #[test]

@@ -270,7 +270,8 @@ path = "crates/feynkit-observables/src/binning.rs"
 symbol = "feynkit_observables::binning::HistogramGeometry"
 anchor = "pub(crate) struct HistogramGeometry(HistogramDomain);"
 # Reviewed 2026-12-09: continuous lookup agrees with the published edges, and the optional closed upper edge assigns x_max to the last bin; both are documented.
-digest = "cacee69d033f2ee3ef0e5307ed7ee6ec74d50f81"
+# Reviewed 2026-12-16: discrete domains without fields are matched as empty struct variants; layout resolution is unchanged.
+digest = "503cb21555519b94d50e8fce4a46c85ef4c7c903"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/definition.rs"
@@ -403,7 +404,8 @@ path = "crates/feynkit-observables/src/settings.rs"
 symbol = "feynkit_observables::ObservableSettings"
 anchor = "pub struct ObservableSettings {"
 # Reviewed 2026-12-09: the afb quantity is removed; scalar CosTheta accepts beam_pdg and continuous histograms accept include_upper_edge.
-digest = "1f6fafb088e9660856f46710d82d60bd76694f5f"
+# Reviewed 2026-12-16: discrete bin domains reject unknown fields; field-less domains are empty struct variants because Serde ignores unknown fields of internally tagged unit variants. Valid TOML and JSON spellings are unchanged.
+digest = "d34ca9a690b2999de7b7dec10ebfcc748068e431"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/statistics.rs"
@@ -439,7 +441,8 @@ digest = "5bfcf590e5add35c49b850df99341580f7ac1df0"
 path = "crates/feynkit-observables/src/memory.rs"
 symbol = "feynkit_observables::ObservableMemoryEstimate"
 anchor = "pub struct ObservableMemoryEstimate {"
-digest = "3aa1939b3f590e5c04b36ee2f440a27334fcc161"
+# Reviewed 2026-12-16: the single-bin domain is matched as an empty struct variant; estimates are unchanged.
+digest = "40d290fede760fa2b664b95c3ce020d7aaadb484"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/sample.rs"

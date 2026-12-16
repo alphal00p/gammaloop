@@ -984,15 +984,17 @@ impl DiscreteBinOrdering {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+// Domains without fields are empty struct variants because Serde ignores unknown
+// fields of internally tagged unit variants.
 /// Explicit or producer-inferred categorical bin domain. See [`EventProcessingSettings`].
 pub enum DiscreteBinDomainSettings {
     ExplicitRange { min: isize, max: isize },
-    SingleBin,
-    GraphIds,
-    GraphGroupIds,
-    OrientationIds,
-    SamplingChannelIds,
+    SingleBin {},
+    GraphIds {},
+    GraphGroupIds {},
+    OrientationIds {},
+    SamplingChannelIds {},
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
@@ -1038,7 +1040,7 @@ pub struct DiscreteHistogramSettings {
 impl Default for DiscreteHistogramSettings {
     fn default() -> Self {
         Self {
-            domain: DiscreteBinDomainSettings::SingleBin,
+            domain: DiscreteBinDomainSettings::SingleBin {},
             ordering: DiscreteBinOrdering::AscendingBinId,
             labels: None,
             log_y_axis: true,
@@ -1268,7 +1270,9 @@ impl<'de> Deserialize<'de> for ObservableSettings {
                     ));
                 }
                 HistogramSettings::Discrete(DiscreteHistogramSettings {
-                    domain: raw.domain.unwrap_or(DiscreteBinDomainSettings::SingleBin),
+                    domain: raw
+                        .domain
+                        .unwrap_or(DiscreteBinDomainSettings::SingleBin {}),
                     ordering: raw.ordering.unwrap_or_default(),
                     labels: raw.labels,
                     log_y_axis: raw.log_y_axis.unwrap_or(true),

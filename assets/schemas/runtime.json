@@ -208,6 +208,7 @@
               "const": "explicit_range"
             }
           },
+          "additionalProperties": false,
           "required": [
             "type",
             "min",
@@ -222,6 +223,7 @@
               "const": "single_bin"
             }
           },
+          "additionalProperties": false,
           "required": [
             "type"
           ]
@@ -234,6 +236,7 @@
               "const": "graph_ids"
             }
           },
+          "additionalProperties": false,
           "required": [
             "type"
           ]
@@ -246,6 +249,7 @@
               "const": "graph_group_ids"
             }
           },
+          "additionalProperties": false,
           "required": [
             "type"
           ]
@@ -258,6 +262,7 @@
               "const": "orientation_ids"
             }
           },
+          "additionalProperties": false,
           "required": [
             "type"
           ]
@@ -270,6 +275,7 @@
               "const": "sampling_channel_ids"
             }
           },
+          "additionalProperties": false,
           "required": [
             "type"
           ]
