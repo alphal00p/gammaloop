@@ -161,8 +161,8 @@ impl HistogramAccumulatorState {
 mod tests {
     use crate::{
         ContinuousHistogramConfig, DiscreteBinOrdering, HistogramAccumulatorState,
-        IndependentEstimateLayout, ObservablePhase, ObservableSnapshotBundle,
-        ObservableValueTransform,
+        IndependentEstimateLayout, ObservableAccumulationError, ObservableError, ObservablePhase,
+        ObservableSnapshotBundle, ObservableValueTransform,
     };
     use std::collections::BTreeMap;
 
@@ -284,6 +284,23 @@ mod tests {
             }
         }
         many.snapshot().validate().unwrap();
+    }
+
+    #[test]
+    fn an_overflowing_sample_sum_is_rejected_without_counting_the_sample() {
+        // The running sum stays infinite instead of becoming NaN through its correction.
+        let mut overflowing = histogram();
+        assert!(matches!(
+            overflowing.fill_continuous_sample(&[
+                (0.5, f64::MAX),
+                (0.5, f64::MAX),
+                (0.5, -f64::MAX)
+            ]),
+            Err(ObservableAccumulationError::Processing {
+                source: ObservableError::InvalidContribution(_)
+            })
+        ));
+        assert_eq!(overflowing.snapshot(), histogram().snapshot());
     }
 
     #[test]

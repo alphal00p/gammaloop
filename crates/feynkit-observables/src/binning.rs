@@ -1,12 +1,15 @@
 //! Histogram domains, bin lookup, and categorical layout resolution.
 
+use crate::classification::BoundaryMargin;
+use crate::quantities::ValueDomain;
 use crate::{
     DiscreteBinDomainSettings, DiscreteBinLabelsSettings, DiscreteBinOrdering,
     DiscreteHistogramSettings, DiscreteRangeSelectorSettings, HistogramBinSnapshot,
     HistogramProcessInfo, HistogramSnapshotKind, ObservableBinAccumulator, ObservableError,
-    QuantitiesSettings, QuantitySettings, Result, SelectorDefinitionSettings, SelectorSettings,
-    SelectorsSettings,
+    ObservableScalar, QuantitiesSettings, QuantitySettings, Result, SelectorDefinitionSettings,
+    SelectorSettings, SelectorsSettings,
 };
+use numerica::domains::rational::Rational;
 use std::alloc::Layout;
 use std::cmp::Ordering;
 
@@ -133,6 +136,42 @@ impl ContinuousBinning {
             index += 1;
         }
         Some(HistogramBinPosition::InRange(index))
+    }
+
+    /// Record the normalized distances from `value`, classified at `position`, to every edge of
+    /// its bin that separates values attainable in `domain`, in units of the uniform bin width.
+    /// Flow bins have the single edge `minimum` or `maximum`.
+    ///
+    /// Classification compares the binary64 rounding of `value` with the published edges;
+    /// the distances use `value` itself, the exact published edges and the exact width.
+    /// A nonfinite `value` has no distance.
+    pub(crate) fn record_boundary_distances<Scalar: ObservableScalar>(
+        self,
+        value: &Scalar,
+        position: HistogramBinPosition,
+        domain: ValueDomain,
+        margin: &mut BoundaryMargin<Scalar>,
+    ) {
+        if !value.is_finite() {
+            return;
+        }
+        let edges = match position {
+            HistogramBinPosition::Underflow => 0..=0,
+            HistogramBinPosition::InRange(index) => index..=index + 1,
+            HistogramBinPosition::Overflow => self.count..=self.count,
+        };
+        // Edges are finite binary64 settings, so their rational values are exact.
+        let exact = |edge: f64| Rational::try_from(edge).expect("histogram edges are finite");
+        let width = (exact(self.maximum) - exact(self.minimum)) / &Rational::from(self.count);
+        margin.include(
+            edges
+                .map(|index| (index, self.edge(index)))
+                .filter(|&(index, edge)| {
+                    // Only a closed upper edge classifies its own value with the bin below it.
+                    domain.separates(edge, index == self.count && self.include_upper_edge)
+                })
+                .map(|(_, edge)| BoundaryMargin::distance(value, &exact(edge), &width)),
+        );
     }
 }
 

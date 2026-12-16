@@ -148,6 +148,66 @@ impl IntegralDefinition {
     }
 }
 
+/// Closed range of values that a continuous quantity attains by construction.
+///
+/// A classification threshold, such as a bin edge or a selector bound, is a sharp boundary
+/// only if values on both of its sides are attainable. The bounds are exact binary64 numbers,
+/// like the edges and bounds they are compared with; `None` is unbounded.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ValueDomain {
+    lower: Option<f64>,
+    upper: Option<f64>,
+}
+
+impl ValueDomain {
+    pub(crate) const UNBOUNDED: Self = Self {
+        lower: None,
+        upper: None,
+    };
+    pub(crate) const NON_NEGATIVE: Self = Self {
+        lower: Some(0.0),
+        upper: None,
+    };
+    pub(crate) const COSINE: Self = Self {
+        lower: Some(-1.0),
+        upper: Some(1.0),
+    };
+
+    pub(crate) fn lower(self) -> Option<f64> {
+        self.lower
+    }
+
+    pub(crate) fn upper(self) -> Option<f64> {
+        self.upper
+    }
+
+    /// The domain of transformed coordinates. Only bounds with an exact image are kept, and
+    /// a dropped bound is treated as unbounded, which can only add sharp boundaries.
+    pub(crate) fn transformed(self, value_transform: ObservableValueTransform) -> Self {
+        match value_transform {
+            ObservableValueTransform::Identity => self,
+            // log10 maps the lower bound zero to minus infinity, and the upper bound one to 0.
+            ObservableValueTransform::Log10 => Self {
+                lower: None,
+                upper: self.upper.filter(|&upper| upper == 1.0).map(|_| 0.0),
+            },
+        }
+    }
+
+    /// Whether a threshold at `threshold` separates attainable values. The threshold value
+    /// itself is classified with the values below it if `threshold_belongs_below`, and with
+    /// the values above it otherwise.
+    pub(crate) fn separates(self, threshold: f64, threshold_belongs_below: bool) -> bool {
+        let below = self.lower.is_none_or(|lower| {
+            lower < threshold || (threshold_belongs_below && lower == threshold)
+        });
+        let above = self.upper.is_none_or(|upper| {
+            threshold < upper || (!threshold_belongs_below && threshold == upper)
+        });
+        below && above
+    }
+}
+
 /// Incoming particle that `CosTheta` is measured against.
 /// See [`crate::QuantityComputationSettings::beam_pdg`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -417,6 +477,17 @@ impl ResolvedQuantityComputation {
         }
     }
 
+    fn value_domain(&self) -> ValueDomain {
+        match self {
+            ResolvedQuantityComputation::Scalar(projection) => projection.quantity.value_domain(),
+            ResolvedQuantityComputation::Pair { quantity, .. } => quantity.value_domain(),
+            // Discrete coordinates have no continuous range.
+            ResolvedQuantityComputation::Count | ResolvedQuantityComputation::Moments { .. } => {
+                ValueDomain::UNBOUNDED
+            }
+        }
+    }
+
     fn supports_misbinning_mitigation(&self) -> bool {
         matches!(
             self,
@@ -619,6 +690,18 @@ impl ObservableDefinition {
                 definition.required_clustering_handle()
             }
             _ => None,
+        }
+    }
+
+    /// Attainable values of continuous coordinates; see [`ValueDomain`].
+    pub(crate) fn value_domain(&self) -> ValueDomain {
+        match self {
+            ObservableDefinition::ObjectQuantity(definition) => {
+                definition.computation.value_domain()
+            }
+            ObservableDefinition::Integral(_) | ObservableDefinition::Metadata(_) => {
+                ValueDomain::UNBOUNDED
+            }
         }
     }
 

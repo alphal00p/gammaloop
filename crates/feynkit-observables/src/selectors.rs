@@ -1,9 +1,10 @@
 //! Compiled event selectors shared by global and observable-specific cuts.
 
+use crate::classification::BoundaryMargin;
 use crate::clustering_registry::{ClusteringHandle, CompiledClusteringRegistry};
 use crate::events::PreparedEvent;
 use crate::quantities;
-use crate::quantities::{ObservableCoordinateKind, ObservableDefinition};
+use crate::quantities::{ObservableCoordinateKind, ObservableDefinition, ValueDomain};
 use crate::{
     EntrySelection, ObservableCoordinate, ObservableEntry, ObservableError, ObservableScalar,
     QuantitiesSettings, Result, SelectorDefinitionSettings, SelectorReduction, SelectorSettings,
@@ -94,6 +95,78 @@ impl SelectorCriterion {
                 count >= *min && max.is_none_or(|max| count <= max)
             }
         }
+    }
+
+    /// Add the normalized distances of the selected entries to every sharp bound of a value
+    /// range. Discrete and count thresholds have no continuous boundary.
+    fn include_margin<Scalar: ObservableScalar>(
+        &self,
+        entries: &[ObservableEntry<Scalar>],
+        domain: ValueDomain,
+        margin: &mut BoundaryMargin<Scalar>,
+    ) {
+        match self {
+            SelectorCriterion::Value {
+                selection,
+                entry_index,
+                min,
+                max,
+                ..
+            } => {
+                let (min, max) = (min.as_ref(), max.as_ref());
+                // A minimum accepts the bound itself, which therefore belongs above it.
+                let sharp_min = min.filter(|min| domain.separates(min.to_f64(), false));
+                let sharp_max = max.filter(|max| domain.separates(max.to_f64(), true));
+                if sharp_min.is_none() && sharp_max.is_none() {
+                    return;
+                }
+                let scale = Self::margin_scale(min, max, domain);
+                for entry in quantities::apply_entry_selection(entries, *selection, *entry_index) {
+                    let ObservableCoordinate::Continuous(value) = &entry.coordinate else {
+                        continue;
+                    };
+                    if !value.is_finite() {
+                        continue;
+                    }
+                    margin.include(
+                        sharp_min
+                            .into_iter()
+                            .chain(sharp_max)
+                            .map(|bound| BoundaryMargin::distance(value, bound, &scale)),
+                    );
+                }
+            }
+            SelectorCriterion::Discrete { .. } | SelectorCriterion::Count { .. } => {}
+        }
+    }
+
+    /// The normalization of a value range's distances: its width when it has both bounds,
+    /// else the attainable extent beyond its single bound, else the magnitude of that bound,
+    /// else one.
+    fn margin_scale(
+        min: Option<&Rational>,
+        max: Option<&Rational>,
+        domain: ValueDomain,
+    ) -> Rational {
+        let extent = |bound: &Rational, limit: Option<f64>| {
+            limit
+                .and_then(|limit| Rational::try_from(limit).ok())
+                .map(|limit| (limit - bound).abs())
+        };
+        let width = match (min, max) {
+            (Some(min), Some(max)) => Some((max - min).abs()),
+            (Some(min), None) => extent(min, domain.upper()),
+            (None, Some(max)) => extent(max, domain.lower()),
+            (None, None) => None,
+        };
+        width
+            .filter(|width| !width.is_zero())
+            .or_else(|| {
+                min.or(max)
+                    .map(Rational::abs)
+                    .filter(|magnitude| !magnitude.is_zero())
+            })
+            .unwrap_or_else(|| Rational::from(1))
     }
 }
 
@@ -186,20 +259,38 @@ impl ConfiguredSelector {
         if let Some(clustering_handle) = self.definition.required_clustering_handle() {
             clustering_registry.prepare_event(event, clustering_handle);
         }
-        let entries = self.definition.process_event(event);
-        self.criteria
-            .iter()
-            .all(|criterion| criterion.passes(&entries))
+        self.passes_entries(&self.definition.process_event(event))
     }
 
     pub(crate) fn passes_prepared_event<Scalar: ObservableScalar>(
         &self,
         event: &PreparedEvent<'_, Scalar>,
     ) -> bool {
+        self.passes_entries(&self.definition.process_event(event))
+    }
+
+    /// As [`Self::passes_prepared_event`], adding the distances of the event to every sharp
+    /// bound to `margin`, whether or not it passes.
+    pub(crate) fn passes_with_margin<Scalar: ObservableScalar>(
+        &self,
+        event: &PreparedEvent<'_, Scalar>,
+        margin: &mut BoundaryMargin<Scalar>,
+    ) -> bool {
         let entries = self.definition.process_event(event);
+        let domain = self.definition.value_domain();
+        for criterion in &self.criteria {
+            criterion.include_margin(&entries, domain, margin);
+        }
+        self.passes_entries(&entries)
+    }
+
+    fn passes_entries<Scalar: ObservableScalar>(
+        &self,
+        entries: &[ObservableEntry<Scalar>],
+    ) -> bool {
         self.criteria
             .iter()
-            .all(|criterion| criterion.passes(&entries))
+            .all(|criterion| criterion.passes(entries))
     }
 }
 

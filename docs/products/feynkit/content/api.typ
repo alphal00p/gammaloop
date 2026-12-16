@@ -77,6 +77,9 @@ from a selected event with no valid entries. Results preserve repeated entries a
 precision-generic complex weight modifiers, sorted by canonical bin position including flows.
 Classification shares histogram-local selection, coordinate transforms and binning with
 accumulation. Weighting and group-local mitigation take place when the draw is filled.
+`classify_with_margin` returns the same entries with the event's dimensionless distances to every
+applicable sharp selector bound and bin edge (`boundary_distances`), and their minimum (`margin`),
+which vanishes linearly where the classification switches. Discrete bins have no such edges.
 GammaLoop's native adapter forwards this context API: convert a diagnostic event once with
 `to_observable_event`, then pass the converted event to its runtime's `event_classifier`.
 

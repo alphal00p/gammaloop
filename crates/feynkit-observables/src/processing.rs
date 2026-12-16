@@ -3,6 +3,7 @@
 use crate::ObservableValueTransform;
 use crate::binning;
 use crate::binning::HistogramBinPosition;
+use crate::classification::BoundaryMargin;
 use crate::clustering_registry::{ClusteringHandle, CompiledClusteringRegistry};
 use crate::compensated::{CompensatedSum, SampleBins};
 use crate::definition::HistogramDefinition;
@@ -18,10 +19,13 @@ use crate::{
     Result, SelectorsSettings,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use crate::QuantitySettings;
+
+/// One weighted fill awaiting group-local misbinning mitigation. The coordinate is the
+/// binary64 value used for binning; the weight keeps the precision of its event.
 #[derive(Debug, Clone)]
 struct PendingBinContribution<Scalar> {
     value: f64,
@@ -66,6 +70,7 @@ impl<Scalar: ObservableScalar> PendingBinContribution<Scalar> {
 struct HistogramObservableConfig<'a> {
     definition: ObservableDefinition,
     selections: Vec<ConfiguredSelector>,
+    selection_names: Vec<String>,
     quantities: &'a QuantitiesSettings,
     quantity_settings: &'a QuantitySettings,
     observable_name: &'a str,
@@ -78,6 +83,9 @@ struct HistogramObservableConfig<'a> {
 pub(crate) struct HistogramObservable {
     definition: ObservableDefinition,
     selections: Vec<ConfiguredSelector>,
+    /// Configured names of `selections`, in the same order.
+    #[serde(skip)]
+    selection_names: Vec<String>,
     entry_selection: EntrySelection,
     entry_index: usize,
     pub(crate) histogram: HistogramDefinition,
@@ -135,6 +143,7 @@ impl HistogramObservable {
                 default_clustered_pdgs,
             )?,
             selections,
+            selection_names: settings.selections.clone(),
             quantities: &processing_settings.quantities,
             quantity_settings: quantity,
             observable_name: name,
@@ -148,6 +157,7 @@ impl HistogramObservable {
         let HistogramObservableConfig {
             definition,
             selections,
+            selection_names,
             quantities,
             quantity_settings,
             observable_name,
@@ -230,6 +240,7 @@ impl HistogramObservable {
         Ok(Self {
             definition,
             selections,
+            selection_names,
             entry_selection: settings.entry_selection,
             entry_index: settings.entry_index,
             histogram,
@@ -304,32 +315,82 @@ impl HistogramObservable {
         event: &PreparedEvent<'_, Scalar>,
     ) -> Option<Vec<ObservableBinEntry<Scalar>>> {
         let entries = self.selected_event_entries(event)?;
-        Some(self.classify_entries(entries))
+        Some(self.classify_entries(entries, None))
+    }
+
+    /// As [`Self::classify_event`] for an event with the given global selection, adding to
+    /// `margin` the distances to every local selector bound that is not already global and,
+    /// for a selected event, to every sharp edge of every classified bin.
+    pub(crate) fn classify_event_with_margin<Scalar: ObservableScalar>(
+        &self,
+        event: &PreparedEvent<'_, Scalar>,
+        passes_global_selectors: bool,
+        global_selector_names: &BTreeSet<String>,
+        margin: &mut BoundaryMargin<Scalar>,
+    ) -> Option<Vec<ObservableBinEntry<Scalar>>> {
+        let mut selected = passes_global_selectors;
+        let names = &self.selection_names;
+        for (index, (selector, name)) in self.selections.iter().zip(names).enumerate() {
+            // `passes_global_selectors` and `margin` already include the active global
+            // selectors, and an earlier occurrence of a repeated local one.
+            if global_selector_names.contains(name) || names[..index].contains(name) {
+                continue;
+            }
+            selected &= selector.passes_with_margin(event, margin);
+        }
+        selected.then(|| self.classify_entries(self.definition.process_event(event), Some(margin)))
     }
 
     fn classify_entries<Scalar: ObservableScalar>(
         &self,
         entries: ObservableEntries<Scalar>,
+        mut margin: Option<&mut BoundaryMargin<Scalar>>,
     ) -> Vec<ObservableBinEntry<Scalar>> {
         let selected = quantities::entry_selection_range(
             entries.len(),
             self.entry_selection,
             self.entry_index,
         );
-        let mut classified = entries
+        let mut classified = Vec::with_capacity(selected.len());
+        for entry in entries
             .into_iter()
             .skip(selected.start)
             .take(selected.len())
-            .filter_map(|entry| {
-                self.bin_entry(&entry)
-                    .map(|(_, position)| ObservableBinEntry {
-                        position,
-                        weight_modifier: entry.weight_modifier,
-                    })
-            })
-            .collect::<Vec<_>>();
+        {
+            let Some((_, position)) = self.bin_entry(&entry) else {
+                continue;
+            };
+            if let Some(margin) = margin.as_deref_mut() {
+                self.record_edge_distances(&entry.coordinate, position, margin);
+            }
+            classified.push(ObservableBinEntry {
+                position,
+                weight_modifier: entry.weight_modifier,
+            });
+        }
         classified.sort_by_key(|entry| entry.position);
         classified
+    }
+
+    /// Record the distances of a classified coordinate to every sharp edge of its bin. Discrete
+    /// categories have no continuous edges.
+    fn record_edge_distances<Scalar: ObservableScalar>(
+        &self,
+        coordinate: &ObservableCoordinate<Scalar>,
+        position: HistogramBinPosition,
+        margin: &mut BoundaryMargin<Scalar>,
+    ) {
+        if let ObservableCoordinate::Continuous(value) = coordinate {
+            let value_transform = self.histogram.value_transform;
+            self.histogram
+                .continuous_binning()
+                .record_boundary_distances(
+                    &quantities::transform_value(value, value_transform),
+                    position,
+                    self.definition.value_domain().transformed(value_transform),
+                    margin,
+                );
+        }
     }
 }
 
@@ -543,7 +604,7 @@ mod tests {
             weight_modifier,
         })
         .collect();
-        let classified = observable.classify_entries(entries);
+        let classified = observable.classify_entries(entries, None);
         assert_eq!(
             classified
                 .iter()
