@@ -1,7 +1,9 @@
 //! Named quantity, selector, and histogram configuration schemas.
 
 use crate::projections;
-use crate::quantities::{BeamReference, ResolvedQuantityComputation};
+use crate::quantities::{
+    BeamReference, MomentBasis, ResolvedQuantityComputation, ScalarProjection,
+};
 use crate::{CovarianceMode, HistogramEstimator, ObservableError, ObservableScalar, Result};
 use bincode_trait_derive::{Decode, Encode};
 use feynkit_kinematics::{FourMomentum, JetAlgorithm};
@@ -243,12 +245,99 @@ impl Display for QuantityOrder {
     Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
-/// Produce one scalar per object, a count, or pairwise coordinates. See [`EventProcessingSettings`].
+/// Produce one scalar per object, a count, pairwise coordinates, or weighted
+/// moments of one scalar per object. See [`EventProcessingSettings`] and
+/// [`MomentBasisSettings`].
 pub enum QuantityComputation {
     #[default]
     Scalar,
     Count,
     Pair,
+    Moments,
+}
+
+/// Polynomials `p_i` of a per-object scalar `x` for `computation = "moments"`.
+///
+/// Every selected object fills discrete bin `i` once for each polynomial, with
+/// weight modifier `p_i(x)`. One draw therefore records all moments of the same
+/// events, so a histogram with full covariance yields their exact draw-level
+/// covariance. Use the discrete domain [`DiscreteBinDomainSettings::Moments`].
+///
+/// A single smooth moment, such as the forward-backward numerator weight
+/// `1.5 cos(theta)`, is one explicit polynomial with ascending coefficients:
+///
+/// ```
+/// use feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};
+/// let settings: EventProcessingSettings = toml::from_str(r#"
+/// [quantities.top_afb]
+/// type = "particle"
+/// pdgs = [6]
+/// computation = "moments"
+/// quantity = "CosTheta"
+/// beam_pdg = 11
+/// moments = { basis = "polynomials", coefficients = [[0.0, 1.5]] }
+///
+/// [quantities.top_legendre]
+/// type = "particle"
+/// pdgs = [6]
+/// computation = "moments"
+/// quantity = "CosTheta"
+/// beam_pdg = 11
+/// moments = { basis = "legendre", degree = 2 }
+///
+/// [observables.top_afb]
+/// quantity = "top_afb"
+/// domain = { type = "moments" }
+///
+/// [observables.top_legendre]
+/// quantity = "top_legendre"
+/// domain = { type = "moments" }
+/// covariance = { type = "full" }
+/// "#)?;
+/// let definition = ObservableBundleDefinition::new(&settings)?;
+/// assert!(definition.worker().has_observables());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[serde(tag = "basis", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MomentBasisSettings {
+    /// Powers `x^i` for `i = 0, ..., degree`.
+    Monomial { degree: usize },
+    /// Legendre polynomials `P_i(x)` for `i = 0, ..., degree`, for example
+    /// `P_2(x) = (3 x^2 - 1) / 2`.
+    Legendre { degree: usize },
+    /// Explicit nonempty polynomials, each with finite coefficients in ascending
+    /// powers: `[c_0, c_1, ...]` is `c_0 + c_1 x + ...`.
+    Polynomials { coefficients: Vec<Vec<f64>> },
+}
+
+impl MomentBasisSettings {
+    /// Number of moments, which is the number of filled discrete bins.
+    ///
+    /// ```
+    /// use feynkit_observables::MomentBasisSettings;
+    /// assert_eq!(MomentBasisSettings::Legendre { degree: 2 }.moment_count(), 3);
+    /// let afb = MomentBasisSettings::Polynomials { coefficients: vec![vec![0.0, 1.5]] };
+    /// assert_eq!(afb.moment_count(), 1);
+    /// assert_eq!(afb.to_string(), "polynomials([[0.0, 1.5]])");
+    /// ```
+    pub fn moment_count(&self) -> usize {
+        match self {
+            Self::Monomial { degree } | Self::Legendre { degree } => degree.saturating_add(1),
+            Self::Polynomials { coefficients } => coefficients.len(),
+        }
+    }
+}
+
+/// Compact summary, for example `legendre(degree=2)` or `polynomials([[0.0, 1.5]])`.
+impl Display for MomentBasisSettings {
+    fn fmt(&self, f: &mut Formatter) -> FormatResult {
+        match self {
+            Self::Monomial { degree } => write!(f, "monomial(degree={degree})"),
+            Self::Legendre { degree } => write!(f, "legendre(degree={degree})"),
+            Self::Polynomials { coefficients } => write!(f, "polynomials({coefficients:?})"),
+        }
+    }
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
@@ -349,12 +438,12 @@ impl QuantitySourceKind {
 pub struct QuantityComputationSettings {
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     #[schemars(
-        description = "Quantity computation mode: scalar projection per object, exact object count, or pairwise quantity."
+        description = "Quantity computation mode: scalar projection per object, exact object count, pairwise quantity, or weighted moments of a scalar projection per object."
     )]
     pub computation: QuantityComputation,
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     #[schemars(
-        description = "Per-object scalar quantity used when computation = \"scalar\".",
+        description = "Per-object scalar quantity used when computation = \"scalar\" or \"moments\".",
         example = filter_quantity_completion_example()
     )]
     pub quantity: Option<FilterQuantity>,
@@ -387,6 +476,11 @@ pub struct QuantityComputationSettings {
         description = "Beam for quantity = \"CosTheta\": the first incoming particle with this PDG, independent of the incoming order. Without a matching particle the quantity has no entries. Omit to use the second incoming particle."
     )]
     pub beam_pdg: Option<isize>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        description = "Required by computation = \"moments\": polynomials p_i of the scalar quantity. Each selected object fills discrete bin i with weight modifier p_i(quantity)."
+    )]
+    pub moments: Option<MomentBasisSettings>,
 }
 
 impl QuantityComputationSettings {
@@ -406,25 +500,36 @@ impl QuantityComputationSettings {
             ordering: None,
             order: QuantityOrder::Descending,
             beam_pdg: None,
+            moments: None,
+        }
+    }
+
+    /// Construct weighted moments of a scalar projection; see [`MomentBasisSettings`].
+    ///
+    /// ```
+    /// use feynkit_observables::{FilterQuantity, MomentBasisSettings, QuantityComputationSettings};
+    /// let legendre = QuantityComputationSettings {
+    ///     beam_pdg: Some(11),
+    ///     ..QuantityComputationSettings::moments(
+    ///         FilterQuantity::CosThetaP, MomentBasisSettings::Legendre { degree: 2 })
+    /// };
+    /// assert_eq!(legendre.moments.unwrap().moment_count(), 3);
+    /// ```
+    pub fn moments(quantity: FilterQuantity, basis: MomentBasisSettings) -> Self {
+        Self {
+            computation: QuantityComputation::Moments,
+            moments: Some(basis),
+            ..Self::scalar(quantity)
         }
     }
 
     fn try_normalized_for_source(&self, source: QuantitySourceKind) -> Result<Self> {
         match self.resolve_for_source(source)? {
-            ResolvedQuantityComputation::Scalar {
-                quantity,
-                ordering,
-                order,
-                beam,
-            } => Ok(Self {
-                computation: QuantityComputation::Scalar,
-                quantity: Some(quantity),
-                pair_quantity: None,
-                pairing: None,
-                ordering: Some(ordering),
-                order,
-                beam_pdg: beam.and_then(BeamReference::pdg),
-            }),
+            ResolvedQuantityComputation::Scalar(projection) => Ok(Self::projected(
+                QuantityComputation::Scalar,
+                projection,
+                None,
+            )),
             ResolvedQuantityComputation::Count => Ok(Self {
                 computation: QuantityComputation::Count,
                 quantity: None,
@@ -433,6 +538,7 @@ impl QuantityComputationSettings {
                 ordering: None,
                 order: QuantityOrder::Descending,
                 beam_pdg: None,
+                moments: None,
             }),
             ResolvedQuantityComputation::Pair {
                 quantity,
@@ -446,7 +552,41 @@ impl QuantityComputationSettings {
                 ordering: Some(QuantityOrdering::Quantity),
                 order,
                 beam_pdg: None,
+                moments: None,
             }),
+            ResolvedQuantityComputation::Moments { projection, .. } => Ok(Self::projected(
+                QuantityComputation::Moments,
+                projection,
+                self.moments.clone(),
+            )),
+        }
+    }
+
+    fn projected(
+        computation: QuantityComputation,
+        projection: ScalarProjection,
+        moments: Option<MomentBasisSettings>,
+    ) -> Self {
+        Self {
+            computation,
+            quantity: Some(projection.quantity),
+            pair_quantity: None,
+            pairing: None,
+            ordering: Some(projection.ordering),
+            order: projection.order,
+            beam_pdg: projection.beam.and_then(BeamReference::pdg),
+            moments,
+        }
+    }
+
+    fn scalar_projection(&self, source: QuantitySourceKind) -> ScalarProjection {
+        let quantity = self.quantity.unwrap_or(FilterQuantity::PT);
+        ScalarProjection {
+            quantity,
+            ordering: self.ordering.unwrap_or(source.default_scalar_ordering()),
+            order: self.order,
+            beam: (quantity == FilterQuantity::CosThetaP)
+                .then(|| BeamReference::from_pdg(self.beam_pdg)),
         }
     }
 
@@ -456,14 +596,7 @@ impl QuantityComputationSettings {
     ) -> Result<ResolvedQuantityComputation> {
         let resolved = match self.computation {
             QuantityComputation::Scalar => {
-                let quantity = self.quantity.unwrap_or(FilterQuantity::PT);
-                ResolvedQuantityComputation::Scalar {
-                    quantity,
-                    ordering: self.ordering.unwrap_or(source.default_scalar_ordering()),
-                    order: self.order,
-                    beam: (quantity == FilterQuantity::CosThetaP)
-                        .then(|| BeamReference::from_pdg(self.beam_pdg)),
-                }
+                ResolvedQuantityComputation::Scalar(self.scalar_projection(source))
             }
             QuantityComputation::Count => ResolvedQuantityComputation::Count,
             QuantityComputation::Pair => {
@@ -479,15 +612,35 @@ impl QuantityComputationSettings {
                     order: self.order,
                 }
             }
+            QuantityComputation::Moments => {
+                let basis = self.moments.as_ref().ok_or_else(|| {
+                    ObservableError::InvalidDefinition(
+                        "computation = \"moments\" requires a moments basis".into(),
+                    )
+                })?;
+                ResolvedQuantityComputation::Moments {
+                    projection: self.scalar_projection(source),
+                    basis: MomentBasis::try_new(basis)?,
+                }
+            }
         };
+        if self.moments.is_some() && self.computation != QuantityComputation::Moments {
+            return Err(ObservableError::InvalidDefinition(
+                "moments only applies to computation = \"moments\"".into(),
+            ));
+        }
         if self.beam_pdg.is_some()
             && !matches!(
                 resolved,
-                ResolvedQuantityComputation::Scalar { beam: Some(_), .. }
+                ResolvedQuantityComputation::Scalar(ScalarProjection { beam: Some(_), .. })
+                    | ResolvedQuantityComputation::Moments {
+                        projection: ScalarProjection { beam: Some(_), .. },
+                        ..
+                    }
             )
         {
             return Err(ObservableError::InvalidDefinition(
-                "beam_pdg only applies to scalar CosTheta quantities".into(),
+                "beam_pdg only applies to scalar or moments CosTheta quantities".into(),
             ));
         }
         Ok(resolved)
@@ -658,6 +811,25 @@ impl QuantitySettings {
             QuantitySettings::OrientationId {} => Ok(QuantitySettings::OrientationId {}),
             QuantitySettings::SamplingChannelId {} => Ok(QuantitySettings::SamplingChannelId {}),
         }
+    }
+
+    /// The moment basis of a `computation = "moments"` particle or jet quantity.
+    /// Such quantities carry non-unit weight modifiers: they cannot drive selectors,
+    /// and their histograms keep every entry.
+    pub(crate) fn moment_basis(&self) -> Option<&MomentBasisSettings> {
+        let computation = match self {
+            QuantitySettings::Particle(settings) => &settings.computation,
+            QuantitySettings::Jet(settings) => &settings.computation,
+            QuantitySettings::Integral {}
+            | QuantitySettings::GraphId {}
+            | QuantitySettings::GraphGroupId {}
+            | QuantitySettings::OrientationId {}
+            | QuantitySettings::SamplingChannelId {} => return None,
+        };
+        computation
+            .moments
+            .as_ref()
+            .filter(|_| computation.computation == QuantityComputation::Moments)
     }
 }
 
@@ -989,12 +1161,18 @@ impl DiscreteBinOrdering {
 // fields of internally tagged unit variants.
 /// Explicit or producer-inferred categorical bin domain. See [`EventProcessingSettings`].
 pub enum DiscreteBinDomainSettings {
-    ExplicitRange { min: isize, max: isize },
+    ExplicitRange {
+        min: isize,
+        max: isize,
+    },
     SingleBin {},
     GraphIds {},
     GraphGroupIds {},
     OrientationIds {},
     SamplingChannelIds {},
+    /// Bins `0, ..., n - 1` for the `n` moments of a `computation = "moments"`
+    /// quantity; see [`MomentBasisSettings`].
+    Moments {},
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]

@@ -116,6 +116,12 @@ impl ConfiguredSelector {
                 settings.quantity
             ))
         })?;
+        if quantity.moment_basis().is_some() {
+            return Err(ObservableError::InvalidDefinition(format!(
+                "Selector quantity '{}' computes weighted moments, which cannot select events",
+                settings.quantity
+            )));
+        }
 
         let definition = ObservableDefinition::from_settings(
             quantity,

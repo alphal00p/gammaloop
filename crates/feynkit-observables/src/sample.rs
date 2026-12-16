@@ -3,12 +3,11 @@
 use super::{HistogramAccumulatorState, HistogramSnapshotKind};
 use crate::binning;
 use crate::binning::HistogramBinPosition;
-use crate::processing::GroupBinContribution;
+use crate::compensated::SampleBins;
 use crate::{
-    BinContribution, HistogramDelta, HistogramEstimator, HistogramSample,
-    HistogramStatisticsSnapshot, ObservableError,
+    HistogramDelta, HistogramEstimator, HistogramSample, HistogramStatisticsSnapshot,
+    ObservableError,
 };
-use std::collections::BTreeMap;
 use thiserror::Error;
 
 /// A sample cannot be accumulated with an invalid outer integration weight.
@@ -122,7 +121,7 @@ impl HistogramAccumulatorState {
         entries: impl IntoIterator<Item = (Option<HistogramBinPosition>, f64)>,
     ) -> Result<(), ObservableAccumulationError> {
         let mut statistics = HistogramStatisticsSnapshot::default();
-        let mut grouped = BTreeMap::<usize, GroupBinContribution>::new();
+        let mut bins = SampleBins::default();
         for (position, weight) in entries {
             let Some(position) = position.filter(|_| weight.is_finite()) else {
                 statistics.nan_value_count += 1;
@@ -136,16 +135,11 @@ impl HistogramAccumulatorState {
                     index
                 }
             };
-            let contribution = grouped.entry(index).or_default();
-            contribution.projected_weight += weight;
-            contribution.entry_count += 1;
+            bins.add_fill(index, &weight, false);
         }
         let sample = HistogramSample {
             observable_index: 0,
-            bins: grouped
-                .iter()
-                .map(|(&index, contribution)| BinContribution::new(index, contribution))
-                .collect(),
+            bins: bins.to_contributions(),
             statistics,
         };
         let delta = HistogramDelta::from_sample(&sample, self.bins.len(), self.correlations.mode)?;
