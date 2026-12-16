@@ -95,7 +95,6 @@ pub enum UvLorentzScheme {
     Conventional,
     /// Anticommuting `gamma5` for chiral factors on open fermion lines of
     /// one- to three-loop subgraphs; closed chiral fermion loops are refused.
-    #[serde(rename = "ndr")]
     Ndr,
     /// BMHV for one-loop non-singlet axial insertions, with the finite
     /// non-singlet axial renormalization; other chiral subgraphs are refused.
@@ -625,7 +624,9 @@ impl LorentzCtx {
     }
 
     /// Undo [`Self::bar_open_ports`] after the BMHV algebra: in every term,
-    /// each `PiBar(mink(d, mu), mink(4, x))` identifies `x` with the port `mu`.
+    /// each `PiBar(mink(d, mu), mink(4, x))` identifies `x` with the port `mu`,
+    /// and each `PiBar(mink(d, mu), p(mink(4)))`, whose barred index Idenso
+    /// compacted into the vector it contracts, is the component `p(mink(d, mu))`.
     /// Every contraction is closed by then, so this is the physical projection
     /// of the open ports.
     ///
@@ -636,7 +637,7 @@ impl LorentzCtx {
         &self,
         integrand: &SymbolicTensor<IndexedStructure>,
     ) -> Result<SymbolicTensor<IndexedStructure>> {
-        let Self::BmhvAxial(_) = self else {
+        let Self::BmhvAxial(spaces) = self else {
             return Ok(integrand.clone());
         };
         let expanded = integrand.expression().expand();
@@ -648,11 +649,21 @@ impl LorentzCtx {
             // Each port's dummy is local to its term after the algebra
             // renamed dummies, so identify the ports term by term.
             while let Some((embedding, port, barred)) = Self::first_bar_embedding(&term) {
-                term = term
-                    .replace(embedding.to_pattern())
-                    .with(Atom::one())
-                    .replace(barred.to_pattern())
-                    .with(port.to_pattern());
+                term = if let AtomView::Fun(vector) = barred.as_view()
+                    && spaces.vector_space(barred.as_view()).is_some()
+                {
+                    let component = FunctionBuilder::new(vector.get_symbol())
+                        .add_args(vector.iter().take(vector.get_nargs() - 1))
+                        .add_arg(&port)
+                        .finish();
+                    term.replace(embedding.to_pattern())
+                        .with(component.to_pattern())
+                } else {
+                    term.replace(embedding.to_pattern())
+                        .with(Atom::one())
+                        .replace(barred.to_pattern())
+                        .with(port.to_pattern())
+                };
             }
             term
         });

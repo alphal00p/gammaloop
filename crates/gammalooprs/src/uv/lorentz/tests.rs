@@ -2,9 +2,12 @@
 //! the fermion paths of Standard Model fixture graphs.
 
 use idenso::representations::Bispinor;
+use idenso::tensor::{AlgebraSettings, ContractSettings};
 use idenso::{bis, gamma5};
 use linnet::half_edge::involution::EdgeIndex;
 use linnet::half_edge::subgraph::SubSetOps;
+use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::slot::DummyAind;
 use spenso::trace;
 
 use super::*;
@@ -288,4 +291,52 @@ fn ndr_caps_each_connected_chiral_component_at_three_loops() {
     let disconnected = [&three[..], &[15, 16, 17]].concat();
     assert_eq!(graph.n_loops(&subgraph(&graph, &disconnected)), 4);
     assert_eq!(ndr_refusal(&graph, &disconnected), None);
+}
+
+/// Idenso may absorb a barred port's dummy into the vector it contracts. Both
+/// spellings of the embedded port project to the same full component, and
+/// other compact occurrences of that vector are left alone.
+#[test]
+fn bmhv_projects_indexed_and_compacted_barred_ports() -> Result<()> {
+    test_initialise()?;
+    let lorentz = LorentzCtx::BmhvAxial(LorentzCtx::bmhv_spaces());
+    let full = Minkowski {}.new_rep(GS.dim);
+    let barred = Minkowski {}.new_rep(4);
+    let port = |n: usize| full.to_symbolic([Atom::from(Aind::Normal(n))]);
+    let dummy = barred.to_symbolic([Aind::new_dummy().to_atom()]);
+    let vector = |edge: usize, slot: &Atom| function!(GS.emr_mom, edge, slot);
+    let compact = |edge: usize| vector(edge, &barred.to_symbolic([]));
+    let square = function!(SPENSO_TAG.dot, compact(1), compact(1));
+
+    let (mu, nu) = (port(21), port(22));
+    let embedded = function!(BMHV.bar, &mu, compact(1))
+        * function!(BMHV.bar, &nu, &dummy)
+        * vector(2, &dummy)
+        * &square;
+    let projected = lorentz.project_physical_ports(&SymbolicTensor::infer_indexed(embedded)?)?;
+    assert_eq!(
+        projected.expression(),
+        &(vector(1, &mu) * vector(2, &nu) * &square)
+    );
+
+    // Bar, simplify, contract and project: the sequence restores a vector port,
+    // whichever spelling the algebra leaves behind.
+    let source = SymbolicTensor::infer_indexed(vector(1, &mu))?;
+    let simplified = lorentz
+        .bar_open_ports(&source)?
+        .simplify_algebra(&AlgebraSettings {
+            gamma: Some(lorentz.gamma_settings()),
+            epsilon: true,
+            ..Default::default()
+        })?
+        .contract(ContractSettings {
+            collect_chains: false,
+            collect_traces: false,
+            ..Default::default()
+        })?;
+    assert_eq!(
+        lorentz.project_physical_ports(&simplified)?.expression(),
+        source.expression()
+    );
+    Ok(())
 }
