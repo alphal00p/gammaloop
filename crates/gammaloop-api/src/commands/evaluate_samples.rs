@@ -2,7 +2,7 @@ use color_eyre::Result;
 use eyre::eyre;
 use gammalooprs::integrands::evaluation::{
     BatchSampleEvaluationResult, EvaluationResult, PreciseBatchSampleEvaluationResult,
-    PreciseSampleEvaluationResult, PreciseSingleSampleEvaluationResult, SampleEvaluationResult,
+    PreciseSampleEvaluationResult, PreciseSingleSampleEvaluationResult,
     SingleSampleEvaluationResult, StatisticsCounter,
 };
 use gammalooprs::integrands::process::{
@@ -147,10 +147,7 @@ impl<'a> EvaluateSamples<'a> {
             |integrand, model| {
                 let mut worker = integrand.new_observable_accumulator()?;
                 self.for_each_warmed(integrand, model, |sample| {
-                    Ok(
-                        worker
-                            .accumulate_sample(&sample.event_groups, &sample.integrator_weight)?,
-                    )
+                    Ok(sample.accumulate_observables(&mut worker, &sample.integrator_weight)?)
                 })?;
                 Ok(worker.take_delta())
             },
@@ -183,9 +180,9 @@ impl<'a> EvaluateSamples<'a> {
             |integrand, model| {
                 let mut worker = integrand.new_observable_accumulator()?;
                 let evaluation = self.run_warmed_processing(integrand, model, |sample| {
-                    worker.accumulate_sample(&sample.event_groups, &sample.integrator_weight)?;
+                    sample.accumulate_observables(&mut worker, &sample.integrator_weight)?;
                     if self.return_generated_events != Some(true) {
-                        sample.event_groups.clear();
+                        sample.clear_events();
                     }
                     Ok(())
                 })?;
@@ -243,9 +240,7 @@ impl<'a> EvaluateSamples<'a> {
         Ok(BatchSampleEvaluationResult {
             samples: samples
                 .into_iter()
-                .map(|evaluation| SampleEvaluationResult {
-                    evaluation: evaluation.into_output(self.minimal_output),
-                })
+                .map(|evaluation| evaluation.into_sample(self.minimal_output))
                 .collect(),
             numerical_stability,
         })

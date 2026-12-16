@@ -1993,6 +1993,9 @@ class ObservableAccumulator:
     def add_sample(self, sample: EvaluationResult, coefficient: builtins.float) -> None:
         r"""
         Commit one sample with an explicit outer weight, including zero-weight misses.
+
+        Samples accepted above ``float64`` precision sum their native event weights in each bin
+        before rounding, so bins keep nets that the reported ``event_groups`` cannot resolve.
         """
     def prepare_sample(self, sample: EvaluationResult, coefficient: builtins.float) -> ObservableSample:
         r"""
