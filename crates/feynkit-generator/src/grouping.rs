@@ -60,7 +60,7 @@ use symbolica::atom::representation::FunView;
 use symbolica::atom::{
     Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol, ZeroTestSettings,
 };
-use symbolica::id::Replacement;
+use symbolica::id::{Pattern, Replacement};
 #[cfg(test)]
 use symbolica::parser::ParseSettings;
 use symbolica::{function, symbol};
@@ -740,7 +740,11 @@ impl ParameterPointSamples {
                 let symbol = symbol!(&name);
                 used.contains(&symbol).then(|| {
                     let hash = sample_hash(&name, options.numerical_sample_seed, 0);
-                    Replacement::new(Atom::var(symbol), Atom::num(hash % 9973 + 2))
+                    // `Pattern::from` reads a name that ends in `_` as a wildcard.
+                    Replacement::new(
+                        Pattern::Literal(Atom::var(symbol)),
+                        Atom::num(hash % 9973 + 2),
+                    )
                 })
             })
             .collect::<Vec<_>>();
@@ -4114,7 +4118,7 @@ impl SampleEvaluator {
                 .filter(|parameter| parameter.value.is_some())
                 .map(|parameter| {
                     Replacement::new(
-                        Atom::var(symbol!(&format!("UFO::{}", parameter.name))),
+                        Pattern::Literal(Atom::var(symbol!(&format!("UFO::{}", parameter.name)))),
                         complex_sample_value(
                             &format!("model:UFO::{}", parameter.name),
                             options.numerical_sample_seed,
@@ -9142,6 +9146,92 @@ mod tests {
             ..options
         };
         assert!(values("UFO::M^2", &numerical).is_empty());
+    }
+
+    /// The values at the parameter point of the numerators that `expressions` write from the
+    /// contracted momentum `Q.e` of a bubble, in a model with the further parameters `UFO::a`
+    /// and `UFO::c_`.
+    fn parameter_point_values<const N: usize>(
+        expressions: [fn(&Atom) -> Atom; N],
+    ) -> [ParameterPointSamples; N] {
+        let mut definition: Value = serde_json::from_str(GROUPING_MODEL).unwrap();
+        let parameters = definition["parameters"].as_array_mut().unwrap();
+        for name in ["a", "c_"] {
+            parameters.push(json!({
+                "name": name, "lhablock": null, "lhacode": null, "nature": "external",
+                "parameter_type": "complex", "value": [1.0, 0.0], "expression": null
+            }));
+        }
+        let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        let options = GraphGroupingOptions::default();
+        let run = Run::default().threads(1);
+        let diagram = scaled_shifted_bubble(&model, "g0", true, 1);
+        let projected = diagram
+            .numerator()
+            .unwrap()
+            .multiply(diagram.projector())
+            .unwrap();
+        let routed = super::normalize_momentum_routing(&diagram, &projected).unwrap();
+        expressions.map(|expression| {
+            let numerator = routed
+                .with_produced_expression(expression(routed.expression()))
+                .unwrap();
+            let values =
+                ParameterPointSamples::of(&numerator, &diagram, &options, &run, 2).unwrap();
+            assert_eq!(values.0.len(), 2);
+            values
+        })
+    }
+
+    #[test]
+    fn parameter_point_reads_trailing_underscore_parameters_literally() {
+        let [master, proportional, different, zero] = parameter_point_values([
+            |tensor| parse!("UFO::c_ + UFO::a") * tensor + parse!("UFO::c_"),
+            // `UFO::a` times the master, with its first coefficient distributed.
+            |tensor| {
+                parse!("UFO::a*UFO::c_") * tensor
+                    + parse!("UFO::a^2") * tensor
+                    + parse!("UFO::a*UFO::c_")
+            },
+            |tensor| parse!("UFO::a") * tensor + parse!("UFO::c_"),
+            |tensor| {
+                parse!("UFO::c_ + UFO::a") * tensor
+                    - parse!("UFO::c_") * tensor
+                    - parse!("UFO::a") * tensor
+            },
+        ]);
+        let mode = ComparisonMode::UpToScalar;
+        assert!(!proportional.refutes(&master, mode));
+        assert!(different.refutes(&master, mode));
+        assert!(proportional.proves_nonzero(0));
+        assert!((0..2).all(|sample| !zero.proves_nonzero(sample)));
+    }
+
+    #[test]
+    fn parameter_point_evaluates_conjugated_parameters() {
+        let [factored, expanded, unit, zero] = parameter_point_values([
+            |tensor| parse!("conj(UFO::a)*(UFO::M + conj(UFO::c_))") * tensor,
+            |tensor| {
+                parse!("conj(UFO::a)*UFO::M") * tensor
+                    + parse!("conj(UFO::a)*conj(UFO::c_)") * tensor
+            },
+            |tensor| tensor.clone(),
+            |tensor| {
+                parse!("conj(UFO::a) + UFO::M") * tensor
+                    - parse!("conj(UFO::a)") * tensor
+                    - parse!("UFO::M") * tensor
+            },
+        ]);
+        for mode in [
+            ComparisonMode::Identical,
+            ComparisonMode::UpToSign,
+            ComparisonMode::UpToScalar,
+        ] {
+            assert!(!factored.refutes(&expanded, mode));
+        }
+        assert!(factored.proves_nonzero(0));
+        assert!(!factored.refutes(&unit, ComparisonMode::UpToScalar));
+        assert!((0..2).all(|sample| !zero.proves_nonzero(sample)));
     }
 
     #[test]
