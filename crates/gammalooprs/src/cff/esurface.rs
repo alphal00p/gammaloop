@@ -2146,6 +2146,73 @@ impl Esurface {
         energy_sum + shift_part
     }
 
+    /// Whether these momenta lie strictly inside the surface by more than the roundoff of
+    /// [`Self::compute_from_momenta`], including that of inputs rounded to this precision.
+    ///
+    /// Large fixed momenta can cancel in a routed energy, so this error follows the
+    /// [summed magnitude](Self::summed_magnitude) `S` of the inputs and not `e_cm` or the value.
+    /// Let each routed sum have at most `n` terms, and let `N` count the energy and shift
+    /// occurrences. An energy has Lipschitz constant one, so to first order the error is at most
+    /// `(n + N + 5) * (epsilon / 2) * S`. The margin `16 * epsilon * (e_cm + S)` covers
+    /// `n + N <= 27`. A point on the surface at higher precision is therefore never accepted
+    /// because of the rounding of its momenta.
+    pub(crate) fn is_inside_beyond_roundoff<T: FloatLike>(
+        &self,
+        lmb: &LoopMomentumBasis,
+        real_mass_vector: &EdgeVec<F<T>>,
+        loop_moms: &LoopMomenta<F<T>>,
+        external_moms: &ExternalFourMomenta<F<T>>,
+        e_cm: &F<T>,
+    ) -> bool {
+        let value = self.compute_from_momenta(lmb, real_mass_vector, loop_moms, external_moms);
+        // The weaker test rejects nonfinite values and most exterior points without the scale.
+        esurface_value_is_strictly_inside(&value, e_cm) && {
+            let scale =
+                self.summed_magnitude(lmb, real_mass_vector, loop_moms, external_moms) + e_cm;
+            value < -(value.epsilon() * value.from_i64(16) * scale)
+        }
+    }
+
+    /// Sum the magnitudes of all inputs that enter [`Self::compute_from_momenta`], once per
+    /// occurrence: the mass and the L1 norms of the routed momenta of each energy, and the routed
+    /// external energies of each shift times its coefficient. This bounds every intermediate sum.
+    pub(crate) fn summed_magnitude<T: FloatLike>(
+        &self,
+        lmb: &LoopMomentumBasis,
+        real_mass_vector: &EdgeVec<F<T>>,
+        loop_moms: &LoopMomenta<F<T>>,
+        external_moms: &ExternalFourMomenta<F<T>>,
+    ) -> F<T> {
+        let mut magnitude = loop_moms[LoopIndex(0)].px.zero();
+        for &edge in &self.energies {
+            let signature = &lmb.edge_signatures[edge];
+            magnitude += real_mass_vector[edge].abs();
+            let routed_loops = signature.internal.iter().zip(loop_moms.iter());
+            let routed_externals = signature
+                .external
+                .iter()
+                .zip(external_moms.iter().map(|momentum| &momentum.spatial));
+            for (_, momentum) in routed_loops
+                .chain(routed_externals)
+                .filter(|(sign, _)| sign.is_sign())
+            {
+                magnitude += momentum.px.abs() + momentum.py.abs() + momentum.pz.abs();
+            }
+        }
+        for (edge, coefficient) in &self.external_shift {
+            let coefficient = magnitude.from_i64(*coefficient).abs();
+            for (_, momentum) in lmb.edge_signatures[*edge]
+                .external
+                .iter()
+                .zip(external_moms.iter())
+                .filter(|(sign, _)| sign.is_sign())
+            {
+                magnitude += &coefficient * momentum.temporal.value.abs();
+            }
+        }
+        magnitude
+    }
+
     /// The dimensionful invariant and shift tolerances whose signed values bound the statuses.
     fn existence_boundaries<T: FloatLike>(
         e_cm: &F<T>,

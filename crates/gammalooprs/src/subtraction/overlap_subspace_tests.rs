@@ -1,9 +1,10 @@
 use super::*;
 use crate::cff::VertexSet;
-use crate::cff::esurface::Esurface;
+use crate::cff::esurface::{Esurface, esurface_value_is_strictly_inside};
 use crate::dot;
 use crate::initialisation::test_initialise;
 use crate::momentum::{FourMomentum, Rotatable, RotationMethod};
+use crate::utils::{ArbPrec, FloatLike};
 use linnet::half_edge::involution::EdgeIndex;
 use typed_index_collections::ti_vec;
 
@@ -315,4 +316,258 @@ fn shared_propagator_cones_respect_mass_and_multiplicity() {
     // E3 + 2 E6 >= 2 m6 = 5 > E_cm, while a single fixed occurrence would leave 1.5 for E3.
     assert!(solve(&[3, 6, 6], &[(6, 2.5)]).is_none());
     assert!(solve(&[3, 6, 6], &[(6, 1.5)]).is_some());
+}
+
+/// Two cuts of a three-loop banana with active momentum `k0` and fixed complements `k1`, `k2`.
+/// Surface 0 is `|k0| - 81`, so the origin lies deep inside it. Surface 1 is
+/// `|k0 + k1 + k2| - shell_energy` with `k1` and `k2` above 4 TeV and nearly opposite.
+struct CancellingComplement {
+    graph: Graph,
+    lmbs: TiVec<LmbIndex, LoopMomentumBasis>,
+    subspace: SubspaceData,
+    thresholds: EsurfaceCollection,
+    settings: RuntimeSettings,
+}
+
+impl CancellingComplement {
+    /// `|k1 + k2|` of every complement, in GeV.
+    const RESIDUAL: f64 = 45.33;
+    const E_CM: f64 = 91.188;
+
+    fn new() -> Self {
+        test_initialise().unwrap();
+        let graph: Graph = dot!(digraph cancelling_complement {
+            graph [projector=1]
+            ext [style=invis]
+            edge [num=1 mass=0]
+            node [num=1]
+            ext->a [particle=H id=0]
+            b->ext [particle=H id=1]
+            a->b [particle=H id=2 lmb_id=0]
+            a->b [particle=H id=3 lmb_id=1]
+            a->b [particle=H id=4 lmb_id=2]
+            a->b [particle=H id=5]
+        })
+        .unwrap();
+        let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
+        let subspace = SubspaceData::new_from_parent_basis_edges(
+            &[EdgeIndex::from(2)],
+            &graph.full_filter(),
+            LmbIndex::from(0),
+            &graph,
+            &lmbs,
+        )
+        .unwrap();
+        let thresholds = [2, 5]
+            .map(|edge| Esurface {
+                energies: vec![EdgeIndex::from(edge)],
+                external_shift: vec![(EdgeIndex::from(0), -1)],
+                vertex_set: VertexSet::dummy(),
+            })
+            .to_vec()
+            .into();
+        let mut settings = RuntimeSettings::default();
+        settings.kinematics.e_cm = Self::E_CM;
+        settings.subtraction.overlap_settings.try_origin = true;
+        Self {
+            graph,
+            lmbs,
+            subspace,
+            thresholds,
+            settings,
+        }
+    }
+
+    /// The complement of one draw at canonical precision, rescaled by an irrational factor as a
+    /// cut solution is, so that `|k1 + k2|` equals [`Self::RESIDUAL`] only before rounding.
+    fn canonical_loops(draw: i64) -> LoopMomenta<F<ArbPrec>> {
+        let number = F::<ArbPrec>::default();
+        let momentum =
+            |components: [i64; 3]| ThreeMomentum::from(components.map(|x| number.from_i64(x)));
+        let first = momentum([2300 + draw, 2600 - draw, 2400 + 2 * draw]);
+        let second = momentum([-2280 - draw, draw - 2570, -2372 - 2 * draw]);
+        let rescaling = F(ArbPrec::from_f64_exact_binary(Self::RESIDUAL))
+            / (first.clone() + second.clone()).norm();
+        LoopMomenta::from_iter([momentum([0; 3]), first * &rescaling, second * &rescaling])
+    }
+
+    fn externals<T: FloatLike>(energy: f64) -> ExternalFourMomenta<F<T>> {
+        let energy = F(T::from_f64_exact_binary(energy));
+        let zero = energy.zero();
+        (0..2)
+            .map(|_| {
+                FourMomentum::from_args(energy.clone(), zero.clone(), zero.clone(), zero.clone())
+            })
+            .collect()
+    }
+
+    fn kinematics(loops: &LoopMomenta<F<ArbPrec>>, shell_energy: f64) -> [OverlapKinematics; 2] {
+        [81.0, shell_energy].map(|energy| OverlapKinematics {
+            loop_moms: loops.iter().map(ThreeMomentum::to_f64).collect(),
+            external_momenta: Self::externals(energy),
+            edge_masses: None,
+        })
+    }
+
+    fn masses<T: FloatLike>(&self) -> EdgeVec<F<T>> {
+        self.graph.underlying.new_edgevec(|_, _, _| F::default())
+    }
+
+    fn input<'a>(&'a self, kinematics: &'a [OverlapKinematics]) -> OverlapInput<'a> {
+        OverlapInput {
+            graph: &self.graph,
+            settings: &self.settings,
+            subspace: &self.subspace,
+            threshold_subspaces: None,
+            lmbs: &self.lmbs,
+            thresholds: &self.thresholds,
+            edge_masses: self.masses(),
+            surface_kinematics: Some(kinematics),
+        }
+    }
+
+    fn origin() -> LoopMomenta<F<f64>> {
+        (0..3)
+            .map(|_| ThreeMomentum::new(F(0.0), F(0.0), F(0.0)))
+            .collect()
+    }
+
+    /// The single complete overlap group's center.
+    fn common_center(&self, kinematics: &[OverlapKinematics]) -> LoopMomenta<F<f64>> {
+        let existing = self.thresholds.keys().collect();
+        let overlap = find_maximal_overlap(
+            &self.input(kinematics),
+            &existing,
+            &kinematics[0].loop_moms,
+            &kinematics[0].external_momenta,
+            &Rotation::new(RotationMethod::Identity),
+        )
+        .unwrap();
+        let [group] = overlap.overlap_groups.as_slice() else {
+            panic!("both surfaces share one group: {overlap:?}");
+        };
+        assert_eq!(group.existing_esurfaces.len(), 2);
+        group.center.clone()
+    }
+}
+
+/// In a solve group over several cuts, the origin can lie exactly on another cut's surface. The
+/// `f64` rounding of its large cancelling complement shifts the value by several `1e-13` GeV,
+/// beyond `8 * epsilon * e_cm`. The origin must not become a center then, because every precision
+/// would reject it.
+#[test]
+fn origin_on_a_surface_is_rejected_however_its_complement_rounds() {
+    let fixture = CancellingComplement::new();
+    let lmb = &fixture.lmbs[LmbIndex::from(0)];
+    let shell = &fixture.thresholds[EsurfaceID(1)];
+    let shell_energy = CancellingComplement::RESIDUAL;
+    let e_cm = F(CancellingComplement::E_CM);
+    let origin = CancellingComplement::origin();
+    let existing = fixture.thresholds.keys().collect();
+    let mut inward_roundings = 0;
+    for draw in 0..200 {
+        let mut canonical = CancellingComplement::canonical_loops(draw);
+        let canonical_shell = |loops: &_| {
+            shell
+                .compute_from_momenta::<ArbPrec>(
+                    lmb,
+                    &fixture.masses(),
+                    loops,
+                    &CancellingComplement::externals(shell_energy),
+                )
+                .into_ff64()
+                .0
+        };
+        assert!(canonical_shell(&canonical).abs() < 1e-200, "draw {draw}");
+
+        let kinematics = CancellingComplement::kinematics(&canonical, shell_energy);
+        assert!(
+            !check_global_center(
+                &fixture.input(&kinematics),
+                &existing,
+                &origin,
+                &kinematics[0].loop_moms,
+                &kinematics[0].external_momenta,
+            ),
+            "draw {draw} accepted a boundary point"
+        );
+        let rounded = shell.compute_from_momenta(
+            lmb,
+            &fixture.masses(),
+            &kinematics[1].loop_moms,
+            &kinematics[1].external_momenta,
+        );
+        if !esurface_value_is_strictly_inside(&rounded, &e_cm) {
+            continue;
+        }
+        // The rounding alone places the origin inside by the margin that ignores the complement.
+        inward_roundings += 1;
+        assert!(rounded.0 > -1e-11, "draw {draw}: {rounded}");
+        let center = fixture.common_center(&kinematics);
+        let active = center[LoopIndex(0)];
+        assert!(active.norm().0 < 80.0, "draw {draw}: {active}");
+        canonical[LoopIndex(0)] = active.map(&|x| F(ArbPrec::from_f64_exact_binary(x.0)));
+        let depth = canonical_shell(&canonical);
+        assert!(depth < -1.0, "draw {draw} has a center at {depth} GeV");
+    }
+    assert!(
+        inward_roundings > 0,
+        "no draw rounds the boundary origin into the surface"
+    );
+}
+
+#[test]
+fn deeply_interior_origin_is_accepted_with_a_large_cancelling_complement() {
+    let fixture = CancellingComplement::new();
+    for depth in [1.0, 10.0, 80.0] {
+        for draw in 0..20 {
+            let kinematics = CancellingComplement::kinematics(
+                &CancellingComplement::canonical_loops(draw),
+                CancellingComplement::RESIDUAL + depth,
+            );
+            assert_eq!(
+                fixture.common_center(&kinematics),
+                CancellingComplement::origin(),
+                "draw {draw} at depth {depth}"
+            );
+        }
+    }
+}
+
+/// Every energy occurrence and shift coefficient adds its full magnitude, without cancellation.
+#[test]
+fn summed_magnitude_counts_masses_multiplicities_and_shift_coefficients() {
+    let fixture = CancellingComplement::new();
+    let edge = EdgeIndex::from;
+    let loops = [[1.0, -2.0, 3.0], [-10.0, 20.0, 30.0], [100.0, 0.0, -200.0]]
+        .map(|[x, y, z]| ThreeMomentum::new(F(x), F(y), F(z)))
+        .into_iter()
+        .collect();
+    let externals = (0..2)
+        .map(|_| FourMomentum::from_args(F(-7.0), F(0.5), F(0.0), F(-0.25)))
+        .collect();
+    let mut masses = fixture.masses();
+    masses[edge(5)] = F(4.0);
+    let magnitude = |energies: &[usize], external_shift| {
+        Esurface {
+            energies: energies.iter().copied().map(edge).collect(),
+            external_shift,
+            vertex_set: VertexSet::dummy(),
+        }
+        .summed_magnitude(
+            &fixture.lmbs[LmbIndex::from(0)],
+            &masses,
+            &loops,
+            &externals,
+        )
+    };
+    // The L1 norms of k0, k1, k2 are 6, 60 and 300. Edge 5 also routes one external, of norm 0.75.
+    assert_eq!(magnitude(&[2], vec![]), F(6.0));
+    assert_eq!(magnitude(&[5], vec![]), F(370.75));
+    assert_eq!(magnitude(&[2, 5, 5], vec![]), F(6.0 + 2.0 * 370.75));
+    assert_eq!(magnitude(&[2], vec![(edge(0), -1)]), F(13.0));
+    assert_eq!(
+        magnitude(&[2], vec![(edge(0), -3), (edge(1), 2)]),
+        F(6.0 + 5.0 * 7.0)
+    );
 }

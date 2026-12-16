@@ -2,7 +2,6 @@ use crate::cff::esurface::EsurfaceCollection;
 use crate::cff::esurface::EsurfaceID;
 use crate::cff::esurface::ExistingEsurfaceId;
 use crate::cff::esurface::ExistingThresholds;
-use crate::cff::esurface::esurface_value_is_strictly_inside;
 use crate::graph::FeynmanGraph;
 use crate::graph::Graph;
 use crate::graph::LmbIndex;
@@ -1119,6 +1118,14 @@ impl OverlapInput<'_> {
     }
 }
 
+/// Whether `center` lies strictly inside every surface at its own fixed complement.
+///
+/// The overlap kinematics are `f64` roundings of canonical cut data, and an accepted center is
+/// frozen for all precisions. Each surface must therefore contain it beyond the roundoff of its
+/// complement ([`Esurface::is_inside_beyond_roundoff`]). Otherwise a center exactly on a surface,
+/// where every precision must reject it, would be accepted whenever the rounding shifts it inwards.
+///
+/// [`Esurface::is_inside_beyond_roundoff`]: crate::cff::esurface::Esurface::is_inside_beyond_roundoff
 pub(crate) fn check_global_center(
     overlap_input: &OverlapInput,
     existing_esurfaces: &ExistingThresholds,
@@ -1150,14 +1157,13 @@ pub(crate) fn check_global_center(
 
         let lmb = threshold_subspace.get_lmb(overlap_input.lmbs);
 
-        let esurface_val = esurface.compute_from_momenta(
+        esurface.is_inside_beyond_roundoff(
             lmb,
             edge_masses,
             &center_with_fixed_complement,
             surface_external_momenta,
-        );
-
-        esurface_value_is_strictly_inside(&esurface_val, &F(overlap_input.settings.kinematics.e_cm))
+            &F(overlap_input.settings.kinematics.e_cm),
+        )
     })
 }
 
@@ -1863,7 +1869,9 @@ mod tests {
             (0..surfaces).map(EsurfaceID).collect()
         }
 
-        /// The strict physical-center test on the recorded data at `e_cm`.
+        /// The strict physical-center test on the recorded data at `e_cm`, with the margin of
+        /// `Esurface::is_inside_beyond_roundoff`. The recorded constants already sum the fixed
+        /// complement, so its magnitude counts only after those cancellations.
         pub(super) fn center_is_interior(&self, coordinates: &[f64], e_cm: f64) -> bool {
             // Evaluate the physical energy sums in the ORIGINAL units, not
             // the auxiliary epigraph energies or the solver's objective.
@@ -1876,27 +1884,30 @@ mod tests {
                     let SecondOrderConeT(size) = *cone else {
                         panic!("propagator energies are second-order cones");
                     };
-                    let energy = (offset + 1..offset + size)
-                        .map(|row| {
-                            let shift = self.b[row]
-                                - (active_offset..self.q.len())
-                                    .map(|column| self.a[row][column] * coordinates[column])
-                                    .sum::<f64>();
-                            shift * shift
-                        })
-                        .sum::<f64>()
-                        .sqrt();
+                    let (mut squared_energy, mut magnitude) = (0.0, 0.0);
+                    for row in offset + 1..offset + size {
+                        let (mut shift, mut summed) = (self.b[row], self.b[row].abs());
+                        for (entry, coordinate) in
+                            self.a[row].iter().zip(coordinates).skip(active_offset)
+                        {
+                            let term = entry * coordinate;
+                            shift -= term;
+                            summed += term.abs();
+                        }
+                        squared_energy += shift * shift;
+                        magnitude += summed;
+                    }
                     offset += size;
-                    energy
+                    (squared_energy.sqrt(), magnitude)
                 })
                 .collect::<Vec<_>>();
             (1..=surfaces).all(|row| {
-                let energy_sum = energies
-                    .iter()
-                    .enumerate()
-                    .map(|(index, energy)| self.a[row][index + 1] * energy)
-                    .sum::<f64>();
-                esurface_value_is_strictly_inside(&F(energy_sum - self.b[row]), &F(e_cm))
+                let (mut value, mut magnitude) = (-self.b[row], e_cm + self.b[row].abs());
+                for (index, (energy, summed)) in energies.iter().enumerate() {
+                    value += self.a[row][index + 1] * energy;
+                    magnitude += self.a[row][index + 1].abs() * summed;
+                }
+                value < -16.0 * f64::EPSILON * magnitude
             })
         }
     }
