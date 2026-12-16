@@ -34,7 +34,7 @@ use crate::GammaLoopContext;
 use crate::graph::{Graph, LoopMomentumBasis};
 use crate::integrands::process::amplitude::export::ExportAtomTo;
 use crate::integrands::process::evaluators::{InputParams, SliceMut};
-use crate::model::{Model, ModelGammaLoopExt, UFOSymbol};
+use crate::model::{Model, ModelGammaLoopExt, ParameterType, UFOSymbol};
 use crate::momentum::sample::ExternalIndex;
 use crate::momentum::sample::{ExternalFourMomenta, MomentumSample};
 use crate::momentum::{Helicity, PolType};
@@ -136,6 +136,11 @@ macro_rules! define_gamma_loop_pairs {
         #[derive(Default)]
         pub struct GammaLoopPairs {
             $($vis $field: ParamValuePairs,)+
+            /// Positions in `model_parameters` that the model declares complex:
+            /// every coupling and every complex-typed parameter. Evaluators
+            /// never treat these as real inputs, whatever value they held at
+            /// generation, so a runtime update may make them complex.
+            complex_model_parameters: BTreeSet<usize>,
         }
 
         const GAMMA_LOOP_PAIR_COUNT: usize =
@@ -336,7 +341,26 @@ impl GammaLoopPairs {
     }
 
     pub(crate) fn update_model(&mut self, model: &Model) {
+        let real_parameters: BTreeSet<Atom> = model
+            .parameters()
+            .iter()
+            .filter(|parameter| parameter.parameter_type == ParameterType::Real)
+            .map(|parameter| Atom::from(UFOSymbol::from(&parameter.name)))
+            .collect();
         self.model_parameters = model.generate_params().into_iter().collect();
+        self.complex_model_parameters = self
+            .model_parameters
+            .params
+            .iter()
+            .positions(|param| !real_parameters.contains(param))
+            .collect();
+    }
+
+    /// Whether evaluators built from these pairs treat the model parameter at
+    /// `position` in `model_parameters`, holding `value`, as a real input: the
+    /// model must not declare it complex and its value must be real.
+    fn is_real_model_input<T: FloatLike>(&self, position: usize, value: &Complex<F<T>>) -> bool {
+        !self.complex_model_parameters.contains(&position) && value.im.is_zero()
     }
 
     pub(crate) fn external_spatial<G: ParamBuilderGraph>(&mut self, graph: &G) {
@@ -425,9 +449,12 @@ impl GammaLoopPairs {
     /// that are guaranteed to hold purely real values at runtime.
     ///
     /// Polarizations and `additional_params` are excluded so complex external states
-    /// and arbitrary test inputs keep full complex arithmetic. Model parameters are
-    /// included only when their initialized value in `base_values` has zero
-    /// imaginary part (their derivative components for `dim > 1` are statically zero).
+    /// and arbitrary test inputs keep full complex arithmetic. A model parameter
+    /// is included only when the model does not declare it complex and its
+    /// initialized value in `base_values` has zero imaginary part: couplings and
+    /// complex-typed parameters such as CKM entries may become complex at
+    /// runtime. Derivative components of every model parameter are statically
+    /// zero for `dim > 1`.
     pub(crate) fn real_param_indices(
         &self,
         dim: usize,
@@ -469,13 +496,13 @@ impl GammaLoopPairs {
                 }
             }
         }
-        for param in self.model_parameters.value_range.clone() {
+        for (position, param) in self.model_parameters.value_range.clone().enumerate() {
             if param >= param_count {
                 continue;
             }
             if base_values
                 .and_then(|vals| vals.get(param))
-                .is_some_and(|v| v.im.is_zero())
+                .is_some_and(|value| self.is_real_model_input(position, value))
             {
                 indices.extend(param * dim..(param + 1) * dim);
             } else if dim > 1 {
@@ -1650,23 +1677,26 @@ impl<T: FloatLike> ParamBuilder<T> {
 
     /// Refresh model-dependent parameter slots while preserving the builder's graph layout.
     ///
-    /// Evaluators built from this builder treat a model parameter whose value
-    /// has a zero imaginary part as a real input. Such a parameter therefore
-    /// cannot become complex: the update fails without changing any slot, and
-    /// the state must be regenerated with the complex value.
+    /// Evaluators built from this builder treat a model parameter that the model
+    /// declares real, and whose value has a zero imaginary part, as a real
+    /// input. Such a parameter therefore cannot become complex: the update
+    /// fails without changing any slot, and the state must be regenerated with
+    /// the complex value. Couplings and complex-typed parameters may change
+    /// freely.
     pub fn update_model_values(&mut self, model: &Model) -> Result<()> {
         let required_values = self.required_model_values(model)?;
         if let Some(current) = self.values.first() {
             let range = self.pairs.model_parameters.value_range.clone();
-            for ((param, old), new) in self
+            for (position, ((param, old), new)) in self
                 .pairs
                 .model_parameters
                 .params
                 .iter()
                 .zip_eq(&current[range])
                 .zip_eq(&required_values)
+                .enumerate()
             {
-                if old.im.is_zero() && !new.im.is_zero() {
+                if self.pairs.is_real_model_input(position, old) && !new.im.is_zero() {
                     return Err(eyre!(
                         "Model parameter {param} was real when this builder's evaluators were \
                          generated, which treat it as a real input; its new value {new} is \
@@ -2121,6 +2151,7 @@ mod tests {
     use super::*;
     use crate::dot;
     use crate::initialisation::test_initialise;
+    use crate::model::InputParamCard;
     use crate::momentum::FourMomentum;
     use crate::momentum::sample::{BareMomentumSample, LoopMomenta};
     use crate::utils::{ArbPrec, SamplingFloat, load_generic_model};
@@ -2544,6 +2575,54 @@ mod tests {
             .initialize_model_values(&model_with([13.0, 2.0], [17.0, 0.0]))
             .unwrap();
         assert_eq!(builder.values[0][0], Complex::new(F(13.0), F(2.0)));
+    }
+
+    #[test]
+    fn declared_complex_model_parameters_stay_complex_inputs() {
+        test_initialise().unwrap();
+        let card = |card: &str| InputParamCard::<F<f64>>::from_str(card.into(), "toml").unwrap();
+        let mut model = load_generic_model("sm");
+        model
+            .apply_param_card(&card(
+                "lamWS = [0.2253, 0.0]\nAWS = [0.808, 0.0]\nrhoWS = [0.132, 0.0]\netaWS = [0.0, 0.0]",
+            ))
+            .unwrap();
+        let mut builder = ParamBuilder::<f64>::new_empty();
+        builder.pairs.update_model(&model);
+        let param_count = builder.pairs.update_ranges();
+        builder.values = vec![vec![Complex::new_re(F(0.0)); param_count]];
+        builder.initialize_model_values(&model).unwrap();
+        let position = |name: &str| {
+            let atom = Atom::from(UFOSymbol::from(name));
+            builder.pairs.model_parameters.value_range.start
+                + builder
+                    .pairs
+                    .model_parameters
+                    .params
+                    .iter()
+                    .position(|param| *param == atom)
+                    .unwrap()
+        };
+        let (mt, ckm, gc) = (position("MT"), position("CKM1x3"), position("GC_10"));
+        assert!(!builder.values[0][ckm].re.is_zero() && builder.values[0][ckm].im.is_zero());
+        assert!(builder.values[0][gc].im.is_zero());
+
+        // Only parameters the model declares real are real inputs, even when a
+        // coupling or a complex-typed CKM entry happens to be real now.
+        let reals = builder.pairs.real_param_indices(
+            1,
+            param_count,
+            builder.values.first().map(Vec::as_slice),
+        );
+        assert!(reals.contains(&mt));
+        assert!(!reals.contains(&ckm) && !reals.contains(&gc));
+
+        // A CP-violating CKM phase therefore updates the builder.
+        model
+            .apply_param_card(&card("etaWS = [0.341, 0.0]"))
+            .unwrap();
+        builder.update_model_values(&model).unwrap();
+        assert!(!builder.values[0][ckm].im.is_zero());
     }
 
     #[test]

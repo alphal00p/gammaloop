@@ -611,6 +611,7 @@ impl FourDSector {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn frozen_lmbs(&self) -> &[LoopMomentumBasis] {
         &self.frozen_lmbs
     }
@@ -1480,14 +1481,6 @@ impl Full4dCts {
 
     pub(crate) fn sectors(&self) -> impl Iterator<Item = &FourDSector> {
         self.0.all()
-    }
-
-    pub(crate) fn active_sectors(&self) -> &[FourDSector] {
-        &self.0.active
-    }
-
-    pub(crate) fn recursive_completion_sectors(&self) -> &[FourDSector] {
-        &self.0.recursive_completion
     }
 }
 

@@ -2831,14 +2831,14 @@ mod tests {
             in1 [style=invis]
             out0 [style=invis]
             out1 [style=invis]
-            in0 -> b [id=0 sink="{ufo_order:0}"]
-            in1 -> b [id=1 sink="{ufo_order:1}"]
-            a -> b [id=2 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:2}"]
-            b -> c [id=3 source="{ufo_order:3}" sink="{ufo_order:0}"]
-            c -> d [id=4 source="{ufo_order:1}" sink="{ufo_order:0}"]
-            d -> a [id=5 source="{ufo_order:1}" sink="{ufo_order:1}"]
-            d -> out0 [id=6 source="{ufo_order:2}"]
-            d -> out1 [id=7 source="{ufo_order:3}"]
+            in0 -> b [particle=H id=0 sink="{ufo_order:0}"]
+            in1 -> b [particle=H id=1 sink="{ufo_order:1}"]
+            a -> b [particle=H id=2 lmb_id=0 source="{ufo_order:0}" sink="{ufo_order:2}"]
+            b -> c [particle=H id=3 source="{ufo_order:3}" sink="{ufo_order:0}"]
+            c -> d [particle=H id=4 source="{ufo_order:1}" sink="{ufo_order:0}"]
+            d -> a [particle=H id=5 source="{ufo_order:1}" sink="{ufo_order:1}"]
+            d -> out0 [particle=H id=6 source="{ufo_order:2}"]
+            d -> out1 [particle=H id=7 source="{ufo_order:3}"]
         })?;
         // Edges 3 and 4 share the exact same two-term external shift (edges 0 and 1).
         let owner = EdgeIndex(3);
