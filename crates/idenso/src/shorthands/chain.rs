@@ -862,7 +862,7 @@ fn chainified_slot_function(
         return Some(None);
     }
     if !representation.is_self_dual()
-        || [T.chain, T.trace, ETS.metric].contains(&function.get_symbol())
+        || [T.chain, T.trace, ETS.metric, ETS.proj].contains(&function.get_symbol())
     {
         return None;
     }

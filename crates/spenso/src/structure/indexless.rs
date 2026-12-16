@@ -342,7 +342,7 @@ impl<T: RepName<Dual = T>, Aind: AbsInd> ToSymbolic for IndexLess<T, Aind> {
     fn concrete_atom(&self, id: FlatIndex) -> ExpandedCoefficent<()> {
         ExpandedCoefficent {
             name: None,
-            index: self.co_expanded_index(id).unwrap(),
+            index: self.component_label(None, id).unwrap(),
             args: None,
         }
     }

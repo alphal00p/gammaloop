@@ -15,6 +15,7 @@ use spenso::{
     shadowing::{self, IntoAtom, TensorCollectFilter},
     structure::{
         abstract_index::AbstractIndex,
+        dimension::Dimension,
         partial::{PartialIndex, PartialStructure, PartialStructureExt},
         representation::{LibraryRep, Minkowski, RepName},
         slot::{IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher},
@@ -41,7 +42,8 @@ use crate::{
         schoonschip::{SchoonschipSettings, SchoonschipWithSettings},
     },
     tensor::{
-        SymbolicTensor, inference::TensorInferenceError,
+        SymbolicTensor,
+        inference::{InterfaceInference, TensorInferenceError},
         simplification::observation::DomainObservations,
     },
 };
@@ -411,9 +413,10 @@ enum DiracRuleDimension {
     AnyDimension,
     /// The rule is intrinsically four-dimensional.
     ///
-    /// Gamma factors are admitted only when their Minkowski index exposes a
-    /// four-dimensional Minkowski representation. Once admitted, no additional
-    /// pairwise dimension comparison is needed for that rule.
+    /// Gamma factors are admitted only when their Minkowski index exposes the
+    /// physical four-dimensional Minkowski space, see [`is_physical_dimension`].
+    /// Two spellings of that space are not interchangeable, so pairs and
+    /// sequences must still agree on the dimension.
     FourDimensional,
 }
 
@@ -477,9 +480,22 @@ impl DiracFactorKinds {
 }
 
 impl<'a> DiracFactor<'a> {
+    /// The physical component selected by a Minkowski basis vector. A basis
+    /// vector of a slice counts from the slice's first coordinate.
     fn fixed_minkowski_basis_component(index: AtomView<'_>) -> Option<usize> {
         let (component, representation) = SlotMatcher::default().fixed_basis_vector(index)?;
-        (representation.head() == *MINKOWSKI_SYMBOL && component < 4).then_some(component)
+        if representation.head() != *MINKOWSKI_SYMBOL {
+            return None;
+        }
+        let component = if matches!(representation.dimension(), AtomView::Fun(_)) {
+            let offset = Dimension::try_from(representation.dimension())
+                .ok()?
+                .offset();
+            component.checked_add(usize::try_from(offset).ok()?)?
+        } else {
+            component
+        };
+        (component < 4).then_some(component)
     }
 
     /// Classifies a factor inside a `chain(...)` or `trace(...)` without
@@ -604,48 +620,39 @@ impl DiracRuleDimension {
     ///
     /// Arbitrary-dimensional rules do not reject an individual gamma here; they
     /// rely on the pair/sequence compatibility checks below. Four-dimensional
-    /// rules require an explicitly inferred dimension equal to integer `4`.
+    /// rules require an explicitly inferred physical four-space.
     fn allows_gamma_dimension(self, dimension: Option<AtomView<'_>>) -> bool {
         match self {
             Self::AnyDimension => true,
-            Self::FourDimensional => dimension.is_some_and(is_four_dimension),
+            Self::FourDimensional => dimension.is_some_and(is_physical_dimension),
         }
     }
 
     /// Checks whether two gamma factors have dimensions compatible with this
     /// rule.
     ///
-    /// For arbitrary-dimensional rules, visible dimensions must match on both
-    /// sides. Missing dimensions are treated as unknown rather than
-    /// contradictory; the caller still compares the actual index atoms when it
-    /// needs a repeated-index contraction. Four-dimensional rules do not compare
-    /// here because each gamma was already required to expose dimension `4`.
+    /// Visible dimensions must match on both sides. Missing dimensions, which
+    /// only arbitrary-dimensional rules admit, are treated as unknown rather
+    /// than contradictory; the caller still compares the actual index atoms when
+    /// it needs a repeated-index contraction.
     fn gamma_compatible(self, left: DiracFactor<'_>, right: DiracFactor<'_>) -> bool {
-        match self {
-            Self::AnyDimension => match (left.gamma_dimension(), right.gamma_dimension()) {
-                (Some(left), Some(right)) => left == right,
-                _ => true,
-            },
-            Self::FourDimensional => true,
+        match (left.gamma_dimension(), right.gamma_dimension()) {
+            (Some(left), Some(right)) => left == right,
+            _ => self == Self::AnyDimension,
         }
     }
 
     /// Extends the known dimension for a gamma sequence under this rule.
     ///
-    /// Arbitrary-dimensional rules reject mixed known dimensions, but tolerate
-    /// unknown dimensions. Four-dimensional rules skip this because per-factor
-    /// admission has already enforced dimension `4`.
+    /// Every rule rejects mixed known dimensions. Unknown dimensions reach this
+    /// point only under arbitrary-dimensional rules, which tolerate them.
     fn merge_known_gamma_dimension<'a>(
         self,
         known_dimension: &mut Option<AtomView<'a>>,
         dimension: Option<AtomView<'a>>,
     ) -> bool {
-        if self == Self::FourDimensional {
-            return true;
-        }
-
         let Some(dimension) = dimension else {
-            return true;
+            return self == Self::AnyDimension;
         };
 
         match known_dimension {
@@ -924,6 +931,18 @@ impl<'settings> DiracSimplifier<'settings> {
         }
     }
 
+    /// Whether a representation dimension, or every bound of a slice, is an
+    /// [`Self::exact_scalar_leaf`].
+    fn exact_scalar_dimension(dimension: AtomView<'_>) -> bool {
+        match dimension {
+            AtomView::Fun(slice) => {
+                InterfaceInference::is_plain_dimension(dimension)
+                    && slice.iter().all(Self::exact_scalar_leaf)
+            }
+            _ => Self::exact_scalar_leaf(dimension),
+        }
+    }
+
     fn exact_scalar_expression(value: AtomView<'_>) -> bool {
         match value {
             AtomView::Add(sum) => sum.iter().all(Self::exact_scalar_expression),
@@ -1068,7 +1087,7 @@ impl<'settings> DiracSimplifier<'settings> {
                     return None;
                 };
                 if slot.is_concrete_index()
-                    || (SCALAR_CONTEXT && !Self::exact_scalar_leaf(slot.dimension()))
+                    || (SCALAR_CONTEXT && !Self::exact_scalar_dimension(slot.dimension()))
                 {
                     return None;
                 }
@@ -1101,7 +1120,8 @@ impl<'settings> DiracSimplifier<'settings> {
                         .is_some_and(|rep| {
                             rep.head() == *MINKOWSKI_SYMBOL
                                 && rep.is_base()
-                                && (!SCALAR_CONTEXT || Self::exact_scalar_leaf(rep.dimension()))
+                                && (!SCALAR_CONTEXT
+                                    || Self::exact_scalar_dimension(rep.dimension()))
                         })
                 {
                     return None;
@@ -1119,7 +1139,7 @@ impl<'settings> DiracSimplifier<'settings> {
             four_dimensional: has_four_dimensional_trace_rep(rep)
                 && factors
                     .iter()
-                    .all(|factor| factor.gamma_dimension().is_some_and(is_four_dimension)),
+                    .all(|factor| factor.gamma_dimension().is_some_and(is_physical_dimension)),
         })
     }
 
@@ -1144,7 +1164,7 @@ impl<'settings> DiracSimplifier<'settings> {
                     if matches!(label, AbstractIndex::Open { .. }) {
                         return false;
                     }
-                    Self::exact_scalar_leaf(slot.dimension())
+                    Self::exact_scalar_dimension(slot.dimension())
                 } else {
                     matches!(index, AtomView::Fun(vector)
                         if vector.get_symbol().get_normalization_function().is_none()
@@ -1152,7 +1172,7 @@ impl<'settings> DiracSimplifier<'settings> {
                             && vector.iter().take(vector.get_nargs() - 1).all(Self::exact_scalar_leaf)
                             && slots.vector_argument(vector)
                                 .and_then(|argument| slots.compact_representation(argument))
-                                .is_some_and(|rep| Self::exact_scalar_leaf(rep.dimension())))
+                                .is_some_and(|rep| Self::exact_scalar_dimension(rep.dimension())))
                 }
             });
         terminal_polynomial
@@ -1829,7 +1849,7 @@ impl DiracSimplifier<'_> {
                 let SlotMatch::Explicit(slot) = slots.classify(mu) else {
                     continue;
                 };
-                if slot.is_concrete_index() {
+                if slot.is_concrete_index() || !starts_at_time(slot.dimension()) {
                     continue;
                 }
                 // gamma_mu gamma0 gamma^mu = (2-d) gamma0. The physical
@@ -1975,7 +1995,7 @@ impl DiracSimplifier<'_> {
                 let sigma = match (matrix.get_symbol(), rest) {
                     (symbol, [mu])
                         if symbol == AGS.gamma
-                            && mink_slot_dimension(*mu).is_some_and(is_four_dimension) =>
+                            && mink_slot_dimension(*mu).is_some_and(is_physical_dimension) =>
                     {
                         -1
                     }
@@ -2030,8 +2050,10 @@ impl DiracSimplifier<'_> {
     ) -> Option<Atom> {
         let (left, right) = Self::repeated_four_dim_gamma_pair(word, factors)?;
         let parsed_interior = &factors[left + 1..right];
-        let interior_mink_indices =
-            Self::gamma_mink_index_sequence_for(FOUR_DIM_CHISHOLM, parsed_interior)?;
+        // The identity needs the interior to live in the contracted space.
+        let mink_indices =
+            Self::gamma_mink_index_sequence_for(FOUR_DIM_CHISHOLM, &factors[left..right])?;
+        let interior_mink_indices = &mink_indices[1..];
 
         match parsed_interior.len() {
             0 => None,
@@ -2109,9 +2131,10 @@ impl DiracSimplifier<'_> {
             let [mu, nu, rho] = mink_indices.as_slice() else {
                 unreachable!("the window always contains three gamma factors")
             };
-            let sigma = Minkowski {}
-                .new_rep(4)
-                .pattern(dummies.fresh_index().to_atom());
+            let sigma = Minkowski {}.to_symbolic([
+                triple[0].gamma_dimension()?.to_owned(),
+                dummies.fresh_index().to_atom(),
+            ]);
 
             // The chain normal form keeps gamma5 to the right of ordinary gammas.
             let epsilon_term = -self.epsilon_convention.minkowski_linear_factor()
@@ -2472,6 +2495,28 @@ fn is_four_dimension(dimension: AtomView<'_>) -> bool {
     matches!(i64::try_from(dimension), Ok(4))
 }
 
+/// Whether a Minkowski space contains the time direction as its component zero.
+/// Only a slice that skips the first coordinates of its root does not.
+fn starts_at_time(dimension: AtomView<'_>) -> bool {
+    !matches!(dimension, AtomView::Fun(_))
+        || Dimension::try_from(dimension)
+            .is_ok_and(|dimension| dimension.offset() == Dimension::Concrete(0))
+}
+
+/// Whether a Minkowski space is the physical four-space on which `gamma5`,
+/// `gamma0` and the charge conjugation act: dimension `4`, or the first four
+/// coordinates of a larger space such as `slice(d,0,4)`.
+///
+/// Another slice of length four, such as `slice(d,4,4)`, has the same traces
+/// and contractions but not the same relation to those matrices.
+fn is_physical_dimension(dimension: AtomView<'_>) -> bool {
+    is_four_dimension(dimension)
+        || (matches!(dimension, AtomView::Fun(_))
+            && starts_at_time(dimension)
+            && Dimension::try_from(dimension)
+                .is_ok_and(|dimension| dimension.size() == Dimension::Concrete(4)))
+}
+
 /// Checks that open-chain spin endpoints both live in four-dimensional
 /// bispinor space.
 fn has_four_dimensional_spin_endpoints(start: AtomView<'_>, end: AtomView<'_>) -> bool {
@@ -2683,7 +2728,7 @@ impl DiracSimplifier<'_> {
             && factors.iter().all(|factor| match factor {
                 DiracFactor::Gamma { dimension, .. } => {
                     self.settings.scheme.uses_anticommuting_gamma5()
-                        || dimension.is_some_and(is_four_dimension)
+                        || dimension.is_some_and(is_physical_dimension)
                 }
                 DiracFactor::Other(_) => {
                     self.settings.scheme.uses_anticommuting_gamma5()
@@ -2747,17 +2792,24 @@ impl DiracSimplifier<'_> {
             // A temporal matrix is the slash of the physical time basis vector.
             // Feed that vector directly to the trace recurrence: rewriting the
             // word would cycle through normalize_temporal_basis_slash above.
-            // Ordinary factors must expose dimension four; formal dimensions
-            // and other special matrices retain their existing treatment.
+            // Ordinary factors must expose one physical four-space, which the
+            // basis vector then shares; formal dimensions and other special
+            // matrices retain their existing treatment.
+            let four = Atom::num(4);
+            let physical = factors
+                .iter()
+                .find_map(|factor| factor.gamma_dimension())
+                .unwrap_or(four.as_view());
             let temporal = function!(
                 ETS.delta,
                 function!(spenso::structure::abstract_index::AIND_SYMBOLS.cind, 0),
-                function!(*MINKOWSKI_SYMBOL, 4)
+                function!(*MINKOWSKI_SYMBOL, physical)
             );
             let indices = factors
                 .iter()
                 .map(|factor| match factor {
                     DiracFactor::Gamma0(_) => Some(temporal.as_view()),
+                    _ if factor.gamma_dimension() != Some(physical) => None,
                     _ => factor.gamma_mink_index(FOUR_DIM_CHISHOLM),
                 })
                 .collect::<Option<Vec<_>>>();
@@ -3092,10 +3144,16 @@ impl DiracSimplifier<'_> {
     }
 
     fn simplify_trace_terminal(trace: AtomView) -> Option<Atom> {
-        // Tr_rep(1) -> dim(rep).
+        // Tr_rep(1) -> dim(rep), the number of coordinates if it is a slice.
         let trace = trace.to_owned();
         let simplified = trace.replace_multiple_repeat(TRACE_TERMINALS.as_ref());
-        (simplified != trace).then_some(simplified)
+        if simplified == trace {
+            return None;
+        }
+        Some(match Dimension::try_from(simplified.as_view()) {
+            Ok(Dimension::Slice(slice)) => slice.len().to_symbolic(),
+            _ => simplified,
+        })
     }
 }
 
@@ -3107,6 +3165,7 @@ mod tests {
 
     mod collected_trace;
     mod contracted_trace;
+    mod sliced_trace;
 
     #[test]
     fn weighted_slashes_reduce_without_distributing_scalar_spectators() {

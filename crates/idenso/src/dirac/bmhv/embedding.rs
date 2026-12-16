@@ -1,6 +1,6 @@
 //! Expand selected compact loop momenta at their actual contraction scopes.
 
-use super::{BMHV, BmhvError, BmhvSpaces, LorentzSpace};
+use super::{BmhvError, BmhvSpaces, LorentzSpace};
 use crate::dirac::AGS;
 use crate::epsilon::EPSILON_SYMBOL;
 use crate::tensor::SymbolicTensor;
@@ -11,7 +11,6 @@ use spenso::network::tags::SPENSO_TAG;
 use spenso::shadowing::{ANTISYM, CYCLIC, SYM};
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::PartialStructure;
-use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use spenso::structure::slot::ParseableAind;
 use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
@@ -25,7 +24,7 @@ enum LinearPort {
 impl LinearPort {
     fn at(head: Symbol, position: usize) -> Option<Self> {
         if head == *EPSILON_SYMBOL
-            || [BMHV.bar, BMHV.hat, ETS.metric, SPENSO_TAG.dot].contains(&head)
+            || [ETS.proj, ETS.metric, SPENSO_TAG.dot].contains(&head)
             || (position == 2 && [AGS.gamma, AGS.gammaconj, AGS.gammaadj].contains(&head))
         {
             Some(Self::Lorentz)
@@ -56,7 +55,7 @@ impl<'a> MomentumEmbedding<'a> {
         Self {
             spaces,
             vectors: vectors.into_iter().collect(),
-            full_rep: LibraryRep::from(Minkowski {}).to_symbolic([Atom::var(spaces.full())]),
+            full_rep: spaces.full_rep().to_symbolic([]),
             dummies: SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]),
         }
     }
@@ -70,6 +69,15 @@ impl<'a> MomentumEmbedding<'a> {
             let AtomView::Fun(v) = vector.as_view() else {
                 return false;
             };
+            // A component of a hatted coordinate vector counts from the fifth
+            // coordinate, so it is not an occurrence of the full vector.
+            if f.get_symbol() == ETS.delta
+                && f.iter().last().is_some_and(|port| {
+                    self.spaces.representation_space(port) == Some(LorentzSpace::Hat)
+                })
+            {
+                return false;
+            }
             f.get_symbol() == v.get_symbol()
                 && f.get_nargs() == v.get_nargs()
                 && v.iter().last() == Some(self.full_rep.as_view())
@@ -92,13 +100,13 @@ impl<'a> MomentumEmbedding<'a> {
     fn component(&self, vector: AtomView<'_>, space: LorentzSpace, index: Atom) -> Atom {
         let slot = self.spaces.slot(space, index);
         if space == LorentzSpace::Full || !self.selected(vector) {
-            return BmhvSpaces::with_last_argument(vector, slot);
+            return BmhvSpaces::vector_on(vector, slot.clone())
+                .unwrap_or_else(|| ETS.proj_literal(slot, vector));
         }
         let full = self
             .spaces
             .slot(LorentzSpace::Full, self.dummies.fresh_index().to_atom());
-        BmhvSpaces::embedding(space, full.clone(), slot)
-            * BmhvSpaces::with_last_argument(vector, full)
+        BmhvSpaces::embedding(full.clone(), slot) * BmhvSpaces::with_last_argument(vector, full)
     }
 
     /// Each invocation starts a fresh multiplication scope, including each
@@ -371,11 +379,8 @@ impl<'a> MomentumEmbedding<'a> {
                 self.component(vector, slot_space, index.to_owned())
             } else if slot_space == LorentzSpace::Full {
                 let sub = self.dummies.fresh_index().to_atom();
-                BmhvSpaces::embedding(
-                    vector_space,
-                    slot.to_owned(),
-                    self.spaces.slot(vector_space, sub.clone()),
-                ) * self.component(vector, vector_space, sub)
+                BmhvSpaces::embedding(slot.to_owned(), self.spaces.slot(vector_space, sub.clone()))
+                    * self.component(vector, vector_space, sub)
             } else {
                 Atom::Zero
             },

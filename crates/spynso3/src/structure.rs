@@ -1,4 +1,5 @@
 use super::ModuleInit;
+use super::expression;
 use super::expression::TensorExpression;
 use super::tensor_printer::TensorPrinter;
 use idenso::color::CS;
@@ -17,7 +18,7 @@ use spenso::network::parsing::ShadowedStructure;
 use spenso::network::tags;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
-use spenso::structure::dimension::Dimension;
+use spenso::structure::dimension::{Dimension, DimensionError};
 use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{
     Euclidean, LibraryRep, Minkowski, RepName, Representation,
@@ -380,6 +381,8 @@ impl SpensoName {
             Some("g")
         } else if self.name == ETS.flat {
             Some("flat")
+        } else if self.name == ETS.proj {
+            Some("proj")
         } else if self.name == AGS.gamma {
             Some("dirac_gamma")
         } else if self.name == AGS.gamma5 {
@@ -993,6 +996,30 @@ impl SpensoName {
         SpensoName { name: ETS.flat }
     }
 
+    /// Return the registered name of the projection between subspaces.
+    ///
+    /// Returns
+    /// -------
+    /// TensorName
+    ///     The existing symbolic function head ``spenso::Π``, including its tags
+    ///     and symmetries.
+    ///
+    /// Notes
+    /// -----
+    /// Use ``TensorExpression.proj`` or ``Representation.proj`` to construct a
+    /// tensor, or ``TensorPattern.proj`` to construct a rewrite pattern. The
+    /// projection relates slots of slices of one space, see
+    /// ``Representation.slice``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import TensorName
+    /// >>> head = TensorName.proj().to_expression()
+    #[staticmethod]
+    fn proj() -> SpensoName {
+        SpensoName { name: ETS.proj }
+    }
+
     /// Return the registered name of the Dirac gamma matrices for Clifford algebra.
     ///
     /// Returns
@@ -1352,15 +1379,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ConvertibleToDimension {
         let dim = if let Ok(i) = dimension.extract::<usize>() {
             Dimension::from(i)
         } else if let Ok(expr) = dimension.extract::<PythonExpression>() {
-            let id = match expr.expr.as_view() {
-                AtomView::Var(v) => v.get_symbol(),
-                _ => {
-                    return Err(exceptions::PyTypeError::new_err(
-                        "Symbolic dimensions must be single symbols",
-                    ));
-                }
-            };
-            Dimension::from(id)
+            Dimension::try_from(expr.expr.as_view()).map_err(dimension_error)?
         } else if let Ok(s) = dimension.extract::<PyBackedStr>() {
             let ns = "spenso_python";
             let id = SymbolBuilder::new(NamespacedSymbol {
@@ -1375,11 +1394,17 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ConvertibleToDimension {
             Dimension::from(id)
         } else {
             return Err(PyTypeError::new_err(
-                "dimension must be an non-zero integer or a symbol",
+                "dimension must be a non-negative integer, an Expression or a str",
             ));
         };
         Ok(ConvertibleToDimension(dim))
     }
+}
+
+/// Present an invalid dimension, such as an out-of-bounds slice, as a Python
+/// `ValueError` keeping the Rust error as its cause.
+fn dimension_error(error: DimensionError) -> PyErr {
+    PyValueError::new_err(format!("invalid dimension: {error}")).with_rust_cause(&error)
 }
 
 #[cfg(feature = "python-stubs")]
@@ -1480,7 +1505,8 @@ impl SpensoRepresentation {
     ///     Registered name distinguishing this space from other representations.
     /// dimension : int, Expression, or str
     ///     Number of components in this index space, or a symbol naming that number.
-    ///     An Expression must be a single symbol, not a sum or product.
+    ///     An Expression may also be a composite dimension, such as ``nc**2 - 1``,
+    ///     or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.
     /// is_self_dual : bool, default True
     ///     Whether indices pair with the same space. False creates a space with
     ///     a distinct dual; use ``dual()`` to obtain it.
@@ -1540,7 +1566,8 @@ impl SpensoRepresentation {
     /// Returns
     /// -------
     /// Expression
-    ///     An integer-valued expression or a dimension symbol.
+    ///     An integer-valued expression, a dimension symbol, a composite
+    ///     dimension, or a slice ``spenso::slice(root, offset, length)``.
     ///
     /// Examples
     /// --------
@@ -1550,6 +1577,63 @@ impl SpensoRepresentation {
     #[getter]
     fn dimension(&self) -> PythonExpression {
         self.representation.dim.to_symbolic().into()
+    }
+
+    /// The same space restricted to ``length`` coordinates starting at ``offset``.
+    ///
+    /// Parameters
+    /// ----------
+    /// offset : int, Expression, or str
+    ///     The first selected coordinate, counted from zero in this space.
+    /// length : int, Expression, or str
+    ///     The number of selected coordinates.
+    ///
+    /// Returns
+    /// -------
+    /// Representation
+    ///     The orthogonal coordinate subspace ``spenso::slice(root, offset, length)``
+    ///     of this space's root. Selecting every coordinate returns this space.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If concrete bounds exceed this space, or a bound is itself a slice.
+    ///
+    /// Notes
+    /// -----
+    /// A slice keeps its provenance: ``Representation.mink(d).slice(0, 4)`` has
+    /// four coordinates but differs from ``Representation.mink(4)``. Slicing a
+    /// slice composes offsets onto the root, and concrete bounds are checked
+    /// against the slice's own length. Symbolic bounds stay algebraic: no
+    /// relation such as ``4 + dh = d`` is assumed. Slots of slices of one space
+    /// are related by the projection ``TensorExpression.proj``. Metric signs
+    /// follow the root coordinates, so ``Representation.mink(4).slice(1, 3)``
+    /// is the negative-definite spatial subspace.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> d, dh = S("slice_docs::d", "slice_docs::dh")
+    /// >>> full = Representation.mink(d)
+    /// >>> bar, hat = full.slice(0, 4), full.slice(4, dh)
+    /// >>> bar == Representation.mink(4)
+    /// False
+    /// >>> bar.slice(1, 3) == full.slice(1, 3)
+    /// True
+    /// >>> full.slice(0, d) == full
+    /// True
+    fn slice(
+        &self,
+        offset: ConvertibleToDimension,
+        length: ConvertibleToDimension,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            representation: self
+                .representation
+                .slice(offset.0, length.0)
+                .map_err(dimension_error)?,
+        })
     }
 
     /// Construct the degree-dependent Casimir eigenvalue.
@@ -1686,8 +1770,8 @@ impl SpensoRepresentation {
         i: ConvertibleToAbstractIndex,
         j: ConvertibleToAbstractIndex,
     ) -> PyResult<Py<TensorExpression>> {
-        let i = super::expression::index_value(i, None)?;
-        let j = super::expression::index_value(j, None)?;
+        let i = expression::index_value(i, None)?;
+        let j = expression::index_value(j, None)?;
         let structure = ShadowedStructure::<AbstractIndex>::from_iter(
             [self.representation.slot(i), self.representation.slot(j)],
             ETS.metric,
@@ -1726,8 +1810,8 @@ impl SpensoRepresentation {
         i: ConvertibleToAbstractIndex,
         j: ConvertibleToAbstractIndex,
     ) -> PyResult<Py<TensorExpression>> {
-        let i = super::expression::index_value(i, None)?;
-        let j = super::expression::index_value(j, None)?;
+        let i = expression::index_value(i, None)?;
+        let j = expression::index_value(j, None)?;
         let structure = ShadowedStructure::<AbstractIndex>::from_iter(
             [self.representation.slot(i), self.representation.slot(j)],
             ETS.flat,
@@ -1765,8 +1849,8 @@ impl SpensoRepresentation {
         i: ConvertibleToAbstractIndex,
         j: ConvertibleToAbstractIndex,
     ) -> PyResult<Py<TensorExpression>> {
-        let i = super::expression::index_value(i, None)?;
-        let j = super::expression::index_value(j, None)?;
+        let i = expression::index_value(i, None)?;
+        let j = expression::index_value(j, None)?;
         let structure = ShadowedStructure::<AbstractIndex>::from_iter(
             [
                 self.representation.slot(i).dual(),
@@ -1776,6 +1860,61 @@ impl SpensoRepresentation {
             None,
         );
         TensorExpression::from_indices(py, &SpensoIndices { structure })
+    }
+
+    /// Create the projection or inclusion from this space onto a subspace of
+    /// the same root space, with two explicit index labels.
+    ///
+    /// Parameters
+    /// ----------
+    /// i : int, str, or Expression
+    ///     Index label of the port in ``self.dual()``.
+    /// target : Representation
+    ///     The other space: a slice of the same root, or the root itself.
+    /// j : int, str, or Expression
+    ///     Index label of the port in ``target``.
+    ///
+    /// Returns
+    /// -------
+    /// TensorExpression
+    ///     ``spenso::Π``, the identity on the coordinates shared by both spaces;
+    ///     the metric for equal spaces and zero for disjoint ones.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``target`` is not a subspace of this space's root, or if it has
+    ///     the opposite variance of this dualizable space.
+    ///
+    /// Notes
+    /// -----
+    /// Like ``id``, the first port is in ``self.dual()``, so ``target`` has
+    /// the variance of ``self``. Use
+    /// ``TensorExpression.proj`` to choose both ports or leave them unresolved.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation
+    /// >>> spacetime = Representation.mink(4)
+    /// >>> time, space = spacetime.slice(0, 1), spacetime.slice(1, 3)
+    /// >>> time.proj("i", space, "j").to_expression() == 0
+    /// True
+    /// >>> space.proj("i", space, "j") == space.g("i", "j")
+    /// True
+    fn proj(
+        &self,
+        py: Python<'_>,
+        i: ConvertibleToAbstractIndex,
+        target: &SpensoRepresentation,
+        j: ConvertibleToAbstractIndex,
+    ) -> PyResult<Py<TensorExpression>> {
+        let i = expression::index_value(i, None)?;
+        let j = expression::index_value(j, None)?;
+        TensorExpression::projection(
+            py,
+            self.representation.dual().slot(PartialIndex::Explicit(i)),
+            target.representation.slot(PartialIndex::Explicit(j)),
+        )
     }
 
     /// Return a readable object description for inspection.
@@ -1822,7 +1961,8 @@ impl SpensoRepresentation {
     /// ----------
     /// dimension : int, Expression, or str
     ///     Number of components in this index space, or a symbol naming that number.
-    ///     An Expression must be a single symbol, not a sum or product.
+    ///     An Expression may also be a composite dimension, such as ``nc**2 - 1``,
+    ///     or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.
     ///
     /// Returns
     /// -------
@@ -1855,7 +1995,8 @@ impl SpensoRepresentation {
     /// ----------
     /// dimension : int, Expression, or str
     ///     Number of components in this index space, or a symbol naming that number.
-    ///     An Expression must be a single symbol, not a sum or product.
+    ///     An Expression may also be a composite dimension, such as ``nc**2 - 1``,
+    ///     or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.
     ///
     /// Returns
     /// -------
@@ -1887,7 +2028,8 @@ impl SpensoRepresentation {
     /// ----------
     /// dimension : int, Expression, or str
     ///     Number of components in this index space, or a symbol naming that number.
-    ///     An Expression must be a single symbol, not a sum or product.
+    ///     An Expression may also be a composite dimension, such as ``nc**2 - 1``,
+    ///     or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.
     ///
     /// Returns
     /// -------
@@ -1920,7 +2062,8 @@ impl SpensoRepresentation {
     /// ----------
     /// dimension : int, Expression, or str
     ///     Number of components in this index space, or a symbol naming that number.
-    ///     An Expression must be a single symbol, not a sum or product.
+    ///     An Expression may also be a composite dimension, such as ``nc**2 - 1``,
+    ///     or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.
     ///
     /// Returns
     /// -------
@@ -1953,7 +2096,8 @@ impl SpensoRepresentation {
     /// ----------
     /// dimension : int, Expression, or str
     ///     Number of components in this index space, or a symbol naming that number.
-    ///     An Expression must be a single symbol, not a sum or product.
+    ///     An Expression may also be a composite dimension, such as ``nc**2 - 1``,
+    ///     or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.
     ///
     /// Returns
     /// -------
@@ -1985,7 +2129,8 @@ impl SpensoRepresentation {
     /// ----------
     /// dimension : int, Expression, or str
     ///     Number of components in this index space, or a symbol naming that number.
-    ///     An Expression must be a single symbol, not a sum or product.
+    ///     An Expression may also be a composite dimension, such as ``nc**2 - 1``,
+    ///     or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.
     ///
     /// Returns
     /// -------
@@ -2213,7 +2358,7 @@ impl SpensoSlot {
         if matches!(aind, ConvertibleToAbstractIndex::Separator) {
             return Err(PyValueError::new_err("separator cannot be an index"));
         }
-        let mut slot = rep.slot(super::expression::index_value(aind, None)?);
+        let mut slot = rep.slot(expression::index_value(aind, None)?);
         if dual {
             slot = slot.dual();
         }
@@ -2455,6 +2600,7 @@ mod tests {
             for (name, factory) in [
                 (ETS.metric, "g"),
                 (ETS.flat, "flat"),
+                (ETS.proj, "proj"),
                 (AGS.gamma, "dirac_gamma"),
                 (AGS.gamma5, "gamma5"),
                 (AGS.projm, "projm"),

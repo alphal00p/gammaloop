@@ -54,6 +54,7 @@ use thiserror::Error;
 #[cfg(feature = "symbolica")]
 use crate::algebra::complex::RealOrComplexRef;
 use crate::contraction::ContractionError;
+use crate::contraction::trace::checked_internal_contract;
 use crate::structure::{CastStructure, HasStructure, ScalarTensor, TensorStructure};
 use crate::tensors::complex::RealOrComplexTensor;
 use crate::tensors::data::{DataTensor, DenseTensor, SparseTensor};
@@ -5222,17 +5223,17 @@ where
 
     let traced = match &graph.graph[node] {
         NetworkNode::Leaf(NetworkLeaf::LocalTensor(local)) => {
-            store.tensor(*local).internal_contract()
+            checked_internal_contract(store.tensor(*local))?
         }
         NetworkNode::Leaf(NetworkLeaf::LibraryKey { .. }) => {
-            Store::Tensor::from(graph.get_lib_data(lib, node)?).internal_contract()
+            checked_internal_contract(&Store::Tensor::from(graph.get_lib_data(lib, node)?))?
         }
         NetworkNode::Leaf(NetworkLeaf::TensorSum(indices)) => {
             let materialized = materialize_tensor_sum::<K, Aind, Store>(store, indices, None);
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor sum is a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::ScaledTensor(term)) => {
             let materialized = materialize_scaled_tensors::<K, Aind, Store>(
@@ -5243,14 +5244,14 @@ where
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor term is a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::ScaledTensorSum(terms)) => {
             let materialized = materialize_scaled_tensors::<K, Aind, Store>(store, terms, None);
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor terms are a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::Scalar(_)) => return Ok(false),
         NetworkNode::Op(_) => unreachable!("self-loop trace search only selects tensor leaves"),
@@ -5314,17 +5315,17 @@ where
 
     let traced = match &graph.graph[node] {
         NetworkNode::Leaf(NetworkLeaf::LocalTensor(local)) => {
-            store.tensor(*local).internal_contract()
+            checked_internal_contract(store.tensor(*local))?
         }
         NetworkNode::Leaf(NetworkLeaf::LibraryKey { .. }) => {
-            Store::Tensor::from(graph.get_lib_data(lib, node)?).internal_contract()
+            checked_internal_contract(&Store::Tensor::from(graph.get_lib_data(lib, node)?))?
         }
         NetworkNode::Leaf(NetworkLeaf::TensorSum(indices)) => {
             let materialized = materialize_tensor_sum::<K, Aind, Store>(store, indices, None);
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor sum is a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::ScaledTensor(term)) => {
             let materialized = materialize_scaled_tensors::<K, Aind, Store>(
@@ -5335,14 +5336,14 @@ where
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor term is a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::ScaledTensorSum(terms)) => {
             let materialized = materialize_scaled_tensors::<K, Aind, Store>(store, terms, None);
             let NetworkLeaf::LocalTensor(local) = materialized else {
                 unreachable!("materialized tensor terms are a local tensor")
             };
-            store.tensor(local).internal_contract()
+            checked_internal_contract(store.tensor(local))?
         }
         NetworkNode::Leaf(NetworkLeaf::Scalar(_)) => return Ok(false),
         NetworkNode::Op(_) => unreachable!("self-loop trace search only selects tensor leaves"),

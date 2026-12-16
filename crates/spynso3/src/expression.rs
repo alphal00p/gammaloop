@@ -35,8 +35,10 @@ use pyo3_stub_gen::{PyStubType, TypeInfo};
 use spenso::network::library::symbolic::{ETS, ExplicitKey};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
-use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
-use spenso::structure::representation::{LibraryRep, Representation};
+use spenso::structure::partial::{
+    PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
+};
+use spenso::structure::representation::{LibraryRep, RepName, Representation};
 use spenso::structure::slot::{IsAbstractSlot, Slot};
 use spenso::structure::{Canonicalized, HasName, TensorStructure};
 use spenso_macros::track_usage;
@@ -172,6 +174,7 @@ impl TensorExpression {
                     "gamma" => "dirac_gamma",
                     "f" => "color_f",
                     "t" => "color_t",
+                    "Π" => "proj",
                     name => name,
                 };
                 format!(
@@ -483,6 +486,59 @@ impl TensorExpression {
             interface,
             indices.structure.canonical().name(),
             indices.structure.canonical().args().unwrap_or_default(),
+        )
+    }
+
+    /// A port of a two-slot pairing factory: a slot keeps its index, while a
+    /// representation leaves an open port at `position`.
+    fn pairing_port(
+        argument: SpensoSlotOrArgOrRep,
+        position: usize,
+        kind: &str,
+    ) -> PyResult<PartialSlot> {
+        match argument {
+            SpensoSlotOrArgOrRep::Slot(slot) => Ok(slot
+                .slot
+                .rep()
+                .slot(PartialIndex::Explicit(slot.slot.aind()))),
+            SpensoSlotOrArgOrRep::Rep(rep) => {
+                Ok(rep.representation.slot(PartialIndex::open(position)))
+            }
+            SpensoSlotOrArgOrRep::Arg(_) => Err(PyTypeError::new_err(format!(
+                "{kind} ports must be Representation or Slot objects"
+            ))),
+        }
+    }
+
+    /// The projection `Π` between two ports in subspaces of one space,
+    /// after its intrinsic identities: a metric for equal spaces and zero for
+    /// disjoint ones. Its ports pair like a metric's: a dualizable space needs
+    /// complementary variance on the two ports.
+    pub(crate) fn projection(
+        py: Python<'_>,
+        left: PartialSlot,
+        right: PartialSlot,
+    ) -> PyResult<Py<TensorExpression>> {
+        let (first, second) = (left.rep(), right.rep());
+        if !first.rep.matches(&second.rep) || first.dim.root() != second.dim.root() {
+            return Err(PyValueError::new_err(format!(
+                "projection ports must pair subspaces of one representation space, with \
+                 complementary variance for a dualizable space; got {} and {}",
+                first.to_symbolic([]),
+                second.to_symbolic([]),
+            )));
+        }
+        let atom = ETS.proj(composition::port_atom(left), composition::port_atom(right));
+        let name = match atom.as_view() {
+            AtomView::Fun(function) => Some(function.get_symbol()),
+            _ => None,
+        };
+        Self::from_known_parts(
+            py,
+            atom,
+            PartialStructure::from_logical_slots([left, right]),
+            name,
+            Vec::new(),
         )
     }
 
@@ -858,21 +914,9 @@ impl TensorExpression {
             SpensoSlotOrArgOrRep,
         >,
     ) -> PyResult<Py<TensorExpression>> {
-        let port = |argument, position| match argument {
-            SpensoSlotOrArgOrRep::Slot(slot) => Ok(slot
-                .slot
-                .rep()
-                .slot(PartialIndex::Explicit(slot.slot.aind()))),
-            SpensoSlotOrArgOrRep::Rep(rep) => {
-                Ok(rep.representation.slot(PartialIndex::open(position)))
-            }
-            SpensoSlotOrArgOrRep::Arg(_) => Err(PyTypeError::new_err(
-                "metric ports must be Representation or Slot objects",
-            )),
-        };
-        let left = port(rep, 0)?;
+        let left = Self::pairing_port(rep, 0, "metric")?;
         let right = other
-            .map(|other| port(other, 1))
+            .map(|other| Self::pairing_port(other, 1, "metric"))
             .transpose()?
             .unwrap_or_else(|| left.rep().slot(PartialIndex::open(1)));
         if left.rep() != right.rep() && left.rep().dual() != right.rep() {
@@ -890,6 +934,70 @@ impl TensorExpression {
             Some(ETS.metric),
             Vec::new(),
         )
+    }
+
+    /// Construct the projection or inclusion between two subspaces of one space.
+    ///
+    /// Parameters
+    /// ----------
+    /// rep : Representation or Slot
+    ///     First axis. A representation leaves it unresolved; a slot supplies
+    ///     both its representation and its index.
+    /// other : Representation or Slot
+    ///     Second axis, in a subspace of the same root space, for example a
+    ///     ``Representation.slice`` of it or the root itself.
+    ///
+    /// Returns
+    /// -------
+    /// TensorExpression
+    ///     The projection ``spenso::Π`` with supplied indices in argument order:
+    ///     the identity on the coordinates the two spaces share. Equal spaces
+    ///     give the metric ``TensorExpression.g`` and disjoint spaces give zero.
+    ///     Matching compatible indices contract, as for the metric.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the two spaces are not slices of one representation space,
+    ///     including a native ``mink(4)`` and ``mink(d).slice(0, 4)``, or if
+    ///     the ports of a dualizable space do not have complementary variance,
+    ///     as for ``cof(n)`` and ``cof(n).slice(0, 2)``.
+    /// TypeError
+    ///     If an argument is not a Representation or Slot.
+    ///
+    /// Notes
+    /// -----
+    /// ``spenso::Π`` is symmetric. Contracted with a compact vector of a
+    /// containing space it restricts the vector, ``Π(x, mu) k(mu) = k(x)``.
+    /// Two projections joined in a subspace, ``Π(mu, x) Π(x, nu)``, are the
+    /// part of the root metric on that subspace and stay unevaluated. In the
+    /// BMHV scheme of ``simplify_algebra`` it embeds the barred
+    /// ``mink(d).slice(0, 4)`` and hatted ``mink(d).slice(4, dh)`` subspaces into
+    /// the full ``mink(d)``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorExpression, Representation
+    /// >>> d, dh = S("proj_docs::d", "proj_docs::dh")
+    /// >>> full = Representation.mink(d)
+    /// >>> bar, hat = full.slice(0, 4), full.slice(4, dh)
+    /// >>> embedding = TensorExpression.proj(full("mu"), bar("x"))
+    /// >>> embedding.rank
+    /// 2
+    /// >>> TensorExpression.proj(bar("x"), hat("y")).to_expression() == 0
+    /// True
+    /// >>> TensorExpression.proj(bar("x"), bar("y")) == TensorExpression.g(bar("x"), bar("y"))
+    /// True
+    #[staticmethod]
+    fn proj(
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "Representation | Slot"))] rep: SpensoSlotOrArgOrRep,
+        #[gen_stub(override_type(type_repr = "Representation | Slot"))] other: SpensoSlotOrArgOrRep,
+    ) -> PyResult<Py<TensorExpression>> {
+        let left = Self::pairing_port(rep, 0, "projection")?;
+        let right = Self::pairing_port(other, 1, "projection")?;
+        Self::projection(py, left, right)
     }
 
     /// Construct the metric map for raising or lowering an index.
@@ -1392,6 +1500,7 @@ impl TensorExpression {
     /// -------
     /// tuple of int or Expression
     ///     Concrete dimensions are integers; symbolic dimensions remain expressions.
+    ///     A ``Representation.slice`` contributes its length.
     ///
     /// Examples
     /// --------
@@ -2458,13 +2567,17 @@ impl TensorExpression {
     ///     naive dimensional regularization for traces with an even number of
     ///     gamma5. "bmhv" selects the Breitenlohner-Maison-'t Hooft-Veltman
     ///     scheme with full dimension bmhv_dimension (d) and hatted dimension
-    ///     bmhv_hat_dimension (dh = d - 4): Minkowski slots of dimension 4, dh
-    ///     and d are barred, hatted and full. gamma5 anticommutes with barred and
-    ///     commutes with hatted gammas, traces factorise into a four-dimensional
-    ///     and a hatted trace, the Levi-Civita tensor is barred, and every Dirac
-    ///     matrix in a word lives in 4 + dh dimensions (free full indices are
-    ///     split through the embedding tensors spenso::PiBar and spenso::PiHat;
-    ///     pure-full traces are evaluated directly in 4 + dh dimensions).
+    ///     bmhv_hat_dimension (dh = d - 4): with full = Representation.mink(d),
+    ///     slots of full.slice(0, 4), i.e. mink(slice(d, 0, 4)), are barred, slots
+    ///     of full.slice(4, dh), i.e. mink(slice(d, 4, dh)), hatted and slots of
+    ///     full itself full. A native mink(4) or mink(dh) is not part of the
+    ///     scheme. gamma5 anticommutes with barred and commutes with hatted
+    ///     gammas, traces factorise into a four-dimensional and a hatted trace,
+    ///     the Levi-Civita tensor is barred, and every Dirac matrix in a word
+    ///     lives in 4 + dh dimensions (free full indices are split through the
+    ///     projection spenso::Π of TensorExpression.proj onto the barred and
+    ///     hatted slices; pure-full traces are evaluated directly in 4 + dh
+    ///     dimensions).
     ///     "ndr" uses a fully anticommuting gamma5 in open words and permits
     ///     pair cancellation in closed words. Ambiguous odd axial traces remain
     ///     unevaluated. "larin" implements the bare epsilon prescription;
@@ -2654,16 +2767,17 @@ impl TensorExpression {
     /// >>> assert pending == cycle
     /// >>> assert pending.simplify_algebra(**structural).to_expression() == 3
     ///
-    /// In the BMHV scheme gamma5 commutes with hatted gammas, so
+    /// In the BMHV scheme the hatted subspace is the slice
+    /// mink(d).slice(4, dh), and gamma5 commutes with hatted gammas, so
     /// tr(gamma5 ghat^mu gamma5 ghat^nu) = +4 ghat^(mu nu).
     ///
     /// >>> d, dh = S("algebra_docs::d"), S("algebra_docs::dh")
-    /// >>> ghat = sp.TensorExpression.dirac_gamma(dh)
+    /// >>> hat = sp.Representation.mink(d).slice(4, dh)
+    /// >>> ghat = sp.TensorExpression.dirac_gamma(hat.dimension)
     /// >>> g5 = sp.TensorExpression.gamma5(4)
     /// >>> word = g5("a", "b") * ghat("b", "c", "mu") * g5("c", "e") * ghat("e", "a", "nu")
     /// >>> bmhv = dict(color=False, gamma_scheme="bmhv", bmhv_dimension=d, bmhv_hat_dimension=dh)
-    /// >>> hat_metric = sp.TensorExpression.g(sp.Representation.mink(dh))
-    /// >>> assert word.simplify_algebra(**bmhv) == 4 * hat_metric("mu", "nu")
+    /// >>> assert word.simplify_algebra(**bmhv) == 4 * sp.TensorExpression.g(hat)("mu", "nu")
     #[pyo3(signature=(*, gamma=true, color=true, epsilon=false, contract="fully", representations=None, collect_coefficients=true, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, gamma_scheme=None, bmhv_dimension=None, bmhv_hat_dimension=None, bmhv_four_dimensional=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, epsilon_convention=None, max_steps_per_domain=None))]
     #[allow(clippy::too_many_arguments)]
     fn simplify_algebra(
@@ -2760,10 +2874,12 @@ impl TensorExpression {
     /// a reduced expression.
     ///
     /// Every hatted object with an external index and every hatted external
-    /// vector is set to zero, spenso::PiBar identifies a full index with its
-    /// barred part, and every remaining full Minkowski representation becomes
-    /// four-dimensional. The scalars d and dh are kept: dh from closed hatted
-    /// cycles (the evanescent tag) survives the projection.
+    /// vector is set to zero, the projection spenso::Π onto the barred slice
+    /// mink(d).slice(0, 4) identifies a full index with its barred part, and
+    /// every remaining full mink(d) or barred mink(d).slice(0, 4) representation
+    /// becomes the native mink(4): the result no longer refers to the full
+    /// space. The scalars d and dh are kept: dh from closed hatted cycles (the
+    /// evanescent tag) survives the projection.
     ///
     /// Parameters
     /// ----------
@@ -2774,7 +2890,7 @@ impl TensorExpression {
     /// Returns
     /// -------
     /// TensorExpression
-    ///     The projected tensor; its full ports become four-dimensional.
+    ///     The projected tensor; its full and barred ports become mink(4).
     ///
     /// Raises
     /// ------
@@ -2788,9 +2904,11 @@ impl TensorExpression {
     /// >>> from symbolica import S
     /// >>> from symbolica.community import tensor as sp
     /// >>> d, dh = S("projection_docs::d"), S("projection_docs::dh")
-    /// >>> full = sp.TensorExpression.g(sp.Representation.mink(d))("mu", "nu")
-    /// >>> bar = sp.TensorExpression.g(sp.Representation.mink(4))("mu", "nu")
-    /// >>> assert (dh * full).bmhv_physical_projection(d, dh) == dh * bar
+    /// >>> full = sp.Representation.mink(d)
+    /// >>> four = sp.TensorExpression.g(sp.Representation.mink(4))("mu", "nu")
+    /// >>> for space in (full, full.slice(0, 4)):
+    /// ...     metric = sp.TensorExpression.g(space)("mu", "nu")
+    /// ...     assert (dh * metric).bmhv_physical_projection(d, dh) == dh * four
     fn bmhv_physical_projection(
         &self,
         py: Python<'_>,
@@ -7413,6 +7531,64 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn projection_pairs_complementary_ports_of_one_root() {
+        representations::initialize();
+        Python::initialize();
+        Python::attach(|py| -> PyResult<()> {
+            let n = Dimension::from(symbol!("projection_variance_n"));
+            let d = Dimension::from(symbol!("projection_variance_d"));
+            let dh = Dimension::from(symbol!("projection_variance_dh"));
+            let port =
+                |rep: Representation<LibraryRep>, position| rep.slot(PartialIndex::open(position));
+            let rank = |tensor: &Py<TensorExpression>| -> PyResult<usize> {
+                tensor.bind(py).getattr("rank")?.extract()
+            };
+            let cof = ColorFundamental {}.new_rep(n).cast::<LibraryRep>();
+            let part = cof.slice(0, 2).unwrap();
+            // A dualizable space pairs an upper with a lower port, as a metric does.
+            for (left, right) in [(cof, part), (cof.dual(), part.dual())] {
+                let error = TensorExpression::projection(py, port(left, 0), port(right, 1))
+                    .expect_err("same-variance projection ports must be rejected");
+                assert!(error.is_instance_of::<PyValueError>(py));
+                assert!(error.to_string().contains("complementary variance"));
+            }
+            for (left, right) in [(cof.dual(), part), (part, cof.dual())] {
+                let projection = TensorExpression::projection(py, port(left, 0), port(right, 1))?;
+                assert_eq!(rank(&projection)?, 2);
+            }
+
+            let mink = ExtendibleReps::MINKOWSKI.new_rep(d);
+            let (bar, hat) = (mink.slice(0, 4).unwrap(), mink.slice(4, dh).unwrap());
+            let disjoint = TensorExpression::projection(py, port(bar, 0), port(hat, 1))?;
+            assert!(disjoint.borrow(py).atom().is_zero());
+            assert_eq!(rank(&disjoint)?, 2);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn builtin_signature_errors_name_the_python_constructor() {
+        Python::initialize();
+        Python::attach(|py| {
+            for (factory, constructor) in [("Π", "proj"), ("gamma", "dirac_gamma")] {
+                let error = TensorExpression::inference_error(
+                    TensorInferenceError::InvalidBuiltinSignature {
+                        factory,
+                        signature: "two ports",
+                    },
+                );
+                assert!(error.is_instance_of::<PyValueError>(py));
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("use TensorExpression.{constructor}(...)"))
+                );
+            }
+        });
     }
 
     #[test]

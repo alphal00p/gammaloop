@@ -34,18 +34,21 @@ supporting `"imaginary_minus"` (default), `"imaginary_plus"`, `"real_plus"`, and
 `"real_minus"`.
 
 The opt-in BMHV scheme of the gamma algebra (`GammaScheme::Bmhv`; Python:
-`gamma_scheme="bmhv"`) splits Lorentz slots into barred (`mink(4)`), hatted (`mink(dh)`) and
-full (`mink(d)`) ones and puts every gamma matrix in the space of dimension `4 + dh`, also in
-a word of full gammas without gamma5, so no Dirac word gives `d`:
+`gamma_scheme="bmhv"`) splits Lorentz slots into barred (`mink(slice(d, 0, 4))`), hatted
+(`mink(slice(d, 4, dh))`) and full (`mink(d)`) ones. The barred and hatted spaces are
+coordinate slices of the full space, unlike a native `mink(4)` or `mink(dh)` (Python:
+`Representation.mink(d).slice(0, 4)` and `.slice(4, dh)`). The scheme puts every gamma matrix
+in the space of dimension `4 + dh`, also in a word of full gammas without gamma5, so no Dirac
+word gives `d`:
 `tr(gamma^a gamma^c gamma_a gamma_c)` is `-4 (2 + dh) (4 + dh)`, the value of the
 `d`-dimensional `-4 d (d - 2)` at `dh = d - 4`, and a chain carries the same tag alone and
 inside a larger word. A trace of full gammas alone, written at once or as separate gammas
 whose spinor indices close, is evaluated by the trace kernel in dimension `4 + dh` without
 splitting it. Printed forms in the BMHV scheme differ from the default scheme's for every
 expression with a full gamma, also where the value does not: a free full index appears
-through the embedding tensors `spenso::PiBar` and `spenso::PiHat`, a full slash as its barred
-and hatted parts. Callers that compare canonical strings should compare values. See "The BMHV
-scheme" on the algebra page.
+through Spenso's projection `spenso::Π` onto the barred and hatted slices (Python:
+`TensorExpression.proj`), a full slash as its barred and hatted parts. Callers that compare
+canonical strings should compare values. See "The BMHV scheme" on the algebra page.
 
 == Upgrade checklist
 

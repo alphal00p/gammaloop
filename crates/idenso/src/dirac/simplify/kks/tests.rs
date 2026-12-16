@@ -4,6 +4,7 @@ use crate::epsilon;
 use crate::tensor::{AlgebraSettings, SymbolicTensor};
 use crate::test_support;
 use crate::{bis, gamma, gamma0, gamma5};
+use spenso::structure::representation::Representation;
 use symbolica::atom::AtomCore;
 use symbolica::symbol;
 
@@ -138,6 +139,45 @@ fn kks_rejects_invalid_fixed_basis_and_multislot_slashes() {
         assert!(matches!(
             KksTrace::evaluate(bis!(4).as_view(), &[invalid], 0),
             Err(KksTraceError::Matrix(0))
+        ));
+    }
+}
+
+#[test]
+fn kks_accepts_a_physical_slice_inside_its_own_space() {
+    let r = test_support::SlicedReps::new();
+    let slots = |space: Representation<Minkowski>| -> [Atom; 4] {
+        array::from_fn(|i| {
+            space.to_symbolic([Atom::var(symbol!(&format!("kks_tests::sliced{i}")))])
+        })
+    };
+    let [a, b, c, d] = &slots(r.physical);
+    let mut word = [a, b, c, d].map(|slot| gamma!(slot)).to_vec();
+    word.push(gamma5!());
+    for reading in 0..word.len() {
+        assert_eq!(
+            evaluate(&word, reading),
+            Atom::num(4) * epsilon::epsilon4(a, b, c, d)
+        );
+    }
+    let [mu, ..] = &slots(r.full);
+    // A full index between two physical ones contracts to (2-d) g(a,b).
+    let d = Atom::var(test_support::TS.d);
+    let word = [a, mu, b, mu].map(|slot| gamma!(slot));
+    let expected: Atom = Atom::num(4) * (Atom::num(2) - d) * ETS.metric(a, b);
+    assert_eq!((evaluate(&word, 0) - expected).expand(), Atom::Zero);
+
+    let other = Minkowski {}.new_rep(symbol!("kks_tests::unrelated"));
+    let spacelike = [r.physical, r.extra4];
+    for spaces in [
+        [r.physical, other],
+        spacelike,
+        [r.physical, Minkowski {}.new_rep(4)],
+    ] {
+        let word = spaces.map(|space| gamma!(&slots(space)[0]));
+        assert!(matches!(
+            KksTrace::evaluate(bis!(4).as_view(), &word, 0),
+            Err(KksTraceError::Dimension)
         ));
     }
 }

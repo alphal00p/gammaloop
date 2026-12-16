@@ -68,6 +68,12 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 - `tensor_symbol!` and `vector_symbol!` accept a `PrintFragment` template or a
   string for `print`, as `symbolica::symbol!` does. A trailing comma is allowed.
 
+=== Fixed
+
+- Contracting one index between a sparse and a dense tensor read the metric sign
+  of a wrong coordinate after the first stored entry. Representations with an
+  inline metric now use the coordinate of each entry.
+
 == #link("https://github.com/alphal00p/spenso/compare/spenso-v0.5.5...spenso-v0.5.6")[0.5.6] - 2026-01-08
 
 === Fixed

@@ -6,7 +6,7 @@ use symbolica_notation::IndexDisplay;
 use spenso::structure::TensorStructure;
 use spenso::structure::dimension::Dimension;
 use spenso::structure::partial::PartialIndex;
-use spenso::structure::representation::{LibraryRep, Representation};
+use spenso::structure::representation::{ExtendibleReps, LibraryRep, Representation};
 use spenso::structure::slot::{Slot, SlotMatch, SlotMatcher};
 
 use crate::display;
@@ -46,16 +46,44 @@ pub(super) fn metric(rep: Representation<LibraryRep>) -> String {
     if !rep.rep.is_self_dual() {
         return "dual pairing".into();
     }
-    let Dimension::Concrete(dimension) = rep.dim else {
-        return name.metric_rule().into();
+    // A slice reads the signs of its root coordinates. An inline metric on a
+    // slice with a symbolic offset leaves them unknown.
+    if rep.try_is_neg(0).is_err() {
+        return UNRESOLVED_SIGNATURE.into();
+    }
+    let Ok(dimension) = usize::try_from(rep.dim) else {
+        return symbolic_length_metric(rep, &name);
     };
-    let mut signs = (0..dimension.min(16))
-        .map(|i| if rep.is_neg(i) { "−" } else { "+" })
-        .collect::<Vec<_>>();
+    let Ok(mut signs) = (0..dimension.min(16))
+        .map(|i| {
+            rep.try_is_neg(i)
+                .map(|negative| if negative { "−" } else { "+" })
+        })
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return UNRESOLVED_SIGNATURE.into();
+    };
     if dimension > 16 {
         signs.push("…");
     }
     format!("({})", signs.join(", "))
+}
+
+const UNRESOLVED_SIGNATURE: &str = "signature unresolved (symbolic offset)";
+
+/// The signature of a space of symbolic length at a concrete offset: the root
+/// rule, except that a Minkowski slice past the time coordinate is spacelike.
+fn symbolic_length_metric(
+    rep: Representation<LibraryRep>,
+    name: &SpensoRepresentationName,
+) -> String {
+    let spacelike = rep.rep == ExtendibleReps::MINKOWSKI
+        && matches!(rep.dim.offset(), Dimension::Concrete(offset) if offset >= 1);
+    if spacelike {
+        "(−, −, …)".into()
+    } else {
+        name.metric_rule().into()
+    }
 }
 
 pub(crate) fn representation(rep: Representation<LibraryRep>) -> String {
@@ -240,4 +268,28 @@ pub(crate) fn structure(
             format!(" · {}", display::escape_html(&shape))
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use symbolica::symbol;
+
+    #[test]
+    fn slice_metric_reports_only_resolved_signs() {
+        let d = Dimension::from(symbol!("metadata_metric_test::d"));
+        let dh = Dimension::from(symbol!("metadata_metric_test::dh"));
+        let offset = Dimension::from(symbol!("metadata_metric_test::off"));
+        let mink = ExtendibleReps::MINKOWSKI.new_rep(d);
+
+        assert_eq!(metric(mink), "(+, −, …)");
+        assert_eq!(metric(mink.slice(0, 4).unwrap()), "(+, −, −, −)");
+        assert_eq!(metric(mink.slice(0, dh).unwrap()), "(+, −, …)");
+        assert_eq!(metric(mink.slice(4, dh).unwrap()), "(−, −, …)");
+        assert_eq!(metric(mink.slice(offset, 3).unwrap()), UNRESOLVED_SIGNATURE);
+        assert_eq!(
+            metric(mink.slice(offset, dh).unwrap()),
+            UNRESOLVED_SIGNATURE
+        );
+    }
 }

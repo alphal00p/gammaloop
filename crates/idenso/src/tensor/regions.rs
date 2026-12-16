@@ -13,7 +13,6 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ahash::{AHashMap, AHashSet};
-use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::LeafInterfaceCache;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::TensorStructure;
@@ -1793,7 +1792,8 @@ impl TensorProofs {
                     Some(PartialStructure::from_logical_slots([]))
                 }
                 AtomView::Fun(function)
-                    if function.get_symbol() == ETS.metric && function.get_nargs() == 2 =>
+                    if InterfaceInference::is_pairing_head(function.get_symbol())
+                        && function.get_nargs() == 2 =>
                 {
                     let mut arguments = function.iter();
                     self.metric_interface_in::<RECORD>(
@@ -2057,6 +2057,7 @@ mod tests {
     use crate::tensor::inference::tests::{INFERENCE_CALLS, INFERENCE_VISITS, SCOPE_VALIDATIONS};
     use crate::tensor::regions;
     use crate::test_support;
+    use spenso::network::library::symbolic::ETS;
     use spenso::network::parsing::ParseSettings;
     use spenso::shadowing::Concretize;
     use spenso::structure::abstract_index::AIND_SYMBOLS;

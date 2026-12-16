@@ -9,7 +9,7 @@ use super::tests::{
 };
 use super::{InferenceResult, InterfaceInference, LeafInference, TensorInferenceError};
 use crate::color::CS;
-use crate::dirac::{AGS, BmhvEmbeddings};
+use crate::dirac::AGS;
 use crate::epsilon::EPSILON_SYMBOL;
 use crate::tensor::TensorProofs;
 use crate::tensor::composition;
@@ -164,7 +164,7 @@ impl InterfaceInference {
             if symbol.has_tag(&SPENSO_TAG.tensor)
                 && !symbol.has_tag(&SPENSO_TAG.broadcast)
                 && symbol != SPENSO_TAG.bracket
-                && symbol != ETS.metric
+                && !Self::is_pairing_head(symbol)
             {
                 return true;
             }
@@ -266,14 +266,14 @@ impl InterfaceInference {
         )
     }
 
-    /// An admitted metric whose arguments are tensors consumes one axis from
-    /// each. A direct slot, representation or fixed component belongs to the
+    /// An admitted metric or projection whose arguments are tensors consumes one
+    /// axis from each. A direct slot, representation or fixed component belongs to the
     /// ordinary metric constructor. Only the two argument heads are inspected.
     pub(in crate::tensor) fn is_compound_metric(
         function: FunView<'_>,
         slots: &mut SlotMatcher,
     ) -> bool {
-        function.get_symbol() == ETS.metric
+        Self::is_pairing_head(function.get_symbol())
             && function.get_nargs() == 2
             && function.iter().all(|argument| {
                 !matches!(argument, AtomView::Num(_) | AtomView::Var(_))
@@ -348,7 +348,6 @@ impl InterfaceInference {
                 .collect();
         }
         (head == AGS.gamma0
-            || BmhvEmbeddings::contains(head)
             || Self::is_builtin_tensor(head)
             || (admit_direct_ports && composition::is_tensor_leaf_head(head)))
         .then(|| {
@@ -414,12 +413,12 @@ impl InterfaceInference {
     }
 
     /// Whether the argument at `position` can be a compact vector contracted
-    /// with that port: a slash, a Levi-Civita axis or a BMHV embedding axis.
+    /// with that port: a slash, a Levi-Civita axis or a port of `Π`.
     fn consumes_compact_vector(function: FunView<'_>, position: usize) -> bool {
         let head = function.get_symbol();
         (head == AGS.gamma && function.get_nargs() == 3 && position == 2)
             || head == *EPSILON_SYMBOL
-            || BmhvEmbeddings::contains(head)
+            || head == ETS.proj
     }
 
     /// A slash consumes one compact vector, with an optional scalar weight.

@@ -1386,11 +1386,6 @@ pub(super) mod tests {
             1 => LorentzSpace::Hat,
             _ => LorentzSpace::Full,
         };
-        let dimension = |space| match space {
-            LorentzSpace::Bar => Atom::num(4),
-            LorentzSpace::Hat => Atom::var(spaces.hat()),
-            LorentzSpace::Full => Atom::var(spaces.full()),
-        };
         let project = |vector: &[i64; D], space| -> [i64; D] {
             std::array::from_fn(|axis| {
                 let kept = match space {
@@ -1420,7 +1415,9 @@ pub(super) mod tests {
                         FunctionBuilder::new(
                             SPENSO_TAG.rank_one_tensor_symbol(&format!("bmhv_kernel::v{position}"))
                         )
-                        .add_arg(LibraryRep::from(Minkowski {}).to_symbolic([dimension(*space)]))
+                        .add_arg(
+                            LibraryRep::from(Minkowski {}).to_symbolic([spaces.dimension(*space)])
+                        )
                         .finish()
                     )
                 })

@@ -42,6 +42,18 @@ pub enum DualConciousIndex {
     SelfDual(ConcreteIndex),
 }
 
+impl DualConciousIndex {
+    /// The coordinate `offset` places further, with the same orientation.
+    #[cfg(feature = "symbolica")]
+    pub(crate) fn shifted(self, offset: ConcreteIndex) -> Self {
+        match self {
+            Self::Up(index) => Self::Up(index + offset),
+            Self::Down(index) => Self::Down(index + offset),
+            Self::SelfDual(index) => Self::SelfDual(index + offset),
+        }
+    }
+}
+
 #[cfg(feature = "symbolica")]
 impl From<DualConciousIndex> for Atom {
     fn from(value: DualConciousIndex) -> Self {

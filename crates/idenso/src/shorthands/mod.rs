@@ -1,5 +1,4 @@
 use spenso::network::library::DummyLibrary;
-use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::ParseState;
 use spenso::network::parsing::{
     LeafInterfaceCache, ParseSettings, SchoonschipExpansionMode, ShorthandParsing,
@@ -17,7 +16,7 @@ use symbolica::atom::{Atom, AtomCore, AtomType, AtomView, FunctionBuilder, Symbo
 
 use crate::NetworkToolingError;
 use crate::shorthands::schoonschip::DotNormalizer;
-use crate::tensor::inference::TensorInferenceError;
+use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
 use crate::tensor::simplification::observation::DomainObservations;
 use crate::tensor::{SymbolicNet, SymbolicNetExt, SymbolicNetParse, SymbolicTensor, TensorProofs};
 
@@ -545,7 +544,7 @@ impl DotNormalizer {
                     if SPENSO_TAG.is_scalar_metadata(head) {
                         return false;
                     }
-                    if head == SPENSO_TAG.dot || head == ETS.metric {
+                    if head == SPENSO_TAG.dot || InterfaceInference::is_pairing_head(head) {
                         found = true;
                         return false;
                     }
@@ -706,7 +705,8 @@ impl DotNormalizer {
                 match value {
                     AtomView::Pow(_) => contains_dots(value),
                     AtomView::Fun(fun) => {
-                        fun.get_symbol() == SPENSO_TAG.dot || fun.get_symbol() == ETS.metric
+                        let head = fun.get_symbol();
+                        head == SPENSO_TAG.dot || InterfaceInference::is_pairing_head(head)
                     }
                     _ => false,
                 }
@@ -955,6 +955,7 @@ mod typed_dot_tests {
 
     use super::*;
     use crate::tensor::SymbolicTensor;
+    use spenso::network::library::symbolic::ETS;
     use spenso::network::tags::SPENSO_TAG;
     use spenso::structure::partial::{PartialStructure, PartialStructureExt};
     use spenso::{chain, chain_factor, dot, g, mink, tensor, trace, vector};

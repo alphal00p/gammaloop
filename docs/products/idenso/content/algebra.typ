@@ -193,8 +193,13 @@ scheme of Breitenlohner, Maison, 't Hooft and Veltman is selected in Rust with
 `GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?))`
 and in Python with
 `simplify_algebra(gamma_scheme="bmhv", bmhv_dimension=d, bmhv_hat_dimension=dh)`;
-the default, `GammaScheme::FourDimensional`, is the algebra described above. In the BMHV
-scheme `mink(4)` slots are barred, `mink(dh)` hatted and `mink(d)` full, with `dh = d - 4`.
+the default, `GammaScheme::FourDimensional`, is the algebra described above. The BMHV
+subspaces are coordinate slices of the full space, with `dh = d - 4`: `mink(slice(d, 0, 4))`
+slots are barred, `mink(slice(d, 4, dh))` hatted and `mink(d)` full (Rust:
+`BmhvSpaces::bar_rep`, `hat_rep` and `full_rep`; Python: `Representation.mink(d).slice(0, 4)`
+and `Representation.mink(d).slice(4, dh)`). A slice keeps its provenance: a native `mink(4)` or
+`mink(dh)` has the same number of coordinates but is not a subspace of `mink(d)` and is not
+part of the scheme.
 `BmhvSpaces::declare_four_dimensional` (Python: `bmhv_four_dimensional=[...]`) declares
 rank-one vectors without hatted part, such as the external momenta of physical legs.
 
@@ -207,10 +212,14 @@ gammas alone, or of hatted gammas alone without gamma five, keep the algebra of 
 Every full gamma of such a word is split (none is contracted in `d`; this step also runs
 before every round of the algebra, so a trace closed from open chains is split too; a trace
 of full gammas alone, written at once or as separate gammas whose spinor indices close, is
-instead evaluated by the trace kernel in dimension `4 + dh`, with `PiBar PiBar + PiHat PiHat`
-for two free full indices): a contracted pair into a barred and a hatted pair, a slash into
-its barred and hatted parts, a free full index through the embedding tensors
-`spenso::PiBar(mink(d,mu), mink(4,x))` and `spenso::PiHat(mink(d,mu), mink(dh,y))`. The
+instead evaluated by the trace kernel in dimension `4 + dh`, with the barred and hatted
+parts of the full metric for two free full indices): a contracted pair into a barred and a
+hatted pair, a slash into its barred and hatted parts, a free full index through Spenso's
+projection between subspaces, `spenso::Π(mink(d,mu), mink(slice(d,0,4),x))` for the barred
+part and `spenso::Π(mink(d,mu), mink(slice(d,4,dh),y))` for the hatted one (Python:
+`TensorExpression.proj`). `Π` is the identity on the coordinates two slices share: two
+projections joined in a subspace, `Π(mu, x) Π(x, nu)`, are the barred or hatted part of the
+full metric and stay, while gammas, vectors, metrics and the Levi-Civita tensor absorb it. The
 word is ordered as barred gammas, hatted gammas, then at most one gamma five or projector,
 and a trace factorises into a four-dimensional trace and a hatted trace divided by four.
 `dh` therefore arises only from closed hatted cycles and is the evanescent tag of a
@@ -222,8 +231,9 @@ written as `(1 ± gamma5)/2`), and a chain simplified alone gives the tag it has
 larger word (the chain `gamma^a gamma^c gamma_a = -(2 + dh) gamma^c` alone and inside a chiral
 trace). A bosonic `k^2` or `g^mu_mu` outside a Dirac word stays in `d`.
 `BmhvSpaces::physical_projection` (Python: `TensorExpression.bmhv_physical_projection(d, dh)`)
-returns the four-dimensional limit of a reduced result and refuses an expression with a summed
-full or hatted index. `BmhvSpaces::embed_in_full_space` writes a loop momentum through its
+returns the four-dimensional limit of a reduced result: hatted external objects vanish, the
+barred `Π` identifies a full index with its barred part, and full and barred slots become the
+native `mink(4)`. It refuses an expression with a summed full or hatted index. `BmhvSpaces::embed_in_full_space` writes a loop momentum through its
 full components for a `d`-dimensional tensor reduction. A scalar function of a momentum
 invariant keeps its argument scope: embedding `F(khat^2)` must leave the component
 contraction inside `F`. A summed product of two identical two-gamma traces has

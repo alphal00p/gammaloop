@@ -248,6 +248,9 @@ reducer: only one selected factor contributes alternatives at a time, while
 remaining factors carry occurrence-local port overrides. Equal remaining states
 share a coefficient. Scalar
 spectators, disconnected components and foreign sectors remain factorized.
+The projection `Π` between subspaces (`ETS.proj`) is a pairing head like the metric:
+contraction, prerequisite seeding and kernel observation treat both alike, and a projection
+with two ports external to its domain is terminal.
 The current state key retains original factor identity and port bindings, so it
 can under-merge different bindings that normalize to equal factors. This is a
 performance limitation, not an algebraic equivalence assumption.
@@ -327,7 +330,8 @@ It retains the summed operand and its scalar spectators without distributing the
 This admission pass leaves explicit metrics, dots, indexed contractions and
 scalar payloads unchanged. Callback-sensitive ancestors and metadata remain
 on the existing checked path. The native fixed-component delta shares the
-intrinsic-normalizer classification used by metric, dot and dual notation:
+intrinsic-normalizer classification used by metric, projection (`Π`), slice, dot and dual
+notation:
 its normalizer only compares literal components. Descendants are still checked
 for callbacks; this classification is not an interface certificate. Full admission
 validates the normalized expression before publishing it.
@@ -398,7 +402,8 @@ materializes indices; the compact-vector recognizer keeps its existing grammar.
 logical interface and retained scoped index usage, including ports carried only
 by a ranked zero and indices absent after cancellation. Its callback receives
 the representation kind and the decoded dimension; portable dimension payloads
-are decoded and encoded individually. It does not substitute unrelated scalar
+are decoded and encoded individually; native composite and slice dimensions, and slice
+results, are read natively. It does not substitute unrelated scalar
 coefficients. `with_lorentz_dimension` delegates to this owner for its
 physical-four-dimensional Lorentz replacement. Newly coincident compatible
 explicit ports contract; invalid dimensions, incompatible internal pairs and
@@ -560,7 +565,10 @@ Each family retains its internal kernel:
   contraction, compact scalar products, open chains and closed traces;
 - the Dirac pass collects bispinor chains and applies dimension-gated Clifford, trace,
   projector, gamma5, and optional four-dimensional epsilon rules; the opt-in BMHV scheme
-  (`GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?)`, module `dirac::bmhv`) adds two hooks: in the
+  (`GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?)`, module `dirac::bmhv`), whose barred and hatted
+  slots are the Spenso slices `mink(slice(d, 0, 4))` and `mink(slice(d, 4, dh))` of the full
+  `mink(d)` (a native `mink(4)` or `mink(dh)` is outside the scheme) and whose free full indices
+  are embedded through Spenso's projection `Π` (`ETS.proj`), adds two hooks: in the
   Dirac pass, chains and traces first pass through `BmhvSpaces::normalize_word`
   (`dirac/simplify/bmhv_words.rs`) to split full gammas into barred/hatted subspaces, order
   letters, and factorise traces. The shared planner schedules the BMHV tensor rules before
@@ -1144,7 +1152,10 @@ representation-bearing factors when completeness matters.
 - Dummy indices introduced by parsing or shorthand expansion are fresh only within that parse
   state. Cross-expression hygiene remains explicit through wrapping or canonicalization.
 - Dimension-specific identities fire only when the required representation dimension can be
-  established; four-dimensional gamma/epsilon rules are not generic-dimensional rules.
+  established; four-dimensional gamma/epsilon rules are not generic-dimensional rules. They
+  act on the physical four-space: the native `mink(4)` or the first four coordinates of a larger
+  space, such as the BMHV barred `mink(slice(d, 0, 4))`. Another four-coordinate slice is not
+  physical, and one word or trace never mixes two spellings of the physical space.
 - The BMHV scheme (`GammaScheme::Bmhv`) is the only place where words of different Lorentz
   dimensions interact.
 - Fixed-point simplifiers compare whole Symbolica atoms, so canonical ordering and normalization

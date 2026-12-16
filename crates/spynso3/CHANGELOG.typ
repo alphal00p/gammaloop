@@ -51,10 +51,26 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
   `"ndr"`, `"larin"`, `"kks"`, or
   `"bmhv"` (the BMHV scheme, paired with `bmhv_dimension`,
   `bmhv_hat_dimension`, and optional `bmhv_four_dimensional`). Other values
-  raise `ValueError`.
+  raise `ValueError`. With `full = Representation.mink(d)`, the scheme's barred
+  and hatted slots are `full.slice(0, 4)` and `full.slice(4, dh)`; a native
+  `Representation.mink(4)` or `Representation.mink(dh)` is not part of it.
 - `TensorExpression.bmhv_physical_projection(dimension, hat_dimension)` returns
   the four-dimensional limit of a reduced BMHV result while preserving scalar
-  evanescent tags.
+  evanescent tags. Its full and barred slots become `Representation.mink(4)`.
+- `Representation.slice(offset, length)` returns the orthogonal coordinate
+  subspace `spenso::slice(root, offset, length)`, which keeps its provenance:
+  `Representation.mink(d).slice(0, 4)` differs from `Representation.mink(4)`.
+  Nested slices compose onto the root; concrete bounds outside the space raise
+  `ValueError`. `TensorExpression.shape` reports a slice's length.
+- `TensorExpression.proj(rep, other)`, `Representation.proj(i, target, j)` and
+  `TensorPattern.proj(rep_pattern, i, target_pattern, j)` construct the
+  projection `spenso::Π` between subspaces of one space, named by
+  `TensorName.proj()`; equal spaces give the metric and disjoint ones zero.
+  Ports that are not slices of one representation space, or same-variance
+  ports of a dualizable space, raise `ValueError`.
+- Dimension arguments accept any Expression that Spenso reads as a dimension,
+  including composite dimensions such as `nc**2 - 1` and slices; other
+  Expressions raise `ValueError` instead of `TypeError`.
 - `TensorExpression.larin_axial_current(d)` and `TensorExpression.larin_pseudoscalar(d)`
   construct the two bare Larin insertions. `kks_trace(spin, *factors, reading_point=i)`
   evaluates an ordered fermion loop starting at the given matrix.

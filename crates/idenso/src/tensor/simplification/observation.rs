@@ -9,6 +9,7 @@ use crate::representations::{Bispinor, COLOR_REPRESENTATIONS};
 #[cfg(debug_assertions)]
 use crate::shorthands::schoonschip::DotNormalizer;
 use crate::shorthands::schoonschip::SimplificationCandidates;
+use crate::tensor::inference::InterfaceInference;
 use ahash::{AHashMap, AHashSet, RandomState};
 use spenso::structure::partial::{
     PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
@@ -68,7 +69,7 @@ impl Drop for DebugObservation {
     }
 }
 
-pub(crate) const HEAD_COUNT: usize = 26;
+pub(crate) const HEAD_COUNT: usize = 27;
 pub(crate) static DOMAIN_HEADS: LazyLock<[Symbol; HEAD_COUNT]> = LazyLock::new(|| {
     let [axial_current, pseudoscalar] = Larin::matrix_heads();
     [
@@ -98,6 +99,7 @@ pub(crate) static DOMAIN_HEADS: LazyLock<[Symbol; HEAD_COUNT]> = LazyLock::new(|
         crate::color::CS.idx,
         axial_current,
         pseudoscalar,
+        ETS.proj,
     ]
 });
 
@@ -289,6 +291,7 @@ impl RegionObservation {
                             SPENSO_TAG.bracket,
                             SPENSO_TAG.dot,
                             ETS.metric,
+                            ETS.proj,
                         ]
                         .contains(&head));
                 self.epsilon_degree = (self.epsilon_degree
@@ -298,12 +301,12 @@ impl RegionObservation {
                 // collector predicates as well as built-in identity heads.
                 // Opaque slot metadata remains outside this traversal.
                 self.leaves.insert(node.to_owned());
-                self.intrinsic &=
-                    super::super::inference::InterfaceInference::intrinsic_normalization_head(head);
+                self.intrinsic &= InterfaceInference::intrinsic_normalization_head(head);
                 let rank_one = head.has_tag(&SPENSO_TAG.rank1);
                 self.dots |= rank_one;
                 let vector_argument = rank_one.then(|| slots.vector_argument(function)).flatten();
-                if head != ETS.metric
+                let pairing = InterfaceInference::is_pairing_head(head);
+                if !pairing
                     && vector_argument.is_none()
                     && function.get_nargs() >= 2
                     && matches!(slot, SlotMatch::Other)
@@ -332,7 +335,9 @@ impl RegionObservation {
                 // Compact vectors have no explicit endpoint to substitute.
                 // Retain actual source ports during the existing observation,
                 // rather than treating every rank-one head as remaining work.
-                if head == ETS.metric {
+                // A projection composes with another one, or restricts a vector,
+                // through the same ports.
+                if pairing {
                     for argument in function.iter() {
                         if let SlotMatch::Explicit(port) = slots.classify(argument)
                             && let Ok(rep) = slots.representation(port)
@@ -340,7 +345,7 @@ impl RegionObservation {
                             self.metric_sources.insert(rep);
                         }
                     }
-                    if !self.literal_colour_metric {
+                    if head == ETS.metric && !self.literal_colour_metric {
                         self.literal_colour_metric = self
                             .metric_sources
                             .iter()
@@ -362,7 +367,8 @@ impl RegionObservation {
                     }
                     // The complete index is reserved above. Its internal spelling
                     // is neither another index nor a tensor candidate.
-                    if !matches!(slot.dimension(), AtomView::Var(_) | AtomView::Num(_)) {
+                    if !InterfaceInference::is_plain_dimension(slot.dimension()) {
+                        self.opaque = true;
                         self.reserve_metadata(slot.dimension(), slots);
                     }
                     if let Ok(rep) = slots.representation(*slot) {
@@ -371,10 +377,8 @@ impl RegionObservation {
                     if slot.representation().wrapper().is_some() {
                         let head = slot.representation().head();
                         self.head(head);
-                        self.intrinsic &=
-                            super::super::inference::InterfaceInference::intrinsic_normalization_head(head);
+                        self.intrinsic &= InterfaceInference::intrinsic_normalization_head(head);
                     }
-                    self.opaque |= !matches!(slot.dimension(), AtomView::Var(_) | AtomView::Num(_));
                 } else if let Ok(rep) = slots.parse_representation::<LibraryRep>(node) {
                     self.representations.insert(rep.rep);
                 } else if matches!(slot, SlotMatch::Opaque) {
@@ -385,7 +389,8 @@ impl RegionObservation {
                 }
             }
             AtomView::Pow(power) => {
-                self.dots |= matches!(power.get_base(), AtomView::Fun(base) if base.get_symbol() == ETS.metric);
+                self.dots |= matches!(power.get_base(), AtomView::Fun(base)
+                    if InterfaceInference::is_pairing_head(base.get_symbol()));
             }
             _ => {}
         }
@@ -411,7 +416,7 @@ impl RegionObservation {
     fn identity_heads(counts: &[usize; HEAD_COUNT]) -> u8 {
         let gamma = counts[8..17]
             .iter()
-            .chain(&counts[24..])
+            .chain(&counts[24..26])
             .any(|&count| count > 0)
             || (counts[0] > 0 && counts[6] > 0);
         let color = counts[18..24].iter().any(|&count| count > 0)
@@ -1041,16 +1046,18 @@ impl DomainObservations {
         head.is_scalar()
             || head == SPENSO_TAG.scalar
             || head == SPENSO_TAG.pure_scalar
-            || ([ETS.metric, SPENSO_TAG.dot].contains(&head) && function.get_nargs() == 2 && {
-                let mut slots = SlotMatcher::default();
-                function.iter().all(|argument| {
-                    matches!(argument, AtomView::Fun(vector)
+            || ([ETS.metric, ETS.proj, SPENSO_TAG.dot].contains(&head)
+                && function.get_nargs() == 2
+                && {
+                    let mut slots = SlotMatcher::default();
+                    function.iter().all(|argument| {
+                        matches!(argument, AtomView::Fun(vector)
                         if vector.get_symbol().has_tag(&SPENSO_TAG.rank1)
                             && slots.vector_argument(vector)
                                 .and_then(|port| slots.compact_representation(port))
                                 .is_some())
+                    })
                 })
-            })
     }
 
     fn from_regions(

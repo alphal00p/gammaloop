@@ -19,6 +19,7 @@ use spenso::network::tags::{SPENSO_TAG, SpensoTags};
 use spenso::shadowing;
 use spenso::shadowing::{ANTISYM, CYCLIC, SYM};
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
+use spenso::structure::dimension::DIMENSION_SYMBOLS;
 use spenso::structure::partial::{
     PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
 };
@@ -183,7 +184,9 @@ impl SymbolicTensor<PartialStructure> {
                         .is_none()
             }
             AtomView::Fun(fun) if fun.get_symbol().is_scalar() => false,
-            AtomView::Fun(fun) if for_network && fun.get_symbol() == ETS.metric => {
+            AtomView::Fun(fun)
+                if for_network && InterfaceInference::is_pairing_head(fun.get_symbol()) =>
+            {
                 let mut matcher = SlotMatcher::default();
                 fun.iter().any(|argument| {
                     unresolved(argument)
@@ -5177,7 +5180,8 @@ impl PortRewriteState<'_> {
     }
 
     /// Regroup exact arithmetic only when rebuilding cannot invoke user code.
-    /// Metric normalization is intrinsic; callbacks in its operands are checked too.
+    /// Metric, projection and slice normalization is intrinsic; callbacks in their
+    /// operands are checked too.
     pub(super) fn exact_arithmetic(value: AtomView<'_>) -> bool {
         let mut exact = true;
         let mut slots = SlotMatcher::default();
@@ -5191,7 +5195,8 @@ impl PortRewriteState<'_> {
                     AtomView::Fun(function) => {
                         let symbol = function.get_symbol();
                         symbol.get_evaluation_info().is_none()
-                            && (symbol == ETS.metric
+                            && (InterfaceInference::is_pairing_head(symbol)
+                                || symbol == DIMENSION_SYMBOLS.slice
                                 || symbol.get_normalization_function().is_none())
                     }
                     _ => true,

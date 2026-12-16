@@ -3,6 +3,7 @@ use crate::network::NetworkState;
 use crate::network::library::symbolic::ETS;
 use crate::structure::OrderedStructure;
 use crate::structure::abstract_index::AIND_SYMBOLS;
+use crate::structure::dimension::Dimension;
 use crate::structure::representation::{Euclidean, Lorentz, Minkowski, RepName};
 use crate::{broadcast_symbol, chain, mink, p, q, slot, tensor, tensor_symbol, trace, vector};
 use symbolica::atom::FunctionBuilder;
@@ -527,6 +528,49 @@ fn parse_single_factor_trace_closes_dualizable_links() {
 
     parsed.simple_execute();
     assert!(parsed.result_scalar().is_ok());
+}
+
+#[test]
+fn empty_trace_over_a_compact_slice_is_its_length() {
+    let d = Dimension::from(symbol!("slice_trace::d"));
+    let dh = Dimension::from(symbol!("slice_trace::dh"));
+    let color = LibraryRep::new_dual("cof").unwrap();
+    for (representation, expected) in [
+        (
+            LibraryRep::from(Minkowski {})
+                .new_rep(4)
+                .slice(1, 3)
+                .unwrap(),
+            Atom::num(3),
+        ),
+        (
+            LibraryRep::from(Minkowski {})
+                .new_rep(d)
+                .slice(0, 4)
+                .unwrap(),
+            Atom::num(4),
+        ),
+        (
+            LibraryRep::from(Minkowski {})
+                .new_rep(d)
+                .slice(4, dh)
+                .unwrap(),
+            dh.to_symbolic(),
+        ),
+        (color.dual().new_rep(d).slice(0, 3).unwrap(), Atom::num(3)),
+    ] {
+        let expr = FunctionBuilder::new(SPENSO_TAG.trace)
+            .add_arg(representation.to_symbolic([]))
+            .finish();
+        let mut parsed = expr
+            .parse_to_atom_net::<AbstractIndex>(&ParseSettings::default())
+            .unwrap();
+        parsed.simple_execute();
+        let ExecutionResult::Val(value) = parsed.result_scalar().unwrap() else {
+            panic!("{expr} has a value");
+        };
+        assert_eq!(value.as_ref(), &expected, "{expr}");
+    }
 }
 
 #[test]

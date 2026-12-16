@@ -6,6 +6,7 @@ use crate::epsilon::EpsilonConvention;
 use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AIND_SYMBOLS;
+use spenso::structure::dimension::Dimension;
 use spenso::structure::representation::{Minkowski, RepName};
 use spenso::structure::slot::{SlotMatch, SlotMatcher};
 use std::array;
@@ -110,8 +111,15 @@ impl KksTrace {
             });
         }
 
+        // The physical axes share the spelling of the physical factors, for
+        // example `slice(d,0,4)`.
         let four = Atom::num(4);
-        let time = PhysicalAxes::basis(four.as_view(), 0);
+        let physical = factors
+            .iter()
+            .filter_map(|factor| DiracFactor::parse(factor.as_view()).gamma_dimension())
+            .find(|&dimension| simplify::is_physical_dimension(dimension))
+            .unwrap_or(four.as_view());
+        let time = PhysicalAxes::basis(physical, 0);
         let mut arguments = Vec::with_capacity(factors.len());
         let mut full = None;
         // The scalar and axial coefficients of this ordered word with all
@@ -134,10 +142,10 @@ impl KksTrace {
                 DiracFactor::Gamma { mink_index, .. } => {
                     let dimension =
                         Self::argument_dimension(mink_index).ok_or(KksTraceError::Matrix(i))?;
-                    if !simplify::is_four_dimension(dimension) {
+                    if dimension != physical {
                         if full.is_some_and(|existing| existing != dimension)
-                            || (matches!(dimension, AtomView::Num(_))
-                                && !usize::try_from(dimension).is_ok_and(|d| d >= 4))
+                            || simplify::is_physical_dimension(dimension)
+                            || !Self::contains_physical_axes(dimension, physical)
                         {
                             return Err(KksTraceError::Dimension);
                         }
@@ -172,7 +180,7 @@ impl KksTrace {
         if !arguments.len().is_multiple_of(2) {
             return Ok(Atom::Zero);
         }
-        let axes = PhysicalAxes::new(four.as_view(), full.unwrap_or(four.as_view()));
+        let axes = PhysicalAxes::new(physical, full.unwrap_or(physical));
         let ordinary = if even.is_zero() {
             even
         } else {
@@ -204,6 +212,20 @@ impl KksTrace {
             -Atom::i() * axes.trace(&projected)
         };
         Ok(ordinary + odd * axial)
+    }
+
+    /// Whether the first four coordinates of `full` can be the physical axes.
+    /// A physical slice must belong to `full`'s root; the literal dimension
+    /// four embeds in every space with a time direction and no fewer than four
+    /// coordinates. A symbolic dimension is assumed to be large enough.
+    fn contains_physical_axes(full: AtomView<'_>, physical: AtomView<'_>) -> bool {
+        let (Ok(full), Ok(physical)) = (Dimension::try_from(full), Dimension::try_from(physical))
+        else {
+            return false;
+        };
+        full.offset() == Dimension::Concrete(0)
+            && !matches!(full.size(), Dimension::Concrete(size) if size < 4)
+            && (!matches!(physical, Dimension::Slice(_)) || full.root() == physical.root())
     }
 
     fn argument_dimension(argument: AtomView<'_>) -> Option<AtomView<'_>> {
@@ -239,9 +261,9 @@ struct PhysicalAxes {
 }
 
 impl PhysicalAxes {
-    fn new(four: AtomView<'_>, full: AtomView<'_>) -> Self {
+    fn new(physical: AtomView<'_>, full: AtomView<'_>) -> Self {
         Self {
-            bar: array::from_fn(|i| Self::basis(four, i)),
+            bar: array::from_fn(|i| Self::basis(physical, i)),
             full: array::from_fn(|i| Self::basis(full, i)),
         }
     }
@@ -262,7 +284,7 @@ impl PhysicalAxes {
         if left_dimension == right_dimension {
             return Some(ETS.metric_literal(left, right));
         }
-        let (physical, full) = if simplify::is_four_dimension(left_dimension) {
+        let (physical, full) = if simplify::is_physical_dimension(left_dimension) {
             (left, right)
         } else {
             (right, left)
@@ -290,23 +312,22 @@ impl PhysicalAxes {
         // A summed barred slot cannot use a D-dimensional sandwich identity
         // across a full gamma. Resolve just that pair in the four physical
         // coordinates; summed full slots use the existing trace recurrence.
-        if word
+        if word.iter().any(|&arg| {
+            !KksTrace::argument_dimension(arg).is_some_and(simplify::is_physical_dimension)
+        }) && let Some((first, second)) = word
             .iter()
-            .any(|&arg| !KksTrace::argument_dimension(arg).is_some_and(simplify::is_four_dimension))
-            && let Some((first, second)) = word
-                .iter()
-                .enumerate()
-                .filter(|(_, arg)| {
-                    simplify::is_minkowski_slot(**arg)
-                        && KksTrace::argument_dimension(**arg)
-                            .is_some_and(simplify::is_four_dimension)
-                })
-                .find_map(|(i, arg)| {
-                    word[i + 1..]
-                        .iter()
-                        .position(|other| arg == other)
-                        .map(|j| (i, i + 1 + j))
-                })
+            .enumerate()
+            .filter(|(_, arg)| {
+                simplify::is_minkowski_slot(**arg)
+                    && KksTrace::argument_dimension(**arg)
+                        .is_some_and(simplify::is_physical_dimension)
+            })
+            .find_map(|(i, arg)| {
+                word[i + 1..]
+                    .iter()
+                    .position(|other| arg == other)
+                    .map(|j| (i, i + 1 + j))
+            })
         {
             let mut reduced = word.to_vec();
             return Atom::add_many((0..4).map(|i| {

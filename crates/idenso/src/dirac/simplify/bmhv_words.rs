@@ -143,8 +143,8 @@ impl BmhvSpaces {
     }
 
     /// Every Dirac matrix in `4 + dh`, for a gamma matrix outside a word: a full matrix with
-    /// four-dimensional spinor slots, `gamma^mu = PiBar(mu, x) gammabar^x +
-    /// PiHat(mu, y) gammahat^y` or `kslash = kbar-slash + khat-slash`, or `None`
+    /// four-dimensional spinor slots, `gamma^mu = Π(mu, x) gammabar^x +
+    /// Π(mu, y) gammahat^y` or `kslash = kbar-slash + khat-slash`, or `None`
     /// for any other factor. Separate matrices that the scheduler would join
     /// into a word (a trace written with explicit spinor indices) are split
     /// before it does, so the joined word carries no full matrix either. A
@@ -165,11 +165,13 @@ impl BmhvSpaces {
                 .finish()
         };
         let parts = [LorentzSpace::Bar, LorentzSpace::Hat].map(|space| {
+            let sub = || self.slot(space, dummies.fresh_index().to_atom());
             if slot {
-                let sub = self.slot(space, dummies.fresh_index().to_atom());
-                Self::embedding(space, argument.to_owned(), sub.clone()) * gamma(sub)
+                let sub = sub();
+                Self::embedding(argument.to_owned(), sub.clone()) * gamma(sub)
             } else {
-                gamma(self.compact_vector_in(argument, space))
+                self.vector_part(argument, space, sub)
+                    .map_or(Atom::Zero, |(projection, part)| projection * gamma(part))
             }
         });
         let [bar, hat] = parts;
@@ -296,8 +298,8 @@ impl BmhvSpaces {
     /// `2^n` split: the dimension-generic trace kernel in the Dirac dimension
     /// `4 + dh`. A summed pair gives `4 + dh`; the pairing of two arguments is
     /// the metric of the Dirac space, `gbar + ghat`, written through the
-    /// embeddings for a free full index (`PiBar(mu, x) PiBar(nu, x) +
-    /// PiHat(mu, y) PiHat(nu, y)`) and as `kbar.pbar + khat.phat` for slashed
+    /// embeddings for a free full index (`Π(mu, x) Π(nu, x) +
+    /// Π(mu, y) Π(nu, y)`) and as `kbar.pbar + khat.phat` for slashed
     /// vectors, which is what the split word gives term by term. `None` if a
     /// slot occurs more than twice.
     fn full_trace(
@@ -311,16 +313,16 @@ impl BmhvSpaces {
         }) {
             return None;
         }
-        let dirac_dimension = Atom::num(4) + self.dimension(LorentzSpace::Hat);
+        let dirac_dimension = Atom::num(4) + Atom::var(self.hat());
         let unit = Atom::num(4);
         let part = |space: LorentzSpace, argument: AtomView<'_>, sub: &Atom| {
             if self.slot_parts(argument).is_some() {
-                (
-                    Self::embedding(space, argument.to_owned(), sub.clone()),
+                Some((
+                    Self::embedding(argument.to_owned(), sub.clone()),
                     sub.clone(),
-                )
+                ))
             } else {
-                (Atom::one(), self.compact_vector_in(argument, space))
+                self.vector_part(argument, space, || sub.clone())
             }
         };
         let metric = |left: AtomView<'_>, right: AtomView<'_>| {
@@ -330,12 +332,16 @@ impl BmhvSpaces {
             Some(Atom::add_many([LorentzSpace::Bar, LorentzSpace::Hat].map(
                 |space| {
                     let sub = self.slot(space, dummies.fresh_index().to_atom());
-                    let (left_embedding, left) = part(space, left, &sub);
-                    let (right_embedding, right) = part(space, right, &sub);
+                    let (Some((left_embedding, left)), Some((right_embedding, right))) =
+                        (part(space, left, &sub), part(space, right, &sub))
+                    else {
+                        return Atom::Zero;
+                    };
                     if self.slot_parts(left.as_view()).is_some()
                         && self.slot_parts(right.as_view()).is_some()
                     {
-                        // Two free full indices meet through the subspace slot.
+                        // Two free full indices, or unresolved coordinates,
+                        // meet through the subspace slot.
                         left_embedding * right_embedding
                     } else {
                         left_embedding * right_embedding * ETS.metric_literal(&left, &right)
@@ -547,10 +553,11 @@ impl BmhvSpaces {
         };
         let argument = argument.clone();
         let parts = [LorentzSpace::Bar, LorentzSpace::Hat].map(|space| {
+            let fresh_slot = || self.slot(space, dummies.fresh_index().to_atom());
             let mut letters = term.letters.clone();
             let mut tensors = term.tensors.clone();
             if self.slot_parts(argument.as_view()).is_some() {
-                let sub = self.slot(space, dummies.fresh_index().to_atom());
+                let sub = fresh_slot();
                 let partner = letters.iter().enumerate().position(|(other, letter)| {
                     other != position && letter.slot() == Some(&argument)
                 });
@@ -565,26 +572,27 @@ impl BmhvSpaces {
                     }
                 } else {
                     // A free index: through the embedding tensor.
-                    tensors *= Self::embedding(space, argument.clone(), sub.clone());
+                    tensors *= Self::embedding(argument.clone(), sub.clone());
                     letters[position] = Letter::Gamma {
                         space,
                         argument: sub,
                     };
                 }
             } else {
-                letters[position] = Letter::Gamma {
-                    space,
-                    argument: self.compact_vector_in(argument.as_view(), space),
-                };
+                let (projection, argument) =
+                    self.vector_part(argument.as_view(), space, fresh_slot)?;
+                tensors *= projection;
+                letters[position] = Letter::Gamma { space, argument };
             }
-            Term {
+            Some(Term {
                 coefficient: term.coefficient.clone(),
                 tensors,
                 letters,
-            }
+            })
         });
         parts
             .into_iter()
+            .flatten()
             .flat_map(|part| self.split_full(part, dummies, changed))
             .collect()
     }

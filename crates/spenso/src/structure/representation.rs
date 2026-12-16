@@ -47,6 +47,8 @@ use crate::network::tags::structured::yields_to_scope;
 #[cfg(feature = "symbolica")]
 use crate::shadowing::symbolica_utils::SpensoPrintSettings;
 #[cfg(feature = "symbolica")]
+use crate::structure::abstract_index::AIND_SYMBOLS;
+#[cfg(feature = "symbolica")]
 use nu_ansi_term::Color::DarkGray;
 
 use thiserror::Error;
@@ -578,6 +580,34 @@ impl<T: RepName> Representation<T> {
         let b: AtomOrView<'a> = b.into();
         function!(ETS.metric, self.pattern(a), self.pattern(b))
     }
+
+    /// The projection or inclusion `Π` from this space, at `a`, onto
+    /// `target`, at `b`: the identity on their shared coordinates. Like
+    /// [`Self::id`], the first slot is dualized; see
+    /// [`ExplicitTensorSymbols::proj`](crate::network::library::symbolic::ExplicitTensorSymbols::proj)
+    /// for its identities.
+    ///
+    /// ```
+    /// use spenso::structure::representation::{Minkowski, RepName};
+    /// use symbolica::atom::Atom;
+    ///
+    /// let spacetime = Minkowski {}.new_rep(4);
+    /// let time = spacetime.slice(0, 1)?;
+    /// let space = spacetime.slice(1, 3)?;
+    /// assert_eq!(time.proj(1, &space, 2), Atom::Zero);
+    /// assert_eq!(space.proj(1, &space, 2), space.g(1, 2));
+    /// # Ok::<(), spenso::structure::dimension::DimensionError>(())
+    /// ```
+    #[cfg(feature = "symbolica")]
+    pub fn proj<'a, It: Into<AtomOrView<'a>>>(
+        &self,
+        a: It,
+        target: &Representation<T>,
+        b: It,
+    ) -> Atom {
+        ETS.proj(self.dual().pattern(a), target.pattern(b))
+    }
+
     #[cfg(feature = "symbolica")]
     /// An atom representing the musical isomorphism tensor with aind a, and b.
     pub fn flat<'a, It: Into<AtomOrView<'a>>>(&self, a: It, b: It) -> Atom {
@@ -1942,8 +1972,106 @@ impl<T: RepName> Representation<T> {
         }
     }
 
+    /// Whether coordinate `i` of this space carries a negative metric sign.
+    ///
+    /// A slice reads the sign of its root coordinate `offset + i`, so the
+    /// spatial slice `mink(slice(4, 1, 3))` is negative everywhere. See
+    /// [`Self::try_is_neg`] for slices whose offset may be symbolic.
+    ///
+    /// # Panics
+    ///
+    /// Panics where [`Self::try_is_neg`] returns an error.
+    ///
+    /// ```
+    /// use spenso::structure::representation::{Minkowski, RepName};
+    ///
+    /// let spacetime = Minkowski {}.new_rep(4);
+    /// assert!(!spacetime.is_neg(0));
+    /// # #[cfg(feature = "symbolica")]
+    /// assert!(spacetime.slice(1, 3)?.is_neg(0));
+    /// # Ok::<(), spenso::structure::dimension::DimensionError>(())
+    /// ```
     pub fn is_neg(&self, i: usize) -> bool {
-        self.rep.is_neg(i)
+        self.try_is_neg(i)
+            .unwrap_or_else(|error| panic!("cannot read a metric sign of {self}: {error}"))
+    }
+
+    /// Whether coordinate `i` of this space carries a negative metric sign, if
+    /// its root coordinate is known.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DimensionError::UnresolvedSignature`] for a slice with a
+    /// symbolic offset of a representation whose metric sign depends on the
+    /// coordinate, and [`DimensionError::TooLarge`] if the root coordinate
+    /// overflows.
+    ///
+    /// ```
+    /// # #[cfg(feature = "symbolica")]
+    /// # {
+    /// use spenso::structure::dimension::{Dimension, DimensionError};
+    /// use spenso::structure::representation::{Euclidean, Minkowski, RepName};
+    /// use symbolica::symbol;
+    ///
+    /// let d = Dimension::from(symbol!("try_is_neg_doc::d"));
+    /// let offset = symbol!("try_is_neg_doc::x");
+    /// assert!(Minkowski {}.new_rep(d).slice(1, 3)?.try_is_neg(0)?);
+    /// assert!(matches!(
+    ///     Minkowski {}.new_rep(d).slice(offset, 1)?.try_is_neg(0),
+    ///     Err(DimensionError::UnresolvedSignature(_))
+    /// ));
+    /// // Every Euclidean coordinate is positive, wherever the slice starts.
+    /// assert!(!Euclidean {}.new_rep(d).slice(offset, 1)?.try_is_neg(0)?);
+    /// # }
+    /// # Ok::<(), spenso::structure::dimension::DimensionError>(())
+    /// ```
+    pub fn try_is_neg(&self, i: usize) -> Result<bool, DimensionError> {
+        let coordinate = self
+            .signature_offset()?
+            .checked_add(i)
+            .ok_or(DimensionError::TooLarge)?;
+        Ok(self.rep.is_neg(coordinate))
+    }
+
+    /// The root coordinate of local coordinate zero, for metric signs. It is
+    /// irrelevant, and given as zero, if no sign depends on the coordinate.
+    #[allow(unreachable_patterns)]
+    pub(crate) fn signature_offset(&self) -> Result<usize, DimensionError> {
+        match self.dim.offset() {
+            Dimension::Concrete(offset) => Ok(offset),
+            _ if matches!(self.rep.into(), LibraryRep::InlineMetric(_)) => {
+                Err(DimensionError::UnresolvedSignature(self.dim))
+            }
+            _ => Ok(0),
+        }
+    }
+
+    /// The same representation on the `len` coordinates starting at
+    /// `offset`; see [`Dimension::slice`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`DimensionError`] of [`Dimension::slice`].
+    ///
+    /// ```
+    /// use spenso::structure::representation::{Minkowski, RepName};
+    ///
+    /// let spacetime = Minkowski {}.new_rep(4);
+    /// let space = spacetime.slice(1, 3)?;
+    /// assert_eq!(space.negative().unwrap(), [true, true, true]);
+    /// assert_eq!(space.slice(0, 3)?, space);
+    /// # Ok::<(), spenso::structure::dimension::DimensionError>(())
+    /// ```
+    #[cfg(feature = "symbolica")]
+    pub fn slice(
+        &self,
+        offset: impl Into<Dimension>,
+        len: impl Into<Dimension>,
+    ) -> Result<Self, DimensionError> {
+        Ok(Self {
+            rep: self.rep,
+            dim: self.dim.slice(offset, len)?,
+        })
     }
 
     pub fn slot<Aind, A: Into<Aind>>(&self, aind: A) -> Slot<T, Aind> {
@@ -1957,10 +2085,14 @@ impl<T: RepName> Representation<T> {
     // this could be implemented directly in the fiberiterator.
     /// gives the vector of booleans, saying which concrete index along a Dimension/Abstract Index should have a minus sign during contraction.
     ///
+    /// # Errors
+    ///
+    /// Returns an error if the size is not concrete, or where
+    /// [`Self::try_is_neg`] does.
     pub fn negative(&self) -> Result<Vec<bool>> {
         Ok((0..usize::try_from(self.dim)?)
-            .map(|i| self.is_neg(i))
-            .collect())
+            .map(|i| self.try_is_neg(i))
+            .collect::<Result<_, _>>()?)
     }
 }
 
@@ -1979,6 +2111,140 @@ fn test_negative() {
     }
 
     assert!(agree);
+}
+
+#[cfg(test)]
+#[cfg(feature = "symbolica")]
+mod slice_signature_tests {
+    use symbolica::atom::Atom;
+    use symbolica::{function, symbol};
+
+    use super::{Euclidean, LibraryRep, Lorentz, Minkowski, RepName, Representation};
+    use crate::structure::dimension::{Dimension, DimensionError};
+
+    #[test]
+    fn minkowski_slices_read_the_signs_of_their_root_coordinates() {
+        let spacetime = Minkowski {}.new_rep(4);
+        assert_eq!(spacetime.negative().unwrap(), [false, true, true, true]);
+        assert_eq!(spacetime.slice(0, 1).unwrap().negative().unwrap(), [false]);
+        let space = spacetime.slice(1, 3).unwrap();
+        assert_eq!(space.negative().unwrap(), [true, true, true]);
+        assert_eq!(space.slice(1, 2).unwrap().negative().unwrap(), [true, true]);
+        assert_eq!(
+            spacetime.slice(4, 0).unwrap().negative().unwrap(),
+            Vec::<bool>::new()
+        );
+
+        let d = Dimension::from(symbol!("slice_signature::d"));
+        let regulated = Minkowski {}.new_rep(d);
+        let physical = regulated.slice(0, 4).unwrap();
+        assert_eq!(physical.negative().unwrap(), [false, true, true, true]);
+        let extra = regulated.slice(4, 3).unwrap();
+        assert_eq!(extra.negative().unwrap(), [true, true, true]);
+        for (index, negative) in extra.negative().unwrap().into_iter().enumerate() {
+            assert_eq!(extra.is_neg(index), negative);
+        }
+        // A symbolic length has no numeric signature.
+        assert!(
+            regulated
+                .slice(4, symbol!("slice_signature::dh"))
+                .unwrap()
+                .negative()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn symbolic_offsets_do_not_resolve_inline_metric_signs() {
+        let d = Dimension::from(symbol!("slice_signature::d"));
+        let x = symbol!("slice_signature::x");
+        let unresolved = Minkowski {}.new_rep(d).slice(x, 1).unwrap();
+        assert!(matches!(
+            unresolved.try_is_neg(0),
+            Err(DimensionError::UnresolvedSignature(dimension)) if dimension == unresolved.dim
+        ));
+        assert!(matches!(
+            unresolved.negative().unwrap_err().downcast_ref(),
+            Some(DimensionError::UnresolvedSignature(_))
+        ));
+        assert!(unresolved.cast::<LibraryRep>().negative().is_err());
+        // Other metrics do not depend on the coordinate.
+        for positive in [
+            Euclidean {}.new_rep(d).slice(x, 2).unwrap().negative(),
+            Lorentz {}.new_rep(d).slice(x, 2).unwrap().negative(),
+        ] {
+            assert_eq!(positive.unwrap(), [false, false]);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "need a concrete slice offset")]
+    fn infallible_sign_queries_panic_on_symbolic_offsets() {
+        let d = Dimension::from(symbol!("slice_signature::d"));
+        let unresolved = Minkowski {}
+            .new_rep(d)
+            .slice(symbol!("slice_signature::x"), 1)
+            .unwrap();
+        let _ = unresolved.is_neg(0);
+    }
+
+    #[test]
+    fn compact_sliced_representations_parse() {
+        let d = Dimension::from(symbol!("slice_signature::d"));
+        let n = Dimension::from(symbol!("slice_signature::n"));
+        let fundamental = LibraryRep::new_dual("cof").unwrap();
+        let library = |rep: LibraryRep, dim: Dimension| Representation { rep, dim };
+        for representation in [
+            library(
+                Minkowski {}.into(),
+                Dimension::Concrete(4).slice(1, 3).unwrap(),
+            ),
+            library(Minkowski {}.into(), d.slice(0, 4).unwrap()),
+            library(fundamental, n.slice(0, 3).unwrap()),
+            library(fundamental.dual(), n.slice(0, 3).unwrap()),
+        ] {
+            let compact = representation.to_symbolic([]);
+            assert_eq!(
+                Representation::<LibraryRep>::try_from(compact.as_view()).unwrap(),
+                representation,
+                "{compact}"
+            );
+            // Trailing arguments keep being accepted.
+            let slot = representation.to_symbolic([Atom::num(1)]);
+            assert_eq!(
+                Representation::<LibraryRep>::try_from(slot.as_view()).unwrap(),
+                representation,
+                "{slot}"
+            );
+        }
+        // A function that is neither a dimension nor a wrapper stays rejected.
+        let inner = Minkowski {}.new_rep(4).to_symbolic([]);
+        for rejected in [
+            function!(symbol!("slice_signature::f"), &inner),
+            function!(LibraryRep::from(Minkowski {}).symbol(), &inner),
+        ] {
+            assert!(
+                Representation::<LibraryRep>::try_from(rejected.as_view()).is_err(),
+                "{rejected}"
+            );
+        }
+    }
+
+    #[test]
+    fn euclidean_slices_are_positive_and_slicing_keeps_the_representation() {
+        let euclidean = Euclidean {}.new_rep(5);
+        let slice = euclidean.slice(2, 3).unwrap();
+        assert_eq!(slice.rep, euclidean.rep);
+        assert_eq!(slice.dim, Dimension::Concrete(5).slice(2, 3).unwrap());
+        assert_eq!(slice.negative().unwrap(), [false, false, false]);
+        assert!(matches!(
+            euclidean.slice(4, 2),
+            Err(DimensionError::SliceOutOfBounds { .. })
+        ));
+        // Slices are exact identities: only equal subspaces match.
+        assert!(slice.matches(&slice.dual()));
+        assert!(!slice.matches(&Euclidean {}.new_rep(3).dual()));
+    }
 }
 
 #[cfg(feature = "symbolica")]
@@ -2010,7 +2276,16 @@ impl<T: RepName> Representation<T> {
 
             let innerf = f.iter().next().ok_or(SlotError::Composite)?;
 
-            if let AtomView::Fun(innerf) = innerf {
+            // A function argument may also be a slice dimension, so only the
+            // variance wrappers enclose the representation.
+            if let AtomView::Fun(innerf) = innerf
+                && [
+                    AIND_SYMBOLS.uind,
+                    AIND_SYMBOLS.dind,
+                    AIND_SYMBOLS.selfdualind,
+                ]
+                .contains(&name)
+            {
                 let rep = resolve(innerf.get_symbol(), Some(name)).map_err(SlotError::RepError)?;
 
                 (rep, innerf.iter())

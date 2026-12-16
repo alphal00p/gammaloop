@@ -1327,6 +1327,8 @@ $i$ (with $γ_5 = i γ^0 γ^1 γ^2 γ^3$ it means $ε^(0 1 2 3) = -i$). It is no
 gamma five in dimensional regularization. The opt-in BMHV scheme (`GammaScheme::Bmhv`, Python
 `gamma_scheme="bmhv"`) is the 't Hooft--Veltman prescription: $γ_5$ anticommutes with the
 four-dimensional (barred) gammas and commutes with the $(d-4)$-dimensional (hatted) ones,
+whose Lorentz slots are the slices `mink(slice(d, 0, 4))` and `mink(slice(d, 4, dh))` of the
+full `mink(d)`, embedded through the projection `spenso::Π`;
 traces factorise as $"tr"(overline(Γ) hat(Γ)) = "tr"(overline(Γ)) "tr"(hat(Γ)) \/ 4$, and the
 Levi-Civita tensor is barred, so the pair rule gives the determinant of the barred metric (24
 for a closed pair, in this normalization). For NDR, bare Larin insertions and the ordered KKS

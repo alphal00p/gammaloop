@@ -6,6 +6,7 @@ use crate::{
         CanonicalLayout, HasName, HasStructure, TensorShell, TensorStructure, ToSymbolic,
         abstract_index::AIND_SYMBOLS,
         concrete_index::{DualConciousExpandedIndex, FlatIndex},
+        dimension::DIMENSION_SYMBOLS,
         slot::{IsAbstractSlot, ParseableAind},
     },
     symbolica_init::in_symbolica_initializer,
@@ -51,6 +52,7 @@ initialize!(|| {
         let _ = ETS.force_in_initializer().metric;
         let _ = SPENSO_TAG.force_in_initializer().bracket;
         let _ = AIND_SYMBOLS.force_in_initializer().scope;
+        let _ = DIMENSION_SYMBOLS.force_in_initializer().slice;
         #[cfg(test)]
         crate::network::parsing::scalar_batch_tests::initialize_occupied_result_head();
     });
@@ -86,12 +88,13 @@ where
                 .expect("a nonempty shadow must have a coefficient head");
             // Every component has the same head and arguments before the
             // coordinate suffix. Pack those bytes once per tensor.
-            let mut prefix = FunctionBuilder::new(name.ref_into_symbol());
+            let head = name.ref_into_symbol();
+            let mut prefix = FunctionBuilder::new(head);
             if let Some(args) = structure.args() {
                 prefix = prefix.add_args(args.ref_into_args());
             }
             for flat in 0..size {
-                let index = structure.co_expanded_index(flat.into())?;
+                let index = structure.component_label(Some(head), flat.into())?;
                 let logical: DualConciousExpandedIndex = layout.canonical_to_logical(&index).into();
                 data.push(prefix.clone().add_arg(Atom::from(logical)).finish());
             }

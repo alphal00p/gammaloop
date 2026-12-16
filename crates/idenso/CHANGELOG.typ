@@ -48,9 +48,10 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
   Linear-in-epsilon Dirac/Larin/KKS rules and Minkowski epsilon-pair contractions
   scale together while Euclidean and color epsilons keep `+det g`.
 - The BMHV scheme of the gamma algebra, `GammaScheme::Bmhv(BmhvSpaces)`: barred
-  (`mink(4)`), hatted (`mink(dh)`) and full (`mink(d)`) Minkowski slots, canonical
-  BMHV words, trace factorisation, the embedding tensors `spenso::PiBar` /
-  `spenso::PiHat`, the barred Levi-Civita tensor,
+  (`mink(slice(d, 0, 4))`), hatted (`mink(slice(d, 4, dh))`) and full (`mink(d)`)
+  Minkowski slots from `BmhvSpaces::bar_rep`, `hat_rep` and `full_rep`, canonical
+  BMHV words, trace factorisation, embeddings of the subspaces through the
+  projection `spenso::Π`, the barred Levi-Civita tensor,
   `BmhvSpaces::declare_four_dimensional`, `BmhvSpaces::physical_projection`, and
   `BmhvSpaces::embed_in_full_space`. Every gamma matrix of the scheme lives in
   `4 + dh` dimensions, so the evanescent tag `dh` does not depend on how a word is

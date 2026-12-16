@@ -2597,11 +2597,25 @@ impl PartialOrd for DetRep {
 fn cmp_dimension_deterministic(left: Dimension, right: Dimension) -> Ordering {
     match (left, right) {
         (Dimension::Concrete(a), Dimension::Concrete(b)) => a.cmp(&b),
-        (Dimension::Concrete(_), Dimension::Symbolic(_) | Dimension::Expr(_)) => Ordering::Less,
-        (Dimension::Symbolic(_) | Dimension::Expr(_), Dimension::Concrete(_)) => Ordering::Greater,
+        (
+            Dimension::Concrete(_),
+            Dimension::Symbolic(_) | Dimension::Expr(_) | Dimension::Slice(_),
+        ) => Ordering::Less,
+        (
+            Dimension::Symbolic(_) | Dimension::Expr(_) | Dimension::Slice(_),
+            Dimension::Concrete(_),
+        ) => Ordering::Greater,
         (Dimension::Symbolic(a), Dimension::Symbolic(b)) => a.get_name().cmp(b.get_name()),
-        (Dimension::Symbolic(_), Dimension::Expr(_)) => Ordering::Less,
-        (Dimension::Expr(_), Dimension::Symbolic(_)) => Ordering::Greater,
+        (Dimension::Symbolic(_), Dimension::Expr(_) | Dimension::Slice(_)) => Ordering::Less,
+        (Dimension::Expr(_) | Dimension::Slice(_), Dimension::Symbolic(_)) => Ordering::Greater,
+        (Dimension::Expr(_), Dimension::Slice(_)) => Ordering::Less,
+        (Dimension::Slice(_), Dimension::Expr(_)) => Ordering::Greater,
+        // The bounds of a slice are never slices themselves.
+        (Dimension::Slice(a), Dimension::Slice(b)) => {
+            cmp_dimension_deterministic(a.root(), b.root())
+                .then_with(|| cmp_dimension_deterministic(a.offset(), b.offset()))
+                .then_with(|| cmp_dimension_deterministic(a.len(), b.len()))
+        }
         (Dimension::Expr(a), Dimension::Expr(b)) => {
             if a == b {
                 Ordering::Equal

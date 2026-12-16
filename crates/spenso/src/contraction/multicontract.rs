@@ -25,7 +25,9 @@ use linnet::{
 
 use std::iter::Iterator;
 
-use super::{ContractableWith, ContractionError, MultiContract, MultiContractInterleaved};
+use super::{
+    ContractableWith, ContractionError, MultiContract, MultiContractInterleaved, dense_zeros,
+};
 
 /// Matched slots of `left` and `right`, with the permutation that orders the
 /// matched axes of a `left` fiber like the matched axes of a `right` fiber.
@@ -64,12 +66,17 @@ where
         final_structure: I,
     ) -> Result<Self::LCM, ContractionError> {
         trace!("multi contract dense dense");
-        let zero = self.data[0].try_upgrade().unwrap().into_owned().ref_zero();
         let (permutation, self_matches, other_matches) =
             matched_left_fibers(self.structure(), other.structure()).unwrap();
 
         // Initialize result tensor with default values
-        let mut result_data = vec![zero.clone(); final_structure.size()?];
+        let mut result_data = dense_zeros::<U, T>(&self.data, final_structure.size()?)?;
+        if result_data.is_empty() {
+            return Ok(DenseTensor {
+                data: result_data,
+                structure: final_structure,
+            });
+        }
         let mut result_index = 0;
 
         let selfiter = self
@@ -135,6 +142,12 @@ where
         // let _ = final_structure.merge(&other.structure);
 
         let mut result_data = vec![zero.clone(); final_structure.size()?];
+        if result_data.is_empty() {
+            return Ok(DenseTensor {
+                data: result_data,
+                structure: final_structure,
+            });
+        }
         let mut result_index = 0;
 
         let selfiter = self
@@ -186,11 +199,16 @@ where
         final_structure: I,
     ) -> Result<Self::LCM, ContractionError> {
         trace!("multi contract dense sparse");
-        let zero = self.data[0].try_upgrade().unwrap().as_ref().ref_zero();
         let (permutation, self_matches, other_matches) =
             matched_left_fibers(self.structure(), other.structure()).unwrap();
 
-        let mut result_data = vec![zero.clone(); final_structure.size()?];
+        let mut result_data = dense_zeros::<U, T>(&self.data, final_structure.size()?)?;
+        if result_data.is_empty() {
+            return Ok(DenseTensor {
+                data: result_data,
+                structure: final_structure,
+            });
+        }
         let mut result_index = 0;
 
         let selfiter = self
@@ -337,7 +355,6 @@ where
         resulting_partition: SubSet<SlotIndex>,
     ) -> Result<Self::LCM, ContractionError> {
         // Assume we're contracting the first positions for now - this needs to be updated
-        let zero = self.data[0].try_upgrade().unwrap().into_owned().ref_zero();
         let contracted_slots_aligned = pos_self.included_iter().count()
             == pos_other.included_iter().count()
             && pos_self.included_iter().zip(pos_other.included_iter()).all(
@@ -351,7 +368,13 @@ where
         let pos_self_inv = !&pos_self;
         let pos_other_inv = !&pos_other;
         // println!("Interleaving dense dense multi"); // Initialize result tensor with default values
-        let mut result_data = vec![zero.clone(); resulting_structure.size()?];
+        let mut result_data = dense_zeros::<U, T>(&self.data, resulting_structure.size()?)?;
+        if result_data.is_empty() {
+            return Ok(DenseTensor {
+                data: result_data,
+                structure: resulting_structure,
+            });
+        }
 
         let self_fiber_class = Fiber::from(&resulting_partition, &resulting_structure); //We use the partition as a filter here, for indices that belong to self, vs those that belong to other
         let (mut self_fiber_class_iter, mut other_fiber_class_iter) =
@@ -465,6 +488,12 @@ where
         let pos_other_inv = !&pos_other;
 
         let mut result_data = vec![zero.clone(); resulting_structure.size()?];
+        if result_data.is_empty() {
+            return Ok(DenseTensor {
+                data: result_data,
+                structure: resulting_structure,
+            });
+        }
 
         let self_fiber_class = Fiber::from(&resulting_partition, &resulting_structure); //We use the partition as a filter here, for indices that belong to self, vs those that belong to other
         let (mut self_fiber_class_iter, mut other_fiber_class_iter) =
@@ -563,7 +592,6 @@ where
         resulting_structure: <Self::LCM as HasStructure>::Structure,
         resulting_partition: SubSet<SlotIndex>,
     ) -> Result<Self::LCM, ContractionError> {
-        let zero = self.data[0].try_upgrade().unwrap().into_owned().ref_zero();
         let contracted_slots_aligned = pos_self.included_iter().count()
             == pos_other.included_iter().count()
             && pos_self.included_iter().zip(pos_other.included_iter()).all(
@@ -573,7 +601,13 @@ where
                     self_slot == other_slot.dual()
                 },
             );
-        let mut result_data = vec![zero.clone(); resulting_structure.size()?];
+        let mut result_data = dense_zeros::<U, T>(&self.data, resulting_structure.size()?)?;
+        if result_data.is_empty() {
+            return Ok(DenseTensor {
+                data: result_data,
+                structure: resulting_structure,
+            });
+        }
         let pos_self_inv = !&pos_self;
         let pos_other_inv = !&pos_other;
         let self_fiber_class = Fiber::from(&resulting_partition, &resulting_structure); //We use the partition as a filter here, for indices that belong to self, vs those that belong to other

@@ -144,11 +144,17 @@ impl Larin {
         epsilon_convention: EpsilonConvention,
     ) -> Option<Atom> {
         let (word, dimension, external) = Self::marker(matrix)?;
-        if !word.is_four_dimensional() {
+        if !word.is_four_dimensional() || !Self::continues_physical_space(dimension) {
             return None;
         }
         let (weight, factors) = Self::insertion(dimension, external, dummies, epsilon_convention);
         Some(weight * word.build(factors))
+    }
+
+    /// The epsilon of an insertion continues the physical one. A slice that
+    /// skips the time direction does not contain the physical space.
+    fn continues_physical_space(dimension: Dimension) -> bool {
+        dimension.offset() == Dimension::Concrete(0)
     }
 
     fn insertion(
@@ -229,6 +235,7 @@ impl Larin {
             })));
         }
         let mut dimension = None;
+        let mut temporal = false;
         let mut insertion = None;
         for (position, &factor) in factors.iter().enumerate() {
             if let AtomView::Fun(matrix) = factor
@@ -246,7 +253,10 @@ impl Larin {
             }
             let next = match DiracFactor::parse(factor) {
                 DiracFactor::Gamma { dimension, .. } => Dimension::try_from(dimension?).ok()?,
-                DiracFactor::Gamma0(_) => Dimension::Concrete(4),
+                DiracFactor::Gamma0(_) => {
+                    temporal = true;
+                    continue;
+                }
                 DiracFactor::Gamma5(_) => {
                     insertion.get_or_insert((position, None, None));
                     continue;
@@ -269,7 +279,17 @@ impl Larin {
             }
         }
         let (position, projector_sign, external) = insertion?;
-        let (weight, grades) = Self::insertion(dimension?, external, dummies, epsilon_convention);
+        // `gamma0` is the time component of whichever physical four-space the
+        // other factors share, and of the native one if it stands alone.
+        let dimension = if temporal {
+            dimension
+                .or(Some(Dimension::Concrete(4)))
+                .filter(|dimension| dimension.size() == Dimension::Concrete(4))
+        } else {
+            dimension
+        }
+        .filter(|&dimension| Self::continues_physical_space(dimension))?;
+        let (weight, grades) = Self::insertion(dimension, external, dummies, epsilon_convention);
         let before = &factors[..position];
         let after = &factors[position + 1..];
         let axial = weight

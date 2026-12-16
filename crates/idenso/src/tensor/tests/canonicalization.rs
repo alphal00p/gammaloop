@@ -2,7 +2,7 @@ use crate::{
     Cookable, IndexTooling,
     color::CS,
     representations::{ColorAdjoint, ColorFundamental},
-    test_support::test_initialize,
+    test_support::{SlicedReps, test_initialize},
 };
 use spenso::{
     antisym, bracket, broadcast_symbol, cyclic, dind, euc, lor, mink, sym, tensor, tensor_symbol,
@@ -529,4 +529,45 @@ fn unparseable_indices_are_rejected_before_signed_zero_pruning() {
     // A caller with structured labels explicitly admits them once. Zero and
     // nonzero terms obey the same abstract-index boundary.
     assert!(canonicalize(&expression.cook_indices()).is_zero());
+}
+
+#[test]
+fn contracted_indices_of_slices_canonicalize_within_their_own_space() {
+    let r = SlicedReps::new();
+    // Equal labels on different spaces are different indices.
+    let term = |labels: [&str; 4]| {
+        let [a, b, c, d] =
+            labels.map(|label| Atom::var(symbol!(&format!("sliced_canonicalization::{label}"))));
+        let physical = [&a, &b].map(|index| r.physical.to_symbolic([index.clone()]));
+        let extra = [&c, &d].map(|index| r.extra4.to_symbolic([index.clone()]));
+        let full = r.full.to_symbolic([a.clone()]);
+        function!(
+            tensor_symbol!("sliced_canonicalization::T"),
+            &physical[0],
+            &extra[0],
+            &full
+        ) * function!(
+            tensor_symbol!("sliced_canonicalization::T"),
+            &physical[1],
+            &extra[1],
+            &full
+        ) * function!(
+            tensor_symbol!("sliced_canonicalization::S"),
+            &physical[0],
+            &physical[1]
+        ) * function!(
+            tensor_symbol!("sliced_canonicalization::S"),
+            &extra[0],
+            &extra[1]
+        )
+    };
+    let canonical = canonicalize(&term(["i", "j", "k", "l"]));
+    for labels in [
+        ["k", "l", "i", "j"],
+        ["i", "j", "i", "j"],
+        ["l", "i", "j", "k"],
+    ] {
+        assert_eq!(canonicalize(&term(labels)), canonical);
+    }
+    assert_eq!(canonicalize(&canonical), canonical);
 }

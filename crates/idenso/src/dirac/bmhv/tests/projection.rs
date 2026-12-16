@@ -1,0 +1,563 @@
+//! The subspaces as slices of the full space, joined to it by the symmetric `Π`.
+
+use super::*;
+use spenso::structure::abstract_index::AIND_SYMBOLS;
+use spenso::structure::representation::Representation;
+use spenso::tensor_symbol;
+use symbolica::function;
+
+fn four() -> Representation<Minkowski> {
+    Minkowski {}.new_rep(4)
+}
+
+fn component(name: &str, space: Representation<Minkowski>, index_name: &str) -> Atom {
+    FunctionBuilder::new(vector_symbol(name))
+        .add_arg(space.to_symbolic([index(index_name)]))
+        .finish()
+}
+
+fn project(expression: &Atom) -> Atom {
+    spaces()
+        .physical_projection(&SymbolicTensor::infer(expression.clone()).unwrap())
+        .unwrap()
+        .into_expression()
+}
+
+fn projection(first: Atom, second: Atom) -> Atom {
+    FunctionBuilder::new(ETS.proj)
+        .add_arg(first)
+        .add_arg(second)
+        .finish()
+}
+
+#[test]
+fn the_spaces_of_the_scheme_are_slices_of_the_full_space() {
+    test_initialize();
+    let spaces = spaces();
+    for (space, representation) in [
+        (Bar, spaces.bar_rep()),
+        (Hat, spaces.hat_rep()),
+        (Full, spaces.full_rep()),
+    ] {
+        let dimension = representation.dim.to_symbolic();
+        assert_eq!(spaces.space(dimension.as_view()), Some(space));
+        assert_eq!(spaces.dimension(space), dimension);
+    }
+    let other = BmhvSpaces::new(symbol!("bmhv_test::other_d"), spaces.hat()).unwrap();
+    for unrelated in [
+        // Bare sizes carry no provenance.
+        Atom::num(4),
+        Atom::var(spaces.hat()),
+        // Other slices of `d`, and the same slices of another space.
+        spaces.full_dim().slice(0, 3).unwrap().to_symbolic(),
+        spaces.full_dim().slice(4, 4).unwrap().to_symbolic(),
+        other.bar_dim().to_symbolic(),
+        other.hat_dim().to_symbolic(),
+    ] {
+        assert_eq!(spaces.space(unrelated.as_view()), None, "{unrelated}");
+    }
+}
+
+#[test]
+fn native_and_barred_four_spaces_do_not_contract() {
+    test_initialize();
+    let bar = spaces().bar_rep();
+    let mixed = component("p", four(), "mu") * component("q", bar, "mu");
+    assert_eq!(simplify(&mixed), mixed);
+    // Each space still contracts with itself, beside the other.
+    let (p, q) = (vector("p", Bar), vector("q", Bar));
+    let separate = component("p", four(), "mu")
+        * component("q", four(), "mu")
+        * component("p", bar, "nu")
+        * component("q", bar, "nu");
+    let product = ETS.metric_literal(p, q);
+    assert_same(&simplify(&separate), &(native(&product) * &product));
+    // A native matrix is not one of the barred matrices of the scheme, so a
+    // word that mixes them is not ordered.
+    let word = open(vec![
+        gamma!(slot(Hat, "a")),
+        gamma!(four().to_symbolic([index("mu")])),
+        gamma!(slot(Bar, "nu")),
+    ]);
+    assert_eq!(simplify(&word), word);
+}
+
+#[test]
+fn the_physical_projection_forgets_the_full_space() {
+    test_initialize();
+    let spaces = spaces();
+    let slot_four = |name: &str| four().to_symbolic([index(name)]);
+    let native_metric = ETS.metric_literal(slot_four("mu"), slot_four("nu"));
+    for expression in [
+        metric(Full, "mu", "nu"),
+        metric(Bar, "mu", "nu"),
+        embedding(Bar, "mu", "nu"),
+    ] {
+        assert_eq!(project(&expression), native_metric, "{expression}");
+    }
+    // The barred part of a full index pair closes in the native space.
+    assert_eq!(
+        project(&(embedding(Bar, "mu", "x") * embedding(Bar, "nu", "x"))),
+        native_metric
+    );
+    assert_eq!(
+        project(&(embedding(Hat, "mu", "y") * embedding(Hat, "nu", "y"))),
+        Atom::Zero
+    );
+    // An embedding next to a barred component.
+    assert_eq!(
+        project(&(embedding(Bar, "mu", "x") * component("p", spaces.bar_rep(), "x"))),
+        component("p", four(), "mu")
+    );
+    for space in [Full, Bar] {
+        let tensor = open(vec![gamma!(vector("p", space)), gamma!(slot(space, "mu"))]);
+        let projected = project(&tensor);
+        assert!(!projected.contains_symbol(spaces.full()), "{projected}");
+        assert_eq!(
+            projected,
+            open(vec![
+                gamma!(native(&vector("p", Bar))),
+                gamma!(slot_four("mu"))
+            ])
+        );
+    }
+    // A slice within the barred space keeps its coordinates.
+    let spatial = spaces.full_rep().slice(1, 3).unwrap();
+    assert_eq!(
+        project(&projection(
+            slot(Full, "mu"),
+            spatial.to_symbolic([index("i")])
+        )),
+        projection(
+            slot_four("mu"),
+            four().slice(1, 3).unwrap().to_symbolic([index("i")])
+        )
+    );
+}
+
+/// An index whose name looks like a pattern wildcard leaves `Π` without its
+/// intrinsic identities until the projection applies them literally.
+#[test]
+fn the_physical_projection_identifies_wildcard_spelled_indices() {
+    test_initialize();
+    let label = |name: &str| Atom::var(symbol!(&format!("bmhv_test::{name}_")));
+    let expression = projection(
+        spaces().full_rep().to_symbolic([label("mu")]),
+        spaces().bar_rep().to_symbolic([label("x")]),
+    );
+    let projected = project(&expression);
+    assert!(!projected.contains_symbol(ETS.proj), "{projected}");
+    assert_eq!(
+        projected,
+        ETS.metric_literal(
+            four().to_symbolic([label("mu")]),
+            four().to_symbolic([label("x")])
+        )
+    );
+}
+
+/// `Π` is symmetric: Symbolica stores its ports in its own order, and the scheme
+/// recognizes the full one by its space.
+#[test]
+fn the_order_of_the_projection_ports_is_irrelevant() {
+    test_initialize();
+    let spaces = spaces();
+    for space in [Bar, Hat] {
+        let full = slot(Full, "a");
+        for sub in [
+            slot(space, "a"),
+            slot(space, "x"),
+            vector("k", space),
+            vector("q", space),
+        ] {
+            let forward = projection(full.clone(), sub.clone());
+            let backward = projection(sub.clone(), full.clone());
+            assert_eq!(forward, backward);
+            assert_eq!(
+                spaces.embedding_parts(backward.as_view()),
+                Some((space, full.as_view(), sub.as_view()))
+            );
+            for (first, second) in [(&full, &sub), (&sub, &full)] {
+                assert_eq!(
+                    spaces.embedding_ports(first.as_view(), second.as_view()),
+                    Some((space, full.as_view(), sub.as_view()))
+                );
+            }
+            for other in [
+                component("p", spaces.full_rep(), "a"),
+                open(vec![gamma!(full.clone()), gamma5!()]),
+                metric(Full, "a", "b"),
+                embedding(space, "a", "z"),
+            ] {
+                let reduced = simplify(&(&backward * &other));
+                assert_same(&reduced, &simplify(&(&forward * &other)));
+                // The contracted full index is gone.
+                assert!(!reduced.contains(&full), "{reduced}");
+            }
+            // Both orders are refused alike for equal labels on two spaces.
+            let projected = |expression: &Atom| {
+                spaces
+                    .physical_projection(&SymbolicTensor::infer(expression.clone()).unwrap())
+                    .map(SymbolicTensor::into_expression)
+                    .map_err(|error| error.to_string())
+            };
+            assert_eq!(projected(&backward), projected(&forward));
+            let selected = vector("k", Full);
+            let embed = |expression: &Atom| {
+                spaces
+                    .embed_in_full_space(
+                        &SymbolicTensor::infer(expression.clone()).unwrap(),
+                        [selected.clone()],
+                    )
+                    .unwrap()
+                    .into_expression()
+            };
+            let embedded = embed(&backward);
+            assert_eq!(canonical(&embedded), canonical(&embed(&forward)));
+            assert_same(
+                &canonical(&simplify(&embedded)),
+                &canonical(&simplify(&backward)),
+            );
+        }
+    }
+    // Two ports of one space, or of the two subspaces, are not an embedding.
+    for (first, second) in [(Full, Full), (Bar, Bar), (Bar, Hat)] {
+        let (first, second) = (slot(first, "a"), slot(second, "x"));
+        assert_eq!(
+            spaces.embedding_ports(first.as_view(), second.as_view()),
+            None
+        );
+    }
+}
+
+/// The barred and hatted parts of the full metric have no shorter form.
+#[test]
+fn projections_joined_in_a_subspace_are_preserved() {
+    test_initialize();
+    for space in [Bar, Hat] {
+        let part = embedding(space, "mu", "x") * embedding(space, "nu", "x");
+        assert_eq!(canonical(&simplify(&part)), canonical(&part));
+        // The part is idempotent, and its trace counts the coordinates.
+        let next = embedding(space, "nu", "y") * embedding(space, "rho", "y");
+        let renamed = embedding(space, "mu", "x") * embedding(space, "rho", "x");
+        assert_eq!(canonical(&simplify(&(&part * next))), canonical(&renamed));
+        let trace = simplify(&(part * metric(Full, "mu", "nu")));
+        let size = match space {
+            Bar => Atom::num(4),
+            _ => Atom::var(spaces().hat()),
+        };
+        assert_eq!(trace, size);
+    }
+    // The two parts annihilate each other.
+    let mixed = embedding(Bar, "mu", "x")
+        * embedding(Bar, "nu", "x")
+        * embedding(Hat, "nu", "y")
+        * embedding(Hat, "rho", "y");
+    assert_eq!(simplify(&mixed), Atom::Zero);
+}
+
+/// `gamma0` is the time component of the barred matrices.
+#[test]
+fn gamma0_is_a_barred_matrix() {
+    test_initialize();
+    let dh = Atom::var(spaces().hat());
+    let g = |space, name| gamma!(slot(space, name));
+    let q = |space| gamma!(vector("q", space));
+    assert_same(
+        &simplify(&open(vec![gamma0!(), gamma0!()])),
+        &identity_matrix(),
+    );
+    // It anticommutes with gamma5 and with every hatted matrix.
+    assert_same(
+        &simplify(&open(vec![gamma0!(), gamma5!(), gamma0!()])),
+        &-open(vec![gamma5!()]),
+    );
+    assert_same(
+        &simplify(&(open(vec![gamma0!(), q(Hat)]) + open(vec![q(Hat), gamma0!()]))),
+        &Atom::Zero,
+    );
+    // gamma^a gamma0 gamma_a = (2 - D) gamma0 with D = 4 barred, -dh hatted,
+    // and their sum for a full pair.
+    for (space, value) in [
+        (Bar, Atom::num(-2)),
+        (Hat, -&dh),
+        (Full, -&dh - Atom::num(2)),
+    ] {
+        assert_same(
+            &simplify(&open(vec![g(space, "a"), gamma0!(), g(space, "a")])),
+            &(value * open(vec![gamma0!()])),
+        );
+    }
+    // tr(gamma0 qslash) is four times the time component of the barred vector,
+    // and the hatted part does not contribute.
+    let barred = simplify(&closed(vec![gamma0!(), q(Bar)]));
+    assert!(!barred.contains_symbol(SPENSO_TAG.trace), "{barred}");
+    assert!(!barred.is_zero());
+    assert_same(&simplify(&closed(vec![gamma0!(), q(Full)])), &barred);
+    assert_same(&simplify(&closed(vec![gamma0!(), q(Hat)])), &Atom::Zero);
+    let native_trace = simplify_with(
+        &native(&closed(vec![gamma0!(), q(Bar)])),
+        &default_settings(),
+    );
+    assert_same(&project(&barred), &native_trace);
+}
+
+/// The term that breaks the naive axial Ward identity sits in the hatted part
+/// of the momentum, and closed full pairs count `4 + dh` coordinates.
+#[test]
+fn evanescent_parts_of_ward_identities_survive_as_hatted_objects() {
+    test_initialize();
+    let dh = Atom::var(spaces().hat());
+    let g = |space, name| gamma!(slot(space, name));
+    let k = |space| gamma!(vector("k", space));
+    // kslash gamma5 + gamma5 kslash = 2 khat-slash gamma5.
+    let anomalous = simplify(&(open(vec![k(Full), gamma5!()]) + open(vec![gamma5!(), k(Full)])));
+    assert_same(&anomalous, &(Atom::num(2) * open(vec![k(Hat), gamma5!()])));
+    // A barred current has no such term.
+    assert_same(
+        &simplify(&(open(vec![k(Bar), gamma5!()]) + open(vec![gamma5!(), k(Bar)]))),
+        &Atom::Zero,
+    );
+    // Its square closes into khat^2, the source of the anomaly.
+    let khat = vector("k", Hat);
+    assert_same(
+        &simplify(&closed(vec![k(Hat), gamma5!(), k(Hat), gamma5!()])),
+        &(Atom::num(4) * ETS.metric_literal(&khat, &khat)),
+    );
+    // Three nested full pairs.
+    let dirac = &dh + Atom::num(4);
+    assert_same(
+        &simplify(&closed(vec![
+            g(Full, "a"),
+            g(Full, "b"),
+            g(Full, "c"),
+            g(Full, "c"),
+            g(Full, "b"),
+            g(Full, "a"),
+        ])),
+        &(Atom::num(4) * dirac.pow(3)),
+    );
+    // Odd hatted blocks vanish.
+    assert_same(
+        &simplify(&closed(vec![
+            g(Hat, "a"),
+            g(Bar, "mu"),
+            g(Bar, "nu"),
+            g(Bar, "rho"),
+            gamma5!(),
+        ])),
+        &Atom::Zero,
+    );
+}
+
+/// Equal labels on the full and the barred space are two free indices, which
+/// one native slot cannot hold.
+#[test]
+fn the_physical_projection_refuses_to_identify_free_indices() {
+    test_initialize();
+    let spaces = spaces();
+    let bar = spaces.bar_rep();
+    let refused = |expression: Atom| {
+        assert!(
+            matches!(
+                spaces.physical_projection(&SymbolicTensor::infer(expression.clone()).unwrap()),
+                Err(BmhvError::ProjectedIndexCollision(_))
+            ),
+            "{expression}"
+        );
+    };
+    refused(embedding(Bar, "i", "i"));
+    refused(component("p", spaces.full_rep(), "i") * component("q", bar, "i"));
+    refused(component("p", spaces.full_rep(), "i") * component("q", four(), "i"));
+    refused(component("p", bar, "i") * component("q", four(), "i"));
+    refused(
+        component("p", bar.slice(1, 3).unwrap(), "i")
+            * component("q", four().slice(1, 3).unwrap(), "i"),
+    );
+
+    let native_slot = |name: &str| four().to_symbolic([index(name)]);
+    assert_eq!(
+        project(&embedding(Bar, "i", "j")),
+        ETS.metric_literal(native_slot("i"), native_slot("j"))
+    );
+    // Different subspaces, and the hatted one, stay apart.
+    assert_eq!(
+        project(
+            &(component("p", spaces.full_rep(), "i")
+                * component("q", bar.slice(1, 3).unwrap(), "i"))
+        ),
+        component("p", four(), "i") * component("q", four().slice(1, 3).unwrap(), "i")
+    );
+    assert_eq!(project(&embedding(Hat, "i", "i")), Atom::Zero);
+}
+
+#[test]
+fn the_physical_projection_drops_hatted_ports_without_an_index() {
+    test_initialize();
+    let spaces = spaces();
+    let port = |space: Representation<Minkowski>| space.to_symbolic([]);
+    let (full, bar, hat) = (spaces.full_rep(), spaces.bar_rep(), spaces.hat_rep());
+    assert_eq!(project(&projection(port(full), port(hat))), Atom::Zero);
+    assert_eq!(
+        project(&projection(slot(Full, "mu"), port(hat))),
+        Atom::Zero
+    );
+    let tensor = FunctionBuilder::new(tensor_symbol!("bmhv_test::unresolved"));
+    assert_eq!(
+        project(&tensor.clone().add_arg(port(hat)).finish()),
+        Atom::Zero
+    );
+    assert_eq!(
+        project(&tensor.clone().add_arg(port(bar)).finish()),
+        tensor.add_arg(port(four())).finish()
+    );
+    assert_eq!(
+        project(&projection(port(full), port(bar))),
+        ETS.metric_literal(port(four()), port(four()))
+    );
+}
+
+/// The fixed coordinate vector of `port` with the given local component.
+fn basis(component: i64, port: Atom) -> Atom {
+    FunctionBuilder::new(ETS.delta)
+        .add_arg(function!(AIND_SYMBOLS.cind, component))
+        .add_arg(port)
+        .finish()
+}
+
+fn compact_basis(component: i64, space: LorentzSpace) -> Atom {
+    basis(
+        component,
+        LibraryRep::from(Minkowski {}).to_symbolic([spaces().dimension(space)]),
+    )
+}
+
+/// A component counts from the first coordinate of its own space.
+#[test]
+fn projections_translate_fixed_coordinate_vectors() {
+    test_initialize();
+    for component in 0..4 {
+        let full = basis(component, slot(Full, "mu"));
+        assert_eq!(simplify(&(embedding(Hat, "mu", "y") * &full)), Atom::Zero);
+        assert_eq!(
+            simplify(&(embedding(Bar, "mu", "x") * &full)),
+            basis(component, slot(Bar, "x"))
+        );
+    }
+    // The fifth full coordinate is not barred, and the number of hatted
+    // coordinates is unknown.
+    let fifth = basis(4, slot(Full, "mu"));
+    assert_eq!(simplify(&(embedding(Bar, "mu", "x") * &fifth)), Atom::Zero);
+    let hatted = simplify(&(embedding(Hat, "mu", "y") * &fifth));
+    assert_eq!(hatted, projection(slot(Hat, "y"), compact_basis(4, Full)));
+    assert_eq!(project(&hatted), Atom::Zero);
+    assert_eq!(project(&fifth), Atom::Zero);
+    assert_eq!(
+        project(&basis(3, slot(Full, "mu"))),
+        basis(3, four().to_symbolic([index("mu")]))
+    );
+
+    // Scalar products with compact vectors, and the Levi-Civita tensor.
+    let component = |space| ETS.metric_literal(vector("k", space), compact_basis(1, space));
+    let product = |space, component| {
+        let mixed = ETS.metric(vector("k", space), compact_basis(component, Full));
+        spaces().compact_scalar_product(ETS.metric, mixed.as_view())
+    };
+    assert_eq!(product(Bar, 1), Some(component(Bar)));
+    assert_eq!(product(Bar, 4), Some(Atom::Zero));
+    assert_eq!(product(Hat, 1), Some(Atom::Zero));
+    assert_eq!(product(Hat, 4), None);
+    let epsilon = |component, space| {
+        FunctionBuilder::new(*EPSILON_SYMBOL)
+            .add_arg(compact_basis(component, space))
+            .add_args(["p", "q", "k"].map(|name| vector(name, space)))
+            .finish()
+    };
+    assert_eq!(simplify(&epsilon(0, Full)), epsilon(0, Bar));
+    assert_eq!(simplify(&epsilon(4, Full)), Atom::Zero);
+
+    // Declaring and embedding vectors follow the same coordinates.
+    let spaces = spaces();
+    let infer = |expression: &Atom| SymbolicTensor::infer(expression.clone()).unwrap();
+    let declared = |expression: &Atom| {
+        spaces
+            .declare_four_dimensional(&infer(expression), [ETS.delta])
+            .unwrap()
+            .into_expression()
+    };
+    assert_eq!(declared(&fifth), Atom::Zero);
+    let slash = |space| open(vec![gamma!(compact_basis(2, space))]);
+    assert_eq!(declared(&slash(Full)), slash(Bar));
+    let mixed = ETS.metric(vector("k", Hat), compact_basis(1, Full));
+    let embedding = MomentumEmbedding::new(&spaces, [vector("k", Full)], &infer(&Atom::one()));
+    assert_eq!(embedding.rewrite(mixed.as_view()).unwrap(), Atom::Zero);
+}
+
+/// `gamma(δ(cind(0), mink(d)))` is the barred matrix `gamma0`.
+#[test]
+fn fixed_coordinate_matrices_split_at_their_coordinate() {
+    test_initialize();
+    let spaces = spaces();
+    let dummies = ParseState::<AbstractIndex>::default();
+    let gamma = |component, space| gamma!(compact_basis(component, space));
+    let [start, end] = ["i", "j"].map(|name| bis!(4, symbol!(&format!("bmhv_test::{name}"))));
+    let separate = |argument: Atom| {
+        FunctionBuilder::new(AGS.gamma)
+            .add_args(&[start.clone(), end.clone(), argument])
+            .finish()
+    };
+    assert_eq!(
+        spaces.split_full_gamma(separate(compact_basis(0, Full)).as_view(), &dummies),
+        Some(separate(compact_basis(0, Bar)))
+    );
+    let k = |space| gamma!(vector("k", space));
+    for component in 0..4 {
+        let (full, bar) = (gamma(component, Full), gamma(component, Bar));
+        assert_same(
+            &simplify(&open(vec![full.clone(), k(Hat)])),
+            &simplify(&open(vec![bar.clone(), k(Hat)])),
+        );
+        // It anticommutes with every hatted matrix and with gamma5.
+        for other in [k(Hat), gamma5!()] {
+            assert_same(
+                &simplify(
+                    &(open(vec![full.clone(), other.clone()])
+                        + open(vec![other.clone(), full.clone()])),
+                ),
+                &Atom::Zero,
+            );
+        }
+        // Traces of full matrices alone, and with a chiral letter.
+        for rest in [
+            vec![k(Full)],
+            vec![gamma!(slot(Full, "a")), k(Full), gamma!(slot(Full, "a"))],
+            vec![
+                k(Bar),
+                gamma!(slot(Bar, "b")),
+                gamma!(slot(Bar, "c")),
+                gamma5!(),
+            ],
+        ] {
+            let trace = |first: &Atom| {
+                let mut word = vec![first.clone()];
+                word.extend(rest.iter().cloned());
+                canonical(&simplify(&closed(word)))
+            };
+            assert_same(&trace(&full), &trace(&bar));
+        }
+        assert_same(
+            &simplify(&closed(vec![full.clone(), full.clone()])),
+            &Atom::num(if component == 0 { 4 } else { -4 }),
+        );
+        assert_same(&simplify(&closed(vec![full, k(Hat)])), &Atom::Zero);
+    }
+    // An unproven hatted coordinate stays behind its projection.
+    let fifth = simplify(&closed(vec![gamma(4, Full), k(Full)]));
+    assert!(!fifth.contains_symbol(SPENSO_TAG.trace), "{fifth}");
+    assert!(!fifth.is_zero());
+    assert_same(
+        &simplify(&closed(vec![gamma(4, Full), k(Bar)])),
+        &Atom::Zero,
+    );
+    assert_eq!(project(&fifth), Atom::Zero);
+}

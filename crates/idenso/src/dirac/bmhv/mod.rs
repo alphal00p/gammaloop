@@ -7,15 +7,16 @@ mod embedding;
 
 use self::embedding::MomentumEmbedding;
 use crate::tensor::composition::ExplicitIndexOccurrences;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use spenso::{
     network::{library::symbolic::ETS, parsing::ParseState, tags::SPENSO_TAG},
     structure::{
         abstract_index::AbstractIndex,
-        partial::PartialStructure,
-        representation::{LibraryRep, Minkowski, RepName},
-        slot::{ParseableAind, SlotMatch, SlotMatcher},
+        dimension::{Dimension, SliceRelation},
+        partial::{PartialIndex, PartialStructure, PartialStructureExt},
+        representation::{LibraryRep, Minkowski, RepName, Representation},
+        slot::{IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher},
     },
 };
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
@@ -36,42 +37,11 @@ struct TensorRules {
     epsilon_norm: Option<EpsilonConvention>,
 }
 
-/// The two embedding tensors of the BMHV scheme; see [`BmhvSpaces`] and the
-/// example of [`BMHV`].
-pub struct BmhvEmbeddings {
-    /// `spenso::PiBar(mink(d, mu), mink(4, x))`: the barred part of a full index.
-    pub bar: Symbol,
-    /// `spenso::PiHat(mink(d, mu), mink(dh, y))`: the hatted part of a full index.
-    pub hat: Symbol,
-}
-
-impl BmhvEmbeddings {
-    /// Whether `head` is one of the two embedding tensors.
-    pub(crate) fn contains(head: Symbol) -> bool {
-        head == BMHV.bar || head == BMHV.hat
-    }
-}
-
-spenso::symbolica_init_lazy_static! {
-    /// The embedding tensors `spenso::PiBar` and `spenso::PiHat`, defined once for
-    /// every user of the scheme. Their first port is full, their second barred or
-    /// hatted.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use idenso::dirac::BMHV;
-    ///
-    /// assert_eq!(BMHV.bar.get_name(), "spenso::PiBar");
-    /// assert_eq!(BMHV.hat.get_name(), "spenso::PiHat");
-    /// ```
-    pub static BMHV, BMHV_INNER: BmhvEmbeddings = || BmhvEmbeddings {
-        bar: spenso::tensor_symbol!("spenso::PiBar"),
-        hat: spenso::tensor_symbol!("spenso::PiHat"),
-    };
-}
-
 /// The Lorentz subspace of a Minkowski slot in the BMHV scheme.
+///
+/// The subspaces are coordinate slices of the full space, so a slot keeps the
+/// space it comes from: a native `mink(4)` or `mink(dh)` is not a subspace of
+/// `mink(d)`.
 ///
 /// # Examples
 ///
@@ -80,15 +50,23 @@ spenso::symbolica_init_lazy_static! {
 /// use symbolica::{atom::Atom, symbol};
 ///
 /// let spaces = BmhvSpaces::new(symbol!("space_doc::d"), symbol!("space_doc::dh"))?;
-/// assert_eq!(spaces.space(Atom::num(4).as_view()), Some(LorentzSpace::Bar));
-/// assert_eq!(spaces.space(Atom::var(spaces.hat()).as_view()), Some(LorentzSpace::Hat));
+/// for (dimension, space) in [
+///     (spaces.bar_dim(), LorentzSpace::Bar),
+///     (spaces.hat_dim(), LorentzSpace::Hat),
+///     (spaces.full_dim(), LorentzSpace::Full),
+/// ] {
+///     assert_eq!(spaces.space(dimension.to_symbolic().as_view()), Some(space));
+/// }
+/// // A dimension without its provenance belongs to another space.
+/// assert_eq!(spaces.space(Atom::num(4).as_view()), None);
+/// assert_eq!(spaces.space(Atom::var(spaces.hat()).as_view()), None);
 /// # Ok::<(), idenso::dirac::BmhvError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum LorentzSpace {
-    /// The four-dimensional subspace, `mink(4)`.
+    /// The four-dimensional subspace, `mink(slice(d, 0, 4))`.
     Bar,
-    /// The `(d - 4)`-dimensional subspace, `mink(dh)`.
+    /// The `(d - 4)`-dimensional subspace, `mink(slice(d, 4, dh))`.
     Hat,
     /// The full space, `mink(d)`.
     Full,
@@ -102,8 +80,11 @@ pub enum LorentzSpace {
 /// `(d - 4)`-dimensional ("hatted", evanescent) part:
 /// `g = gbar + ghat`, `gamma = gammabar + gammahat`, `k = kbar + khat`.
 /// [`BmhvSpaces`] names the two symbols of the scheme, the full dimension `d` and
-/// the hatted dimension `dh`. A Minkowski slot `mink(4, i)` is barred,
-/// `mink(dh, i)` hatted and `mink(d, i)` full. The scheme is selected with
+/// the hatted dimension `dh`. A Minkowski slot `mink(slice(d, 0, 4), i)` is
+/// barred, `mink(slice(d, 4, dh), i)` hatted and `mink(d, i)` full; see
+/// [`bar_rep`](Self::bar_rep), [`hat_rep`](Self::hat_rep) and
+/// [`full_rep`](Self::full_rep). Any other dimension, a native `mink(4)`
+/// included, is unrelated to the scheme. The scheme is selected with
 /// [`GammaScheme::Bmhv`](crate::dirac::GammaScheme::Bmhv) in
 /// [`GammaSimplifySettings`](crate::dirac::GammaSimplifySettings).
 ///
@@ -138,7 +119,7 @@ pub enum LorentzSpace {
 /// 1. every full matrix is split: a contracted pair into a barred and a hatted
 ///    pair (`g = gbar + ghat`, the mixed terms vanish), a slashed vector `k` into
 ///    `kbar + khat`, and an index that is free in the word through the embedding
-///    tensors, `gamma^mu = PiBar(mu, x) gammabar^x + PiHat(mu, y) gammahat^y`;
+///    tensors, `gamma^mu = Π(mu, x) gammabar^x + Π(mu, y) gammahat^y`;
 ///    no full pair is contracted in `d`;
 /// 2. the word is ordered: barred matrices, then hatted matrices, then at most
 ///    one `gamma5` or projector;
@@ -157,8 +138,9 @@ pub enum LorentzSpace {
 ///
 /// The order fixes where `dh` appears, and `dh` is the evanescent tag (`d` is
 /// never tagged): a closed hatted cycle (from a split pair, a hatted pair or
-/// a hatted trace) always gives `dh`, and `d` survives only in the full port of an
-/// embedding (a free full index of the word) and in the caller's scalars.
+/// a hatted trace) always gives `dh`, and outside the names of the subspaces `d`
+/// survives only in the full port of an embedding (a free full index of the
+/// word) and in the caller's scalars.
 /// Because every word with a full matrix is evaluated in the split algebra,
 /// where barred matrices are four-dimensional, hatted ones `dh`-dimensional and
 /// `g = gbar + ghat` holds identically, the result, `dh` included, is the same
@@ -171,19 +153,24 @@ pub enum LorentzSpace {
 /// reduction in `d` dimensions done *before* this algebra, a slashed loop-momentum pair and its reduced
 /// form give the same tag; a bosonic `k^2` or `g^mu_mu` outside a Dirac word
 /// stays in `d`. Substitutions such as `d -> 4 - 2 eps` and `dh -> -2 eps`
-/// belong to the caller.
+/// belong to the caller, who applies them to coefficients: in a slot the two
+/// symbols name a space.
 ///
 /// # Embedding tensors
 ///
-/// A free full index is carried into a subspace by the opaque tensors
-/// [`BMHV`]`.bar = spenso::PiBar(mink(d, mu), mink(4, x))` and
-/// [`BMHV`]`.hat = spenso::PiHat(mink(d, mu), mink(dh, y))`, the identity maps of
-/// the subspaces seen from the full space. The scheme contracts them with every
-/// object whose full slot they meet: `PiBar PiBar = gbar`, `PiHat PiHat = ghat`,
-/// `PiBar PiHat = 0` on a contracted full index; a gamma matrix, a rank-one
-/// vector, a metric or the Levi-Civita tensor absorbs them (`PiBar(mu, x) k_mu =
-/// kbar_x`). Vertex rules written in split form can use the same tensors for
-/// barred and hatted leg indices.
+/// A free full index is carried into a subspace by Spenso's projection
+/// [`ETS.proj`](spenso::network::library::symbolic::ExplicitTensorSymbols::proj),
+/// the identity map of a subspace seen from the full space:
+/// `Π(mink(d, mu), mink(slice(d, 0, 4), x))` for the barred part and
+/// `Π(mink(d, mu), mink(slice(d, 4, dh), y))` for the hatted one. `Π` is
+/// symmetric, so its ports may be written in either order. The scheme contracts
+/// it with every object whose full slot it meets: on a contracted full index two
+/// barred projections give `gbar`, two hatted ones `ghat` and a mixed pair `0`;
+/// a gamma matrix, a rank-one vector, a metric or the Levi-Civita tensor absorbs
+/// it (`Π(mu, x) k_mu = kbar_x`). Two projections joined in a subspace,
+/// `Π(mu, x) Π(nu, x)`, are the barred or hatted part of the full metric and
+/// stay. Vertex rules written in split form can use the same tensor for barred
+/// and hatted leg indices.
 ///
 /// The two symbols:
 ///
@@ -206,12 +193,12 @@ pub enum LorentzSpace {
 ///     gamma, gamma5,
 ///     tensor::{AlgebraSettings, SymbolicTensor},
 /// };
-/// use spenso::{structure::representation::{Minkowski, RepName}, trace};
+/// use spenso::trace;
 /// use symbolica::{atom::{Atom, AtomCore}, symbol};
 ///
 /// let (d, dh) = (symbol!("bmhv_doc::d"), symbol!("bmhv_doc::dh"));
 /// let spaces = BmhvSpaces::new(d, dh)?;
-/// let hat = Minkowski {}.new_rep(dh);
+/// let hat = spaces.hat_rep();
 /// let (mu, nu) = (symbol!("bmhv_doc::mu"), symbol!("bmhv_doc::nu"));
 /// // tr(gamma5 ghat^mu gamma5 ghat^nu) = +tr(ghat^mu ghat^nu) = 4 ghat^{mu nu}:
 /// // gamma5 commutes with hatted matrices.
@@ -256,6 +243,13 @@ pub enum BmhvError {
          {0} is still summed"
     )]
     OpenDummy(String),
+    /// Two different free slots, such as `mink(d, i)` and `mink(slice(d, 0, 4), i)`,
+    /// would become the same native slot and contract with each other.
+    #[error(
+        "the physical projection would identify two different free slots with {0}; \
+         rename one of their indices first"
+    )]
+    ProjectedIndexCollision(String),
     /// A compact subspace vector appears outside a recognized linear Lorentz port.
     #[error("cannot embed the compact vector {0} without a linear Lorentz port")]
     UnsupportedVectorPosition(String),
@@ -291,16 +285,156 @@ impl BmhvSpaces {
         self.hat
     }
 
+    /// The dimension `d` of the full space.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::BmhvSpaces;
+    /// use spenso::structure::dimension::Dimension;
+    /// use symbolica::symbol;
+    ///
+    /// let spaces = BmhvSpaces::new(symbol!("full_dim_doc::d"), symbol!("full_dim_doc::dh"))?;
+    /// assert_eq!(spaces.full_dim(), Dimension::from(spaces.full()));
+    /// # Ok::<(), idenso::dirac::BmhvError>(())
+    /// ```
+    pub fn full_dim(&self) -> Dimension {
+        Dimension::from(self.full)
+    }
+
+    /// The dimension `slice(d, 0, 4)` of the barred subspace, the first four
+    /// coordinates of the full space.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::BmhvSpaces;
+    /// use spenso::structure::dimension::Dimension;
+    /// use symbolica::symbol;
+    ///
+    /// let spaces = BmhvSpaces::new(symbol!("bar_dim_doc::d"), symbol!("bar_dim_doc::dh"))?;
+    /// let bar = spaces.bar_dim();
+    /// assert_eq!(bar.root(), spaces.full_dim());
+    /// assert_eq!(bar.size(), Dimension::Concrete(4));
+    /// // Four coordinates of the full space are not a native four-space.
+    /// assert_ne!(bar, Dimension::Concrete(4));
+    /// # Ok::<(), idenso::dirac::BmhvError>(())
+    /// ```
+    pub fn bar_dim(&self) -> Dimension {
+        self.full_dim()
+            .slice(0, 4)
+            .expect("the first four coordinates of a symbolic dimension are a slice")
+    }
+
+    /// The dimension `slice(d, 4, dh)` of the hatted subspace, the coordinates
+    /// of the full space after the barred ones.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::BmhvSpaces;
+    /// use spenso::structure::dimension::{Dimension, SliceRelation};
+    /// use symbolica::symbol;
+    ///
+    /// let spaces = BmhvSpaces::new(symbol!("hat_dim_doc::d"), symbol!("hat_dim_doc::dh"))?;
+    /// let hat = spaces.hat_dim();
+    /// assert_eq!(hat.size(), Dimension::from(spaces.hat()));
+    /// assert_eq!(hat.relation(spaces.full_dim()), SliceRelation::Within);
+    /// assert_eq!(hat.relation(spaces.bar_dim()), SliceRelation::Disjoint);
+    /// # Ok::<(), idenso::dirac::BmhvError>(())
+    /// ```
+    pub fn hat_dim(&self) -> Dimension {
+        self.full_dim()
+            .slice(4, self.hat)
+            .expect("a symbolic number of coordinates after the fourth is a slice")
+    }
+
+    /// The full Minkowski space `mink(d)`; see [`Self::bar_rep`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::BmhvSpaces;
+    /// use spenso::structure::representation::{Minkowski, RepName};
+    /// use symbolica::symbol;
+    ///
+    /// let spaces = BmhvSpaces::new(symbol!("full_rep_doc::d"), symbol!("full_rep_doc::dh"))?;
+    /// assert_eq!(spaces.full_rep(), Minkowski {}.new_rep(spaces.full()));
+    /// # Ok::<(), idenso::dirac::BmhvError>(())
+    /// ```
+    pub fn full_rep(&self) -> Representation<Minkowski> {
+        Minkowski {}.new_rep(self.full_dim())
+    }
+
+    /// The barred Minkowski space `mink(slice(d, 0, 4))`, which contains the
+    /// time direction.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::BmhvSpaces;
+    /// use spenso::network::library::symbolic::ETS;
+    /// use symbolica::atom::Atom;
+    /// use symbolica::symbol;
+    ///
+    /// let spaces = BmhvSpaces::new(symbol!("bar_rep_doc::d"), symbol!("bar_rep_doc::dh"))?;
+    /// let mu = Atom::var(symbol!("bar_rep_doc::mu"));
+    /// let x = Atom::var(symbol!("bar_rep_doc::x"));
+    /// let full = spaces.full_rep().to_symbolic([mu]);
+    /// let bar = spaces.bar_rep().to_symbolic([x]);
+    /// // The barred part of a full index, in either order of the ports.
+    /// assert_eq!(ETS.proj(&full, &bar), ETS.proj(&bar, &full));
+    /// # Ok::<(), idenso::dirac::BmhvError>(())
+    /// ```
+    pub fn bar_rep(&self) -> Representation<Minkowski> {
+        Minkowski {}.new_rep(self.bar_dim())
+    }
+
+    /// The hatted Minkowski space `mink(slice(d, 4, dh))`, orthogonal to the
+    /// barred one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::BmhvSpaces;
+    /// use spenso::network::library::symbolic::ETS;
+    /// use symbolica::atom::Atom;
+    /// use symbolica::symbol;
+    ///
+    /// let spaces = BmhvSpaces::new(symbol!("hat_rep_doc::d"), symbol!("hat_rep_doc::dh"))?;
+    /// let x = Atom::var(symbol!("hat_rep_doc::x"));
+    /// let y = Atom::var(symbol!("hat_rep_doc::y"));
+    /// let bar = spaces.bar_rep().to_symbolic([x]);
+    /// let hat = spaces.hat_rep().to_symbolic([y]);
+    /// assert_eq!(ETS.proj(bar, hat), Atom::Zero);
+    /// # Ok::<(), idenso::dirac::BmhvError>(())
+    /// ```
+    pub fn hat_rep(&self) -> Representation<Minkowski> {
+        Minkowski {}.new_rep(self.hat_dim())
+    }
+
     /// The subspace of a Minkowski dimension, or `None` for a dimension that is
-    /// not `4`, `dh` or `d`. See [`LorentzSpace`].
+    /// not `slice(d, 0, 4)`, `slice(d, 4, dh)` or `d`. A bare `4` or `dh` is
+    /// not a subspace of `d`. See [`LorentzSpace`].
     pub fn space(&self, dimension: AtomView<'_>) -> Option<LorentzSpace> {
         match dimension {
-            AtomView::Num(_) => {
-                matches!(i64::try_from(dimension), Ok(4)).then_some(LorentzSpace::Bar)
-            }
-            AtomView::Var(variable) if variable.get_symbol() == self.hat => Some(LorentzSpace::Hat),
             AtomView::Var(variable) if variable.get_symbol() == self.full => {
                 Some(LorentzSpace::Full)
+            }
+            AtomView::Fun(_) => {
+                let Dimension::Slice(slice) = Dimension::try_from(dimension).ok()? else {
+                    return None;
+                };
+                if slice.root() != self.full_dim() {
+                    return None;
+                }
+                match (slice.offset(), slice.len()) {
+                    (Dimension::Concrete(0), Dimension::Concrete(4)) => Some(LorentzSpace::Bar),
+                    (Dimension::Concrete(4), len) if len == Dimension::from(self.hat) => {
+                        Some(LorentzSpace::Hat)
+                    }
+                    _ => None,
+                }
             }
             _ => None,
         }
@@ -309,10 +443,11 @@ impl BmhvSpaces {
     /// The dimension atom of a subspace.
     pub(crate) fn dimension(&self, space: LorentzSpace) -> Atom {
         match space {
-            LorentzSpace::Bar => Atom::num(4),
-            LorentzSpace::Hat => Atom::var(self.hat),
-            LorentzSpace::Full => Atom::var(self.full),
+            LorentzSpace::Bar => self.bar_dim(),
+            LorentzSpace::Hat => self.hat_dim(),
+            LorentzSpace::Full => self.full_dim(),
         }
+        .to_symbolic()
     }
 
     /// A Minkowski slot of `index` in `space`.
@@ -320,17 +455,9 @@ impl BmhvSpaces {
         LibraryRep::from(Minkowski {}).to_symbolic([self.dimension(space), index.into()])
     }
 
-    /// The embedding tensor from the full slot `full` into the subspace slot `sub`.
-    pub(crate) fn embedding(space: LorentzSpace, full: Atom, sub: Atom) -> Atom {
-        let head = match space {
-            LorentzSpace::Bar => BMHV.bar,
-            LorentzSpace::Hat => BMHV.hat,
-            LorentzSpace::Full => unreachable!("the full space has no embedding"),
-        };
-        FunctionBuilder::new(head)
-            .add_arg(full)
-            .add_arg(sub)
-            .finish()
+    /// The embedding tensor `Π` from the full slot `full` into the subspace port `sub`.
+    pub(crate) fn embedding(full: Atom, sub: Atom) -> Atom {
+        ETS.proj_literal(full, sub)
     }
 
     /// The space and index of an explicit Minkowski slot `mink(D, i)`.
@@ -354,6 +481,14 @@ impl BmhvSpaces {
         .then(|| self.space(representation.dimension()))
     }
 
+    /// The space of a slot `mink(D, i)` or a compact representation `mink(D)`.
+    fn representation_space(&self, port: AtomView<'_>) -> Option<LorentzSpace> {
+        match self.slot_parts(port) {
+            Some((space, _)) => space,
+            None => self.compact_space(port).flatten(),
+        }
+    }
+
     /// The space of a compact rank-one vector `V(..., mink(D))` (a slashed or
     /// contracted momentum), or `None` if `vector` is not one or `D` is not a
     /// dimension of the scheme.
@@ -362,12 +497,12 @@ impl BmhvSpaces {
     ///
     /// ```
     /// use idenso::dirac::{BmhvSpaces, LorentzSpace};
-    /// use spenso::{network::tags::SPENSO_TAG, structure::representation::{Minkowski, RepName}};
+    /// use spenso::network::tags::SPENSO_TAG;
     /// use symbolica::{atom::FunctionBuilder, symbol};
     ///
     /// let spaces = BmhvSpaces::new(symbol!("vector_doc::d"), symbol!("vector_doc::dh"))?;
     /// let k = FunctionBuilder::new(SPENSO_TAG.rank_one_tensor_symbol("vector_doc::k"))
-    ///     .add_arg(Minkowski {}.new_rep(spaces.hat()).to_symbolic([]))
+    ///     .add_arg(spaces.hat_rep().to_symbolic([]))
     ///     .finish();
     /// assert_eq!(spaces.vector_space(k.as_view()), Some(LorentzSpace::Hat));
     /// # Ok::<(), idenso::dirac::BmhvError>(())
@@ -399,12 +534,56 @@ impl BmhvSpaces {
             .finish()
     }
 
-    /// The compact vector `V(..., mink(D))` moved to `space`.
-    pub(crate) fn compact_vector_in(&self, vector: AtomView<'_>, space: LorentzSpace) -> Atom {
-        Self::with_last_argument(
+    /// The rank-one vector `vector` on `port`, a slot or a compact
+    /// representation of a subspace of its space.
+    ///
+    /// A fixed coordinate vector `δ(cind(i), ..)` keeps its coordinate of the
+    /// full space, so it is zero on a subspace without it, and `None` if the
+    /// subspace is not proven to contain it, as for the coordinates of `d`
+    /// after the fourth.
+    pub(crate) fn vector_on(vector: AtomView<'_>, port: Atom) -> Option<Atom> {
+        if Self::is_basis_vector(vector) {
+            ETS.basis_vector_on(vector, port.as_view())
+        } else {
+            Some(Self::with_last_argument(vector, port))
+        }
+    }
+
+    pub(crate) fn is_basis_vector(vector: AtomView<'_>) -> bool {
+        matches!(vector, AtomView::Fun(function) if function.get_symbol() == ETS.delta)
+    }
+
+    /// The compact vector `V(..., mink(D))` moved to `space`; see
+    /// [`Self::vector_on`].
+    pub(crate) fn compact_vector_in(
+        &self,
+        vector: AtomView<'_>,
+        space: LorentzSpace,
+    ) -> Option<Atom> {
+        Self::vector_on(
             vector,
             LibraryRep::from(Minkowski {}).to_symbolic([self.dimension(space)]),
         )
+    }
+
+    /// The part of a compact vector in `space` at a linear port: a tensor
+    /// factor and the argument of the port, or `None` for a vanishing part.
+    ///
+    /// A fixed coordinate vector that is not proven to lie inside or outside
+    /// `space` stays behind a projection onto the slot `sub`.
+    pub(crate) fn vector_part(
+        &self,
+        vector: AtomView<'_>,
+        space: LorentzSpace,
+        sub: impl FnOnce() -> Atom,
+    ) -> Option<(Atom, Atom)> {
+        match self.compact_vector_in(vector, space) {
+            Some(part) => (!part.is_zero()).then(|| (Atom::one(), part)),
+            None => {
+                let sub = sub();
+                Some((ETS.proj_literal(&sub, vector), sub))
+            }
+        }
     }
 
     /// Apply one BMHV tensor pass. The shared planner schedules the next pass
@@ -606,7 +785,8 @@ impl BmhvSpaces {
         found
     }
 
-    /// `(space, full port, subspace port)` of an embedding tensor.
+    /// `(space, full port, subspace port)` of an embedding tensor: a projection
+    /// `Π` between the full space and one of its two subspaces.
     fn embedding_parts<'a>(
         &self,
         factor: AtomView<'a>,
@@ -614,19 +794,34 @@ impl BmhvSpaces {
         let AtomView::Fun(function) = factor else {
             return None;
         };
-        let space = if function.get_symbol() == BMHV.bar {
-            LorentzSpace::Bar
-        } else if function.get_symbol() == BMHV.hat {
-            LorentzSpace::Hat
-        } else {
+        if function.get_symbol() != ETS.proj || function.get_nargs() != 2 {
             return None;
-        };
-        let mut arguments = function.iter();
-        let (Some(full), Some(sub), None) = (arguments.next(), arguments.next(), arguments.next())
-        else {
-            return None;
-        };
-        Some((space, full, sub))
+        }
+        self.embedding_ports(function.get(0), function.get(1))
+    }
+
+    /// The parts of [`Self::embedding_parts`] from the two ports of `Π`. It is
+    /// symmetric and its ports are stored in Symbolica's order, so only their
+    /// spaces tell them apart.
+    fn embedding_ports<'a>(
+        &self,
+        first: AtomView<'a>,
+        second: AtomView<'a>,
+    ) -> Option<(LorentzSpace, AtomView<'a>, AtomView<'a>)> {
+        match (self.port_space(first)?, self.port_space(second)?) {
+            (LorentzSpace::Full, LorentzSpace::Full) => None,
+            (LorentzSpace::Full, space) => Some((space, first, second)),
+            (space, LorentzSpace::Full) => Some((space, second, first)),
+            _ => None,
+        }
+    }
+
+    /// The space of a tensor port: an explicit slot or a compact vector.
+    fn port_space(&self, port: AtomView<'_>) -> Option<LorentzSpace> {
+        match self.slot_parts(port) {
+            Some((space, _)) => space,
+            None => self.vector_space(port),
+        }
     }
 
     fn rewrite_single_factor(
@@ -639,14 +834,6 @@ impl BmhvSpaces {
             && let Some(split) = self.split_full_gamma(factor, dummies)
         {
             return Some(split);
-        }
-        if let Some((space, full, sub)) = self.embedding_parts(factor) {
-            // PiBar(k(mink(d)), mink(4, x)) = kbar_x, the form a rank-one
-            // contraction leaves behind.
-            if let Some(LorentzSpace::Full) = self.vector_space(full) {
-                return Some(self.substitute_vector_slot(full, space, sub));
-            }
-            return None;
         }
         let AtomView::Fun(function) = factor else {
             return None;
@@ -669,7 +856,6 @@ impl BmhvSpaces {
                     Some(LorentzSpace::Full) => {
                         let x = dummies.fresh_index().to_atom();
                         embeddings *= Self::embedding(
-                            LorentzSpace::Bar,
                             self.slot(LorentzSpace::Full, index.to_owned()),
                             self.slot(LorentzSpace::Bar, x.clone()),
                         );
@@ -683,7 +869,15 @@ impl BmhvSpaces {
                 match space {
                     LorentzSpace::Hat => return Some(Atom::Zero),
                     LorentzSpace::Full => {
-                        arguments.push(self.compact_vector_in(argument, LorentzSpace::Bar));
+                        let Some((projection, part)) =
+                            self.vector_part(argument, LorentzSpace::Bar, || {
+                                self.slot(LorentzSpace::Bar, dummies.fresh_index().to_atom())
+                            })
+                        else {
+                            return Some(Atom::Zero);
+                        };
+                        embeddings *= projection;
+                        arguments.push(part);
                         changed = true;
                         continue;
                     }
@@ -716,10 +910,15 @@ impl BmhvSpaces {
             (LorentzSpace::Full, space) | (space, LorentzSpace::Full) => space,
             _ => return Some(Atom::Zero),
         };
+        let left = self.compact_vector_in(left, common)?;
+        let right = self.compact_vector_in(right, common)?;
+        if left.is_zero() || right.is_zero() {
+            return Some(Atom::Zero);
+        }
         Some(
             FunctionBuilder::new(head)
-                .add_arg(self.compact_vector_in(left, common))
-                .add_arg(self.compact_vector_in(right, common))
+                .add_arg(left)
+                .add_arg(right)
                 .finish(),
         )
     }
@@ -735,15 +934,9 @@ impl BmhvSpaces {
         other: AtomView<'_>,
         epsilon: bool,
     ) -> Option<Atom> {
-        if let Some((other_space, other_full, other_sub)) = self.embedding_parts(other) {
-            if other_full != full {
-                return None;
-            }
-            return Some(if other_space == space {
-                ETS.metric_literal(sub, other_sub)
-            } else {
-                Atom::Zero
-            });
+        if let Some((_, other_full, other_sub)) = self.embedding_parts(other) {
+            // The metric of a common subspace, or zero between the two.
+            return (other_full == full).then(|| ETS.proj_literal(sub, other_sub));
         }
         let AtomView::Fun(function) = other else {
             return None;
@@ -809,42 +1002,33 @@ impl BmhvSpaces {
                 return None;
             };
             return match self.slot_parts(other_slot) {
-                Some((Some(LorentzSpace::Full), _)) => Some(Self::embedding(
-                    space,
-                    other_slot.to_owned(),
-                    sub.to_owned(),
-                )),
+                Some((Some(LorentzSpace::Full), _)) => {
+                    Some(Self::embedding(other_slot.to_owned(), sub.to_owned()))
+                }
                 _ => None,
             };
         }
         if symbol.has_tag(&SPENSO_TAG.rank1) && function.iter().last() == Some(full) {
-            return Some(self.substitute_vector_slot(other, space, sub));
+            // `V(..., sub)` for an explicit slot, or the scalar product with the
+            // compact vector that the subspace port holds. A fixed coordinate
+            // vector is translated, vanishes, or stays behind the projection.
+            return Some(if Self::is_basis_vector(other) {
+                ETS.proj_literal(self.compact_vector_in(other, LorentzSpace::Full)?, sub)
+            } else if self.vector_space(sub).is_some() {
+                ETS.metric_literal(self.compact_vector_in(other, space)?, sub)
+            } else {
+                Self::with_last_argument(other, sub.to_owned())
+            });
         }
         None
-    }
-
-    /// The vector `V(..., full slot)` with its full slot replaced by the subspace
-    /// port `sub` of an embedding into `space`: `V(..., sub)` for an explicit
-    /// slot, the scalar product `V_space . W` when the port holds a compact
-    /// vector `W` (left there by a rank-one contraction).
-    fn substitute_vector_slot(
-        &self,
-        vector: AtomView<'_>,
-        space: LorentzSpace,
-        sub: AtomView<'_>,
-    ) -> Atom {
-        if self.vector_space(sub).is_some() {
-            ETS.metric_literal(self.compact_vector_in(vector, space), sub)
-        } else {
-            Self::with_last_argument(vector, sub.to_owned())
-        }
     }
 
     /// Declare the rank-one vectors with heads in `vectors` four-dimensional
     /// (for example the external momenta of physical legs): their hatted parts
     /// vanish. A full component `V(mink(d, mu))` becomes
-    /// `PiBar(mink(d, mu), mink(4, x)) V(mink(4, x))`, a compact full vector
-    /// `V(mink(d))` becomes `V(mink(4))`, and every hatted occurrence becomes zero.
+    /// `Π(mink(d, mu), mink(slice(d, 0, 4), x)) V(mink(slice(d, 0, 4), x))`, a
+    /// compact full vector `V(mink(d))` becomes `V(mink(slice(d, 0, 4)))`, and every
+    /// hatted occurrence becomes zero.
     /// Apply it once before [`SymbolicTensor::simplify_algebra`]; the scheme
     /// never creates new full occurrences of these vectors.
     ///
@@ -857,13 +1041,13 @@ impl BmhvSpaces {
     /// ```
     /// use idenso::dirac::BmhvSpaces;
     /// use idenso::tensor::SymbolicTensor;
-    /// use spenso::{network::tags::SPENSO_TAG, structure::representation::{Minkowski, RepName}};
+    /// use spenso::network::tags::SPENSO_TAG;
     /// use symbolica::{atom::{Atom, FunctionBuilder}, symbol};
     ///
     /// let (d, dh) = (symbol!("decl_doc::d"), symbol!("decl_doc::dh"));
     /// let spaces = BmhvSpaces::new(d, dh)?;
     /// let p = SPENSO_TAG.rank_one_tensor_symbol("decl_doc::p");
-    /// let phat = FunctionBuilder::new(p).add_arg(Minkowski {}.new_rep(dh).to_symbolic([])).finish();
+    /// let phat = FunctionBuilder::new(p).add_arg(spaces.hat_rep().to_symbolic([])).finish();
     /// let dot = spenso::network::library::symbolic::ETS.metric_literal(&phat, &phat);
     /// let declared = spaces.declare_four_dimensional(&SymbolicTensor::infer(dot)?, [p])?;
     /// assert_eq!(declared.expression(), &Atom::Zero);
@@ -890,13 +1074,11 @@ impl BmhvSpaces {
                 match space? {
                     LorentzSpace::Hat => Some(Atom::Zero),
                     LorentzSpace::Full => {
-                        let x = dummies.fresh_index().to_atom();
+                        let x = self.slot(LorentzSpace::Bar, dummies.fresh_index().to_atom());
+                        let barred = Self::vector_on(node, x.clone())?;
                         Some(
-                            Self::embedding(
-                                LorentzSpace::Bar,
-                                self.slot(LorentzSpace::Full, index.to_owned()),
-                                self.slot(LorentzSpace::Bar, x.clone()),
-                            ) * Self::with_last_argument(node, self.slot(LorentzSpace::Bar, x)),
+                            Self::embedding(self.slot(LorentzSpace::Full, index.to_owned()), x)
+                                * barred,
                         )
                     }
                     LorentzSpace::Bar => None,
@@ -904,7 +1086,7 @@ impl BmhvSpaces {
             } else {
                 match self.compact_space(last)?? {
                     LorentzSpace::Hat => Some(Atom::Zero),
-                    LorentzSpace::Full => Some(self.compact_vector_in(node, LorentzSpace::Bar)),
+                    LorentzSpace::Full => self.compact_vector_in(node, LorentzSpace::Bar),
                     LorentzSpace::Bar => None,
                 }
             }
@@ -957,11 +1139,12 @@ impl BmhvSpaces {
     /// Minkowski representation in its last argument. In every expanded term
     ///
     /// - a barred or hatted component becomes a full component through an
-    ///   embedding, `k(mink(4, x)) -> PiBar(mink(d, a), mink(4, x)) k(mink(d, a))`
-    ///   and `k(mink(dh, y)) -> PiHat(mink(d, a), mink(dh, y)) k(mink(d, a))`;
+    ///   embedding, `k(mink(b, x)) -> Π(mink(d, a), mink(b, x)) k(mink(d, a))` for
+    ///   the barred dimension `b = slice(d, 0, 4)` and the hatted one
+    ///   `b = slice(d, 4, dh)`;
     /// - a scalar product of compact vectors in the barred or hatted space,
-    ///   `g(k(mink(4)), q(mink(4)))` or its `dot` form, becomes the product of
-    ///   the components `k(mink(4, x)) q(mink(4, x))`, then as above;
+    ///   `g(k(mink(b)), q(mink(b)))` or its `dot` form, becomes the product of
+    ///   the components `k(mink(b, x)) q(mink(b, x))`, then as above;
     /// - a compact vector in a linear Lorentz port (a slash, epsilon, metric or
     ///   embedding) becomes a fresh slot contracted with the vector component.
     ///   These components can move through a matrix word. In a scalar function
@@ -986,20 +1169,21 @@ impl BmhvSpaces {
     /// ```
     /// use idenso::dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings};
     /// use idenso::tensor::{AlgebraSettings, SymbolicTensor};
-    /// use spenso::{network::{library::symbolic::ETS, tags::SPENSO_TAG}, structure::representation::{Minkowski, RepName}};
-    /// use symbolica::{atom::{FunctionBuilder, Symbol}, symbol};
+    /// use spenso::network::{library::symbolic::ETS, tags::SPENSO_TAG};
+    /// use spenso::structure::representation::{Minkowski, Representation};
+    /// use symbolica::{atom::{AtomCore, FunctionBuilder}, symbol};
     ///
     /// let (d, dh) = (symbol!("embed_doc::d"), symbol!("embed_doc::dh"));
     /// let spaces = BmhvSpaces::new(d, dh)?;
     /// let k = SPENSO_TAG.rank_one_tensor_symbol("embed_doc::k");
-    /// let compact = |dimension: Symbol| {
-    ///     FunctionBuilder::new(k).add_arg(Minkowski {}.new_rep(dimension).to_symbolic([])).finish()
+    /// let compact = |space: Representation<Minkowski>| {
+    ///     FunctionBuilder::new(k).add_arg(space.to_symbolic([])).finish()
     /// };
-    /// // khat^2 = k^a k^b PiHat(a, y) PiHat(b, y): only full components of k remain.
-    /// let khat = compact(dh);
+    /// // khat^2 = k^a k^b Π(a, y) Π(b, y): only full components of k remain.
+    /// let khat = compact(spaces.hat_rep());
     /// let square = SymbolicTensor::infer(ETS.metric_literal(&khat, &khat))?;
-    /// let embedded = spaces.embed_in_full_space(&square, [compact(d)])?;
-    /// assert!(!embedded.expression().to_string().contains("mink(embed_doc::dh))"));
+    /// let embedded = spaces.embed_in_full_space(&square, [compact(spaces.full_rep())])?;
+    /// assert!(!embedded.expression().contains(&khat));
     /// // The scheme's absorption rules undo the rewrite.
     /// let settings = AlgebraSettings {
     ///     gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces))),
@@ -1021,15 +1205,19 @@ impl BmhvSpaces {
     /// The physical projection `P`, the four-dimensional limit of an
     /// expression whose contractions are all carried out: every hatted object
     /// with an external index and every hatted external vector is set to zero,
-    /// `PiBar` identifies a full index with its barred part, and every remaining
-    /// full representation becomes four-dimensional. The scalars `d` and `dh`
-    /// are kept: `dh` from closed hatted cycles survives the projection.
+    /// the barred `Π` identifies a full index with its barred part, and every
+    /// remaining full or barred representation, `mink(d)` or
+    /// `mink(slice(d, 0, 4))`, becomes the native `mink(4)`: the result no longer
+    /// refers to the full space. The scalars `d` and `dh` are kept: `dh` from
+    /// closed hatted cycles survives the projection.
     ///
     /// # Errors
     ///
     /// [`BmhvError::OpenDummy`] if a full or hatted index is still summed,
     /// since the projection does not commute with contractions;
-    /// [`BmhvError::Tensor`] if the projected interface cannot be established.
+    /// [`BmhvError::ProjectedIndexCollision`] if two different free slots, such
+    /// as `mink(d, i)` and `mink(slice(d, 0, 4), i)`, would become the same native
+    /// slot; [`BmhvError::Tensor`] if the projected interface cannot be established.
     ///
     /// # Examples
     ///
@@ -1042,14 +1230,14 @@ impl BmhvSpaces {
     /// let (d, dh) = (symbol!("proj_doc::d"), symbol!("proj_doc::dh"));
     /// let spaces = BmhvSpaces::new(d, dh)?;
     /// let (mu, nu) = (Atom::var(symbol!("proj_doc::mu")), Atom::var(symbol!("proj_doc::nu")));
-    /// let full = Minkowski {}.new_rep(d);
-    /// let hat = Minkowski {}.new_rep(dh);
-    /// // g^{mu nu} + dh ghat^{mu nu}  ->  gbar^{mu nu}
-    /// let metric = ETS.metric_literal(full.to_symbolic([mu.clone()]), full.to_symbolic([nu.clone()]));
-    /// let projected = spaces.physical_projection(&SymbolicTensor::infer(metric)?)?;
-    /// let bar = Minkowski {}.new_rep(4);
-    /// assert_eq!(projected.expression(), &ETS.metric_literal(bar.to_symbolic([mu]), bar.to_symbolic([nu])));
-    /// # let _ = hat;
+    /// // The full and the barred metric both become the native g^{mu nu}.
+    /// let four = Minkowski {}.new_rep(4);
+    /// let expected = ETS.metric_literal(four.to_symbolic([mu.clone()]), four.to_symbolic([nu.clone()]));
+    /// for space in [spaces.full_rep(), spaces.bar_rep()] {
+    ///     let metric = ETS.metric_literal(space.to_symbolic([mu.clone()]), space.to_symbolic([nu.clone()]));
+    ///     let projected = spaces.physical_projection(&SymbolicTensor::infer(metric)?)?;
+    ///     assert_eq!(projected.expression(), &expected);
+    /// }
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn physical_projection(
@@ -1066,6 +1254,7 @@ impl BmhvSpaces {
                 epsilon_norm: None,
             },
         )?;
+        self.check_projected_interface(tensor)?;
         // Per expanded term (a product of sums repeats a free index once per
         // term): a term with a hatted external object vanishes, whatever else
         // it contains; a remaining summed full or hatted index is refused.
@@ -1102,26 +1291,26 @@ impl BmhvSpaces {
         }
         let projected = Atom::add_many(&kept);
         let projected = tensor.with_identity_result(projected, None)?;
-        // The full space becomes the barred one, in the payload and the ports.
-        let full = self.full;
+        // The full and the barred space become the native four-space, in the
+        // payload and the ports, and a slice within the barred space the same
+        // coordinates of the native one.
         let mapped = projected.map_representation_dimensions(|representation, dimension| {
             if representation.base() == LibraryRep::from(Minkowski {})
-                && matches!(dimension, AtomView::Var(variable) if variable.get_symbol() == full)
+                && let Ok(space) = Dimension::try_from(dimension)
+                && let Some(native) = self.native_dimension(space)
             {
-                Atom::num(4)
-            } else {
-                dimension.to_owned()
+                return native.to_symbolic();
             }
+            dimension.to_owned()
         })?;
-        // PiBar is now the identity of the barred space: a metric, or the
-        // component of the barred vector its second port holds.
+        // The barred `Π` is now the identity of the native space. Apply its
+        // identities to indices spelled like wildcards as well.
         let identified = mapped.expression.replace_map(|node, _, out| {
-            if let Some((LorentzSpace::Bar, first, second)) = self.embedding_parts(node) {
-                **out = if self.vector_space(second).is_some() {
-                    Self::with_last_argument(second, first.to_owned())
-                } else {
-                    ETS.metric_literal(first, second)
-                };
+            if let AtomView::Fun(function) = node
+                && function.get_symbol() == ETS.proj
+                && function.get_nargs() == 2
+            {
+                **out = ETS.proj_literal(function.get(0), function.get(1));
             }
         });
         let identified = mapped.with_identity_result(identified, None)?;
@@ -1132,9 +1321,73 @@ impl BmhvSpaces {
         })?)
     }
 
+    /// The dimension that replaces `dimension` in the physical projection: `4`
+    /// for the full and the barred space, and the same coordinates of the native
+    /// four-space for a slice within the barred space. `None` for a dimension
+    /// that the projection keeps.
+    fn native_dimension(&self, dimension: Dimension) -> Option<Dimension> {
+        let native = Dimension::Concrete(4);
+        if dimension == self.full_dim() {
+            return Some(native);
+        }
+        match dimension.relation(self.bar_dim()) {
+            SliceRelation::Same | SliceRelation::Within => {
+                native.slice(dimension.offset(), dimension.size()).ok()
+            }
+            _ => None,
+        }
+    }
+
+    /// Refuse an interface in which two free slots become the same native slot:
+    /// `Π(mink(d, i), mink(slice(d, 0, 4), i))` has two free indices, while
+    /// `g(mink(4, i), mink(4, i))` is a trace.
+    fn check_projected_interface(
+        &self,
+        tensor: &SymbolicTensor<PartialStructure>,
+    ) -> Result<(), BmhvError> {
+        let minkowski = LibraryRep::from(Minkowski {});
+        let mut projected = HashSet::new();
+        for slot in tensor.structure.logical_slots() {
+            let PartialIndex::Explicit(index) = slot.aind else {
+                continue;
+            };
+            let space = slot.rep();
+            if space.rep.base() != minkowski {
+                continue;
+            }
+            let dimension = self.native_dimension(space.dim).unwrap_or(space.dim);
+            let native = minkowski.new_rep(dimension).slot::<AbstractIndex, _>(index);
+            if !projected.insert(native) {
+                return Err(BmhvError::ProjectedIndexCollision(
+                    native.to_atom().to_canonical_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `node` is a fixed coordinate vector of the full space along a
+    /// hatted direction, as `δ(cind(5), mink(d))`.
+    fn is_hatted_basis_vector(&self, node: AtomView<'_>) -> bool {
+        let AtomView::Fun(function) = node else {
+            return false;
+        };
+        Self::is_basis_vector(node)
+            && function
+                .iter()
+                .last()
+                .is_some_and(|port| self.representation_space(port) == Some(LorentzSpace::Full))
+            && self
+                .compact_vector_in(node, LorentzSpace::Bar)
+                .is_some_and(|part| part.is_zero())
+    }
+
     /// Count explicit full and hatted slot multiplicities in one expanded term,
-    /// multiplying through positive integral powers so `V(mink(dh, a))^2` is
+    /// multiplying through positive integral powers so a hatted `V(mink(D, a))^2` is
     /// recognized as a summed index rather than a single free occurrence.
+    /// A hatted representation without an index, alone or as the port of a
+    /// compact vector, is an external hatted port, and so is a fixed coordinate
+    /// vector along a hatted direction.
     fn count_projection_slots<'a>(
         &self,
         node: AtomView<'a>,
@@ -1150,7 +1403,9 @@ impl BmhvSpaces {
             }
             return;
         }
-        if self.vector_space(node) == Some(LorentzSpace::Hat) {
+        if self.compact_space(node) == Some(Some(LorentzSpace::Hat))
+            || self.is_hatted_basis_vector(node)
+        {
             *hatted_external = true;
         }
         match node {

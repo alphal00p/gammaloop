@@ -1505,7 +1505,7 @@ where
         if factors.is_empty() {
             return Self::try_from_view_impl(
                 construction,
-                rep.dim.to_symbolic().as_view(),
+                rep.dim.size().to_symbolic().as_view(),
                 state.materialized(),
                 library,
                 function_library,

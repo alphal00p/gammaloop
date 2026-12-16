@@ -6,12 +6,16 @@ use crate::epsilon;
 use crate::representations::Bispinor;
 use crate::tensor::AlgebraSettings;
 use crate::test_support;
-use crate::{bis, gamma, gamma5};
+use crate::test_support::SlicedReps;
+use crate::{bis, gamma, gamma0, gamma5};
+use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::abstract_index::AIND_SYMBOLS;
+use spenso::structure::representation::Representation;
 use spenso::{chain, trace};
 use std::collections::HashMap;
 use symbolica::atom::{AtomCore, FunctionBuilder, Symbol};
-use symbolica::symbol;
+use symbolica::{function, symbol};
 
 fn name(label: &str) -> Symbol {
     symbol!(&format!("larin_test::{label}"))
@@ -211,4 +215,53 @@ fn a_weighted_pseudoscalar_in_an_open_word_lowers_with_its_coefficient() {
         canon(reduce(chain(&weight * &current))),
         canon(weight * reduce(chain(current)))
     );
+}
+
+#[test]
+fn insertions_need_a_space_with_the_physical_coordinates() {
+    let r = SlicedReps::new();
+    let slots = |space: Representation<Minkowski>| {
+        ["a", "b", "c", "e"].map(|label| space.to_symbolic([Atom::var(name(label))]))
+    };
+    let word = |slots: &[Atom; 4]| trace!(bis!(4); [gamma5!()].into_iter().chain(slots.iter().map(|s| gamma!(s))));
+    let physical = slots(r.physical);
+    assert_eq!(
+        reduce(word(&physical)).expand(),
+        Atom::num(4) * epsilon::epsilon(physical.iter())
+    );
+    let spacelike = word(&slots(r.extra4));
+    assert_eq!(reduce(spacelike.clone()), spacelike);
+}
+
+/// `gamma0` belongs to the physical four-space of the other matrices.
+#[test]
+fn gamma0_takes_the_physical_space_of_its_word() {
+    let r = SlicedReps::new();
+    let slots = |space: Representation<Minkowski>| {
+        ["a", "b", "c"].map(|label| space.to_symbolic([Atom::var(name(label))]))
+    };
+    let word = |slots: &[Atom]| trace!(bis!(4); [gamma5!(), gamma0!()].into_iter().chain(slots.iter().map(|s| gamma!(s))));
+    let native = test_support::test_initialize().mink4;
+    let reduced = |space: Representation<Minkowski>| reduce(word(&slots(space))).expand();
+    let expected = |space: Representation<Minkowski>| {
+        let time = function!(
+            ETS.delta,
+            function!(AIND_SYMBOLS.cind, 0),
+            space.to_symbolic([])
+        );
+        Atom::num(4) * epsilon::epsilon([time].iter().chain(&slots(space)))
+    };
+    for space in [native, r.physical] {
+        assert_eq!(reduced(space), expected(space));
+    }
+    // A four-space without the time direction, a larger space, and a word that
+    // mixes two physical spaces have no common insertion.
+    for space in [r.extra4, r.full] {
+        let word = word(&slots(space));
+        assert_eq!(reduce(word.clone()), word);
+    }
+    let [a, b, ..] = slots(r.physical);
+    let [.., c] = slots(native);
+    let mixed = word(&[a, b, c]);
+    assert_eq!(reduce(mixed.clone()), mixed);
 }

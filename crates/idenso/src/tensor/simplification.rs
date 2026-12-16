@@ -2,14 +2,13 @@
 //! Only changed regions are reconsidered. Arithmetic expansion and explicit
 //! notation undo remain separate APIs.
 
-use super::inference::{FactorIndexKeys, TensorInferenceError};
+use super::inference::{FactorIndexKeys, InterfaceInference, TensorInferenceError};
 use super::planning::PlanningNetwork;
 use super::{ContractSettings, SymbolicTensor};
 use crate::color::ColorSimplifySettings;
 use crate::dirac::{BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings};
 use crate::epsilon::{EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifierPass};
 use crate::representations::Bispinor;
-use spenso::network::library::symbolic::ETS;
 use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::partial::PartialStructure;
 use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
@@ -596,8 +595,9 @@ impl SymbolicTensor<PartialStructure> {
                                     .unwrap()
                                     .selects_identity_seed(value, observed);
                             }
-                            // A metric is a prerequisite, not the identity's seed.
-                            if matches!(value, AtomView::Fun(function) if function.get_symbol() == ETS.metric)
+                            // A metric or projection is a prerequisite, not the identity's seed.
+                            if matches!(value, AtomView::Fun(function)
+                                if InterfaceInference::is_pairing_head(function.get_symbol()))
                             {
                                 return false;
                             }

@@ -109,7 +109,15 @@ fn metric(space: LorentzSpace, left: &str, right: &str) -> Atom {
 }
 
 fn embedding(space: LorentzSpace, full: &str, sub: &str) -> Atom {
-    BmhvSpaces::embedding(space, slot(Full, full), slot(space, sub))
+    BmhvSpaces::embedding(slot(Full, full), slot(space, sub))
+}
+
+/// A barred expression with its spaces replaced by the native `mink(4)`, the
+/// target of the physical projection.
+fn native(expression: &Atom) -> Atom {
+    expression
+        .replace(spaces().dimension(Bar).to_pattern())
+        .with(Atom::num(4).to_pattern())
 }
 
 /// Canonical dummy labels, for comparisons with generated dummies.
@@ -567,7 +575,7 @@ fn assert_trace_matches(kinematics: &Kinematics, words: &[Vec<Spec>]) {
     let mut remaining = false;
     result.visitor(&mut |node| {
         remaining |= matches!(node, AtomView::Fun(f)
-            if f.get_symbol() == SPENSO_TAG.trace || f.get_symbol() == BMHV.bar || f.get_symbol() == BMHV.hat);
+            if f.get_symbol() == SPENSO_TAG.trace || f.get_symbol() == ETS.proj);
         !remaining
     });
     assert!(
@@ -690,7 +698,7 @@ fn metric_identities_through_embeddings() {
         &simplify(&metric(Full, "a", "a")),
         &Atom::var(spaces().full()),
     );
-    // k^2 = kbar^2 + khat^2 with g = PiBar PiBar + PiHat PiHat.
+    // k^2 = kbar^2 + khat^2 with g split into its barred and hatted parts.
     let split_metric = embedding(Bar, "a", "x") * embedding(Bar, "b", "x")
         + embedding(Hat, "a", "y") * embedding(Hat, "b", "y");
     let k = |name| full_vector_component("k", name);
@@ -699,16 +707,12 @@ fn metric_identities_through_embeddings() {
         &(ETS.metric_literal(vector("k", Bar), vector("k", Bar))
             + ETS.metric_literal(vector("k", Hat), vector("k", Hat))),
     );
-    // A full metric absorbs an embedding: g^{a b} PiBar(b, x) = PiBar(a, x).
+    // A full metric absorbs an embedding: g^{a b} Π(b, x) = Π(a, x).
     assert_same(
         &simplify(&(metric(Full, "a", "b") * embedding(Bar, "b", "x") * k("a"))),
-        &vector("k", Bar)
-            .replace(
-                LibraryRep::from(Minkowski {})
-                    .to_symbolic([Atom::num(4)])
-                    .to_pattern(),
-            )
-            .with(slot(Bar, "x").to_pattern()),
+        &FunctionBuilder::new(vector_symbol("k"))
+            .add_arg(slot(Bar, "x"))
+            .finish(),
     );
 }
 
@@ -971,7 +975,7 @@ fn levi_civita_lives_on_the_barred_subspace() {
                 .unwrap()
                 .into_expression(),
         ),
-        &canonical(&simplify(&expected)),
+        &canonical(&native(&simplify(&expected))),
     );
 }
 
@@ -988,26 +992,26 @@ fn physical_projection_keeps_four_dimensional_structures_and_the_tag() {
     // P g = gbar, P ghat = 0, the scalar dh survives.
     assert_same(
         &project(metric(Full, "mu", "nu")).unwrap(),
-        &metric(Bar, "mu", "nu"),
+        &native(&metric(Bar, "mu", "nu")),
     );
     assert_same(&project(metric(Hat, "mu", "nu")).unwrap(), &Atom::Zero);
     assert_same(
         &project(&dh * metric(Full, "mu", "nu")).unwrap(),
-        &(&dh * metric(Bar, "mu", "nu")),
+        &(&dh * native(&metric(Bar, "mu", "nu"))),
     );
-    // A free full index through PiBar becomes barred, PiHat vanishes.
+    // A free full index through the barred Π becomes barred, the hatted one vanishes.
     let g = |space, name| gamma!(slot(space, name));
     let split = simplify(&open(vec![g(Full, "mu"), gamma5!()]));
     assert_same(
         &project(split).unwrap(),
-        &open(vec![g(Bar, "mu"), gamma5!()]),
+        &native(&open(vec![g(Bar, "mu"), gamma5!()])),
     );
     // Hatted external momenta vanish, barred ones stay.
     let q = |space| gamma!(vector("q", space));
     assert_same(&project(open(vec![q(Full), q(Hat)])).unwrap(), &Atom::Zero);
     assert_same(
         &project(open(vec![q(Full), q(Bar)])).unwrap(),
-        &open(vec![q(Bar), q(Bar)]),
+        &native(&open(vec![q(Bar), q(Bar)])),
     );
     // An unevaluated hatted or full contraction is refused.
     for space in [Hat, Full] {
@@ -1017,7 +1021,7 @@ fn physical_projection_keeps_four_dimensional_structures_and_the_tag() {
     // A barred contraction commutes with the projection.
     assert_same(
         &project(open(vec![g(Bar, "a"), g(Bar, "a")])).unwrap(),
-        &open(vec![g(Bar, "a"), g(Bar, "a")]),
+        &native(&open(vec![g(Bar, "a"), g(Bar, "a")])),
     );
 }
 
@@ -1085,8 +1089,7 @@ fn embeddings_meet_their_partners_across_sums() {
     let result = simplify_with(&input, &minimal);
     let mut embedded = false;
     result.visitor(&mut |node| {
-        embedded |= BmhvSpaces::new(spaces().full(), spaces().hat())
-            .unwrap()
+        embedded |= spaces()
             .embedding_parts(node)
             .is_some_and(|(_, full, _)| full != slot(Full, "nu").as_view());
         true
@@ -1099,15 +1102,15 @@ fn embeddings_meet_their_partners_across_sums() {
 #[test]
 fn projection_reads_a_barred_vector_with_a_full_index_as_its_component() {
     test_initialize();
-    let pibar = BmhvSpaces::embedding(Bar, slot(Full, "mu"), vector("p", Bar));
+    let embedded = BmhvSpaces::embedding(slot(Full, "mu"), vector("p", Bar));
     let projected = spaces()
-        .physical_projection(&SymbolicTensor::infer(pibar).unwrap())
+        .physical_projection(&SymbolicTensor::infer(embedded).unwrap())
         .unwrap()
         .into_expression();
     let component = FunctionBuilder::new(vector_symbol("p"))
         .add_arg(slot(Bar, "mu"))
         .finish();
-    assert_same(&projected, &component);
+    assert_same(&projected, &native(&component));
 }
 
 #[test]
@@ -1161,7 +1164,7 @@ fn embedding_in_the_full_space_is_undone_by_the_scheme() {
         ]) * ETS.metric_literal(&khat, &khat),
         // free barred and hatted components, a barred embedding argument
         component(Bar, "x") * component(Hat, "y") * metric(Bar, "x", "z") * metric(Hat, "y", "w"),
-        BmhvSpaces::embedding(Bar, slot(Full, "mu"), kbar.clone()) * ETS.metric_literal(&kbar, &p),
+        BmhvSpaces::embedding(slot(Full, "mu"), kbar.clone()) * ETS.metric_literal(&kbar, &p),
         // the Levi-Civita tensor with a barred loop momentum
         FunctionBuilder::new(*EPSILON_SYMBOL)
             .add_arg(slot(Bar, "a"))
@@ -1504,12 +1507,15 @@ fn assert_dh_polynomial(family: &[Kinematics], expression: &Atom, words: &[Vec<S
 
 /// Whether `expression` mentions the full dimension `d` outside the full port
 /// of an embedding tensor (the only place the scheme leaves it in a Dirac
-/// result: a free full index of the word).
+/// result: a free full index of the word) and the names of its subspaces.
 fn leaves_full_dimension(expression: &Atom) -> bool {
     let spaces = spaces();
     let mut found = false;
     expression.visitor(&mut |node| {
-        if found || spaces.embedding_parts(node).is_some() {
+        if found
+            || spaces.embedding_parts(node).is_some()
+            || matches!(spaces.space(node), Some(Bar | Hat))
+        {
             return false;
         }
         found |= matches!(node, AtomView::Var(variable) if variable.get_symbol() == spaces.full());
@@ -1575,7 +1581,7 @@ fn four_plus_dh_a_chain_has_the_same_tag_alone_and_inside_a_chiral_trace() {
         g(Bar, "x"),
         projector(false),
     ]) * embedding(Bar, "c", "x");
-    // g^c PiBar(c, x) gbar^x is gbar^c gbar_c.
+    // g^c Π(c, x) gbar^x is gbar^c gbar_c.
     let words = [vec![
         Spec::Summed(Full, 0),
         Spec::Summed(Bar, 1),
@@ -1801,7 +1807,7 @@ fn four_plus_dh_projection_of_an_even_full_trace_is_the_barred_trace() {
         .unwrap()
         .into_expression();
     let barred = simplify_with(
-        &closed(names.iter().map(|name| g(Bar, name)).collect()),
+        &native(&closed(names.iter().map(|name| g(Bar, name)).collect())),
         &default_settings(),
     );
     assert_same(&canonical(&projected), &canonical(&barred));
@@ -2198,7 +2204,7 @@ fn bmhv_respects_evaluate_traces_false_and_chains_output() {
 }
 
 /// `physical_projection` counts explicit slot multiplicities through positive
-/// integral powers so `V(mink(dh, a))^2` and `V(mink(d, a))^2` fail with
+/// integral powers so hatted and full `V(mink(D, a))^2` fail with
 /// `OpenDummy`, while products of distinct free hatted slots still project to 0.
 #[test]
 fn physical_projection_rejects_summed_indices_in_powers() {
@@ -2257,3 +2263,5 @@ fn precollected_pure_full_trace_uses_four_plus_dh_in_bmhv() {
 }
 
 mod embedding_scope;
+
+mod projection;

@@ -1,4 +1,3 @@
-use spenso::network::library::symbolic::ETS;
 use spenso::structure::partial::{PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, RepName};
 use spenso::structure::slot::{DualSlotTo, IsAbstractSlot, SlotMatcher};
@@ -6,7 +5,7 @@ use std::sync::Arc;
 use symbolica::atom::{Atom, AtomCore, AtomView};
 
 use super::SymbolicTensor;
-use super::inference::TensorInferenceError;
+use super::inference::{InterfaceInference, TensorInferenceError};
 use super::simplification::observation::DomainObservations;
 use crate::shorthands::schoonschip::{
     DotNormalizer, ReductionStatus, SimplificationCandidates, SlotContraction,
@@ -129,7 +128,8 @@ impl SymbolicTensor<PartialStructure> {
         if candidates.complete && candidates.traversal_complete {
             if !settings.collect_chains
                 && !settings.collect_traces
-                && !(settings.metrics && (candidates.symbols[17] || candidates.symbols[5]))
+                && !(settings.metrics
+                    && (candidates.symbols[17] || candidates.symbols[26] || candidates.symbols[5]))
                 && !(settings.rank_one && candidates.dots)
                 && !candidates.brackets
             {
@@ -547,8 +547,8 @@ impl SymbolicTensor<PartialStructure> {
         Ok((result, notation_only))
     }
 
-    /// A metric whose two ports are both external to the whole domain is
-    /// terminal: no factor can absorb it, even when other factors carry
+    /// A metric or projection whose two ports are both external to the whole
+    /// domain is terminal: no factor can absorb it, even when other factors carry
     /// internal dummies. With no vector source either, nothing is left to
     /// contract.
     pub(crate) fn only_external_metric_sources(&self, settings: ContractSettings<'_>) -> bool {
@@ -571,7 +571,7 @@ impl SymbolicTensor<PartialStructure> {
         let mut terminal = true;
         self.expression.visitor(&mut |node| {
             if let AtomView::Fun(metric) = node
-                && metric.get_symbol() == ETS.metric
+                && InterfaceInference::is_pairing_head(metric.get_symbol())
             {
                 terminal &= metric
                     .iter()
@@ -790,6 +790,8 @@ mod factorized_tests;
 mod minimal_tests;
 #[cfg(test)]
 mod network_tests;
+#[cfg(test)]
+mod projection_tests;
 
 #[cfg(test)]
 pub mod test {

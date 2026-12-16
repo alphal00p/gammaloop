@@ -104,6 +104,12 @@ pub fn epsilon4<'a, 'b, 'c, 'd>(
 ///   `Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = +4i ε^{μνρσ}`, Minkowski `ε ε = −det g`.
 ///
 /// Euclidean and color Levi-Civita tensors always contract with `+det g`.
+///
+/// The convention fixes a component along the time axis. A Minkowski slice
+/// that contains this axis follows it, so `mink(slice(d,0,4))` behaves as
+/// `mink(4)`. On a purely spacelike slice the tensor is real, and contracts
+/// with the sign of the determinant of that slice's metric: `+det g` in four
+/// dimensions and `−det g` in three.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum EpsilonConvention {
     /// FORM convention: `ε^{0123} = −i`, `Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = +4 ε^{μνρσ}`,
@@ -154,14 +160,25 @@ impl EpsilonConvention {
         }
     }
 
-    /// Pair-contraction sign for `rep`: Minkowski uses [`Self::minkowski_pair_sign`],
-    /// while Euclidean and color representations always use `+1`.
-    pub(crate) fn pair_sign_for(self, rep: LibraryRep) -> i64 {
-        if rep == LibraryRep::from(Minkowski {}) {
-            self.minkowski_pair_sign()
-        } else {
-            1
+    /// Pair-contraction sign for `representation`: Minkowski spaces with a time
+    /// axis use [`Self::minkowski_pair_sign`], and their purely spacelike slices
+    /// the sign of their metric determinant. Euclidean and color representations
+    /// always use `+1`. `None` if the metric signs of a slice are not known.
+    pub(crate) fn pair_sign_for(self, representation: Representation<LibraryRep>) -> Option<i64> {
+        if representation.rep != LibraryRep::from(Minkowski {}) {
+            return Some(1);
         }
+        if representation.dim.offset() == Dimension::Concrete(0) {
+            return Some(self.minkowski_pair_sign());
+        }
+        let signs = representation.negative().ok()?;
+        Some(if signs.contains(&false) {
+            self.minkowski_pair_sign()
+        } else if signs.len().is_multiple_of(2) {
+            1
+        } else {
+            -1
+        })
     }
 }
 
@@ -253,9 +270,7 @@ impl EpsilonSimplifierPass {
             _ => return None,
         };
         let (arguments, representation) = Self::epsilon_args(epsilon)?;
-        let Dimension::Concrete(dimension) = representation.dim else {
-            return None;
-        };
+        let dimension = usize::try_from(representation.dim).ok()?;
         if !representation.rep.is_self_dual() || arguments.len() > dimension {
             return None;
         }
@@ -266,7 +281,7 @@ impl EpsilonSimplifierPass {
                 return None;
             }
         }
-        let sign = convention.pair_sign_for(representation.rep);
+        let sign = convention.pair_sign_for(representation)?;
         let norm =
             (0..arguments.len()).fold(Atom::num(sign), |norm, n| norm * Atom::num(dimension - n));
         Some(norm.pow(-1))
@@ -360,7 +375,7 @@ impl EpsilonSimplifierPass {
         if !representation.rep.is_self_dual() {
             return None;
         }
-        let sign = convention.pair_sign_for(representation.rep);
+        let sign = convention.pair_sign_for(representation)?;
 
         Some(
             Atom::num(sign)
@@ -402,7 +417,9 @@ impl EpsilonSimplifierPass {
                     continue;
                 }
 
-                let sign = convention.pair_sign_for(left_rep.rep);
+                let Some(sign) = convention.pair_sign_for(left_rep) else {
+                    continue;
+                };
                 let determinant =
                     Atom::num(sign) * Self::metric_determinant(&left_args, &right_args);
                 let spectators =
@@ -519,7 +536,7 @@ impl EpsilonSimplifierPass {
         }
         let representation = representation?;
         if !representation.rep.is_self_dual()
-            && representation.dim != Dimension::Concrete(args.len())
+            && representation.dim.size() != Dimension::Concrete(args.len())
         {
             return None;
         }
@@ -534,12 +551,15 @@ mod test {
         g, mink,
         network::{library::symbolic::ETS, parsing::AtomStructureExt, tags::SPENSO_TAG},
         p, q,
-        structure::partial::PartialStructure,
+        structure::{
+            partial::PartialStructure,
+            representation::{Minkowski, Representation},
+        },
         trace,
     };
     use symbolica::{
         atom::{Atom, AtomCore, AtomView, FunctionBuilder},
-        parse,
+        parse, symbol,
     };
     use symbolica_utils::AtomPrintExt;
 
@@ -547,7 +567,7 @@ mod test {
         dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings, KksTrace, Larin},
         epsilon as eps, gamma, gamma5,
         tensor::{AlgebraSettings, SymbolicTensor},
-        test_support::test_initialize,
+        test_support::{SlicedReps, test_initialize},
     };
 
     use super::{
@@ -775,6 +795,75 @@ mod test {
             let expression = epsilon.clone().pow(parse!(exponent));
             assert_eq!(expression.simplify_epsilon(), expression);
         }
+    }
+
+    /// Four distinct slots `prefix0..prefix3` of one space.
+    fn four_slots(space: Representation<Minkowski>, prefix: &str) -> [Atom; 4] {
+        std::array::from_fn(|i| {
+            space.to_symbolic([Atom::var(symbol!(&format!("sliced_epsilon::{prefix}{i}")))])
+        })
+    }
+
+    #[test]
+    fn epsilon_on_a_slice_contracts_with_its_own_determinant() {
+        let r = SlicedReps::new();
+        let four = test_initialize().mink4;
+        for convention in [
+            EpsilonConvention::ImaginaryMinus,
+            EpsilonConvention::ImaginaryPlus,
+            EpsilonConvention::RealPlus,
+            EpsilonConvention::RealMinus,
+        ] {
+            // The slice with signature (+,-,-,-) has the determinant of
+            // mink(4), so it follows the convention; (-,-,-,-) has +1.
+            for (space, sign) in [
+                (four, convention.minkowski_pair_sign()),
+                (r.physical, convention.minkowski_pair_sign()),
+                (r.extra4, 1),
+            ] {
+                let [a, b, c, d] = &four_slots(space, "a");
+                let [e, f, ..] = &four_slots(space, "e");
+                let simplify =
+                    |value: Atom| value.simplify_epsilon_with_convention(convention).expand();
+                assert_eq!(
+                    simplify(epsilon4(a, b, c, d).pow(2)),
+                    Atom::num(24 * sign),
+                    "{space} {convention:?}"
+                );
+                assert_eq!(
+                    simplify(epsilon4(a, b, c, d).pow(-2)),
+                    Atom::num(24 * sign).pow(-1)
+                );
+                assert_eq!(
+                    simplify(epsilon4(a, b, c, d) * epsilon4(a, b, e, f)),
+                    (Atom::num(2 * sign) * (g!(c, e) * g!(d, f) - g!(c, f) * g!(d, e))).expand(),
+                    "{space} {convention:?}"
+                );
+            }
+            // Three spacelike coordinates have determinant -1.
+            let space = four.slice(1, 3).unwrap();
+            let [a, b, c, _] = &four_slots(space, "a");
+            assert_eq!(
+                eps!(a, b, c)
+                    .pow(2)
+                    .simplify_epsilon_with_convention(convention),
+                Atom::num(-6)
+            );
+        }
+    }
+
+    #[test]
+    fn epsilons_on_different_or_undecided_slices_do_not_contract() {
+        let r = SlicedReps::new();
+        let [a, b, c, d] = &four_slots(r.physical, "a");
+        let [e, f, h, i] = &four_slots(r.extra4, "a");
+        let distinct = epsilon4(a, b, c, d) * epsilon4(e, f, h, i);
+        assert_eq!(distinct.simplify_epsilon(), distinct);
+        // The metric signs of a slice at an unknown offset are unknown.
+        let offset = symbol!("sliced_epsilon::n");
+        let [a, b, c, d] = &four_slots(r.full.slice(offset, 4).unwrap(), "a");
+        let undecided = epsilon4(a, b, c, d).pow(2);
+        assert_eq!(undecided.simplify_epsilon(), undecided);
     }
 
     #[test]

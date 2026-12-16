@@ -2,6 +2,7 @@ mod analysis;
 #[cfg(test)]
 mod api;
 mod normalize_dots;
+mod projection;
 mod settings;
 mod slot_contraction;
 mod with_settings;
