@@ -33,16 +33,20 @@ export async function inspect(doc = document, request = null, widgetFrame = fals
   assert(svg && svg.linnetSelection !== undefined, 'native SVG controls did not initialize');
   assert(svg.querySelectorAll('.linnet-viewport').length === 1, 'viewport must initialize once');
   assert(Boolean(doc.body?.hasAttribute('data-linnet-frame-owner')) === widgetFrame, 'wrong display owner');
-  if (widgetFrame) {
-    const row = svg.previousElementSibling;
-    assert(row?.classList.contains('linnet-control-row'), 'graph must own a separate control row');
-    assert(row.querySelectorAll('.linnet-toolbar').length === 1, 'toolbar must initialize once');
-    assert(!svg.querySelector('.linnet-toolbar'), 'toolbar must not cover graph labels');
-    assert(box(row).bottom <= box(svg).top + 1, 'control row overlaps graph labels');
-  } else {
-    assert(svg.querySelectorAll('.linnet-toolbar').length === 1, 'standalone toolbar must initialize once');
-    assert(!doc.querySelector('.linnet-control-row'), 'standalone controls must remain in the SVG');
-  }
+  // Widget frames and standalone documents share the floating corner overlay:
+  // navigation stays inside the SVG and reserves no height above it.
+  const display = widgetFrame ? 'widget' : 'standalone';
+  assert(svg.querySelectorAll('.linnet-toolbar').length === 1, `${display} toolbar must initialize once`);
+  assert(!doc.querySelector('.linnet-control-row'), `${display} controls must remain in the SVG`);
+  const controls = svg.querySelector('.linnet-toolbar');
+  assert(controls.parentElement.localName === 'foreignObject' && controls.closest('svg') === svg,
+    `${display} toolbar must float in the graph's own corner overlay`);
+  const toolbar = box(controls), outer = box(svg);
+  assert(toolbar.top >= outer.top - .5 && toolbar.top <= outer.top + 8
+    && toolbar.bottom <= outer.top + 30
+    && toolbar.right <= outer.right + .5 && outer.right - toolbar.right <= 8
+    && toolbar.left >= outer.left - .5,
+    `${display} toolbar left the SVG top-right corner: ${JSON.stringify({toolbar, outer})}`);
   const labels = [...svg.querySelectorAll('.linnet-math-label')];
   assert(labels.length === 9, `lost native labels: ${labels.length}`);
   const diagnostic = {labels:[],regressions:[]};

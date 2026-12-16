@@ -45,19 +45,13 @@ with app.setup(hide_code=True):
     # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     # SOFTWARE.
-    from collections import Counter
-
     import marimo as mo
     from symbolica import S
     from symbolica.community.graph import Bridges
     from symbolica.community.hepkit import (
-        Loops,
         Model,
-        Naming,
-        NumeratorOptions,
         Restrict,
         TopologyRules,
-        Veto,
     )
     from symbolica.community.tensor import TensorExpression
 
@@ -71,7 +65,8 @@ def _():
     **one massless quark flavor**, represented by the down quark.
     Include three- and four-gluon vertices, quark loops, and ghost loops.
     Keep self-energy insertions and exclude tadpoles and reducible graphs.
-    Each dropdown entry selects a topology with its particle assignment.
+    Select any topology and particle assignment in the interactive explorer
+    below to inspect and reduce its numerator.
     """)
     return
 
@@ -105,69 +100,31 @@ def _():
 
     process = model.process(["g"], ["g"])
     _request = process.amplitude(
-        loops=Loops.total(4),
+        loops=4,
         restrict=Restrict().exclude_particles(["u", "c", "s", "t", "b"]),
-        topology=TopologyRules(
-            bridges=Bridges.one_pi_in_loops(),
-            self_energies=Veto.all(),
-            tadpoles=Veto.all(),
-            snails=Veto.massless(),
-        ),
+        topology=TopologyRules.amputated(bridges=Bridges.one_pi_in_loops()),
     )
-    generation_result = _request.generate().build(
-        NumeratorOptions(naming=Naming.named("D"))
-    )
-    generation_result.report
+    generation_result = _request.build(naming="D")
+    process
     return generation_result, model, process
 
 
 @app.cell
-def _(process):
-    process
-    return
-
-
-@app.cell(hide_code=True)
 def _(generation_result):
-    mo.stop(
-        not generation_result.report.completed,
-        mo.md("Generation was interrupted. Rerun the generation cell to continue."),
-    )
-    _diagrams = generation_result.diagrams
-    mo.stop(
-        not _diagrams, mo.md("No four-loop gluon propagator graphs were generated.")
-    )
-    _options = {}
-    for _index, _diagram in enumerate(_diagrams):
-        _counts = Counter(edge.particle_name for edge in _diagram.internal_edges)
-        _content = ", ".join(
-            f"{count} {particle}" for particle, count in sorted(_counts.items())
-        )
-        _options[f"{_index + 1}: {_diagram.name} — {_content}"] = _index
-    topology_choice = mo.ui.dropdown(
-        options=_options,
-        value=next(iter(_options)),
-        allow_select_none=False,
-        searchable=True,
-        full_width=True,
-        label="Topology",
-    )
-    mo.vstack(
-        [
-            mo.md(
-                f"Generated **{len(_diagrams):,} graphs**. "
-                "Search by graph name or internal particle content."
-            ),
-            topology_choice,
-        ]
-    )
-    return (topology_choice,)
+    explorer = generation_result.widget(selected=0)
+    explorer
+    return (explorer,)
 
 
 @app.cell
-def _(generation_result, topology_choice):
-    diagram = generation_result[topology_choice.value]
-    diagram
+def _(explorer):
+    diagram = explorer.value
+    mo.stop(
+        diagram is None,
+        mo.md(
+            "Select a dressing in the explorer above to inspect and reduce its numerator."
+        ),
+    )
     return (diagram,)
 
 

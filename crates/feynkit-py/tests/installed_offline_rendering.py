@@ -109,6 +109,162 @@ def check_render_snapshot(value):
     assert drawing._mime_() == ("text/html", html)
 
 
+def drawn_edges(view):
+    """Inspection details of an offline snapshot, one per drawn edge or opened half."""
+    svg = external_metrics_snapshot(view).to_svg()
+    assert external_metrics_snapshot(view).to_svg() == svg
+    edges = {}
+    for element in ET.fromstring(svg).iter():
+        if element.attrib.get("data-linnet-kind") in {"edge", "halfedge"}:
+            detail = json.loads(element.attrib["data-linnet-detail"])
+            edges.setdefault(detail["name"], detail)
+    assert edges
+    return edges
+
+
+def leg_snapshot(edges):
+    """Each physical leg's particle, flow orientation and open end, by external state."""
+    return {
+        (detail["external-state"], detail["external-index"]): (
+            detail["particle"],
+            detail["orientation"],
+            detail["source"] is None,
+            detail["sink"] is None,
+        )
+        for detail in edges.values()
+        if "external-state" in detail
+    }
+
+
+def check_particle_flow(model, edges):
+    """Directed lines follow the particle flow, exactly as in a finalized diagram."""
+    for detail in edges.values():
+        particle = model.particle(detail["particle"])
+        if detail["orientation"] != "undirected":
+            expected = "reversed" if particle.is_antiparticle else "default"
+            assert detail["orientation"] == expected, detail
+
+
+def check_staged_snapshots():
+    """Skeletons, prepared and signed routed geometries before numerators."""
+    standard_model = hep.Model.standard_model()
+    for incoming, outgoing in ((["u", "u~"], ["g", "g"]), (["e-", "e+"], ["a", "a"])):
+        discovered = (
+            standard_model.process(incoming, outgoing)
+            .amplitude(loops=hep.Loops.total(0))
+            .generate()
+        )
+        names = incoming + outgoing
+        # Incoming legs enter their vertex; outgoing legs leave it.
+        expected = {
+            (state, index): (name, state == "incoming", state == "outgoing")
+            for index, name in enumerate(names)
+            for state in ["incoming" if index < len(incoming) else "outgoing"]
+        }
+        for skeleton in discovered.skeletons:
+            edges = drawn_edges(skeleton.render())
+            legs = leg_snapshot(edges)
+            assert {key: (p, s, t) for key, (p, _, s, t) in legs.items()} == expected
+            assert {detail["orientation"] for detail in edges.values()} == {
+                "undirected"
+            }
+        routed = discovered.route(naming="T")
+        built = routed.numerators()
+        assert len(discovered) == len(routed) == len(built) > 0
+        charged = 0
+        geometries = [routed[index] for index in range(len(routed))]
+        for prepared, geometry, diagram in zip(discovered, geometries, built):
+            stages = [
+                drawn_edges(prepared.render()),
+                drawn_edges(geometry.render()),
+                drawn_edges(diagram.render()),
+            ]
+            # The incoming antifermion keeps its physical label and reversed arrow.
+            legs = [leg_snapshot(edges) for edges in stages]
+            assert legs[0] == legs[1] == legs[2], legs
+            assert {key: (p, s, t) for key, (p, _, s, t) in legs[0].items()} == expected
+            for edges in stages:
+                check_particle_flow(standard_model, edges)
+            charged += sum(o != "undirected" for _, o, _, _ in legs[0].values())
+            # Routed drawings carry the finalized graph's own half-edges.
+            routed_edges = stages[1].values()
+            hedges = [
+                detail[end]
+                for detail in routed_edges
+                for end in ("source-hedge", "sink-hedge")
+                if detail[end] is not None
+            ]
+            assert all(isinstance(hedge, int) for hedge in hedges)
+            assert len(set(hedges)) == len(hedges) == sum(
+                (detail["source"] is not None) + (detail["sink"] is not None)
+                for detail in routed_edges
+            )
+        assert charged == 2 * len(built)
+
+    scalar_model = hep.Model.phi3()
+    vetoes = dict(
+        bridges=hep.Bridges.one_pi_in_loops(),
+        self_energies=hep.Veto.all(),
+        tadpoles=hep.Veto.all(),
+        snails=hep.Veto.massless(),
+    )
+    sewn = (
+        scalar_model.process(["phi"], ["phi", "phi"])
+        .cross_section(
+            loops=hep.Loops.forward(1),
+            topology=hep.TopologyRules(max_vertices=2, self_loops=True, **vetoes),
+            cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)),
+        )
+        .generate()
+        .route(naming="X")[0]
+    )
+    unsplit = drawn_edges(
+        sewn.render(style=hep.DiagramStyle(split_initial_state=False))
+    )
+    split = drawn_edges(sewn.render(style=hep.DiagramStyle(split_initial_state=True)))
+    sewn_names = [
+        name
+        for name, detail in unsplit.items()
+        if "external-state" in detail
+        and detail["source"] is not None
+        and detail["sink"] is not None
+    ]
+    assert sewn_names
+    for name in sewn_names:
+        assert name not in split
+        for half in ("source", "sink"):
+            opened = split[f"{name}-{half}"]
+            # Opening keeps the sewn edge's inspection identity and half-edges.
+            for key in ("edge", "source-hedge", "sink-hedge", "external-state"):
+                assert opened[key] == unsplit[name][key], (key, opened)
+    assert len(split) == len(unsplit) + len(sewn_names)
+
+    triangle = (
+        scalar_model.process(["phi"], ["phi", "phi"])
+        .amplitude(loops=hep.Loops.total(1), topology=hep.TopologyRules(**vetoes))
+        .generate()
+    )
+    default = triangle.route(naming="L")[0]
+
+    def carriers(geometry):
+        edges = drawn_edges(geometry.render())
+        return {detail["edge"] for detail in edges.values() if detail["is_lmb"]}, edges
+
+    default_carriers, edges = carriers(default)
+    assert default_carriers == set(default.loop_momentum_basis.loop_edges)
+    chosen = next(
+        detail["edge"]
+        for detail in edges.values()
+        if "external-state" not in detail and detail["edge"] not in default_carriers
+    )
+    pinned = triangle.route(
+        naming="L", loop_momentum_bases=[(default.name, [chosen])]
+    )[0]
+    assert pinned.name == default.name
+    assert pinned.loop_momentum_basis.loop_edges == [chosen]
+    assert carriers(pinned)[0] == {chosen}
+
+
 try:
     # Constructor signatures, documented properties, and early errors make
     # settings discoverable without importing the optional graph bindings.
@@ -184,24 +340,27 @@ try:
         assert float(figure.attrib["width"]) == float(
             figure.attrib["viewBox"].split()[2]
         )
-    # Process geometry must keep the large interaction blob and visible legs.
+    # Process geometry keeps the compact default interaction blob (r = 1.15 -> ~15.5pt)
+    # and respects explicit enlarged node_radius overrides while keeping visible legs.
     # Check the rendered SVG: seed-only checks miss pins lost during layout.
     ns = "{http://www.w3.org/2000/svg}"
-    for incoming, outgoing, config in (
-        (["g"], ["g"], render.RenderSettings()),
-        (["u", "u~"], ["u", "u~"], render.RenderSettings()),
-        (["g", "g"], ["g", "g", "g"], render.RenderSettings()),
-        (["u"] * 4, [], render.RenderSettings()),
-        ([], ["u"] * 4, render.RenderSettings()),
+    for incoming, outgoing, config, min_radius in (
+        (["g"], ["g"], render.RenderSettings(), 14),
+        (["u", "u~"], ["u", "u~"], render.RenderSettings(), 14),
+        (["g", "g"], ["g", "g", "g"], render.RenderSettings(), 14),
+        (["u"] * 4, [], render.RenderSettings(), 14),
+        ([], ["u"] * 4, render.RenderSettings(), 14),
         (
             ["u", "u~"],
             ["u", "u~"],
             render.RenderSettings(drawing=render.DrawOptions(node_radius=5)),
+            60,
         ),
         (
             ["u", "u~"],
             ["u", "u~"],
             render.RenderSettings(drawing=render.DrawOptions(node_radius=6)),
+            75,
         ),
     ):
         drawing = ET.fromstring(
@@ -211,7 +370,7 @@ try:
         )
         blob = drawing.find(ns + "circle")
         cx, cy, radius = (float(blob.attrib[k]) for k in ("cx", "cy", "r"))
-        assert radius >= 45, radius
+        assert radius >= min_radius, (radius, min_radius)
         paths = [p for p in drawing.findall(ns + "path") if p.get("fill") == "none"]
         # A straight particle line can be emitted as several cubic segments.
         legs = []
@@ -603,6 +762,7 @@ try:
                 edge = edges[detail["edge"]]
                 assert (detail["source"], detail["sink"]) == (edge.source, edge.target)
                 assert detail["particle"] == edge.particle_name
+    check_staged_snapshots()
     custom = json.loads(scalar.to_json())
     custom["particles"][0]["typstname"] = "alpha_1"
     custom["particles"][0]["antitypstname"] = "alpha_1"

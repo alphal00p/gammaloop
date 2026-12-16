@@ -865,7 +865,9 @@ pub struct FeynmanDiagram {
     model: Arc<Model>,
     id: OnceCell<DiagramId>,
     name: Option<String>,
-    graph: HedgeGraph<DiagramEdge, DiagramVertex>,
+    // Shared so cloning a built diagram does not copy its graph; edits go
+    // through `Arc::make_mut`, which copies only while the graph is shared.
+    graph: Arc<HedgeGraph<DiagramEdge, DiagramVertex>>,
     symmetry_factor: u128,
     overall_factor: Atom,
     numerator: DiagramNumerator,
@@ -1072,10 +1074,10 @@ impl FeynmanDiagram {
         vertices: impl IntoIterator<Item = (VertexId, Arc<SymbolicTensor<PartialStructure>>)>,
         edges: impl IntoIterator<Item = (EdgeId, Arc<SymbolicTensor<PartialStructure>>)>,
     ) -> Result<Self, DiagramError> {
-        self.validation.take();
+        let validated = self.validation.take().is_some();
         for (vertex, numerator) in vertices {
             let node = self.vertex_node(vertex)?;
-            self.graph[node].numerator = numerator;
+            Arc::make_mut(&mut self.graph)[node].numerator = numerator;
         }
         for (edge, numerator) in edges {
             if edge.0 >= self.graph.n_edges() {
@@ -1084,11 +1086,30 @@ impl FeynmanDiagram {
                     edges: self.graph.n_edges(),
                 });
             }
-            self.graph[EdgeIndex(edge.0)].numerator = numerator;
+            Arc::make_mut(&mut self.graph)[EdgeIndex(edge.0)].numerator = numerator;
         }
         self.numerator = DiagramNumerator::default();
-        self.validate()?;
+        if validated {
+            // Every other check of `validate` passed and ignores the fragments.
+            self.validate_fragments()?;
+            let _ = self.validation.set(());
+        } else {
+            self.validate()?;
+        }
         Ok(self)
+    }
+
+    /// The checks of [`Self::validate`] that read the fragments of a diagram
+    /// with a derived aggregate: external edges carry no numerator.
+    fn validate_fragments(&self) -> Result<(), DiagramError> {
+        debug_assert!(matches!(self.numerator, DiagramNumerator::Derived(_)));
+        match self
+            .edges()
+            .find(|(_, _, edge)| edge.external.is_some() && !is_unit(&edge.numerator))
+        {
+            Some((edge, _, _)) => Err(DiagramError::ExternalEdgeNumerator { edge: edge.0 }),
+            None => Ok(()),
+        }
     }
 
     /// Product of internal quadratic propagators in GammaLoop's tagged form.
@@ -1269,7 +1290,9 @@ impl FeynmanDiagram {
         let mut edge_structure_changed = false;
         let mut vertex_numerator_changed = false;
         let mut edge_numerator_changed = false;
-        diagram.graph = diagram.graph.map_result(
+        let mut vertex_handle_replaced = false;
+        let mut edge_handle_replaced = false;
+        diagram.graph = Arc::new(Arc::unwrap_or_clone(diagram.graph).map_result(
             |_, id, vertex| {
                 let mapped = map_vertex(VertexId(id.0), &vertex);
                 if let Some(interaction) = mapped.interaction {
@@ -1277,6 +1300,7 @@ impl FeynmanDiagram {
                 }
                 vertex_structure_changed |= !vertex.same_structure(&mapped);
                 vertex_numerator_changed |= vertex.numerator != mapped.numerator;
+                vertex_handle_replaced |= !Arc::ptr_eq(&vertex.numerator, &mapped.numerator);
                 Ok::<_, DiagramError>(mapped)
             },
             |_, _, _, id, edge| {
@@ -1284,19 +1308,24 @@ impl FeynmanDiagram {
                 self.model.particle_by_id(mapped.particle)?;
                 edge_structure_changed |= !edge.data.same_structure(&mapped);
                 edge_numerator_changed |= edge.data.numerator != mapped.numerator;
+                edge_handle_replaced |= !Arc::ptr_eq(&edge.data.numerator, &mapped.numerator);
                 Ok(edge.map(|_| mapped))
             },
             |_, data| Ok(data),
-        )?;
+        )?);
         if vertex_structure_changed || edge_structure_changed {
             diagram.id.take();
         }
-        if (vertex_numerator_changed || edge_numerator_changed)
-            && matches!(self.numerator, DiagramNumerator::Derived(_))
-        {
-            // Mapping is not an aggregate replacement: preserve the old value
-            // so validation still detects inconsistent fragment edits.
-            diagram.numerator = DiagramNumerator::Explicit(self.numerator()?.clone());
+        if matches!(self.numerator, DiagramNumerator::Derived(_)) {
+            if vertex_numerator_changed || edge_numerator_changed {
+                // Mapping is not an aggregate replacement: preserve the old value
+                // so validation still detects inconsistent fragment edits.
+                diagram.numerator = DiagramNumerator::Explicit(self.numerator()?.clone());
+            } else if vertex_handle_replaced || edge_handle_replaced {
+                // Equal-valued replacement handles can carry different contracted-index
+                // collision history; recompose the derived aggregate from the new fragments.
+                diagram.numerator = DiagramNumerator::default();
+            }
         }
         Ok(diagram)
     }
@@ -3053,7 +3082,7 @@ impl FeynmanDiagram {
                             external: edge.external.clone(),
                             is_dummy: edge.is_dummy,
                             orientation: linnet::half_edge::EdgeAccessors::orientation(
-                                &self.graph,
+                                &*self.graph,
                                 EdgeIndex(id.0),
                             ),
                             particle: edge.particle,
@@ -3387,8 +3416,8 @@ impl FeynmanDiagramBuilder {
             symmetry_factor: 1,
             overall_factor: Atom::one(),
             numerator: None,
-            numerator_prefactor: SymbolicTensor::infer(Atom::one()).expect("literal one is scalar"),
-            projector: SymbolicTensor::infer(Atom::one()).expect("literal one is scalar"),
+            numerator_prefactor: (**ONE).clone(),
+            projector: (**ONE).clone(),
             loop_momentum_basis: None,
             canonical_loop_momentum_basis: false,
             canonical_routing_cache: None,
@@ -6535,11 +6564,9 @@ mod tests {
         let mut pending = builder.build().unwrap();
         let merged = pending.graph[NodeIndex(0)].clone();
         // Ties keep the first node, so `v1` is absorbed and `v2` fills its slot.
-        pending
-            .graph
-            .identify_nodes(&[NodeIndex(0), NodeIndex(1)], merged);
+        Arc::make_mut(&mut pending.graph).identify_nodes(&[NodeIndex(0), NodeIndex(1)], merged);
         let mut compacted = pending.clone();
-        let remap = compacted.graph.compact();
+        let remap = Arc::make_mut(&mut compacted.graph).compact();
 
         let name = |diagram: &FeynmanDiagram, vertex| {
             diagram.vertex(VertexId(vertex)).map(|v| v.name.clone())
@@ -8148,8 +8175,7 @@ mod tests {
             diagram.graph.n_hedges(),
         )
         .unwrap();
-        diagram
-            .graph
+        Arc::make_mut(&mut diagram.graph)
             .permute_hedges(&HedgeRemap::from_permutation(&permutation))
             .unwrap();
         let reference = diagram

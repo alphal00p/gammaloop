@@ -15,13 +15,17 @@ use linnet::half_edge::{HedgeGraph, NodeIndex};
 use spenso::structure::dimension::Dimension;
 use spenso::structure::partial::PartialStructure;
 use spenso::structure::representation::{Minkowski, RepName};
+use spenso::symbolica_init::SymbolicaInitLazy;
 use std::convert::Infallible;
+use std::sync::LazyLock;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::id::Pattern;
 use symbolica::{function, symbol};
 
-/// Evaluate bookkeeping heads without distributing the scalar payload.
-pub fn evaluate_overall_factor(factor: AtomView<'_>) -> Atom {
-    let mut result = factor.to_owned();
+/// The ordered bookkeeping-head rewrites applied by [`evaluate_overall_factor`],
+/// built once instead of resolving their symbols on every call.
+static OVERALL_FACTOR_REWRITES_RAW: LazyLock<Vec<(Pattern, Pattern)>> = LazyLock::new(|| {
+    let mut rewrites = Vec::new();
     for head in [
         "AutG",
         "CouplingsMultiplicity",
@@ -34,9 +38,10 @@ pub fn evaluate_overall_factor(factor: AtomView<'_>) -> Atom {
             symbol!(&format!("gammalooprs::{head}")),
             symbol!(&format!("feynkit_generator_factor::{head}")),
         ] {
-            result = result
-                .replace(function!(symbol, Atom::var(symbol!("x_"))).to_pattern())
-                .with(Atom::var(symbol!("x_")).to_pattern());
+            rewrites.push((
+                function!(symbol, Atom::var(symbol!("x_"))).to_pattern(),
+                Atom::var(symbol!("x_")).to_pattern(),
+            ));
         }
     }
     for head in [
@@ -44,20 +49,29 @@ pub fn evaluate_overall_factor(factor: AtomView<'_>) -> Atom {
         symbol!("feynkit_generator::NumeratorDependentGrouping"),
         symbol!("feynkit_generator_factor::NumeratorDependentGrouping"),
     ] {
-        result = result
-            .replace(
-                function!(
-                    head,
-                    Atom::var(symbol!("GraphId_")),
-                    Atom::var(symbol!("ratio_")),
-                    Atom::var(symbol!("GraphSymmetryFactor_"))
-                )
-                .to_pattern(),
+        rewrites.push((
+            function!(
+                head,
+                Atom::var(symbol!("GraphId_")),
+                Atom::var(symbol!("ratio_")),
+                Atom::var(symbol!("GraphSymmetryFactor_"))
             )
-            .with(
-                (Atom::var(symbol!("ratio_")) * Atom::var(symbol!("GraphSymmetryFactor_")))
-                    .to_pattern(),
-            );
+            .to_pattern(),
+            (Atom::var(symbol!("ratio_")) * Atom::var(symbol!("GraphSymmetryFactor_")))
+                .to_pattern(),
+        ));
+    }
+    rewrites
+});
+
+static OVERALL_FACTOR_REWRITES: SymbolicaInitLazy<Vec<(Pattern, Pattern)>> =
+    SymbolicaInitLazy::new(&OVERALL_FACTOR_REWRITES_RAW);
+
+/// Evaluate bookkeeping heads without distributing the scalar payload.
+pub fn evaluate_overall_factor(factor: AtomView<'_>) -> Atom {
+    let mut result = factor.to_owned();
+    for (pattern, rhs) in OVERALL_FACTOR_REWRITES.iter() {
+        result = result.replace(pattern).with(rhs);
     }
     result
 }

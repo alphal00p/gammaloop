@@ -155,10 +155,44 @@ CHECK = r"""async ({javascript, controls, css, font, mode, theme}) => {
       new doc.defaultView.MouseEvent('click', {bubbles:true, shiftKey:true}));
     assert(svg.linnetSelection.nodes.includes(0), 'selection is inert');
     const camera = viewport.getAttribute('viewBox');
-    assert(doc.querySelector('.linnet-control-row output').textContent === '105%', 'zoom is inert');
-    assert(!svg.querySelector('.linnet-toolbar'), 'navigation still overlaps the graph');
-    assert(doc.querySelector('.linnet-control-row').getBoundingClientRect().bottom <= svg.getBoundingClientRect().top + 1,
-      'navigation row overlaps graph labels');
+    const assertExactHeight = label => {
+      const expected = Math.ceil(doc.body.getBoundingClientRect().height);
+      const actual = parseFloat(frame.style.height);
+      assert(Math.abs(actual - expected) <= 1,
+        `${label}: frame height ${actual} != content height ${expected}`);
+    };
+    const toolbar = svg.querySelector('.linnet-toolbar');
+    assert(!doc.querySelector('.linnet-control-row'), 'navigation reserved a separate row');
+    assert(svg.querySelectorAll('.linnet-toolbar').length === 1, 'navigation must stay inside the graph');
+    assert(toolbar.querySelector('output').textContent === '105%', 'zoom is inert');
+    assert(toolbar.hasAttribute('data-zoomed'), 'zoomed navigation remains idle');
+    const graphBox = svg.getBoundingClientRect(), toolbarBox = toolbar.getBoundingClientRect();
+    assert(toolbarBox.top >= graphBox.top - .5 && toolbarBox.top <= graphBox.top + 8
+      && toolbarBox.right <= graphBox.right + .5 && toolbarBox.right >= graphBox.right - 8
+      && toolbarBox.height <= 24, `navigation left the graph corner: ${JSON.stringify({graphBox, toolbarBox})}`);
+    assert(Math.abs(graphBox.top - doc.body.getBoundingClientRect().top) <= 1,
+      'navigation added height above the graph');
+    assertExactHeight('zoomed');
+    const help = toolbar.querySelector('.linnet-navigation-help');
+    const heightBeforeHelp = parseFloat(frame.style.height);
+    help.focus();
+    await waitFor(() => document.querySelector('.linnet-navigation-hint-popup')?.matches(':popover-open'),
+      'help hint popover did not open');
+    assert(parseFloat(frame.style.height) === heightBeforeHelp, 'help popover changed frame height');
+    const hintBox = document.querySelector('.linnet-navigation-hint-popup').getBoundingClientRect();
+    assert(hintBox.width > 0 && hintBox.height > 0
+      && hintBox.top >= 0 && hintBox.bottom <= window.innerHeight
+      && hintBox.left >= 0 && hintBox.right <= window.innerWidth,
+      `help popover clipped by viewport: ${JSON.stringify(hintBox)}`);
+    viewport.focus({preventScroll:true});
+    await waitFor(() => !document.querySelector('.linnet-navigation-hint-popup'),
+      'help hint popover did not close on blur');
+    doc.activeElement.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', {key:'0', bubbles:true}));
+    assert(toolbar.querySelector('output').textContent === '100%', 'reset left the default zoom');
+    assert(!toolbar.hasAttribute('data-zoomed'), 'reset navigation remains highlighted');
+    assertExactHeight('reset');
+    doc.activeElement.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', {key:'+', bubbles:true}));
+    assert(viewport.getAttribute('viewBox') === camera, 'zoom did not restore the same camera');
     if (mode === 'delayed') {
       let completedFontFits;
       doc.fonts.addEventListener('loadingdone', () => {
@@ -189,9 +223,10 @@ CHECK = r"""async ({javascript, controls, css, font, mode, theme}) => {
     assert(getComputedStyle(frame).visibility === 'visible', 'snapshot became hidden');
     for (const width of [240, 500, 320, 500]) {
       host.style.width = `${width}px`;
-      await tick(); await tick(); await tick();
-      assert(parseFloat(frame.style.height) >= doc.body.getBoundingClientRect().height,
-        'responsive frame height became stale');
+      await waitFor(() => Math.abs(parseFloat(frame.style.height) - Math.ceil(doc.body.getBoundingClientRect().height)) <= 1
+        && Math.abs(svg.getBoundingClientRect().width - width) <= 2,
+        `responsive frame height did not settle at ${width}px`);
+      assertExactHeight(`width ${width}`);
     }
     cleanup(); cleanup = null;
     await waitFor(() => [...callbacks.values()].every(value => value.size === 0),
@@ -240,9 +275,13 @@ def check_pointer_controls(browser, sources):
             "mouse focus lost"
         )
         assert page.evaluate("scrollY") == scroll, "mouse focus scrolled page"
+        toolbar = page.locator(".linnet-toolbar")
+        assert toolbar.get_attribute("data-zoomed") is None, "idle toolbar highlighted"
         page.keyboard.press("=")
         assert page.locator("output").inner_text() == "105%"
+        assert toolbar.get_attribute("data-zoomed") is not None, "zoom not highlighted"
         page.keyboard.press("0")
+        assert toolbar.get_attribute("data-zoomed") is None, "reset kept highlight"
         camera = viewport.get_attribute("viewBox")
         page.locator("svg[data-linnet-interactive]").evaluate(
             "x=>x.setAttribute('tabindex','0')"
@@ -259,8 +298,81 @@ def check_pointer_controls(browser, sources):
         page.mouse.move(point["x"] + 30, point["y"] + 20, steps=5)
         page.mouse.up()
         assert viewport.get_attribute("viewBox") != camera, "drag did not pan"
+        assert toolbar.get_attribute("data-zoomed") is None, (
+            "panning at fitted scale highlighted toolbar"
+        )
         page.keyboard.press("0")
         assert viewport.get_attribute("viewBox") == camera, "camera reset failed"
+        # Pointer interactions pass through the zoom readout to the graph beneath.
+        readout = page.locator(".linnet-toolbar output").bounding_box()
+        rx = readout["x"] + readout["width"] / 2
+        ry = readout["y"] + readout["height"] / 2
+        page.mouse.move(rx, ry)
+        page.mouse.down()
+        page.mouse.move(rx - 20, ry + 15, steps=4)
+        page.mouse.up()
+        assert viewport.get_attribute("viewBox") != camera, (
+            "zoom readout intercepted graph drag beneath it"
+        )
+        page.keyboard.press("0")
+        assert viewport.get_attribute("viewBox") == camera, "camera reset failed"
+        # Short, narrow widget iframe must show the full help popover unclipped.
+        page.set_content(
+            '<div style="width:120px;margin:20px">'
+            '<iframe id="short" style="width:120px;height:30px;border:0;display:block" '
+            'srcdoc=\'<!doctype html><body style="margin:0">'
+            '<svg data-linnet-interactive="true" viewBox="0 0 400 100" width="400" height="100">'
+            '<rect width="400" height="100" fill="white"/></svg></body>\'></iframe></div>'
+        )
+        short_frame = page.frame_locator("#short")
+        page.locator("#short").evaluate(
+            """(frame, {css, controls}) => {
+              const doc = frame.contentDocument;
+              const style = doc.createElement('style');
+              style.textContent = css;
+              doc.head.append(style);
+              new Function('document', 'window', 'ResizeObserver', controls)(
+                doc, frame.contentWindow, frame.contentWindow.ResizeObserver);
+            }""",
+            {"css": sources["css"], "controls": sources["controls"]},
+        )
+        page.wait_for_function(
+            "document.querySelector('#short').contentDocument.querySelector('.linnet-navigation-help')"
+        )
+        before_height = page.locator("#short").bounding_box()["height"]
+        short_frame.locator(".linnet-navigation-help").focus()
+        hint = page.locator(".linnet-navigation-hint")
+        assert hint.is_visible(), (
+            "short iframe help hint did not appear in parent top layer"
+        )
+        hint_box = hint.bounding_box()
+        assert (
+            hint_box["height"] > before_height * 0.5
+            and hint_box["y"] + hint_box["height"] <= 600
+        ), f"short iframe help hint clipped: {hint_box}"
+        assert page.locator("#short").bounding_box()["height"] == before_height, (
+            "help hint popover resized short iframe"
+        )
+        short_frame.locator(".linnet-viewport").focus()
+        assert not hint.is_visible(), "help hint did not close on blur"
+        short_frame.locator(".linnet-navigation-help").hover()
+        assert hint.is_visible(), "short iframe help hint did not open on hover"
+        assert page.locator("#short").bounding_box()["height"] == before_height, (
+            "hover help hint resized short iframe"
+        )
+        page.mouse.move(0, 0)
+        assert not hint.is_visible(), "help hint did not close on pointerleave"
+        page.set_content("""<div style="height:700px"></div>
+          <svg data-linnet-interactive="true" viewBox="0 0 120 80" width="480" height="320">
+          <rect width="120" height="80" fill="white" pointer-events="none"/>
+          <a data-linnet-kind="node" data-linnet-id="0" data-linnet-detail='{"edges":[]}'>
+            <circle cx="60" cy="40" r="8" fill="black"/>
+          </a><foreignObject x="5" y="5" width="35" height="15">
+          <input xmlns="http://www.w3.org/1999/xhtml" style="width:25px" aria-label="Graph input"/>
+          </foreignObject><foreignObject x="5" y="25" width="35" height="15">
+          <button xmlns="http://www.w3.org/1999/xhtml">Action</button></foreignObject></svg>""")
+        page.add_style_tag(content=sources["css"])
+        page.evaluate(sources["controls"])
         page.locator("circle").hover()
         assert page.get_by_role("tooltip").is_visible(), "graph tooltip missing"
         page.locator("circle").click(modifiers=["Shift"])

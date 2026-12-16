@@ -18,6 +18,7 @@ mod graph;
 mod interaction_stars;
 #[cfg(test)]
 mod projector_equivalence;
+mod reachability;
 #[cfg(test)]
 mod search_census;
 mod signed_routing;
@@ -1516,6 +1517,8 @@ struct PreparedSearch {
     resolved: ResolvedProcess,
     signatures: VertexSignatures,
     externals: ProcessExternals,
+    /// Per model rule index, its nonzero coupling orders.
+    rule_orders: Vec<BTreeMap<String, usize>>,
     plan: Option<Plan<ParticleId, ExternalLabel>>,
     report: linnet::half_edge::generate::PlanReport,
 }
@@ -1602,7 +1605,8 @@ type PropagatorTemplateCache = HashMap<(ParticleId, Option<Atom>), Arc<Numerator
 /// publish independently: racing misses need not share allocation identity.
 #[derive(Default)]
 struct NumeratorCache {
-    interactions: RwLock<HashMap<InteractionNumeratorKey, Arc<SymbolicTensor<PartialStructure>>>>,
+    /// Keyed by rule and owner, then by legs, so hits borrow the instantiation's legs.
+    interactions: RwLock<HashMap<(VertexRuleId, NumeratorOwner), InteractionNumerators>>,
     propagators: RwLock<HashMap<PropagatorNumeratorKey, Arc<SymbolicTensor<PartialStructure>>>>,
     interaction_templates: RwLock<HashMap<InteractionNumeratorKey, Arc<NumeratorTemplate>>>,
     propagator_templates: RwLock<PropagatorTemplateCache>,
@@ -1826,6 +1830,8 @@ impl NumeratorTemplate {
         instantiation.bind_tensor_with_labels(tensor, labels)
     }
 }
+
+type InteractionNumerators = HashMap<Vec<NumeratorHalfEdge>, Arc<SymbolicTensor<PartialStructure>>>;
 
 #[derive(PartialEq, Eq, Hash)]
 struct InteractionNumeratorKey {
@@ -2156,8 +2162,27 @@ impl Generator {
         &self,
         request: &Request,
         classes: Classes,
-        observe_skeleton: impl Fn(&GenerationSkeletonView<'_>, bool) + Send + Sync + 'static,
-        observe_dressing: impl Fn(&GenerationDressingView<'_>, bool) + Send + Sync + 'static,
+    ) -> Result<PreparedSearch, GenerationError> {
+        self.search_with(
+            request,
+            classes,
+            None::<(
+                fn(&GenerationSkeletonView<'_>, bool),
+                fn(&GenerationDressingView<'_>, bool),
+            )>,
+        )
+    }
+
+    /// [`Self::search`] whose `observers` see every pruning decision with its verdict,
+    /// unless deferred hooks own the decisions.
+    fn search_with(
+        &self,
+        request: &Request,
+        classes: Classes,
+        observers: Option<(
+            impl Fn(&GenerationSkeletonView<'_>, bool) + Send + Sync + 'static,
+            impl Fn(&GenerationDressingView<'_>, bool) + Send + Sync + 'static,
+        )>,
     ) -> Result<PreparedSearch, GenerationError> {
         request.validate_in(&self.model)?;
         request.validate_cross_section_states(&self.model)?;
@@ -2169,17 +2194,42 @@ impl Generator {
                 .covariant_cut_states(&self.model, request.kind)?,
         )?;
         let resolved = ResolvedProcess::new(&self.model, &expanded, request.kind, request)?;
-        let signatures = VertexSignatures::new(&self.model, request)?;
+        let mut signatures = VertexSignatures::new(&self.model, request)?;
         let externals = resolved.externals(&self.model)?;
+        // User hooks inspect local signature ranks; preserve the uncompacted numbering
+        // whenever any pruning or selection hook is attached.
+        if !request.has_pruning_hooks() {
+            signatures.retain_reachable(&self.model, &externals, request)?;
+        }
         // Every member of an orbit carries the order of the leg permutations; refuse an order
         // beyond u64 before enumeration, for instance a large class crossed between the states.
         externals.interchangeable_leg_permutations()?;
-        let pruner = Arc::new(Pruner::new(&self.model, request));
+        let pruner = Arc::new(Pruner::new(&self.model, request, externals.legs().count()));
         let skeleton_pruner = Arc::clone(&pruner);
-        let observe = request.deferred_hooks.is_none();
+        let (observe_skeleton, observe_dressing) = match observers {
+            Some((skeleton, dressing)) if request.deferred_hooks.is_none() => {
+                (Some(skeleton), Some(dressing))
+            }
+            _ => (None, None),
+        };
         let skeleton_hook = request.prune_skeletons.clone();
         let dressing_hook = request.prune_dressings.clone();
         let class_dressings = request.class_dressings;
+        // Without a hook, an observer or a mass-selective veto, complete dressings pass the
+        // checks that their topologies already passed.
+        let dressings = (dressing_hook.is_some()
+            || observe_dressing.is_some()
+            || pruner.needs_dressing_check())
+        .then_some(move |view: &GenerationDressingView<'_>| {
+            let keep = pruner.keeps_dressing(view)
+                && dressing_hook
+                    .as_ref()
+                    .is_none_or(|hook| (!class_dressings && view.has_class_edges()) || hook(view));
+            if let Some(observe) = &observe_dressing {
+                observe(view, keep)
+            }
+            keep
+        });
         let planned = signatures.plan(
             &self.model,
             &externals,
@@ -2188,22 +2238,23 @@ impl Generator {
             move |view| {
                 let keep = skeleton_pruner.keeps_skeleton(view)
                     && skeleton_hook.as_ref().is_none_or(|f| f(view));
-                if observe {
-                    observe_skeleton(view, keep)
+                if let Some(observe) = &observe_skeleton {
+                    observe(view, keep)
                 }
                 keep
             },
-            move |view| {
-                let keep = pruner.keeps_dressing(view)
-                    && dressing_hook.as_ref().is_none_or(|hook| {
-                        (!class_dressings && view.has_class_edges()) || hook(view)
-                    });
-                if observe {
-                    observe_dressing(view, keep)
-                }
-                keep
-            },
+            dressings,
         );
+        let rule_orders = self
+            .model
+            .vertex_rules()
+            .iter()
+            .map(|rule| {
+                let mut orders = rule.coupling_orders(&self.model);
+                orders.retain(|_, power| *power != 0);
+                orders
+            })
+            .collect();
         let (plan, report) = match planned {
             Ok(plan) => {
                 let report = plan.explain().clone();
@@ -2220,6 +2271,7 @@ impl Generator {
             resolved,
             signatures,
             externals,
+            rule_orders,
             plan,
             report,
         })
@@ -2341,13 +2393,24 @@ impl Generator {
                 return Ok(None);
             }
         }
-        topology.graph = self.repair_cp_interaction_rules(topology.graph)?;
-        if !self.passes_vertex_selection(&topology.graph, options)? {
-            #[cfg(test)]
-            cp_merge_diagnostic::record(
-                || json!({"stage": "reject", "reason": "vertex_selection"}),
+        // The generator assigns every rule to its own stubs, and those rules passed the vertex
+        // restrictions. Only the mirror image of the amplitude sides conjugates the stubs of a
+        // rule, which charge-conjugation repair replaces by the matching rule to recheck.
+        if resolved.identifies_mirror_images() {
+            topology.graph = self.repair_cp_interaction_rules(topology.graph)?;
+            if !Self::passes_vertex_selection(&topology.graph, &resolved.restrictions) {
+                #[cfg(test)]
+                cp_merge_diagnostic::record(
+                    || json!({"stage": "reject", "reason": "vertex_selection"}),
+                );
+                return Ok(None);
+            }
+        } else {
+            debug_assert!(
+                self.repair_cp_interaction_rules(topology.graph.clone())
+                    .is_ok_and(|repaired| repaired.vertices().eq(topology.graph.vertices())),
+                "charge-conjugation repair changes a rule outside the mirror quotient"
             );
-            return Ok(None);
         }
         // As on main, a graph that only a spectator cut selects is generated. It is counted in
         // `GenerationReport::spectator_only_count` before numerator filtering.
@@ -2488,12 +2551,10 @@ impl Generator {
 
     /// Recheck allowed rules after charge-conjugation repair.
     fn passes_vertex_selection(
-        &self,
         graph: &GeneratedGraph,
-        request: &Request,
-    ) -> Result<bool, GenerationError> {
-        let restrictions = request.restrictions.resolve(&self.model)?;
-        Ok(graph.vertices().all(|rule| restrictions.vertex(rule)))
+        restrictions: &ResolvedRestrictions,
+    ) -> bool {
+        graph.vertices().all(|rule| restrictions.vertex(rule))
     }
 
     fn retain_cut_amplitude_cuts(
@@ -3121,17 +3182,14 @@ impl Generator {
         rule_id: VertexRuleId,
         instantiation: &NumeratorInstantiation<'_>,
     ) -> Result<Arc<SymbolicTensor<PartialStructure>>, GenerationError> {
-        let key = InteractionNumeratorKey {
-            rule: rule_id,
-            owner: instantiation.owner,
-            legs: instantiation.legs.to_vec(),
-        };
+        let key = (rule_id, instantiation.owner);
         if let Some(numerator) = self
             .numerators
             .interactions
             .read()
             .expect("numerator cache was poisoned; its retained tensors cannot be reused")
             .get(&key)
+            .and_then(|numerators| numerators.get(instantiation.legs))
         {
             return Ok(Arc::clone(numerator));
         }
@@ -3183,7 +3241,9 @@ impl Generator {
             .interactions
             .write()
             .expect("numerator cache was poisoned; its retained tensors cannot be reused")
-            .insert(key, Arc::clone(&numerator));
+            .entry(key)
+            .or_default()
+            .insert(instantiation.legs.to_vec(), Arc::clone(&numerator));
         Ok(numerator)
     }
 
@@ -4042,6 +4102,8 @@ struct ResolvedProcess {
     /// two states, keyed by the particle they enter the graph with.
     symmetrize_across_states: bool,
     symmetrize_external_fermions: bool,
+    /// The particle and vertex restrictions of the request.
+    restrictions: ResolvedRestrictions,
     /// Prepared graphs that only a spectator cut selects, generated as selection-only diagrams.
     spectator_only: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -4074,6 +4136,7 @@ impl ResolvedProcess {
             symmetrize_left_right: options.cuts.symmetrize_left_right,
             symmetrize_across_states: options.symmetrization.left_right,
             symmetrize_external_fermions: options.symmetrization.external_fermions,
+            restrictions: options.restrictions.resolve(model)?,
             spectator_only: Arc::default(),
         })
     }
@@ -7979,7 +8042,7 @@ mod tests {
                     .with_self_loops(false),
             );
         let search = Generator::new(Arc::clone(&model))
-            .search(&request, Classes::Auto, |_, _| {}, |_, _| {})
+            .search(&request, Classes::Auto)
             .unwrap();
         let assignments = search
             .plan
@@ -8951,24 +9014,23 @@ mod tests {
             .clone()
             .with_restrict(Restrict::new().exclude_vertices(["V_117"]));
         let allow_repaired = request.with_restrict(Restrict::new().only_vertices(["V_117"]));
-        let generator = Generator::new(model);
+        let passes = |request: &Request| {
+            Generator::passes_vertex_selection(
+                &repaired,
+                &request.restrictions.resolve(&model).unwrap(),
+            )
+        };
 
         assert!(
-            !generator
-                .passes_vertex_selection(&repaired, &allow_original)
-                .unwrap(),
+            !passes(&allow_original),
             "a CP repair must not bypass an allow-list"
         );
         assert!(
-            !generator
-                .passes_vertex_selection(&repaired, &veto_repaired)
-                .unwrap(),
+            !passes(&veto_repaired),
             "a CP repair must not bypass a veto-list"
         );
         assert!(
-            generator
-                .passes_vertex_selection(&repaired, &allow_repaired)
-                .unwrap(),
+            passes(&allow_repaired),
             "the finalized CP rule should pass when explicitly allowed"
         );
     }

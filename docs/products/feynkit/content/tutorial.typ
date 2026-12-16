@@ -35,14 +35,18 @@ and returns `EvaluatedValues`; incomplete results raise `ModelError` without pub
 partially updated model.
 
 Create an immutable request from `model.process(...)`. Every physics request requires
-explicit finite loops: `fk.Loops.total(0)` or `fk.Loops.total((0, 1))` for amplitudes,
-including vacuum amplitudes; `fk.Loops.forward(...)` counts sewn forward-graph loops.
-Use `Orders().exact("QCD", 2)` or inclusive `Range` values for coupling constraints.
+explicit finite loops: `loops=0` or `loops=(0, 1)` (equivalent to `fk.Loops.total(0)` /
+`fk.Loops.total((0, 1))`) for amplitudes, including vacuum amplitudes; `loops=...` on
+`cross_section(...)` (equivalent to `fk.Loops.forward(...)`) counts sewn forward-graph loops.
+Use `orders={"QCD": 2}` (mapping to exact ints or `(min, max)` / `(min, None)` ranges) or
+explicit `fk.Orders().exact("QCD", 2)` / `fk.Range` values for coupling constraints.
 Repeated bounds intersect; conflicting bounds describe an empty request.
 
 `Restrict` owns particle and vertex clauses. `TopologyRules` owns bridge and cyclic-subgraph
 constraints; `Cuts` owns physical cut content. These defaults are shared and unrestricted:
-there is no automatic non-vacuum or vacuum preset. Self-loops are allowed, zero-flow edges
+there is no automatic non-vacuum or vacuum preset, though `fk.TopologyRules.amputated(...)`
+provides the common opt-in preset vetoing self-energies, tadpoles, and snails while leaving
+all other fields at their `TopologyRules` defaults. Self-loops are allowed, zero-flow edges
 are rejected, and all external symmetrizations are disabled. Optional count ranges default
 to unrestricted, including factorized loops, cut blobs, and spectators.
 
@@ -61,18 +65,15 @@ from symbolica.community import graph
 import symbolica.community.hepkit as fk
 
 request = model.process(["g"], ["g"]).amplitude(
-    loops=fk.Loops.total(1),
+    loops=1,
     restrict=fk.Restrict().exclude_particles(["c", "t", "s", "u", "d"]),
-    orders=fk.Orders().exact("QCD", 2).exact("QED", 0),
-    topology=fk.TopologyRules(
+    orders={"QCD": 2, "QED": 0},
+    topology=fk.TopologyRules.amputated(
         bridges=graph.Bridges.one_pi_in_loops(),
-        self_energies=fk.Veto.all(),
-        tadpoles=fk.Veto.all(),
         snails=fk.Veto.massless(),
     ),
 )
-compact = request.generate(run=fk.Run(threads=4))
-result = compact.build()
+result = request.build(run=fk.Run(threads=4))
 ```
 
 Reuse the specification objects directly. A request can explain or count its discovery
@@ -82,11 +83,9 @@ without constructing Feynman diagrams or numerators:
 ```python
 process = model.process(["e-", "e+"], ["mu-", "mu+"])
 request = process.amplitude(
-    loops=fk.Loops.total(1),
-    topology=fk.TopologyRules(
+    loops=1,
+    topology=fk.TopologyRules.amputated(
         max_vertices=6,
-        self_energies=fk.Veto.all(),
-        tadpoles=fk.Veto.all(),
         snails=fk.Veto.massless(),
     ),
 )
@@ -109,17 +108,13 @@ The same process can produce a symbolic amplitude or sewn cross-section diagrams
 // docs-example: compile
 ```python
 process = model.process(["e-", "e+"], ["a", "a"])
-amplitude = process.amplitude(loops=fk.Loops.total(0)).generate().build().into_amplitude()
+amplitude = process.amplitude(loops=0).build().into_amplitude()
 squared = amplitude.squared().sum_spins(average_initial=True)
 forward = process.cross_section(
-    loops=fk.Loops.forward(1),
-    topology=fk.TopologyRules(
-        self_energies=fk.Veto.all(),
-        tadpoles=fk.Veto.all(),
-        snails=fk.Veto.massless(),
-    ),
-    cuts=fk.Cuts(blobs=fk.Range.exact(1), spectators=fk.Range.exact(0)),
-).generate().build()
+    loops=1,
+    topology=fk.TopologyRules.amputated(snails=fk.Veto.massless()),
+    cuts=fk.Cuts(blobs=1, spectators=0),
+).build()
 ```
 
 The cross-section result contains sewn forward diagrams and cut metadata; phase-space
@@ -160,8 +155,8 @@ selections, vetoes, and named momentum-basis requests defer, even after grouping
 IDs remain usable. If only numerator construction was interrupted, retained names are
 canonical and a mismatching pin is still an error, even when its ID target is absent.
 
-Names are absent by default. Build with `fk.NumeratorOptions(naming=fk.Naming.named("D"))`
-when names are required; the no-argument named constructor uses prefix `GL`. Name selection
+Names are absent by default. Build with `naming="D"` (or `fk.NumeratorOptions(naming=fk.Naming.named("D"))`)
+when names are required; the no-argument `Naming.named()` constructor uses prefix `GL`. Name selection
 and named momentum-basis overrides require that build demand. Stable IDs are computed only
 when requested. Selector strings of exactly 32 hexadecimal digits denote IDs; other strings
 denote names. `built.select(fk.Selection(select=[]))` keeps no diagrams. Optional numerator
@@ -179,11 +174,11 @@ independent runs.
 
 == Observe progress and prune partial topologies
 
-Progress is disabled by default. Pass `fk.Run(progress="auto")` for a Marimo status display
-or `fk.Run(progress=callback)` for custom reporting. Automatic progress checks
-`marimo.running_in_notebook()` and stays quiet outside a running notebook. Each operation
-shows one spinner: its title names the current stage and its subtitle gives the stage's
-counts. The display closes on completion, cancellation, or error.
+Automatic notebook progress is enabled by default (`fk.Run(progress="auto")`), including
+when `run` is omitted. It checks `marimo.running_in_notebook()` and stays quiet outside a
+running notebook; pass `fk.Run(progress=None)` to disable it or `fk.Run(progress=callback)`
+for custom reporting. In Marimo, stages with a known positive total show a progress bar and
+stages without a known total show a spinner, closing cleanly on completion, cancellation, or error.
 
 A custom callback receives an immutable `GenerationProgress` with typed `Stage`, exact
 `completed`, optional `total`, and `zero_numerator_count` values. Return `True` to continue
@@ -234,15 +229,11 @@ def no_self_edges(view):
     return all(view.self_loops(vertex) == 0 for vertex in range(view.n_vertices))
 
 request = model.process(["e-", "e+"], ["mu-", "mu+"]).amplitude(
-    loops=fk.Loops.total(1),
-    topology=fk.TopologyRules(
-        self_energies=fk.Veto.all(),
-        tadpoles=fk.Veto.all(),
-        snails=fk.Veto.massless(),
-    ),
+    loops=1,
+    topology=fk.TopologyRules.amputated(snails=fk.Veto.massless()),
     prune_skeletons=no_self_edges,
 )
-result = request.generate().build()
+result = request.build()
 ```
 
 This example illustrates the callback contract; for this particular condition, prefer the
@@ -529,10 +520,10 @@ vertices = [
 ]
 photon_count = 3
 result = model.process([photon], [photon] * (photon_count - 1)).amplitude(
-    loops=fk.Loops.total(1),
+    loops=1,
     restrict=fk.Restrict().only_vertices(vertices),
     topology=fk.TopologyRules(max_vertices=photon_count, zero_flow_edges=True),
-).generate().build()
+).build()
 ```
 
 Contract the external Lorentz slots with independent symbolic probe vectors,
@@ -593,16 +584,14 @@ allowed_particles = [
 ]
 vertices = [v for v in model.vertex_rules if sorted(v.particles) in allowed_particles]
 result = model.process([higgs], [gluon, gluon]).amplitude(
-    loops=fk.Loops.total(1),
+    loops=1,
     restrict=fk.Restrict().only_vertices(vertices),
-    topology=fk.TopologyRules(
+    topology=fk.TopologyRules.amputated(
         max_vertices=3,
         bridges=graph.Bridges.at_most(0),
-        self_energies=fk.Veto.all(),
-        tadpoles=fk.Veto.all(),
         snails=fk.Veto.massless(),
     ),
-).generate().build()
+).build()
 ```
 
 Keep both orientations and each diagram's complete weight. Promote Lorentz slots
@@ -636,11 +625,11 @@ the existing typed generation interface:
 // docs-example: compile
 ```python
 counterterms = ct_model.process([ct_electron], [ct_electron]).amplitude(
-    loops=fk.Loops.total(0),
+    loops=0,
     restrict=fk.Restrict().only_vertices(ct_vertices),
-    orders=fk.Orders().exact("QED", 2).exact("CT", 1),
+    orders={"QED": 2, "CT": 1},
     topology=fk.TopologyRules(max_vertices=1),
-).generate().build()
+).build()
 ```
 
 The loop count describes topology; the `CT` order describes perturbative

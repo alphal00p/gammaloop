@@ -1101,7 +1101,10 @@ def notebook_run_state(picker) -> dict[str, object]:
             .map(error => error.textContent.trim().slice(0, 1200)).slice(0, 8),
     })""")
     # Playwright pierces the custom element's shadow root; querySelector does not.
-    state["selectedLabel"] = picker.locator("button").inner_text()
+    title = picker.locator(".fkx-title strong")
+    state["selectedLabel"] = (
+        title.inner_text() if title.count() else picker.locator("button").inner_text()
+    )
     state["observedAtSeconds"] = time.time()
     return state
 
@@ -1772,7 +1775,11 @@ def browser_smoke(
                     finally:
                         full_page.close()
                 if docs and notebook.ready_value == "05_four_loop_numerator_marimo":
-                    picker = page.locator("marimo-dropdown")
+                    picker = (
+                        page.locator("marimo-anywidget")
+                        .filter(has=page.locator(".fkx-search input"))
+                        .first
+                    )
                     # Staged names for the same labelled graph topologies.
                     for name, content in (
                         ("D2004", "11 g"),
@@ -1781,12 +1788,7 @@ def browser_smoke(
                         ("D0572", "10 g"),
                         ("D2196", "3 g, 8 ghG"),
                     ):
-                        labels = json.loads(picker.get_attribute("data-options"))
-                        label = next(
-                            value
-                            for value in labels
-                            if value.endswith(f": {name} — {content}")
-                        )
+                        label = f"{name} — {content}"
                         before = notebook_run_state(picker)
                         switch_started = time.perf_counter()
                         print(
@@ -1795,9 +1797,20 @@ def browser_smoke(
                             flush=True,
                         )
                         completed = page.evaluate("window.notebookCompletedRuns")
-                        picker.locator("button").click()
-                        page.locator("input[cmdk-input]").fill(name)
-                        page.get_by_role("option", name=label, exact=True).click()
+                        search = picker.locator(".fkx-search input")
+                        search.fill(name)
+                        search.press("Enter")
+                        expect(picker.locator(".fkx-title strong")).to_have_text(
+                            name, timeout=timeout
+                        )
+                        active_chip = picker.locator(
+                            '.fkx-chips button[aria-pressed="true"]'
+                        ).inner_text()
+                        for term in (part.strip() for part in content.split(",")):
+                            compact = "".join(term.split())
+                            assert compact in active_chip, (
+                                f"Expected {compact!r} in active chip {active_chip!r} for {label!r}"
+                            )
                         print(
                             f"Browser representative selected: {artifact.name} "
                             f"requested={label!r} state="

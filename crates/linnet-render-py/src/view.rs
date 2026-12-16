@@ -9,13 +9,16 @@ use std::sync::{Arc, OnceLock};
 use linnest::svg::{LabelMetrics, LabelSource, Scene};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyAny, PyAnyMethods, PyBytes, PyDict, PyDictMethods, PyModule, PyTuple};
+use pyo3::types::{
+    PyAny, PyAnyMethods, PyDict, PyDictMethods, PyList, PyListMethods, PyModule, PyTuple,
+};
 use pyo3::{pyclass, pymethods, Bound, Py, PyResult, Python};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 #[cfg(not(feature = "python-stubs"))]
 use pyo3_stub_gen_derive::remove_gen_stub;
 use serde::Deserialize;
+#[cfg(test)]
 use serde_json::json;
 
 use crate::data_assets::{STIX_TWO_MATH, STIX_TWO_MATH_LICENSE};
@@ -267,7 +270,7 @@ impl PyDiagramView {
         }
     }
 
-    fn font_resource(py: Python<'_>) -> PyResult<&'static FontResource> {
+    fn font_resource(_py: Python<'_>) -> PyResult<&'static FontResource> {
         static FONT: OnceLock<FontResource> = OnceLock::new();
         if let Some(font) = FONT.get() {
             return Ok(font);
@@ -275,21 +278,13 @@ impl PyDiagramView {
         let bytes = STIX_TWO_MATH
             .bytes()
             .map_err(|error| PyRuntimeError::new_err(error.to_string()).with_rust_cause(&error))?;
-        let encoded: String = py
-            .import("base64")?
-            .call_method1("b64encode", (PyBytes::new(py, &bytes),))?
-            .call_method1("decode", ("ascii",))?
-            .extract()?;
+        let encoded = encode_base64(&bytes);
         let css = format!(
             "/* {} */\n@font-face{{font-family:\"Linnet Offline Math\";src:url(\"data:font/woff2;base64,{encoded}\") format(\"woff2\");font-display:block}}\n.linnet-math-label,.linnet-math-label math{{font-family:\"Linnet Offline Math\";font-weight:400;font-style:normal;letter-spacing:normal}}",
             STIX_TWO_MATH_LICENSE,
         );
         // Include the rules as well as the font bytes in browser cache identity.
-        let key = py
-            .import("hashlib")?
-            .call_method1("sha256", (PyBytes::new(py, css.as_bytes()),))?
-            .call_method0("hexdigest")?
-            .extract()?;
+        let key = sha256_hex(css.as_bytes());
         let _ = FONT.set(FontResource { css, key });
         Ok(FONT.get().expect("font resource was initialized"))
     }
@@ -502,6 +497,27 @@ impl PyDiagramView {
         self.capture(py, Some(&metrics), css)
     }
 
+    /// Render static escaped-MathML output without invoking optional Typst outlining.
+    ///
+    /// Reuses an existing browser measurement when present and never publishes
+    /// completion for pending views or child views.
+    ///
+    /// # Errors
+    /// Propagates label estimation, bundled font loading, or rendering errors.
+    pub fn estimated_render(&self, py: Python<'_>) -> PyResult<PyDiagramRender> {
+        if let Some(done) = self.completed.get() {
+            return Ok(done.snapshot.clone());
+        }
+        if let Source::Views(views) = self.source.as_ref() {
+            let diagrams = views
+                .iter()
+                .map(|view| view.estimated_render(py))
+                .collect::<PyResult<Vec<_>>>()?;
+            return self.present(diagrams, true);
+        }
+        self.estimated(py)
+    }
+
     fn present(
         &self,
         diagrams: Vec<PyDiagramRender>,
@@ -570,28 +586,35 @@ impl PyDiagramView {
     pub fn measurement_request(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
         let mut labels = Vec::new();
         self.labels(&mut labels);
-        let labels = labels
-            .iter()
-            .enumerate()
-            .map(|(id, source)| json!({"id": id, "mathml": source.mathml}))
-            .collect::<Vec<_>>();
+        let label_items = PyList::empty(py);
+        for (id, source) in labels.iter().enumerate() {
+            let item = PyDict::new(py);
+            item.set_item("id", id)?;
+            item.set_item("mathml", &source.mathml)?;
+            label_items.append(item)?;
+        }
         let font = if labels.is_empty() {
             None
         } else {
             Some(Self::font_resource(py)?)
         };
-        let request = json!({
-            "id": self.id,
-            "labels": labels,
-            "font_css": font.map_or("", |font| font.css.as_str()),
-            "font_key": font.map_or("", |font| font.key.as_str()),
-            "font_style": {"fontFamily": "Linnet Offline Math", "fontSize": "9px", "lineHeight": "1", "whiteSpace": "nowrap", "fontWeight": "400", "fontStyle": "normal", "letterSpacing": "normal"},
-            "coordinate_system": "svg-user-units",
-        });
-        Ok(py
-            .import("json")?
-            .call_method1("loads", (request.to_string(),))?
-            .extract()?)
+        let font_style = PyDict::new(py);
+        font_style.set_item("fontFamily", "Linnet Offline Math")?;
+        font_style.set_item("fontSize", "9px")?;
+        font_style.set_item("lineHeight", "1")?;
+        font_style.set_item("whiteSpace", "nowrap")?;
+        font_style.set_item("fontWeight", "400")?;
+        font_style.set_item("fontStyle", "normal")?;
+        font_style.set_item("letterSpacing", "normal")?;
+
+        let request = PyDict::new(py);
+        request.set_item("id", &self.id)?;
+        request.set_item("labels", label_items)?;
+        request.set_item("font_css", font.map_or("", |font| font.css.as_str()))?;
+        request.set_item("font_key", font.map_or("", |font| font.key.as_str()))?;
+        request.set_item("font_style", font_style)?;
+        request.set_item("coordinate_system", "svg-user-units")?;
+        Ok(request.unbind())
     }
 
     /// Obtain a completed immutable snapshot, or explicitly measure using Chromium.
@@ -752,29 +775,7 @@ impl PyDiagramView {
     /// # Errors
     /// Propagates font/request errors and Python import or widget setup errors.
     pub fn widget(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let completed = Some(self.to_html(py)?);
-        let request = self.measurement_request(py)?;
-        request
-            .bind(py)
-            .set_item("pending", self.completed.get().is_none())?;
-        // Captured children can already contain MathML without pending probes.
-        if completed
-            .as_ref()
-            .is_some_and(|html| html.contains("<style data-linnet-font=\"true\">"))
-        {
-            let font = Self::font_resource(py)?;
-            request.bind(py).set_item("font_css", &font.css)?;
-            request.bind(py).set_item("font_key", &font.key)?;
-        }
-        let mut templates = Vec::new();
-        self.templates(&mut templates);
-        let scripts = Self::python(py)?.call_method1(
-            "scripts",
-            (
-                templates,
-                include_str!("../../linnest/src/svg/interactive.js"),
-            ),
-        )?;
+        let (request, completed, scripts) = self.widget_inputs(py)?;
         Self::python(py)?
             .call_method1(
                 "widget",
@@ -854,6 +855,23 @@ impl PyDiagramView {
                 .getattr("ui")?
                 .call_method1("anywidget", (self.widget(py)?,))
                 .map(Bound::unbind)
+        } else if Self::python(py)?
+            .call_method0("marimo_comm_available")?
+            .extract::<bool>()?
+        {
+            let (request, completed, scripts) = self.widget_inputs(py)?;
+            Self::python(py)?
+                .call_method1(
+                    "marimo_widget",
+                    (
+                        Py::new(py, self.clone())?,
+                        request,
+                        include_str!("view.js"),
+                        completed,
+                        scripts,
+                    ),
+                )
+                .map(Bound::unbind)
         } else {
             // Interactive SVG controls mutate their document. Keep those
             // mutations outside Marimo's React-owned output tree on reruns.
@@ -876,6 +894,133 @@ impl PyDiagramView {
             "DiagramView(awaiting browser measurement)"
         }
     }
+}
+
+impl PyDiagramView {
+    fn widget_inputs(&self, py: Python<'_>) -> PyResult<(Py<PyDict>, Option<String>, Py<PyAny>)> {
+        let completed = Some(self.to_html(py)?);
+        let request = self.measurement_request(py)?;
+        request
+            .bind(py)
+            .set_item("pending", self.completed.get().is_none())?;
+        // Captured children can already contain MathML without pending probes.
+        if completed
+            .as_ref()
+            .is_some_and(|html| html.contains("<style data-linnet-font=\"true\">"))
+        {
+            let font = Self::font_resource(py)?;
+            request.bind(py).set_item("font_css", &font.css)?;
+            request.bind(py).set_item("font_key", &font.key)?;
+        }
+        let mut templates = Vec::new();
+        self.templates(&mut templates);
+        let scripts = Self::python(py)?
+            .call_method1(
+                "scripts",
+                (
+                    templates,
+                    include_str!("../../linnest/src/svg/interactive.js"),
+                ),
+            )?
+            .unbind();
+        Ok((request, completed, scripts))
+    }
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = chunk.get(1).copied().map_or(0, u32::from);
+        let b2 = chunk.get(2).copied().map_or(0, u32::from);
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((triple >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn sha256_hex(input: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut state: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let bit_len = (input.len() as u64).wrapping_mul(8);
+    let pad_len = (64 - (input.len() + 9) % 64) % 64;
+    let total = input.len() + 1 + pad_len + 8;
+    let mut padded = Vec::with_capacity(total);
+    padded.extend_from_slice(input);
+    padded.push(0x80);
+    padded.resize(total - 8, 0);
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+
+    let mut w = [0u32; 64];
+    for block in padded.as_chunks::<64>().0 {
+        for (slot, chunk) in w[..16].iter_mut().zip(block.as_chunks::<4>().0) {
+            *slot = u32::from_be_bytes(*chunk);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        for (slot, delta) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+            *slot = slot.wrapping_add(delta);
+        }
+    }
+    let mut hex = String::with_capacity(64);
+    for word in state {
+        use std::fmt::Write;
+        let _ = write!(hex, "{word:08x}");
+    }
+    hex
 }
 
 #[cfg(test)]
@@ -1061,6 +1206,133 @@ finally:
     widget.close()
     other.close()
 assert widget._view is None and widget._font_css == ''
+"#,
+                Some(&locals),
+                Some(&locals),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn pure_rust_font_encoding_matches_python_stdlib() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        Python::initialize();
+        Python::attach(|py| -> PyResult<()> {
+            let font = PyDiagramView::font_resource(py)?;
+            let expected_key: String = py
+                .import("hashlib")?
+                .call_method1("sha256", (font.css.as_bytes(),))?
+                .call_method0("hexdigest")?
+                .extract()?;
+            assert_eq!(font.key, expected_key);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn marimo_comm_displays_without_importing_anywidget() {
+        Python::initialize();
+        Python::attach(|py| -> PyResult<()> {
+            let mut view = channel_view(py, 1)?;
+            let Source::Scenes(scenes) = Arc::get_mut(&mut view.source).unwrap() else {
+                unreachable!()
+            };
+            scenes[0].title = Some(LabelSource::text("g"));
+            let locals = PyDict::new(py);
+            locals.set_item("view", Py::new(py, view)?)?;
+            PyDiagramView::python(py)?;
+            py.run(
+                cr#"
+import sys
+import types
+from unittest.mock import patch
+
+sent = []
+callbacks = []
+lifecycle = []
+
+class FakeComm:
+    def __init__(self, comm_id, comm_manager, target_name, data, buffers):
+        self.comm_id = comm_id
+        self.closed = False
+        self.opened = (target_name, data)
+        self._cb = None
+    def on_msg(self, cb):
+        self._cb = cb
+        callbacks.append(cb)
+    def send(self, data=None, buffers=None):
+        sent.append((data, buffers))
+    def close(self):
+        self.closed = True
+
+class FakeLifecycleItem:
+    def __init__(self, comm):
+        self.comm = comm
+
+class FakeContextNotInitialized(Exception):
+    pass
+
+marimo_mod = types.ModuleType("marimo")
+wrapped = []
+def fake_ui_anywidget(widget):
+    wrapped.append(widget)
+    return types.SimpleNamespace(_mime_=lambda: ("text/html", f"<marimo-anywidget id='{widget._model_id}'/>"))
+marimo_mod.ui = types.SimpleNamespace(anywidget=fake_ui_anywidget)
+
+comm_mod = types.ModuleType("marimo._plugins.ui._impl.comm")
+comm_mod.MarimoComm = FakeComm
+init_mod = types.ModuleType("marimo._plugins.ui._impl.anywidget.init")
+init_mod.WIDGET_COMM_MANAGER = object()
+init_mod.CommLifecycleItem = FakeLifecycleItem
+ctx_mod = types.ModuleType("marimo._runtime.context")
+ctx_mod.ContextNotInitializedError = FakeContextNotInitialized
+ctx_mod.get_context = lambda: types.SimpleNamespace(
+    cell_lifecycle_registry=types.SimpleNamespace(add=lifecycle.append)
+)
+
+patched = {
+    "anywidget": None,
+    "ipywidgets": None,
+    "IPython": None,
+    "marimo": marimo_mod,
+    "marimo._plugins": types.ModuleType("marimo._plugins"),
+    "marimo._plugins.ui": types.ModuleType("marimo._plugins.ui"),
+    "marimo._plugins.ui._impl": types.ModuleType("marimo._plugins.ui._impl"),
+    "marimo._plugins.ui._impl.comm": comm_mod,
+    "marimo._plugins.ui._impl.anywidget": types.ModuleType("marimo._plugins.ui._impl.anywidget"),
+    "marimo._plugins.ui._impl.anywidget.init": init_mod,
+    "marimo._runtime": types.ModuleType("marimo._runtime"),
+    "marimo._runtime.context": ctx_mod,
+}
+with patch.dict(sys.modules, patched):
+    mime = view._mime_()
+    assert mime[0] == "text/html" and "marimo-anywidget" in mime[1]
+    assert len(wrapped) == 1 and len(lifecycle) == 1
+    w = wrapped[0]
+    assert "measure" in w._esm
+    assert w.request["pending"] is True
+    assert w.rendered["html"]
+    # Font request responds with a trait update over MarimoComm.
+    w.comm._cb({"content": {"data": {"method": "custom", "content": {"action": "font", "key": w.request["font_key"]}}}, "buffers": []})
+    assert sent[-1][0]["method"] == "update"
+    assert sent[-1][0]["state"]["font"]["key"] == w.request["font_key"]
+    w.close()
+    assert w.comm.closed is True
 "#,
                 Some(&locals),
                 Some(&locals),

@@ -1645,7 +1645,7 @@ impl crate::FeynmanDiagram {
         ordered: &[crate::EdgeId],
         tree: &SimpleTraversalTree,
     ) -> Result<Option<crate::LoopMomentumBasis>, crate::DiagramError> {
-        let graph = &self.graph;
+        let graph = &*self.graph;
         let n_nodes = graph.node_bound();
         let n_tree = tree.tree_subgraph.n_included() / 2;
         if n_nodes < 2 || graph.n_live() != n_nodes || n_tree + 1 != n_nodes {
