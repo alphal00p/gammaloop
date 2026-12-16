@@ -335,7 +335,12 @@ into a `RoutedSet`, whose `select` can restrict identities and cuts before const
 local rules or projectors. `RoutedSet.numerators` constructs only retained sources; its
 zero count excludes sources rejected by routed selection. `DiagramSet.build` composes
 routing and numerator construction; the resulting `BuiltDiagramSet` owns subsequent `select` and
-`group` stages. `Request.build` composes `generate` and `build` under one `Run`, emitting one
+`group` stages. `DiagramSet.build_batches` and `RoutedSet.numerators_batches` stream
+built diagrams (`BuiltDiagram`) in canonical order through a caller-owned sink in bounded
+parallel batches without materializing all routed or built diagrams in memory at once,
+keeping `feynkit-generator` independent of any export format; explicit loop-momentum
+basis overrides still resolve against the full routed inventory before streaming numerator
+construction. `Request.build` composes `generate` and `build` under one `Run`, emitting one
 terminal `Stage::Done` on `Ok` (including incomplete cancelled results) and none on `Err`; it still
 returns the `BuiltDiagramSet`, so `into_amplitude`
 remains the explicit completion and interference-pair boundary. Naming is opt-in. Complete discovery sorts canonical physical sources;

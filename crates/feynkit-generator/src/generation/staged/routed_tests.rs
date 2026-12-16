@@ -622,3 +622,125 @@ fn routed_incomplete_discovery_defers_names_and_preserves_ids() {
     assert!(!built.report().completed);
     assert_eq!(built.get(0).unwrap().id().unwrap(), id);
 }
+
+#[test]
+fn build_batches_matches_build_in_order_naming_filtering_and_lmb_overrides() {
+    use crate::{BuiltDiagram, StreamBuildError};
+
+    let case = Case::named("qed_eeaa_scalar_L1");
+    let model = Arc::new(case.model());
+    let serial = Run::default().threads(1);
+    let parallel = Run::default().threads(2);
+    let prepared = case
+        .request(&model)
+        .generate(Arc::clone(&model), &serial)
+        .unwrap();
+    let options = case.numerators().with_naming(Naming::prefix("D"));
+    let expected = prepared.build(&options, &serial).unwrap();
+
+    assert!(matches!(
+        prepared.build_batches(&options, &serial, 0, |_| Ok::<_, ()>(())),
+        Err(StreamBuildError::Generation(
+            GenerationError::InvalidRequest(_)
+        ))
+    ));
+
+    // Multiple batch sizes and thread counts reproduce the exact built sequence.
+    for (run, batch_size) in [(&serial, 1usize), (&serial, 5), (&parallel, 4)] {
+        let mut streamed: Vec<BuiltDiagram> = Vec::new();
+        let mut batches = 0usize;
+        let report = prepared
+            .build_batches(&options, run, batch_size, |batch| {
+                assert!(!batch.is_empty() && batch.len() <= batch_size);
+                batches += 1;
+                streamed.extend(batch);
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        assert_eq!(report.retained_count, expected.report().retained_count);
+        assert_eq!(report.completed, expected.report().completed);
+        assert!(batches > 1);
+        assert_eq!(streamed.len(), expected.len());
+        for (got, (want, &want_source)) in
+            streamed.iter().zip(expected.iter().zip(expected.sources()))
+        {
+            assert_eq!(got.source, want_source);
+            assert_eq!(got.diagram.name(), want.name());
+            assert_eq!(got.diagram.id().unwrap(), want.id().unwrap());
+            assert_eq!(got.diagram.to_dot().unwrap(), want.to_dot().unwrap());
+        }
+    }
+
+    // RoutedSet::numerators_batches matches RoutedSet::numerators after selection.
+    let routed = prepared.route(&options, &serial).unwrap();
+    let keep = [
+        routed.get(0).unwrap().id().unwrap(),
+        routed.get(2).unwrap().id().unwrap(),
+    ];
+    let selection = Selection::new().select_ids(keep);
+    let expected_selected = routed
+        .select(&selection, &serial)
+        .unwrap()
+        .numerators(&serial)
+        .unwrap();
+    let mut streamed_selected = Vec::new();
+    let selected_report = routed
+        .select(&selection, &serial)
+        .unwrap()
+        .numerators_batches(&serial, 1, |batch| {
+            streamed_selected.extend(batch);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    assert_eq!(
+        selected_report.retained_count,
+        expected_selected.report().retained_count
+    );
+    assert_eq!(streamed_selected.len(), expected_selected.len());
+    for (got, (want, &want_source)) in streamed_selected
+        .iter()
+        .zip(expected_selected.iter().zip(expected_selected.sources()))
+    {
+        assert_eq!(got.source, want_source);
+        assert_eq!(got.diagram.id().unwrap(), want.id().unwrap());
+    }
+
+    // Sink error stops streaming immediately and preserves the caller error type.
+    let mut seen = 0usize;
+    let err = prepared
+        .build_batches(&options, &serial, 2, |batch| {
+            seen += batch.len();
+            Err::<(), &'static str>("stop-now")
+        })
+        .unwrap_err();
+    assert!(matches!(err, StreamBuildError::Sink("stop-now")));
+    assert_eq!(seen, 2);
+
+    // Explicit loop-momentum basis overrides resolve identically to build().
+    let target = expected.get(0).unwrap();
+    let alt_basis = target
+        .loop_momentum_bases()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.loop_edges != target.loop_momentum_basis().loop_edges)
+        .unwrap()
+        .loop_edges;
+    let target_name = target.name().unwrap().to_owned();
+    let overridden = options
+        .clone()
+        .with_named_loop_momentum_basis(target_name, alt_basis.clone());
+    let mut overridden_stream = Vec::new();
+    prepared
+        .build_batches(&overridden, &serial, 3, |batch| {
+            overridden_stream.extend(batch);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    assert_eq!(
+        overridden_stream[0]
+            .diagram
+            .loop_momentum_basis()
+            .loop_edges,
+        alt_basis
+    );
+}

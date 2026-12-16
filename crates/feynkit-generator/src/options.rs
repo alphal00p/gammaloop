@@ -1539,6 +1539,14 @@ impl Run {
             None => self.clone(),
         }
     }
+    /// Controls identical to this Run, except that progress notifications are suppressed.
+    /// Used when an inner per-batch helper must respect threading and cancellation without
+    /// emitting nested stage resets or terminal notifications.
+    pub(crate) fn without_progress(&self) -> Self {
+        let mut copy = self.clone();
+        copy.progress = None;
+        copy
+    }
     /// Whether a progress callback observes this run, so building a report is worthwhile.
     pub(crate) fn has_progress(&self) -> bool {
         self.progress.is_some()

@@ -10,12 +10,32 @@ use crate::generation::{DiagramPair, GenerationError, GenerationReport};
 use crate::grouping;
 use crate::grouping::DiagramLabels;
 use crate::{Grouping, Naming, NumeratorOptions, Run, Selection, Stage};
+use feynkit_graph::FeynmanDiagram;
 #[cfg(test)]
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem;
 use std::slice::Iter;
 use std::sync::{Arc, Mutex};
+use thiserror::Error;
+
+/// One built diagram emitted by streaming construction, paired with its canonical
+/// position in the originating [`DiagramSet`].
+#[derive(Clone, Debug)]
+pub struct BuiltDiagram {
+    pub source: usize,
+    pub diagram: FeynmanDiagram,
+}
+
+/// Error from streaming diagram construction: either generation failed or the caller's
+/// batch sink returned its own error.
+#[derive(Debug, Error)]
+pub enum StreamBuildError<E> {
+    #[error(transparent)]
+    Generation(#[from] GenerationError),
+    #[error(transparent)]
+    Sink(E),
+}
 
 impl DiagramSet {
     /// Finalize signed geometry and resolve loop-momentum bases before constructing any
@@ -98,6 +118,77 @@ impl DiagramSet {
         // must not finish the caller's progress display or trigger terminal cancellation.
         self.route(options, &run.intermediate_stage())?
             .numerators(run)
+    }
+
+    /// Stream built diagrams in canonical prepared order through `sink` in bounded
+    /// parallel batches, without materializing all routed or built diagrams in memory at
+    /// once.
+    ///
+    /// Each non-empty batch passed to `sink` preserves canonical order, naming
+    /// (`D0..DN`), zero-color filtering, and `source` provenance identically to
+    /// [`Self::build`]. Explicit loop-momentum basis overrides resolve against the full
+    /// routed inventory before streaming numerator construction. Returning `Err` from
+    /// `sink` stops immediately without starting further batches.
+    ///
+    /// # Errors
+    /// Returns [`StreamBuildError::Generation`] if `batch_size` is zero or routing,
+    /// numerator construction, or color filtering fails, or [`StreamBuildError::Sink`]
+    /// if `sink` returns an error.
+    pub fn build_batches<E>(
+        &self,
+        options: &NumeratorOptions,
+        run: &Run,
+        batch_size: usize,
+        sink: impl FnMut(Vec<BuiltDiagram>) -> Result<(), E>,
+    ) -> Result<GenerationReport, StreamBuildError<E>> {
+        if batch_size == 0 {
+            return Err(GenerationError::InvalidRequest(
+                "streaming batch size must be at least 1".into(),
+            )
+            .into());
+        }
+        if matches!(options.naming, Naming::None) && !options.named_loop_momentum_bases.is_empty() {
+            return Err(GenerationError::NamesRequireNamedOutput.into());
+        }
+        // Explicit basis overrides validate selectors and pins against the full routed
+        // inventory before any diagram is emitted, then stream numerator construction.
+        if !options.loop_momentum_bases.is_empty() || !options.named_loop_momentum_bases.is_empty()
+        {
+            return self
+                .route(options, &run.intermediate_stage())?
+                .numerators_batches(run, batch_size, sink);
+        }
+
+        let total = self.len();
+        let kind = self.context.search.request.kind;
+        let mut next = 0usize;
+        stream_routed_batches(
+            total,
+            self.report.clone(),
+            options,
+            &self.context.generator.model,
+            run,
+            batch_size,
+            |take| {
+                let start = next;
+                let end = (start + take).min(total);
+                next = end;
+                self.diagrams[start..end]
+                    .iter()
+                    .enumerate()
+                    .map(|(offset, prepared)| (prepared, start + offset))
+                    .collect()
+            },
+            |input, index| {
+                let routed = self.context.generator.routed_diagram(
+                    options.naming.name(index, total),
+                    kind,
+                    &input.input,
+                )?;
+                self.context.generator.routed_numerators(routed, options)
+            },
+            sink,
+        )
     }
 }
 
@@ -193,6 +284,56 @@ impl RoutedSet {
         self.construct(items, SignedRoutedDiagram::clone, run)
     }
 
+    /// Stream numerator construction of this routed set through `sink` in bounded
+    /// parallel batches, releasing each routed geometry as its batch is constructed.
+    ///
+    /// Produces the same retained diagrams, canonical order, zero-color filtering, and
+    /// `source` indices as [`Self::numerators`].
+    ///
+    /// # Errors
+    /// Returns [`StreamBuildError::Generation`] if `batch_size` is zero or numerator
+    /// construction or color filtering fails, or [`StreamBuildError::Sink`] if `sink`
+    /// returns an error.
+    pub fn numerators_batches<E>(
+        self,
+        run: &Run,
+        batch_size: usize,
+        sink: impl FnMut(Vec<BuiltDiagram>) -> Result<(), E>,
+    ) -> Result<GenerationReport, StreamBuildError<E>> {
+        if batch_size == 0 {
+            return Err(GenerationError::InvalidRequest(
+                "streaming batch size must be at least 1".into(),
+            )
+            .into());
+        }
+        let total = self.diagrams.len();
+        let options = &self.options;
+        let mut pending_diagrams = VecDeque::from(self.diagrams);
+        let mut pending_sources = VecDeque::from(self.sources);
+        stream_routed_batches(
+            total,
+            self.report,
+            options,
+            &self.prepared.context.generator.model,
+            run,
+            batch_size,
+            |take| {
+                let count = take.min(pending_diagrams.len());
+                pending_diagrams
+                    .drain(..count)
+                    .zip(pending_sources.drain(..count))
+                    .collect()
+            },
+            |routed, _| {
+                self.prepared
+                    .context
+                    .generator
+                    .routed_numerators(routed, options)
+            },
+            sink,
+        )
+    }
+
     /// Construct the numerators of the geometries `items`, each with its prepared source,
     /// with this set's options and provenance.
     fn construct<T: Send>(
@@ -252,29 +393,23 @@ impl RoutedSet {
             classes,
         };
         if options.filter_zero_color {
-            let filtered = run.in_pool(|| {
-                grouping::group_diagrams(
-                    mem::take(&mut result.diagrams)
-                        .into_iter()
-                        .map(DiagramPair::Shared)
-                        .collect(),
-                    &self.prepared.context.generator.model,
-                    &Grouping::None,
-                    false,
-                    run,
-                    true,
-                    DiagramLabels::default(),
-                )
-            })??;
-            let indices = filtered
-                .groups
+            let (diagrams, sources, zeros) = filter_zero_color_batch(
+                mem::take(&mut result.diagrams),
+                mem::take(&mut result.sources),
+                &self.prepared.context.generator.model,
+                run,
+            )?;
+            result.classes = sources
                 .iter()
-                .map(|group| group.members[0].source_diagram)
-                .collect::<Vec<_>>();
-            result.sources = indices.iter().map(|&i| result.sources[i]).collect();
-            result.classes = indices.iter().map(|&i| result.classes[i]).collect();
-            result.diagrams = filtered.diagrams;
-            result.report.zero_numerator_count = filtered.zero_numerator_count.into();
+                .map(|&source| {
+                    self.prepared.classes.as_ref().map_or(0, |classes| {
+                        classes.class(&self.prepared.diagrams[source].orders)
+                    })
+                })
+                .collect();
+            result.diagrams = diagrams;
+            result.sources = sources;
+            result.report.zero_numerator_count = zeros.into();
         }
         result.singleton_groups()?;
         for group in &mut result.groups {
@@ -286,6 +421,120 @@ impl RoutedSet {
         result.report.retained_count = result.len().into();
         Ok(result.done(run))
     }
+}
+
+/// Shared bounded-batch driver for [`DiagramSet::build_batches`] and
+/// [`RoutedSet::numerators_batches`].
+#[allow(clippy::too_many_arguments)]
+fn stream_routed_batches<T: Send, E>(
+    total: usize,
+    mut report: GenerationReport,
+    options: &NumeratorOptions,
+    model: &feynkit_model::Model,
+    run: &Run,
+    batch_size: usize,
+    mut next_chunk: impl FnMut(usize) -> Vec<(T, usize)>,
+    build_item: impl Fn(T, usize) -> Result<FeynmanDiagram, GenerationError> + Sync,
+    mut sink: impl FnMut(Vec<BuiltDiagram>) -> Result<(), E>,
+) -> Result<GenerationReport, StreamBuildError<E>> {
+    let mut retained_count = 0usize;
+    let mut zero_count = 0usize;
+    run.report_progress_with_zero_count(Stage::Numerators, 0usize, Some(total), 0usize);
+    let completed = Mutex::new(0usize);
+    let filter_run = run.without_progress();
+
+    loop {
+        if run.cancellation_requested() {
+            break;
+        }
+        let chunk = next_chunk(batch_size);
+        if chunk.is_empty() {
+            break;
+        }
+        let build = |(item, index)| -> Result<_, GenerationError> {
+            if run.cancellation_requested() {
+                return Ok(None);
+            }
+            let diagram = build_item(item, index)?;
+            if run.has_progress() {
+                let mut done = completed.lock().expect("streaming numerator progress lock");
+                *done += 1;
+                run.report_progress_with_zero_count(
+                    Stage::Numerators,
+                    *done,
+                    Some(total),
+                    zero_count,
+                );
+            }
+            Ok(Some((diagram, index)))
+        };
+        let (mut diagrams, mut sources) = retained(run.in_pool(|| run.map_ordered(chunk, build))?)?;
+        if options.filter_zero_color && !diagrams.is_empty() {
+            if run.cancellation_requested() {
+                break;
+            }
+            let (filtered_diagrams, filtered_sources, zeros) =
+                filter_zero_color_batch(diagrams, sources, model, &filter_run)?;
+            if run.cancellation_requested() {
+                break;
+            }
+            diagrams = filtered_diagrams;
+            sources = filtered_sources;
+            zero_count += zeros;
+        }
+        if !diagrams.is_empty() {
+            let batch: Vec<BuiltDiagram> = diagrams
+                .into_iter()
+                .zip(sources)
+                .map(|(diagram, source)| BuiltDiagram { source, diagram })
+                .collect();
+            retained_count += batch.len();
+            sink(batch).map_err(StreamBuildError::Sink)?;
+        }
+    }
+
+    report.completed &= !run.cancellation_requested();
+    report.retained_count = retained_count.into();
+    report.zero_numerator_count = zero_count.into();
+    run.report_progress_with_zero_count(
+        Stage::Done,
+        retained_count,
+        Some(retained_count),
+        report.zero_numerator_count.clone(),
+    );
+    report.completed &= !run.cancellation_requested();
+    Ok(report)
+}
+
+/// Filter diagrams whose color factor vanishes identically, preserving input order and
+/// source indices.
+fn filter_zero_color_batch(
+    diagrams: Vec<FeynmanDiagram>,
+    sources: Vec<usize>,
+    model: &feynkit_model::Model,
+    run: &Run,
+) -> Result<(Vec<FeynmanDiagram>, Vec<usize>, usize), GenerationError> {
+    let filtered = run.in_pool(|| {
+        grouping::group_diagrams(
+            diagrams.into_iter().map(DiagramPair::Shared).collect(),
+            model,
+            &Grouping::None,
+            false,
+            run,
+            true,
+            DiagramLabels::default(),
+        )
+    })??;
+    let retained_sources = filtered
+        .groups
+        .iter()
+        .map(|group| sources[group.members[0].source_diagram])
+        .collect();
+    Ok((
+        filtered.diagrams,
+        retained_sources,
+        filtered.zero_numerator_count,
+    ))
 }
 
 /// The retained outputs of an ordered stage map with their sources, in item order. The first

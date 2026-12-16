@@ -5,7 +5,7 @@ mod counting;
 mod routed_tests;
 mod routing;
 mod selection;
-pub use routing::RoutedSet;
+pub use routing::{BuiltDiagram, RoutedSet, StreamBuildError};
 
 use self::counting::Counter;
 use self::selection::Selectors;
@@ -2740,11 +2740,11 @@ mod tests {
         assert_eq!(counts.physical_weight, counts.sum_inv_aut);
         let cache = &set.context.generator.cache;
         let numerators = &set.context.generator.numerators;
-        assert!(numerators.interactions.read().unwrap().is_empty());
-        assert!(numerators.propagators.read().unwrap().is_empty());
+        assert!(numerators.interactions.is_empty());
+        assert!(numerators.propagators.is_empty());
         assert!(numerators.interaction_templates.read().unwrap().is_empty());
         assert!(numerators.propagator_templates.read().unwrap().is_empty());
-        assert!(cache.projectors.read().unwrap().is_empty());
+        assert!(cache.projectors.is_empty());
         let cloned = set.clone();
         assert!(Arc::ptr_eq(
             &set.diagrams[0].input,

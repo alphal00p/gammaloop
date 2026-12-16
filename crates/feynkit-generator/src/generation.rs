@@ -8,6 +8,7 @@ use spenso::structure::partial::{PartialIndex, PartialStructureExt};
 use spenso::structure::representation::LibraryRep;
 use spenso::structure::slot::{IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher};
 use symbolica::atom::UserData;
+mod cache;
 // The case table of the generation oracle tests, shared by the unit tests that run its workloads.
 #[cfg(test)]
 #[path = "../tests/generation_oracle/cases.rs"]
@@ -24,14 +25,17 @@ mod search_census;
 mod signed_routing;
 mod special_topologies;
 mod staged;
-pub use staged::{BuiltDiagramSet, Counts, DiagramSet, LoopCounts, PreparedDiagram, RoutedSet};
+pub use staged::{
+    BuiltDiagram, BuiltDiagramSet, Counts, DiagramSet, LoopCounts, PreparedDiagram, RoutedSet,
+    StreamBuildError,
+};
 
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 use std::iter;
 use std::ops::ControlFlow;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
@@ -398,6 +402,70 @@ struct NumeratorHalfEdge {
     flow: Flow,
     spin: i64,
     color: i64,
+}
+
+impl NumeratorHalfEdge {
+    const ZERO: Self = Self {
+        edge: 0,
+        hedge: 0,
+        flow: Flow::Source,
+        spin: 0,
+        color: 0,
+    };
+}
+
+/// Inline storage for localized vertex legs so 3- and 4-point cache lookups and
+/// insertions avoid heap allocation.
+#[derive(Clone)]
+enum InteractionLegs {
+    Inline {
+        len: u8,
+        legs: [NumeratorHalfEdge; 4],
+    },
+    Heap(Box<[NumeratorHalfEdge]>),
+}
+
+impl InteractionLegs {
+    fn from_slice(legs: &[NumeratorHalfEdge]) -> Self {
+        if legs.len() <= 4 {
+            let mut inline = [NumeratorHalfEdge::ZERO; 4];
+            inline[..legs.len()].copy_from_slice(legs);
+            Self::Inline {
+                len: legs.len() as u8,
+                legs: inline,
+            }
+        } else {
+            Self::Heap(legs.into())
+        }
+    }
+
+    fn as_slice(&self) -> &[NumeratorHalfEdge] {
+        match self {
+            Self::Inline { len, legs } => &legs[..usize::from(*len)],
+            Self::Heap(legs) => legs,
+        }
+    }
+}
+
+impl PartialEq for InteractionLegs {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for InteractionLegs {}
+
+impl Hash for InteractionLegs {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct InteractionCacheKey {
+    rule: VertexRuleId,
+    owner: NumeratorOwner,
+    legs: InteractionLegs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1014,7 +1082,7 @@ impl<'legs> NumeratorInstantiation<'legs> {
                 match (left_representation, right_representation) {
                     (Some(left_rep), Some(right_rep)) if left_rep.dual() != right_rep => {
                         return Err(self.invalid_tensor(
-                            FunctionBuilder::new(symbol!("UFO::Identity"))
+                            FunctionBuilder::new(*UFO_IDENTITY)
                                 .add_arg(left)
                                 .add_arg(right)
                                 .finish()
@@ -1051,7 +1119,7 @@ impl<'legs> NumeratorInstantiation<'legs> {
                 || !representations.contains_key(&Self::index_key(right.as_view()))
             {
                 return Err(self.invalid_tensor(
-                    FunctionBuilder::new(symbol!("UFO::Identity"))
+                    FunctionBuilder::new(*UFO_IDENTITY)
                         .add_arg(left)
                         .add_arg(right)
                         .finish()
@@ -1535,26 +1603,12 @@ pub(crate) struct Generator {
 struct GenerationCache {
     stars: InteractionStars,
     routing: Arc<feynkit_graph::routing::CanonicalRoutingCache>,
-    factors: RwLock<HashMap<(u128, u64, FermionSigns), Atom>>,
+    factors: cache::ShardedCache<(u128, u64, FermionSigns), Atom>,
     /// Automatic projectors by the finalized position of every external state. Finalization
     /// numbers the external legs first, so all diagrams of an amplitude share one entry. A cross
     /// section adds the sewn final-state copies after the internal edges, so its entries vary
     /// with the internal edge count.
-    projectors: RwLock<HashMap<Vec<ExternalStatePosition>, SymbolicTensor<PartialStructure>>>,
-}
-
-/// The value cached under `key`, computed and stored on first use.
-fn memoised<K: Eq + Hash, V: Clone>(
-    cache: &RwLock<HashMap<K, V>>,
-    key: K,
-    compute: impl FnOnce(&K) -> Result<V, GenerationError>,
-) -> Result<V, GenerationError> {
-    if let Some(value) = cache.read().unwrap().get(&key) {
-        return Ok(value.clone());
-    }
-    let value = compute(&key)?;
-    cache.write().unwrap().insert(key, value.clone());
-    Ok(value)
+    projectors: cache::ShardedCache<Vec<ExternalStatePosition>, SymbolicTensor<PartialStructure>>,
 }
 
 /// An external state at its position in a diagram: the edge that carries it and the half-edge
@@ -1603,13 +1657,26 @@ type PropagatorTemplateCache = HashMap<(ParticleId, Option<Atom>), Arc<Numerator
 /// not on the rest of the diagram. Graph owners share these fully bound tensors
 /// and may outlive the generator. Misses still compute outside the lock and
 /// publish independently: racing misses need not share allocation identity.
-#[derive(Default)]
+///
+/// Localized entries live in bounded, sharded caches so parallel numerator
+/// construction scales without global lock contention and large multi-loop runs
+/// cannot grow retained cache memory without bound.
 struct NumeratorCache {
-    /// Keyed by rule and owner, then by legs, so hits borrow the instantiation's legs.
-    interactions: RwLock<HashMap<(VertexRuleId, NumeratorOwner), InteractionNumerators>>,
-    propagators: RwLock<HashMap<PropagatorNumeratorKey, Arc<SymbolicTensor<PartialStructure>>>>,
+    interactions: cache::ShardedCache<InteractionCacheKey, Arc<SymbolicTensor<PartialStructure>>>,
+    propagators: cache::ShardedCache<PropagatorNumeratorKey, Arc<SymbolicTensor<PartialStructure>>>,
     interaction_templates: RwLock<HashMap<InteractionNumeratorKey, Arc<NumeratorTemplate>>>,
     propagator_templates: RwLock<PropagatorTemplateCache>,
+}
+
+impl Default for NumeratorCache {
+    fn default() -> Self {
+        Self {
+            interactions: cache::ShardedCache::new(cache::DEFAULT_LOCALIZED_CACHE_LIMIT),
+            propagators: cache::ShardedCache::new(cache::DEFAULT_LOCALIZED_CACHE_LIMIT),
+            interaction_templates: RwLock::default(),
+            propagator_templates: RwLock::default(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1830,8 +1897,6 @@ impl NumeratorTemplate {
         instantiation.bind_tensor_with_labels(tensor, labels)
     }
 }
-
-type InteractionNumerators = HashMap<Vec<NumeratorHalfEdge>, Arc<SymbolicTensor<PartialStructure>>>;
 
 #[derive(PartialEq, Eq, Hash)]
 struct InteractionNumeratorKey {
@@ -2148,8 +2213,8 @@ impl Generator {
         let cache = Arc::new(GenerationCache {
             stars: InteractionStars::new(&model),
             routing: Arc::default(),
-            factors: RwLock::default(),
-            projectors: RwLock::default(),
+            factors: cache::ShardedCache::new(cache::DEFAULT_AUXILIARY_CACHE_LIMIT),
+            projectors: cache::ShardedCache::new(cache::DEFAULT_AUXILIARY_CACHE_LIMIT),
         });
         Self {
             model,
@@ -2636,14 +2701,15 @@ impl Generator {
             positions,
             frame,
         } = routed;
-        let overall_factor = memoised(
-            &self.cache.factors,
+        let overall_factor = self.cache.factors.get_or_try_insert_with(
             (
                 geometry.symmetry_factor(),
                 weight.multiplicity,
                 weight.signs,
             ),
-            |&(symmetry, multiplicity, signs)| Ok(signs.factor(symmetry, multiplicity)),
+            |&(symmetry, multiplicity, signs)| {
+                Ok::<_, GenerationError>(signs.factor(symmetry, multiplicity))
+            },
         )?;
         let mut diagram = geometry.with_overall_factor(overall_factor);
         if !options.prefactor.is_one() {
@@ -2652,9 +2718,12 @@ impl Generator {
         }
         let projector = match &options.projector {
             Some(supplied) => Self::supplied_external_state_projector(supplied, &positions)?,
-            None => memoised(&self.cache.projectors, positions, |positions| {
-                self.external_state_projector(positions)
-            })?,
+            None => self
+                .cache
+                .projectors
+                .get_or_try_insert_with(positions, |positions| {
+                    self.external_state_projector(positions)
+                })?,
         };
         self.construct_numerators(diagram.with_projector(projector), |_| true)
     }
@@ -3182,16 +3251,13 @@ impl Generator {
         rule_id: VertexRuleId,
         instantiation: &NumeratorInstantiation<'_>,
     ) -> Result<Arc<SymbolicTensor<PartialStructure>>, GenerationError> {
-        let key = (rule_id, instantiation.owner);
-        if let Some(numerator) = self
-            .numerators
-            .interactions
-            .read()
-            .expect("numerator cache was poisoned; its retained tensors cannot be reused")
-            .get(&key)
-            .and_then(|numerators| numerators.get(instantiation.legs))
-        {
-            return Ok(Arc::clone(numerator));
+        let key = InteractionCacheKey {
+            rule: rule_id,
+            owner: instantiation.owner,
+            legs: InteractionLegs::from_slice(instantiation.legs),
+        };
+        if let Some(numerator) = self.numerators.interactions.get(&key) {
+            return Ok(numerator);
         }
         let legs = instantiation
             .legs
@@ -3239,11 +3305,7 @@ impl Generator {
         let numerator = Arc::new(numerator);
         self.numerators
             .interactions
-            .write()
-            .expect("numerator cache was poisoned; its retained tensors cannot be reused")
-            .entry(key)
-            .or_default()
-            .insert(instantiation.legs.to_vec(), Arc::clone(&numerator));
+            .insert(key, Arc::clone(&numerator));
         Ok(numerator)
     }
 
@@ -3397,8 +3459,7 @@ impl Generator {
                     .and_then(|row| row.get(lorentz_index))
                     .and_then(Option::as_ref)
                 {
-                    let coupling = self.model.coupling_by_id(*coupling)?;
-                    let coupling = Atom::var(symbol!(&format!("UFO::{}", coupling.name)));
+                    let coupling = Atom::var(self.model.coupling_symbol(*coupling)?);
                     let lorentz = self.model.lorentz_structure_by_id(*lorentz_name)?;
                     let conserved;
                     let lorentz = match momenta {
@@ -3434,14 +3495,8 @@ impl Generator {
             edge,
             hedges,
         };
-        if let Some(numerator) = self
-            .numerators
-            .propagators
-            .read()
-            .expect("numerator cache was poisoned; its retained tensors cannot be reused")
-            .get(&key)
-        {
-            return Ok(Arc::clone(numerator));
+        if let Some(numerator) = self.numerators.propagators.get(&key) {
+            return Ok(numerator);
         }
         let particle = self.model.particle_by_id(particle_id)?;
         let (propagator, reversed) = self.propagator_numerator(particle, mass_override)?;
@@ -3530,8 +3585,6 @@ impl Generator {
         let numerator = Arc::new(numerator);
         self.numerators
             .propagators
-            .write()
-            .expect("numerator cache was poisoned; its retained tensors cannot be reused")
             .insert(key, Arc::clone(&numerator));
         Ok(numerator)
     }
@@ -3810,6 +3863,8 @@ pub(crate) struct FactorHeads {
     antifermion_spin_sum_sign: Symbol,
     pub(crate) numerator_dependent_grouping: Symbol,
 }
+
+static UFO_IDENTITY: LazyLock<Symbol> = LazyLock::new(|| symbol!("UFO::Identity"));
 
 pub(crate) static FACTOR_HEADS: LazyLock<FactorHeads> = LazyLock::new(|| FactorHeads {
     aut_g: symbol!("feynkit_generator_factor::AutG"),
@@ -9321,7 +9376,7 @@ mod tests {
                 .contains("tensor summands do not have compatible tensor interfaces")
         );
         assert!(
-            generator.numerators.interactions.read().unwrap().is_empty(),
+            generator.numerators.interactions.is_empty(),
             "a rejected actual-owner binding is not cached"
         );
         assert!(
@@ -12162,7 +12217,7 @@ mod tests {
             panic!("expected the existing typed-admission rejection");
         };
         assert_eq!(actual.to_string(), expected.to_string());
-        assert!(generator.numerators.interactions.read().unwrap().is_empty());
+        assert!(generator.numerators.interactions.is_empty());
         let templates = generator.numerators.interaction_templates.read().unwrap();
         assert_eq!(templates.len(), 1);
         assert!(
@@ -12523,7 +12578,7 @@ mod tests {
                     );
                 }
             }
-            assert!(generator.numerators.interactions.read().unwrap().is_empty());
+            assert!(generator.numerators.interactions.is_empty());
             assert!(
                 generator
                     .numerators
@@ -12565,7 +12620,7 @@ mod tests {
                     );
                 }
             }
-            assert!(generator.numerators.interactions.read().unwrap().is_empty());
+            assert!(generator.numerators.interactions.is_empty());
             assert!(
                 generator
                     .numerators
@@ -12670,7 +12725,7 @@ mod tests {
                     leg.hedge += 7;
                 }
             }
-            assert_eq!(generator.numerators.interactions.read().unwrap().len(), 2);
+            assert_eq!(generator.numerators.interactions.len(), 2);
         }
     }
 
@@ -12832,7 +12887,7 @@ mod tests {
             }
             previous = Some(template);
         }
-        assert_eq!(generator.numerators.interactions.read().unwrap().len(), 2);
+        assert_eq!(generator.numerators.interactions.len(), 2);
     }
 
     #[test]

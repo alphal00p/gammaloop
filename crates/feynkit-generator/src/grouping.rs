@@ -208,6 +208,38 @@ fn owned_index(
     Ok(constructor(owner, local))
 }
 
+fn dummy_index_symbol() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("FeynKit::DummyIndex"));
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
+fn ufo_zero_symbol() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("UFO::ZERO"));
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
+fn ufo_momentum_symbol() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("UFO::P"));
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
+fn ufo_idx_symbol() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("UFO::idx"));
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
+fn propagator_args_wildcard() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> =
+        LazyLock::new(|| symbol!("feynkit_generator::propagator_args___"));
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
+#[cfg(test)]
+fn component_wildcard() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("feynkit_generator::component_"));
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
 impl ParseableAind for GroupingIndex {
     type Error = GroupingIndexError;
 
@@ -228,7 +260,7 @@ impl ParseableAind for GroupingIndex {
                         Ok(AbstractIndex::Scoped(scoped)) => Ok(Self::Scoped(scoped)),
                         _ => Err(GroupingIndexError::Unsupported(view.to_string())),
                     }
-                } else if head == symbol!("FeynKit::DummyIndex") {
+                } else if head == dummy_index_symbol() {
                     if function.get_nargs() != 1 {
                         return Err(GroupingIndexError::InvalidArity {
                             name: "FeynKit::DummyIndex",
@@ -266,7 +298,7 @@ impl From<GroupingIndex> for Atom {
                 AbstractIndex::Named(symbols::edge_index().into(), owner, local).to_atom()
             }
             GroupingIndex::Dummy(index) => {
-                function!(symbol!("FeynKit::DummyIndex"), index as i64)
+                function!(dummy_index_symbol(), index as i64)
             }
             GroupingIndex::Scoped(scoped) => AbstractIndex::Scoped(scoped).to_atom(),
         }
@@ -350,10 +382,10 @@ fn canonical_chemical_potential(
     {
         return Ok(None);
     }
-    let atom = Atom::var(symbol!(&format!("UFO::{}", parameter.name)));
+    let atom = Atom::var(model.parameter_symbol(mu)?);
     let expanded = model
         .expand_parameters(&atom)?
-        .replace(Atom::var(symbol!("UFO::ZERO")))
+        .replace(Atom::var(ufo_zero_symbol()))
         .with(Atom::Zero)
         .expand();
     Ok((!expanded.is_zero()).then(|| expanded.to_canonical_string()))
@@ -450,18 +482,18 @@ impl PropagatorClass {
             return Ok(pole);
         };
         let denominator = &model.propagator_by_id(propagator)?.denominator;
-        let momentum = Atom::var(symbol!("UFO::P"));
+        let momentum = Atom::var(ufo_momentum_symbol());
         let difference = denominator
             .replace(function!(
-                symbol!("UFO::P"),
-                function!(symbol!("UFO::idx"), 1, 1)
+                ufo_momentum_symbol(),
+                function!(ufo_idx_symbol(), 1, 1)
             ))
             .with(momentum.clone())
             - (momentum.pow(2) - data.symbolic_mass(model).pow(2));
         Ok(
             if difference
                 .expand()
-                .replace(Atom::var(symbol!("UFO::ZERO")))
+                .replace(Atom::var(ufo_zero_symbol()))
                 .with(Atom::Zero)
                 .expand()
                 .is_zero()
@@ -470,10 +502,10 @@ impl PropagatorClass {
             } else {
                 // A denominator that is odd somewhere in its momentum, such as an eikonal or a
                 // linear term, is a different propagator for the opposite momentum.
-                let args = symbol!("feynkit_generator::propagator_args___");
+                let args = propagator_args_wildcard();
                 let reversed = denominator
-                    .replace(function!(symbol!("UFO::P"), args))
-                    .with(-function!(symbol!("UFO::P"), args));
+                    .replace(function!(ufo_momentum_symbol(), args))
+                    .with(-function!(ufo_momentum_symbol(), args));
                 let even = (denominator - &reversed).expand().is_zero();
                 Self::Denominator(denominator.to_canonical_string(), even)
             },
@@ -2675,7 +2707,7 @@ impl LoopRelabelling {
         numerator: &SymbolicTensor<PartialStructure>,
         connections: &[Option<usize>],
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
-        let args = Atom::var(symbol!("feynkit_generator::routing_args___"));
+        let args = Atom::var(routing_args_wildcard());
         self.substitute(numerator, connections, &args)
     }
 
@@ -2695,7 +2727,7 @@ impl LoopRelabelling {
         }
         let component = AIND_SYMBOLS
             .cind
-            .call_args([Atom::var(symbol!("feynkit_generator::component_"))]);
+            .call_args([Atom::var(component_wildcard())]);
         self.substitute(numerator, connections, &component)
     }
 
@@ -3783,22 +3815,23 @@ impl SampleEvaluator {
         }
         let library = tensor_sample_library_at(diagram, options, sample, moved)?;
         let scalar_replacements = if options.fully_numerical_substitution {
-            diagram
-                .model()
+            let model = diagram.model();
+            model
                 .parameters()
                 .iter()
-                .filter(|parameter| parameter.value.is_some())
-                .map(|parameter| {
-                    Replacement::new(
-                        Atom::var(symbol!(&format!("UFO::{}", parameter.name))),
+                .enumerate()
+                .filter(|(_, parameter)| parameter.value.is_some())
+                .map(|(index, parameter)| {
+                    Ok(Replacement::new(
+                        Atom::var(model.parameter_symbol(ParameterId::from_index(index))?),
                         complex_sample_value(
                             &format!("model:UFO::{}", parameter.name),
                             options.numerical_sample_seed,
                             sample,
                         ),
-                    )
+                    ))
                 })
-                .collect::<Vec<_>>()
+                .collect::<Result<Vec<_>, ModelError>>()?
         } else {
             Vec::new()
         };
@@ -3987,7 +4020,7 @@ fn tensor_sample_library_at(
             insert_sample_wavefunction(
                 &mut library,
                 head,
-                symbol!("FeynKit::ExternalMomentum").call(external.connection as i64),
+                external_momentum_tag().call(external.connection as i64),
                 &label,
                 particle.spin,
                 options,

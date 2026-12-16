@@ -13,11 +13,11 @@ mod parser;
 mod process;
 
 pub use generation::{
-    BuiltDiagramSet, Counts, DiagramGroup, DiagramSet, ExternalLabel, ExternalNode,
+    BuiltDiagram, BuiltDiagramSet, Counts, DiagramGroup, DiagramSet, ExternalLabel, ExternalNode,
     FeynmanDiagramRulesExt, GenerationDiagramView, GenerationDressingView, GenerationError,
     GenerationReport, GenerationSkeletonView, GroupMember, LoopCounts, PreparedDiagram,
     PreparedEdge, PreparedEndpoint, RoutedEdge, RoutedSet, RoutedVertex, SignedRoutedDiagram,
-    SourceIdentity, UnresolvedCutContent, unresolved_cut_content,
+    SourceIdentity, StreamBuildError, UnresolvedCutContent, unresolved_cut_content,
 };
 pub use grouping::GroupingError;
 pub use options::{
