@@ -1,3 +1,6 @@
+use crate::graph::FeynmanGraph;
+use crate::settings::runtime::kinematic::Externals;
+use crate::settings::runtime::kinematic::improvement::ImprovementMode;
 use std::{
     collections::BTreeMap,
     fs::{self},
@@ -205,28 +208,6 @@ impl ExportAtomTo for String {
     }
 }
 
-trait StandaloneRepresentativeInputPrecision: FloatLike + GenericEvaluatorFloat + Default {
-    fn sample_from_base(sample: &MomentumSample<f64>) -> MomentumSample<Self>;
-}
-
-impl StandaloneRepresentativeInputPrecision for f64 {
-    fn sample_from_base(sample: &MomentumSample<f64>) -> MomentumSample<Self> {
-        sample.clone()
-    }
-}
-
-impl StandaloneRepresentativeInputPrecision for f128 {
-    fn sample_from_base(sample: &MomentumSample<f64>) -> MomentumSample<Self> {
-        sample.higher_precision()
-    }
-}
-
-impl StandaloneRepresentativeInputPrecision for ArbPrec {
-    fn sample_from_base(sample: &MomentumSample<f64>) -> MomentumSample<Self> {
-        sample.higher_precision().higher_precision()
-    }
-}
-
 fn serialize_representative_input<T: FloatLike>(
     values: &[spenso::algebra::complex::Complex<F<T>>],
 ) -> Vec<StandaloneComplexInput> {
@@ -430,45 +411,52 @@ impl AmplitudeIntegrand {
         &self,
     ) -> Result<Vec<(Vec<StandaloneComplexInput>, usize, usize)>>
     where
-        T: StandaloneRepresentativeInputPrecision,
+        T: FloatLike + GenericEvaluatorFloat,
     {
-        let hel = self.settings.kinematics.externals.get_helicities();
-        let mut rng = rand::rng();
-
-        let mut base_mom_samples = Vec::new();
-        {
-            let dependent_momenta_constructor = self.get_dependent_momenta_constructor();
-            for t in self.data.graph_terms.iter() {
-                let loop_moms = LoopMomenta::from_iter(
-                    (0..t.graph.loop_momentum_basis.loop_edges.len()).map(|_| ThreeMomentum {
-                        px: F(rng.random_range(-1.0..1.0)),
-                        py: F(rng.random_range(-1.0..1.0)),
-                        pz: F(rng.random_range(-1.0..1.0)),
-                    }),
-                );
-                let momentum_sample = MomentumSample::new(
-                    loop_moms,
-                    0,
-                    &self.settings.kinematics.externals,
-                    0,
-                    F(1.0),
-                    dependent_momenta_constructor,
-                    None,
-                )?;
-                base_mom_samples.push(momentum_sample);
-            }
+        self.validate_threshold_settings()?;
+        let mut externals = self.settings.kinematics.externals.clone();
+        let constructor = self.get_dependent_momenta_constructor();
+        let Externals::Constant {
+            improvement_settings,
+            ..
+        } = &externals;
+        if matches!(improvement_settings.mode, ImprovementMode::None) {
+            externals.clear_momentum_caches();
+        } else if let Some(term) = self.data.graph_terms.first() {
+            let masses = term.graph.get_external_masses(&term.graph.model);
+            externals.improve_and_cache(constructor, &masses, &F(self.settings.kinematics.e_cm))?;
         }
-        let mut inputs = Vec::new();
 
-        for (t, base_momentum_sample) in self.data.graph_terms.iter().zip(&base_mom_samples) {
+        let mut rng = rand::rng();
+        let mut inputs = Vec::with_capacity(self.data.graph_terms.len());
+        for t in &self.data.graph_terms {
+            let imaginary =
+                t.validated_imaginary_energies(&self.settings, &t.graph.get_external_signature())?;
+            let loop_moms =
+                LoopMomenta::from_iter(t.graph.loop_momentum_basis.loop_edges.iter().map(|_| {
+                    ThreeMomentum::new(
+                        F::<T>::from_f64(rng.random_range(-1.0..1.0)),
+                        F::<T>::from_f64(rng.random_range(-1.0..1.0)),
+                        F::<T>::from_f64(rng.random_range(-1.0..1.0)),
+                    )
+                }));
+            let momentum_sample = MomentumSample::new(
+                loop_moms,
+                0,
+                &externals,
+                0,
+                F::<T>::default().one(),
+                constructor,
+                None,
+            )?;
             let mut p_build = t.param_builder.clone();
-            let momentum_sample = T::sample_from_base(base_momentum_sample);
+            p_build.bind_imaginary_energies(&imaginary);
             let input = T::get_parameters(
                 &mut p_build,
                 (false, false),
                 &t.graph,
                 &momentum_sample,
-                hel,
+                externals.get_helicities(),
                 &self.settings.additional_params(),
                 None,
                 None,
@@ -562,23 +550,5 @@ impl AmplitudeIntegrand {
 mod standalone_template_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::{STANDALONE_EVALUATORS_VERSION, standalone_rust_script};
-
-    #[test]
-    fn generated_standalone_loader_tracks_threshold_archive_version_and_fields() {
-        let script = standalone_rust_script();
-        assert!(script.contains("symbolica = { version = \"=3.0.1\""));
-        assert!(script.contains(&format!(
-            "const STANDALONE_EVALUATORS_VERSION: u32 = {STANDALONE_EVALUATORS_VERSION};"
-        )));
-        for field in [
-            "threshold_counterterms_are_variants",
-            "threshold_variants",
-            "threshold_multipliers",
-            "metadata_registry",
-        ] {
-            assert!(script.contains(field), "standalone loader omits {field}");
-        }
-    }
-}
+#[path = "export_tests.rs"]
+mod tests;

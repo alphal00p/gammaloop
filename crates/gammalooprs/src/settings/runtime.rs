@@ -158,6 +158,11 @@ impl<'a> LockedRuntimeSettings<'a> {
         lmb: &LoopMomentumBasis,
         esurface_existence_threshold: f64,
     ) -> bool {
+        // Keep the generated catalogue for complex kinematics. Runtime subtraction
+        // and real-surface classification are enabled only at real points.
+        if self.0.kinematics.externals.has_imaginary_energy() {
+            return true;
+        }
         let dependent_momenta_constructor =
             DependentMomentaConstructor::Amplitude(external_signature);
 

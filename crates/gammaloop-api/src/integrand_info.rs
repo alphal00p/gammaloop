@@ -558,6 +558,11 @@ fn amplitude_graph_groups(
             &integrand.data.external_signature,
         ))
         .context("While constructing amplitude external momenta for integrand information")?;
+    let classify_real_surfaces = !integrand
+        .settings
+        .kinematics
+        .externals
+        .has_imaginary_energy();
     let e_cm = F(integrand.settings.kinematics.e_cm);
     let existence_tolerance = F(integrand.settings.subtraction.esurface_existence_threshold);
     let real_mass_vectors = integrand
@@ -608,40 +613,43 @@ fn amplitude_graph_groups(
                             [raised_esurface_id]
                             .esurface_ids[0];
 
-                    let mut classification = IntegrandEsurfaceClassification::NonExisting;
-                    for (graph_group_position, raised_esurface_id) in raised_esurface_map
-                        .iter_enumerated()
-                        .filter_map(|(graph_group_position, raised_esurface_id)| {
-                            raised_esurface_id.map(|raised_esurface_id| {
-                                (graph_group_position, raised_esurface_id)
+                    let classification = classify_real_surfaces.then(|| {
+                        let mut classification = IntegrandEsurfaceClassification::NonExisting;
+                        for (graph_group_position, raised_esurface_id) in raised_esurface_map
+                            .iter_enumerated()
+                            .filter_map(|(graph_group_position, raised_esurface_id)| {
+                                raised_esurface_id.map(|raised_esurface_id| {
+                                    (graph_group_position, raised_esurface_id)
+                                })
                             })
-                        })
-                    {
-                        let graph_id = group[graph_group_position];
-                        let candidate = &integrand.data.graph_terms[graph_id];
-                        let candidate_esurface_id =
-                            candidate.threshold_counterterm.raised_data.raised_groups
-                                [raised_esurface_id]
-                                .esurface_ids[0];
-                        let candidate_status = candidate.esurfaces[candidate_esurface_id]
-                            .existence_status(
-                                &external_momenta,
-                                &candidate.graph.loop_momentum_basis,
-                                &real_mass_vectors[graph_id],
-                                &e_cm,
-                                &existence_tolerance,
-                            );
-                        match candidate_status {
-                            EsurfaceExistenceStatus::Existing => {
-                                classification = IntegrandEsurfaceClassification::Existing;
-                                break;
+                        {
+                            let graph_id = group[graph_group_position];
+                            let candidate = &integrand.data.graph_terms[graph_id];
+                            let candidate_esurface_id =
+                                candidate.threshold_counterterm.raised_data.raised_groups
+                                    [raised_esurface_id]
+                                    .esurface_ids[0];
+                            let candidate_status = candidate.esurfaces[candidate_esurface_id]
+                                .existence_status(
+                                    &external_momenta,
+                                    &candidate.graph.loop_momentum_basis,
+                                    &real_mass_vectors[graph_id],
+                                    &e_cm,
+                                    &existence_tolerance,
+                                );
+                            match candidate_status {
+                                EsurfaceExistenceStatus::Existing => {
+                                    classification = IntegrandEsurfaceClassification::Existing;
+                                    break;
+                                }
+                                EsurfaceExistenceStatus::Pinched => {
+                                    classification = IntegrandEsurfaceClassification::Pinched;
+                                }
+                                EsurfaceExistenceStatus::NonExisting => {}
                             }
-                            EsurfaceExistenceStatus::Pinched => {
-                                classification = IntegrandEsurfaceClassification::Pinched;
-                            }
-                            EsurfaceExistenceStatus::NonExisting => {}
                         }
-                    }
+                        classification
+                    });
 
                     Some(IntegrandThresholdEsurfaceInfo {
                         esurface_id: group_esurface_id.0,
@@ -650,7 +658,7 @@ fn amplitude_graph_groups(
                             &graph_term.esurfaces,
                             local_esurface_id.0,
                         ),
-                        classification: Some(classification),
+                        classification,
                         active_cuts: Vec::new(),
                     })
                 })

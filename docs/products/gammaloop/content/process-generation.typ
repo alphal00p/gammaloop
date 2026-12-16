@@ -398,3 +398,28 @@ a projector mixing `hedge(h)` with two-argument indices is refused. The CLI
 rejects an explicit local zero, `hedge(h, 0)`, instead of shifting indices.
 Native runtime serialization still permits local zero, whose canonical spelling
 is `hedge(h)`.
+
+== Complex external energies
+
+For an uncut amplitude, supply a pair `[real, imaginary]` in the energy
+position of an independent external momentum. For example, these two legs
+carry the same energy in the incoming and outgoing convention:
+
+```toml
+[subtraction]
+disable_threshold_subtraction = true
+
+[kinematics.externals]
+type = "constant"
+[kinematics.externals.data]
+momenta = [[[1.0, 0.125], 0.0, 0.0, 0.0], "dependent"]
+helicities = [0, 0]
+```
+
+The three spatial components are real. GammaLoop determines the dependent
+leg by energy-momentum conservation. Use scalar external legs or external
+insertions without a numerical wavefunction on any leg with nonzero
+imaginary energy. Evaluate the uncut amplitude with real threshold
+subtraction disabled. A channel whose total imaginary shift cancels can
+still have a real threshold. LU cut rates and physical events require real
+external kinematics.

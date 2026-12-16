@@ -464,6 +464,10 @@ impl CrossSectionIntegrand {
         path: impl AsRef<Path>,
         settings: &StandaloneExportSettings,
     ) -> Result<()> {
+        self.settings
+            .kinematics
+            .externals
+            .validate_cross_section()?;
         if settings.precision != StandaloneNumericTarget::Double {
             return Err(eyre!(
                 "Cross-section standalone export currently only supports double precision",

@@ -715,7 +715,7 @@ impl<T: FloatLike> Add<&LoopMomenta<F<T>>> for &LoopMomenta<F<T>> {
 }
 
 pub type ExternalThreeMomenta<T> = TiVec<ExternalIndex, ThreeMomentum<T>>;
-pub type ExternalFourMomenta<T> = TiVec<ExternalIndex, FourMomentum<T>>;
+pub type ExternalFourMomenta<S, E = S> = TiVec<ExternalIndex, FourMomentum<S, E>>;
 // impl<T: Display> Display for ExternalFourMomenta<T> {
 //     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 //         let mut table_builder = tabled::builder::Builder::new();

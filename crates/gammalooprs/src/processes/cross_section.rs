@@ -1035,7 +1035,9 @@ impl CrossSection {
         generation_pool: &ThreadPool,
     ) -> Result<Vec<NamedGraphGenerationReport>> {
         global_settings.validate_for_process(GenerationType::CrossSection)?;
-        global_settings.validate_for_runtime(&RuntimeSettings::from(runtime_default))?;
+        let runtime = RuntimeSettings::from(runtime_default);
+        runtime.kinematics.externals.validate_cross_section()?;
+        global_settings.validate_for_runtime(&runtime)?;
         let contributing = self.contributing_graphs(model, process_definition, global_settings)?;
         let integrand_name = self.name.clone();
         generation_progress::begin_phase(
@@ -1096,9 +1098,9 @@ impl CrossSection {
         runtime_default: LockedRuntimeSettings,
         generation_pool: &ThreadPool,
     ) -> Result<Vec<NamedGraphGenerationReport>> {
-        global_settings
-            .generation
-            .validate_for_runtime(&RuntimeSettings::from(runtime_default))?;
+        let runtime = RuntimeSettings::from(runtime_default);
+        runtime.kinematics.externals.validate_cross_section()?;
+        global_settings.generation.validate_for_runtime(&runtime)?;
         let process_name = process_definition.folder_name.as_str();
         let contributing =
             self.contributing_graphs(model, process_definition, &global_settings.generation)?;

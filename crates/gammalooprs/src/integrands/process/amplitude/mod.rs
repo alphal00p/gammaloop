@@ -1,4 +1,9 @@
 use crate::subtraction::amplitude_counterterm::AmplitudeCountertermEvaluator;
+use crate::subtraction::overlap::OverlapStructure;
+use bincode::Decode as BinaryDecode;
+use bincode::de::Decoder;
+use bincode::error::DecodeError;
+use rug::Rational;
 use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::fs;
@@ -54,9 +59,9 @@ use crate::integrands::process::{
 };
 use crate::model::{Model, ParticleIdGammaLoopExt};
 use crate::momentum::sample::{ExternalFourMomenta, ExternalIndex, LoopMomenta, MomentumSample};
-use crate::momentum::signature::SignatureLike;
+use crate::momentum::signature::{ExternalSignature, SignatureLike};
 use crate::momentum::{
-    FourMomentum, Helicity, Rotation, RotationMethod, SignOrZero, ThreeMomentum,
+    FourMomentum, Helicity, PolType, Rotation, RotationMethod, SignOrZero, ThreeMomentum,
 };
 use crate::observables::{
     AdditionalWeightKey, EventProcessingRuntime, GenericEvent,
@@ -161,6 +166,37 @@ pub(crate) fn amplitude_threshold_event_info<T: FloatLike>(
 
 /// Num(sigma_1,sigma_2,...)*(CFF_1 delta(edge(1),1) delta_(1,1,1,-1,1)+CFF_3 delta_(1,1,1,-1,1)+CFF_2 delta_(1,1,1,-1,1))
 impl AmplitudeGraphTerm {
+    fn validated_imaginary_energies(
+        &self,
+        settings: &RuntimeSettings,
+        signature: &ExternalSignature,
+    ) -> Result<Vec<Rational>> {
+        let imaginary = settings
+            .kinematics
+            .externals
+            .imaginary_energies(signature)?;
+        if !imaginary.is_empty() {
+            settings.kinematics.externals.validate_improvement()?;
+            ensure!(
+                !settings.should_generate_events(),
+                "amplitude events, selectors and observables require real external energies"
+            );
+            for (polarization, _) in &self.graph.polarizations {
+                let leg = self
+                    .graph
+                    .loop_momentum_basis
+                    .ext_from(polarization.eid)
+                    .expect("external polarization has an external leg");
+                ensure!(
+                    polarization.pol_type == PolType::Scalar || imaginary[leg.0] == 0,
+                    "external wavefunction on leg {} requires a real energy",
+                    leg.0
+                );
+            }
+        }
+        Ok(imaginary)
+    }
+
     pub fn threshold_counterterm_metadata(&self) -> Option<&ThresholdCountertermMetadataRegistry> {
         self.threshold_counterterm.metadata_registry.as_ref()
     }
@@ -171,6 +207,10 @@ impl AmplitudeGraphTerm {
         model: &Model,
         momentum_sample: &MomentumSample<ArbPrec>,
     ) -> Result<OverlapStructureWithKinematics<ArbPrec>> {
+        ensure!(
+            !settings.kinematics.externals.has_imaginary_energy(),
+            "approaching a real threshold requires real external energies"
+        );
         self.threshold_counterterm.kinematics_for_approach(
             momentum_sample,
             &self.graph,
@@ -1293,16 +1333,17 @@ impl GraphTerm for AmplitudeGraphTerm {
                 .expected_scale(F(settings.kinematics.e_cm), model),
         );
 
+        let signature = self.graph.get_external_signature();
         let externals = settings
             .kinematics
             .externals
-            .get_dependent_externals(DependentMomentaConstructor::Amplitude(
-                &self.graph.get_external_signature(),
-            ))
+            .get_dependent_externals(DependentMomentaConstructor::Amplitude(&signature))
             .with_context(|| {
                 format!("when getting externals to build amplitude graph term for integrand for graph: {}", self.graph.name)
             })?;
 
+        let imaginary = self.validated_imaginary_energies(settings, &signature)?;
+        self.graph.param_builder.bind_imaginary_energies(&imaginary);
         self.graph
             .param_builder
             .add_external_four_mom_all_derivatives(&externals);
@@ -1372,7 +1413,7 @@ impl GraphTerm for AmplitudeGraphTerm {
         for (representation, surfaces) in &self.denominator_hsurfaces {
             if selected_representations.contains(representation) {
                 self.graph
-                    .validate_denominator_hsurfaces(model, &externals, surfaces)?;
+                    .validate_denominator_hsurfaces(model, &externals, surfaces, &imaginary)?;
             }
         }
         if !self.fermi_surfaces.is_empty() {
@@ -1542,6 +1583,10 @@ impl GraphTerm for AmplitudeGraphTerm {
             })
             .collect_vec();
         if !surface_channels.is_empty() {
+            ensure!(
+                !settings.kinematics.externals.has_imaginary_energy(),
+                "threshold-surface sampling channels require real external energies"
+            );
             let lmb = &self.graph.loop_momentum_basis;
             let master_lmb = &self.multi_channeling_setup.graph.loop_momentum_basis;
             if lmb != master_lmb {
@@ -2206,13 +2251,27 @@ impl GraphTerm for AmplitudeGraphTerm {
     }
 }
 
-#[derive(Clone, Encode, Decode)]
-#[trait_decode(trait = GammaLoopContext)]
+#[derive(Clone, Encode)]
 pub struct AmplitudeIntegrand {
     pub settings: RuntimeSettings,
     pub data: AmplitudeIntegrandData,
     pub(crate) event_processing_runtime: RuntimeCache<EventProcessingRuntime>,
     pub(crate) active_f64_backend: RuntimeCache<ActiveF64Backend>,
+}
+
+impl<C: GammaLoopContext> BinaryDecode<C> for AmplitudeIntegrand {
+    fn decode<D: Decoder<Context = C>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        let mut integrand = Self {
+            settings: BinaryDecode::decode(decoder)?,
+            data: BinaryDecode::decode(decoder)?,
+            event_processing_runtime: BinaryDecode::decode(decoder)?,
+            active_f64_backend: BinaryDecode::decode(decoder)?,
+        };
+        integrand
+            .restore_energy_bindings()
+            .map_err(|error| DecodeError::OtherString(format!("{error:#}")))?;
+        Ok(integrand)
+    }
 }
 
 #[derive(Clone, Encode, Decode)]
@@ -2238,6 +2297,76 @@ pub mod export;
 pub mod load;
 
 impl AmplitudeIntegrand {
+    fn validate_threshold_settings(&self) -> Result<bool> {
+        let thresholds_generated = self.data.graph_terms.iter().all(|term| {
+            !term.threshold_counterterm.legacy_equivalent
+                || !term.threshold_counterterm.evaluators.is_empty()
+        });
+
+        let is_tree_level = self
+            .data
+            .graph_terms
+            .first()
+            .is_none_or(|term| term.graph.get_loop_number() == 0);
+        let complex_energies = self.settings.kinematics.externals.has_imaginary_energy();
+        ensure!(
+            !complex_energies
+                || !thresholds_generated
+                || is_tree_level
+                || self.settings.subtraction.disable_threshold_subtraction,
+            "real threshold counterterms require real external energies; set subtraction.disable_threshold_subtraction=true for an uncut complex-energy amplitude"
+        );
+        Ok(thresholds_generated)
+    }
+
+    fn cache_threshold_catalogues(&mut self) {
+        for group in &self.data.graph_group_structure {
+            if group.into_iter().all(|id| {
+                self.data.graph_terms[id]
+                    .threshold_counterterm
+                    .legacy_equivalent
+            }) {
+                continue;
+            }
+            let mut catalogue =
+                crate::subtraction::amplitude_counterterm::AmplitudeOverlapCatalogue {
+                    graphs: group
+                        .into_iter()
+                        .map(|id| self.data.graph_terms[id].graph.clone())
+                        .collect(),
+                    lmbs: self.data.graph_terms[group.master()]
+                        .threshold_counterterm
+                        .lmbs
+                        .clone(),
+                    variants: Vec::new(),
+                };
+            for (position, graph_id) in group.iter_enumerated() {
+                let term = &self.data.graph_terms[graph_id];
+                let counterterm = &term.threshold_counterterm;
+                for (variant_id, metadata) in counterterm.variant_metadata.iter_enumerated() {
+                    if counterterm.variant_generated_mask[variant_id]
+                        && counterterm.variant_active_mask[variant_id]
+                    {
+                        let raised = counterterm.variant_raised_esurfaces[variant_id];
+                        let surface = term.esurfaces
+                            [counterterm.raised_data.raised_groups[raised].esurface_ids[0]]
+                            .clone();
+                        catalogue
+                            .variants
+                            .push((position, variant_id, metadata.clone(), surface));
+                    }
+                }
+            }
+            let catalogue = std::sync::Arc::new(catalogue);
+            for graph_id in group {
+                self.data.graph_terms[graph_id]
+                    .threshold_counterterm
+                    .group_catalogue
+                    .set(catalogue.clone());
+            }
+        }
+    }
+
     pub(crate) fn clone_with_graph_group_selection(
         &self,
         plan: &GraphGroupSelectionPlan,
@@ -2683,12 +2812,31 @@ impl AmplitudeIntegrand {
             "runtime settings for amplitude integrand",
         )?;
 
-        Ok(AmplitudeIntegrand {
+        let mut integrand = AmplitudeIntegrand {
             settings,
             data,
             event_processing_runtime: RuntimeCache::default(),
             active_f64_backend: RuntimeCache::default(),
-        })
+        };
+        integrand.restore_energy_bindings()?;
+        Ok(integrand)
+    }
+
+    fn restore_energy_bindings(&mut self) -> Result<()> {
+        if self.data.rotations.is_some() {
+            // A saved, warmed integrand can be evaluated directly. Reconstruct the
+            // exact dependent-energy binding omitted from the numeric builder archive.
+            self.validate_threshold_settings()?;
+            for term in &mut self.data.graph_terms {
+                let imaginary = term.validated_imaginary_energies(
+                    &self.settings,
+                    &term.graph.get_external_signature(),
+                )?;
+                term.param_builder.bind_imaginary_energies(&imaginary);
+                term.graph.param_builder.bind_imaginary_energies(&imaginary);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn invalidate_runtime_caches(&mut self) {
@@ -3057,6 +3205,16 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
                 .collect::<Vec<_>>(),
         )?;
 
+        // Graph warm-up binds numerical parameters before the improved caches are rebuilt.
+        self.settings.kinematics.externals.clear_momentum_caches();
+        let thresholds_generated = self.validate_threshold_settings()?;
+        if !thresholds_generated && !self.settings.subtraction.disable_threshold_subtraction {
+            warn!(
+                "Not all graphs have threshold counterterms generated, but threshold subtraction is not disabled. disable runtime threshold subtraction to remove this warning"
+            );
+            self.settings.subtraction.disable_threshold_subtraction = true;
+        }
+
         self.data.rotations = Some(
             Some(Rotation::new(RotationMethod::Identity))
                 .into_iter()
@@ -3081,51 +3239,6 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
             );
             a.warm_up(&self.settings, model)?;
         }
-        for group in &self.data.graph_group_structure {
-            if group.into_iter().all(|id| {
-                self.data.graph_terms[id]
-                    .threshold_counterterm
-                    .legacy_equivalent
-            }) {
-                continue;
-            }
-            let mut catalogue =
-                crate::subtraction::amplitude_counterterm::AmplitudeOverlapCatalogue {
-                    graphs: group
-                        .into_iter()
-                        .map(|id| self.data.graph_terms[id].graph.clone())
-                        .collect(),
-                    lmbs: self.data.graph_terms[group.master()]
-                        .threshold_counterterm
-                        .lmbs
-                        .clone(),
-                    variants: Vec::new(),
-                };
-            for (position, graph_id) in group.iter_enumerated() {
-                let term = &self.data.graph_terms[graph_id];
-                let counterterm = &term.threshold_counterterm;
-                for (variant_id, metadata) in counterterm.variant_metadata.iter_enumerated() {
-                    if counterterm.variant_generated_mask[variant_id]
-                        && counterterm.variant_active_mask[variant_id]
-                    {
-                        let raised = counterterm.variant_raised_esurfaces[variant_id];
-                        let surface = term.esurfaces
-                            [counterterm.raised_data.raised_groups[raised].esurface_ids[0]]
-                            .clone();
-                        catalogue
-                            .variants
-                            .push((position, variant_id, metadata.clone(), surface));
-                    }
-                }
-            }
-            let catalogue = std::sync::Arc::new(catalogue);
-            for graph_id in group {
-                self.data.graph_terms[graph_id]
-                    .threshold_counterterm
-                    .group_catalogue
-                    .set(catalogue.clone());
-            }
-        }
         validate_group_orientation_catalogs(
             &self.settings,
             &self.data.graph_terms,
@@ -3141,25 +3254,14 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
             .improve_and_cache(constructor, &masses, &e_cm)?;
         self.warn_on_off_shell_external_states(model)?;
 
-        let thresholds_generated = self.data.graph_terms.iter().all(|term| {
-            !term.threshold_counterterm.legacy_equivalent
-                || !term.threshold_counterterm.evaluators.is_empty()
-        });
-
         let is_tree_level = self.data.graph_terms[0].graph.get_loop_number() == 0;
-        let existing_esurfaces = if thresholds_generated && !is_tree_level {
+        let complex_energies = self.settings.kinematics.externals.has_imaginary_energy();
+        let existing_esurfaces = if thresholds_generated && !is_tree_level && !complex_energies {
             debug!("esurface existence check");
             Some(self.get_existing_esurfaces(model))
         } else {
             None
         };
-
-        if !thresholds_generated && !self.settings.subtraction.disable_threshold_subtraction {
-            warn!(
-                "Not all graphs have threshold counterterms generated, but threshold subtraction is not disabled. disable runtime threshold subtraction to remove this warning"
-            );
-            self.settings.subtraction.disable_threshold_subtraction = true;
-        }
 
         if let Some(existing_esurfaces) = &existing_esurfaces {
             let existing_esurface_count: usize =
@@ -3179,6 +3281,17 @@ impl ProcessIntegrandImpl for AmplitudeIntegrand {
                     "Input is above threshold, but threshold subtraction is disabled. Turn threshold subtraction on for this input by setting subtraction.disable_threshold_subtraction=false."
                 );
             }
+        }
+
+        if self.settings.subtraction.disable_threshold_subtraction {
+            for term in &mut self.data.graph_terms {
+                let counterterm = &mut term.threshold_counterterm;
+                counterterm.overlap = OverlapStructure::new_empty();
+                counterterm.local_esurface_exists.fill(false);
+                counterterm.group_catalogue.invalidate();
+            }
+        } else {
+            self.cache_threshold_catalogues();
         }
 
         if !self.settings.subtraction.disable_threshold_subtraction && !is_tree_level {
@@ -3596,6 +3709,150 @@ mod sampling_tests {
     use crate::utils::load_generic_model;
     use crate::utils::test_utils::ModelFixtureExt;
     use linnet::half_edge::involution::EdgeIndex;
+
+    use crate::integrands::process::MomentumSpaceEvaluationInput;
+    use crate::settings::runtime::StabilityLevelSetting;
+
+    #[test]
+    fn complex_external_energy_scalar_bubble() -> Result<()> {
+        test_initialise()?;
+        let model = load_generic_model("scalars");
+        let graphs = Graph::unit_numerator_fixtures(
+            r#"digraph analytic_bubble {
+                node [num=1]; edge [num=1 particle=scalar_2];
+                e [style=invis];
+                e -> A:0 [id=2,particle=scalar_1];
+                B:1 -> e [id=3,particle=scalar_1];
+                A -> B [id=0,lmb_id=0,mass=2];
+                A -> B [id=1,mass=2];
+            }"#,
+            &model,
+        )?;
+        let mut amplitude = Amplitude::from_graph_list("analytic_bubble", graphs)?;
+        let global: GlobalSettings = toml::from_str(
+            r#"
+[generation]
+override_lmb_heuristics = true
+[generation.uv]
+subtract_uv = false
+generate_integrated = false
+[generation.threshold_subtraction]
+enable_thresholds = true
+[generation.evaluator]
+compile = false
+"#,
+        )?;
+        let settings = |energy: &str| -> Result<RuntimeSettings> {
+            Ok(toml::from_str(&format!(
+                r#"
+[kinematics]
+e_cm = 1.0
+[kinematics.externals]
+type = "constant"
+[kinematics.externals.data]
+momenta = [[{energy},0.0,0.0,0.0],"dependent"]
+helicities = [0,0]
+"#
+            ))?)
+        };
+        let real = settings("1.0")?;
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
+        amplitude.preprocess(&model, &global.generation, &(&real).into(), &pool)?;
+        amplitude.build_integrand(&model, "analytic_bubble", &global, (&real).into(), &pool)?;
+        let mut runtime = amplitude.integrand.take().unwrap();
+        // Populate real above-threshold geometry before continuing the same integrand.
+        runtime.get_mut_settings().kinematics = settings("5.0")?.kinematics;
+        runtime.warm_up(&model)?;
+        let ProcessIntegrand::Amplitude(above) = &runtime else {
+            unreachable!()
+        };
+        assert!(
+            !above.data.graph_terms[0]
+                .threshold_counterterm
+                .overlap
+                .overlap_groups
+                .is_empty()
+        );
+        runtime.get_mut_settings().kinematics = settings("[1.0, 0.25]")?.kinematics;
+        assert!(
+            runtime
+                .warm_up(&model)
+                .unwrap_err()
+                .to_string()
+                .contains("threshold counterterms")
+        );
+        runtime
+            .get_mut_settings()
+            .subtraction
+            .disable_threshold_subtraction = true;
+        runtime.warm_up(&model)?;
+        let ProcessIntegrand::Amplitude(continued) = &runtime else {
+            unreachable!()
+        };
+        let ct = &continued.data.graph_terms[0].threshold_counterterm;
+        assert!(ct.overlap.overlap_groups.is_empty());
+        assert!(ct.local_esurface_exists.iter().all(|exists| !exists));
+        assert!(ct.group_catalogue.as_ref().is_none());
+        let point = MomentumSpaceEvaluationInput {
+            loop_momenta: vec![ThreeMomentum::new(F(0.25), F(-0.5), F(0.125))],
+            integrator_weight: F(1.0),
+            graph_id: Some(0),
+            group_id: None,
+            orientation: None,
+            channel_id: None,
+        };
+        let mut evaluate = |energy: &str, level| -> Result<Complex<F<f64>>> {
+            let config = runtime.get_mut_settings();
+            config.kinematics = settings(energy)?.kinematics;
+            config.stability.levels = vec![level];
+            runtime.warm_up(&model)?;
+            Ok(runtime
+                .evaluate_momentum_configuration(&model, &point, false)?
+                .integrand_result)
+        };
+        let real_value = evaluate("1.0", StabilityLevelSetting::default_double())?;
+        let norm = |value: Complex<F<f64>>| value.re.0.hypot(value.im.0);
+        assert!(norm(real_value) > 0.0);
+        // At zero external spatial momentum the two OSEs coincide, so all z
+        // dependence is 1/(4 E_k² - z²). The ratio cancels graph conventions.
+        let four_energy_squared =
+            F(4.0 * (4.0 + 0.25_f64.powi(2) + 0.5_f64.powi(2) + 0.125_f64.powi(2)));
+        for level in [
+            StabilityLevelSetting::default_double(),
+            StabilityLevelSetting::default_quad(),
+            StabilityLevelSetting::default_arb(),
+        ] {
+            for (re, im) in [(1.0, 0.25), (1.0, -0.25), (0.0, 0.25)] {
+                let z = Complex::new(F(re), F(im));
+                let reference = real_value * (four_energy_squared - F(1.0))
+                    / (Complex::new_re(four_energy_squared) - z * z);
+                let actual = evaluate(&format!("[{re}, {im}]"), level)?;
+                assert!(
+                    norm(actual - reference) < 1e-10 * norm(real_value),
+                    "z={z}, {actual} vs {reference}"
+                );
+            }
+        }
+        assert_eq!(
+            evaluate("[1.0, 0.0]", StabilityLevelSetting::default_double())?,
+            real_value
+        );
+        assert_eq!(
+            evaluate("1.0", StabilityLevelSetting::default_double())?,
+            real_value
+        );
+        let config = runtime.get_mut_settings();
+        config.kinematics = settings("[1.0, 0.25]")?.kinematics;
+        config.general.generate_events = true;
+        assert!(
+            runtime
+                .warm_up(&model)
+                .unwrap_err()
+                .to_string()
+                .contains("events")
+        );
+        Ok(())
+    }
 
     #[test]
     fn vacuum_amplitude_default_cube_sampling_handles_empty_externals() -> Result<()> {

@@ -211,6 +211,9 @@ pub struct GenerationKinematics {
     /// Each external momentum's components (E, px, py, pz), or `None` for the
     /// dependent one, in process order.
     pub momenta: Vec<Option<[String; 4]>>,
+    /// Imaginary energy components keyed by external leg, encoded as exact f64 bits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imaginary_energies: Vec<(usize, String)>,
     /// Each external helicity (`Debug` form), in process order.
     pub helicities: Vec<String>,
     /// The phase-space improvement mode (`Debug` form).
@@ -233,11 +236,20 @@ impl GenerationKinematics {
             e_cm: exact_f64(kinematics.e_cm),
             momenta: momenta
                 .iter()
-                .map(|momentum| match momentum {
-                    ExternalMomenta::Dependent(_) => None,
-                    ExternalMomenta::Independent(components) => {
-                        Some(components.map(|component| exact_f64(component.0)))
+                .map(|momentum| {
+                    momentum
+                        .real_components()
+                        .map(|components| components.map(|component| exact_f64(component.0)))
+                })
+                .collect(),
+            imaginary_energies: momenta
+                .iter()
+                .enumerate()
+                .filter_map(|(leg, momentum)| match momentum {
+                    ExternalMomenta::ComplexEnergy((energy, ..)) if energy[1].0 != 0.0 => {
+                        Some((leg, exact_f64(energy[1].0)))
                     }
+                    _ => None,
                 })
                 .collect(),
             helicities: helicities

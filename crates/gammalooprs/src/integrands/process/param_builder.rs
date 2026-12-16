@@ -13,6 +13,7 @@ use idenso::color::CS;
 use idenso::{coad, cof, color_cas, color_idx};
 use itertools::Itertools;
 use linnet::half_edge::involution::EdgeIndex;
+use rug::Rational as ExactRational;
 use spenso::algebra::algebraic_traits::{IsZero, RefZero};
 use spenso::algebra::complex::Complex;
 use spenso::iterators::IteratableTensor;
@@ -401,7 +402,8 @@ impl GammaLoopPairs {
         let mut s_start = self.external_spatial.value_range.start * multiplicative_offset;
 
         for e in ext {
-            values[e_start] = Complex::new_re(e.temporal.value.clone());
+            // Spatial sampling and stability rotations only update real coordinates.
+            values[e_start].re = e.temporal.value.clone();
             e_start += multiplicative_offset;
             for c in &e.spatial {
                 values[s_start] = Complex::new_re(c.clone());
@@ -697,6 +699,9 @@ impl<C, T: FloatLike + Decode<C>> Decode<C> for ParamCache<T> {
 pub struct ParamBuilder<T: FloatLike = f64> {
     pub(crate) medium_mode: MediumMode,
     pub values: Vec<Vec<Complex<F<T>>>>,
+    // Only a dependent imaginary energy can require more precision than its f64 input slot.
+    // Rebuilt from the run card during warm-up, like the other external kinematics caches.
+    dependent_imaginary_energy: Option<Box<(usize, ExactRational)>>,
     pub pairs: GammaLoopPairs,
     pub polarization_cache: ParamCache<T>,
 
@@ -740,6 +745,7 @@ impl<C: GammaLoopContext, T: FloatLike + Decode<C>> Decode<C> for ParamBuilder<T
         }
         Ok(Self {
             medium_mode,
+            dependent_imaginary_energy: None,
             values,
             pairs,
             polarization_cache,
@@ -1039,6 +1045,7 @@ impl UpdateAndGetParams<f128> for ParamBuilder<f64> {
         let loop_mom_start = self.pairs.loop_moms_spatial.value_range.start * multiplicative_offset;
 
         let mut values = self.higher(value_index);
+        self.restore_dependent_imaginary_energy(&mut values, multiplicative_offset);
 
         let flattened_loop_momenta = if let Some(dual_loop_moms) = &sample.sample.dual_loop_moms {
             dual_loop_moms
@@ -1145,6 +1152,8 @@ where
                 )
             })
             .collect();
+
+        self.restore_dependent_imaginary_energy(&mut values, multiplicative_offset);
 
         let flattened_loop_momenta = if let Some(dual_loop_moms) = &sample.sample.dual_loop_moms {
             dual_loop_moms
@@ -1328,6 +1337,7 @@ impl<T: FloatLike> ParamBuilder<T> {
     pub(crate) fn new_empty() -> Self {
         Self {
             medium_mode: MediumMode::Vacuum,
+            dependent_imaginary_energy: None,
             polarization_cache: ParamCache::default(),
 
             fn_map: FunctionMap::default(),
@@ -1622,6 +1632,37 @@ impl<T: FloatLike> ParamBuilder<T> {
             &mut self.values[value_index],
             multiplicative_offset,
         );
+    }
+
+    /// Bind the constant imaginary components once for all derivative buffers.
+    /// An empty slice restores the real baseline when reusing a generated integrand.
+    pub(crate) fn bind_imaginary_energies(&mut self, energies: &[ExactRational]) {
+        let range = self.pairs.external_energies.value_range.clone();
+        assert!(energies.is_empty() || energies.len() == range.len());
+        self.dependent_imaginary_energy = None;
+        for (offset, slot) in range.enumerate() {
+            let value = energies
+                .get(offset)
+                .map_or_else(|| F(0.0), F::<f64>::from_settings_rational);
+            if let Some(exact) = energies.get(offset)
+                && value.exact_settings_rational().as_ref() != Some(exact)
+            {
+                self.dependent_imaginary_energy = Some(Box::new((slot, exact.clone())));
+            }
+            for (order, values) in self.values.iter_mut().enumerate() {
+                values[slot * (order + 1)].im = F::<T>::from_ff64(value);
+            }
+        }
+    }
+
+    fn restore_dependent_imaginary_energy<P: FloatLike>(
+        &self,
+        values: &mut [Complex<F<P>>],
+        stride: usize,
+    ) {
+        if let Some((slot, energy)) = self.dependent_imaginary_energy.as_deref() {
+            values[slot * stride].im = F::from_settings_rational(energy);
+        }
     }
 
     pub(crate) fn add_external_four_mom_all_derivatives(
@@ -1974,6 +2015,7 @@ impl<T: FloatLike> Display for ParamBuilder<T> {
 mod tests {
     use crate::GammaLoopContextContainer;
     use std::io::Cursor;
+    use std::slice;
     use std::sync::Arc;
 
     use bincode::config;
@@ -1986,6 +2028,29 @@ mod tests {
     use crate::momentum::sample::{BareMomentumSample, LoopMomenta};
     use crate::utils::{ArbPrec, SamplingFloat, load_generic_model};
     use crate::uv::uv_graph::UVE;
+
+    #[test]
+    fn complex_external_energy_precision_binding() {
+        let exact = ExactRational::from(10_000_000_000_000_000_i64) + ExactRational::from((1, 10));
+        let mut builder = ParamBuilder::<f64>::new_empty();
+        builder.pairs.external_energies.value_range = 1..2;
+        builder.values = vec![
+            vec![Complex::new_re(F(0.0)); 2],
+            vec![Complex::new_re(F(0.0)); 4],
+        ];
+        builder.bind_imaginary_energies(slice::from_ref(&exact));
+        assert_eq!(builder.values[0][1].im, F(1e16));
+        assert_eq!(builder.values[1][2].im, F(1e16));
+        assert_eq!(builder.values[1][3].im, F(0.0));
+        let mut quad = builder.higher(1);
+        builder.restore_dependent_imaginary_energy(&mut quad, 2);
+        assert_eq!(quad[2].im, F::<f128>::from_settings_rational(&exact));
+        assert_ne!(quad[2].im, F::<f128>::from_f64(1e16));
+        builder.bind_imaginary_energies(&[]);
+        let mut quad = builder.higher(1);
+        builder.restore_dependent_imaginary_energy(&mut quad, 2);
+        assert_eq!(quad[2].im, F::<f128>::from_f64(0.0));
+    }
 
     #[test]
     fn polarization_cache_keeps_the_latest_64_absolute_keys() {

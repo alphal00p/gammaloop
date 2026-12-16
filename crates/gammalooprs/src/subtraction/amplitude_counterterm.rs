@@ -1054,6 +1054,13 @@ impl AmplitudeCountertermData {
         evaluation_metadata: &mut EvaluationMetaData,
         record_components: bool,
     ) -> Result<AmplitudeCountertermEvaluation<T>> {
+        if settings.subtraction.disable_threshold_subtraction {
+            return Ok(AmplitudeCountertermEvaluation {
+                total: Complex::new_re(momentum_sample.zero()),
+                local_counterterms: Vec::new(),
+                components: record_components.then(Vec::new),
+            });
+        }
         if record_components && self.metadata_registry.is_none() {
             return Err(eyre!(
                 "Amplitude graph '{}' requested detailed threshold components without metadata",
