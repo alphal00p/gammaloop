@@ -559,23 +559,6 @@ def _(Expression, S, Symbol, prod):
 
 
 @app.cell(hide_code=True)
-def _(mo):
-    integration_settings = mo.ui.dictionary(
-        {
-            "batch_size": mo.ui.dropdown(
-                [1000, 3000, 10000], value=3000, label="Points per batch"
-            ),
-            "batches": mo.ui.slider(4, 20, value=10, label="Batches"),
-            "scale": mo.ui.slider(0.1, 5, step=0.1, value=1, label="Map scale"),
-            "alpha": mo.ui.slider(0, 4, step=0.5, value=2, label="Channel exponent α"),
-            "seed": mo.ui.number(0, 1_000_000, value=2026, label="Random seed"),
-        }
-    ).form(submit_button_label="Run integration comparison")
-    integration_settings
-    return (integration_settings,)
-
-
-@app.cell(hide_code=True)
 def oneloop_c0_setup():
     import importlib.util as _importlib_util
     import sys as _sys
@@ -624,22 +607,59 @@ def oneloop_c0_reference(c0_evaluator, integrable, mass, mo, np, p, q):
 
 
 @app.cell(hide_code=True)
+def _(mo):
+    batch_size = mo.ui.dropdown(
+        [1000, 3000, 10000], value=3000, label="Points per batch"
+    )
+    batches = mo.ui.slider(4, 20, value=10, label="Batches")
+    map_scale = mo.ui.slider(0.1, 5, step=0.1, value=1, label="Map scale")
+    channel_alpha = mo.ui.slider(0, 4, step=0.5, value=2, label="Channel exponent α")
+    random_seed = mo.ui.number(0, 1_000_000, value=2026, label="Random seed")
+    run_integration = mo.ui.run_button(label="Run integration comparison")
+    mo.vstack(
+        [
+            mo.hstack([batch_size, random_seed], justify="start", gap=1.5, wrap=True),
+            mo.hstack(
+                [batches, map_scale, channel_alpha],
+                justify="start",
+                gap=1.5,
+                wrap=True,
+            ),
+            run_integration,
+        ]
+    )
+    return (
+        batch_size,
+        batches,
+        channel_alpha,
+        map_scale,
+        random_seed,
+        run_integration,
+    )
+
+
+@app.cell(hide_code=True)
 def _(
     NumericalIntegrator,
+    batch_size,
+    batches,
     cff_evaluator,
+    channel_alpha,
     channel_centers,
     coordinate_maps,
     energy_evaluator,
     integrable,
-    integration_settings,
     kinematic_inputs,
+    map_scale,
     mass,
     mo,
     np,
-    reference,
     p,
     perf_counter,
     q,
+    random_seed,
+    reference,
+    run_integration,
 ):
     mo.stop(
         not integrable,
@@ -649,10 +669,16 @@ def _(
         ),
     )
     mo.stop(
-        integration_settings.value is None,
+        not run_integration.value,
         mo.md("Select **Run integration comparison** to sample."),
     )
-    _settings = integration_settings.value
+    _settings = {
+        "batch_size": batch_size.value,
+        "batches": batches.value,
+        "scale": map_scale.value,
+        "alpha": channel_alpha.value,
+        "seed": random_seed.value,
+    }
     methods = [
         "Uniform Cartesian",
         "Uniform spherical",
@@ -740,7 +766,7 @@ def _(
             mo.ui.table(summaries, pagination=False, selection=None),
         ]
     )
-    return distributions, histories, methods, reference
+    return distributions, histories, methods
 
 
 @app.cell(hide_code=True)

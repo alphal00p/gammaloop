@@ -23,6 +23,61 @@ def offline_fonts(page):
     page.route("**/*", resource)
 
 
+def mount_widget_csp(page, html_source):
+    """Mount exported display HTML through view.js inside a CSP script-src 'none' iframe."""
+    view_js = (Path(__file__).parents[2] / "linnet-render-py/src/view.js").read_text(
+        encoding="utf-8"
+    )
+    page.set_content("<!doctype html><html><body></body></html>")
+    page.evaluate(
+        """async ({html, javascript}) => {
+            const template = document.createElement('template');
+            template.innerHTML = html;
+            const scripts = new Set();
+            const collect = root => {
+                for (const script of root.querySelectorAll('script')) {
+                    if (!script.type || /^(?:module|(?:text|application)\\/(?:java|ecma)script)$/i.test(script.type))
+                        scripts.add(script.textContent);
+                }
+                for (const child of root.querySelectorAll('template')) collect(child.content);
+            };
+            collect(template.content);
+            const host = document.createElement('section');
+            host.style.width = '736px';
+            document.body.append(host);
+            const state = {
+                request: { id: 'snapshot', labels: [], pending: false },
+                rendered: { id: 'snapshot', html },
+                scripts: [...scripts],
+                font: {},
+            };
+            const model = {
+                get: name => state[name],
+                on() {},
+                off() {},
+                send() {},
+            };
+            const rendered = new Promise(resolve =>
+                host.addEventListener('linnet:rendered', () => resolve(), { once: true })
+            );
+            const url = URL.createObjectURL(new Blob([javascript], { type: 'text/javascript' }));
+            try {
+                const module = await import(url);
+                await module.default.render({ model, el: host });
+                await rendered;
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+        }""",
+        {"html": html_source, "javascript": view_js},
+    )
+    frame = page.frames[-1]
+    assert "script-src 'none'" in frame.locator(
+        'meta[http-equiv="Content-Security-Policy"]'
+    ).get_attribute("content")
+    return frame
+
+
 def assert_baselines(page):
     groups = page.locator(".hs-factored-equation").evaluate("""root => {
         const baseline = element => {

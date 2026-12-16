@@ -206,12 +206,15 @@ def measure(path):
     if rel_path == FOUR_LOOP_NOTEBOOK:
         scenario = "four-loop-representatives"
         control = "explorer" if "explorer" in defined_symbols else "topology_choice"
+    elif rel_path == "examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py":
+        scenario = "submit-integration-defaults"
+        control = (
+            "run_integration"
+            if "run_integration" in defined_symbols
+            else "integration_settings"
+        )
     else:
         scenario, control = {
-            "examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py": (
-                "submit-integration-defaults",
-                "integration_settings",
-            ),
             "crates/linnet-py/examples/physics_render_settings.py": (
                 "export-vector-svg",
                 "vector_export",
@@ -248,7 +251,21 @@ def measure(path):
                 # This is the next cell's context: Marimo rejects reading
                 # a widget in the cell that defines it. Submit before timing.
                 widget = glbls[control]
-                if control == "integration_settings":
+                if control == "run_integration":
+                    widget._update(1)
+                    if "batch_size" in glbls:
+                        submitted.update(
+                            {
+                                "batch_size": glbls["batch_size"].value,
+                                "batches": glbls["batches"].value,
+                                "scale": glbls["map_scale"].value,
+                                "alpha": glbls["channel_alpha"].value,
+                                "seed": glbls["random_seed"].value,
+                            }
+                        )
+                    else:
+                        submitted[control] = widget.value
+                elif control == "integration_settings":
                     widget._update(widget.element._initial_value_frontend)
                     submitted.update(widget.value)
                 elif scenario == "four-loop-representatives":
@@ -368,7 +385,7 @@ def measure(path):
             f"Enabled cells did not finish in {path}: {[keys[c] for c in sorted(missing)]}"
         )
     if (
-        control == "integration_settings"
+        control in {"run_integration", "integration_settings"}
         and "named.oneloop_c0_reference" in keys.values()
         and definitions.get("reference") is None
     ):

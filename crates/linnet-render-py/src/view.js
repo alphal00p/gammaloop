@@ -388,10 +388,13 @@ export default {
               }
             };
             // Navigation floats in each SVG's top-right corner and reserves no
-            // frame height. Only lazily mounted collection children need a
-            // second activation pass; theme changes stay within each SVG.
+            // frame height. Lazily mounted children need activation; MutationObserver
+            // handles asynchronous inserts, while linnet:activate lets trusted
+            // displays initialize cloned SVGs synchronously in the same turn
+            // before querying .linnet-viewport or linnetShade().
             controls = new owner.win.MutationObserver(activate);
             controls.observe(doc.body, { childList: true, subtree: true });
+            doc.addEventListener('linnet:activate', activate, { signal });
             activate();
             let fitFrame;
             const fit = () => {
