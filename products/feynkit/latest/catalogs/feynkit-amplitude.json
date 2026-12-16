@@ -50,7 +50,7 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "A coherent sum of weighted, amputated diagram operators.\n\nSource diagrams and individual terms remain available. Overall factors are\napplied exactly once; the diagnostic automorphism order is not another weight."
+              "body": "A coherent sum of weighted, amputated diagram operators.\n\nSource diagrams and individual terms remain available. Overall factors are\napplied exactly once; the diagnostic automorphism order is not another weight.\n\n[`Self::new`] constructs every term immediately. [`Self::new_deferred`] constructs\nterms when they are read; clones share the terms constructed so far."
             },
             "summary": "Builds coherent amputated amplitudes from compatible diagram operators.",
             "signature": "pub struct Amplitude {}",
@@ -69,7 +69,7 @@
             "source": {
               "identifier": "feynkit_amplitude::Amplitude",
               "file": "crates/feynkit-amplitude/src/lib.rs",
-              "line": 227,
+              "line": 293,
               "column": 1
             }
           }

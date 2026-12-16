@@ -196,6 +196,29 @@
                 ]
               },
               {
+                "name": "term",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The weighted operator of one diagram, constructing no other term.\n\nNegative indices count from the end, as for ``terms``.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> first = amplitude.term(0)\n>>> last = amplitude.term(-1)\n\nParameters\n----------\nindex : int\n    Position in ``diagrams``; negative values count from the end.\n\nRaises\n------\nIndexError\n    If ``index`` is outside ``diagrams``."
+                },
+                "signature": "def term(self, index: int) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "index",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Position in ``diagrams``; negative values count from the end."
+                    },
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
                 "name": "expression",
                 "kind": "method",
                 "docs": {
@@ -330,6 +353,29 @@
                 ]
               },
               {
+                "name": "widget",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> explorer = amplitude.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view."
+                },
+                "signature": "def widget(self, *, selected: Optional[int] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "selected",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Initial diagram index (supports negative Python indices); None opens the default view."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
                 "name": "_mime_",
                 "kind": "method",
                 "docs": {
@@ -374,7 +420,7 @@
             "source": {
               "identifier": "feynkit-community::AmplitudeError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 234,
+              "line": 275,
               "column": 1
             }
           },
@@ -482,7 +528,7 @@
             "source": {
               "identifier": "feynkit-community::AmplitudeLeg",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 250,
+              "line": 291,
               "column": 1
             }
           },
@@ -569,7 +615,7 @@
             "source": {
               "identifier": "feynkit-community::AmplitudeOptions",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 346,
+              "line": 387,
               "column": 1
             }
           },
@@ -680,7 +726,7 @@
             "source": {
               "identifier": "feynkit-community::Boost",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 397,
+              "line": 438,
               "column": 1
             }
           },
@@ -733,7 +779,7 @@
             "source": {
               "identifier": "feynkit-community::BuiltDiagramIterator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 476,
+              "line": 517,
               "column": 1
             }
           },
@@ -922,7 +968,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Construct an amplitude while preserving resolved allowed interference pairs.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> amplitude = built.into_amplitude(hep.AmplitudeOptions(dimension=4))\n>>> squared = amplitude.squared()\n\nParameters\n----------\noptions : AmplitudeOptions | None\n    Lorentz dimension and additional real expressions."
+                  "body": "Construct an amplitude while preserving resolved allowed interference pairs.\n\nCompletion, model consistency, external-state compatibility, and the first\ndiagram's operator are checked immediately; remaining diagrams' symbolic\nterms are constructed lazily when indexed, rendered, or summed via\n``terms``, ``expression``, or ``squared``.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> amplitude = built.into_amplitude(hep.AmplitudeOptions(dimension=4))\n>>> squared = amplitude.squared()\n\nParameters\n----------\noptions : AmplitudeOptions | None\n    Lorentz dimension and additional real expressions."
                 },
                 "signature": "def into_amplitude(self, options: Optional[AmplitudeOptions] = None) -> Amplitude:",
                 "default": null,
@@ -1029,12 +1075,46 @@
                     "members": []
                   }
                 ]
+              },
+              {
+                "name": "widget",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> explorer = built.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view."
+                },
+                "signature": "def widget(self, *, selected: Optional[int] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "selected",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Initial diagram index (supports negative Python indices); None opens the default view."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data with static output and an optional live diagram gallery widget.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> mime_type, _ = built._mime_()\n>>> assert mime_type"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
               "identifier": "feynkit-community::BuiltDiagramSet",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 513,
+              "line": 554,
               "column": 1
             }
           },
@@ -1098,7 +1178,7 @@
             "source": {
               "identifier": "feynkit-community::CancellationToken",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 715,
+              "line": 790,
               "column": 1
             }
           },
@@ -1128,7 +1208,7 @@
             "source": {
               "identifier": "feynkit-community::CffError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 761,
+              "line": 836,
               "column": 1
             }
           },
@@ -1315,7 +1395,7 @@
             "source": {
               "identifier": "feynkit-community::CffOrientation",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 781,
+              "line": 856,
               "column": 1
             }
           },
@@ -1446,7 +1526,7 @@
             "source": {
               "identifier": "feynkit-community::CffReport",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 934,
+              "line": 1009,
               "column": 1
             }
           },
@@ -1824,7 +1904,7 @@
             "source": {
               "identifier": "feynkit-community::CffRepresentation",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1036,
+              "line": 1111,
               "column": 1
             }
           },
@@ -1899,7 +1979,7 @@
             "source": {
               "identifier": "feynkit-community::CffSurfaceGroup",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1339,
+              "line": 1414,
               "column": 1
             }
           },
@@ -2042,7 +2122,7 @@
             "source": {
               "identifier": "feynkit-community::ClusteringResult",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1396,
+              "line": 1471,
               "column": 1
             }
           },
@@ -2145,12 +2225,34 @@
                 "signature": "def per_loop(self) -> dict[int, LoopCounts]:",
                 "default": null,
                 "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a compact summary of these discovery totals.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> assert \"Counts(\" in repr(counts)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render these exact discovery counts and per-loop totals as an HTML summary card.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> html = counts._repr_html_()\n>>> assert \"Diagram counts\" in html"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
               "identifier": "feynkit-community::Counts",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1506,
+              "line": 1581,
               "column": 1
             }
           },
@@ -2292,7 +2394,7 @@
             "source": {
               "identifier": "feynkit-community::Coupling",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1599,
+              "line": 1695,
               "column": 1
             }
           },
@@ -2479,7 +2581,7 @@
             "source": {
               "identifier": "feynkit-community::CrossFreeFamily",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1716,
+              "line": 1812,
               "column": 1
             }
           },
@@ -2533,9 +2635,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Constrain each amplitude separated by a physical cut.\n\nExamples\n--------\n>>> side = hep.CutAmplitude(orders=hep.Orders().max(\"QED\", 2), loops=hep.Range.exact(0))\n>>> assert not side.orders.is_empty()\n\nParameters\n----------\norders : Orders | None\n    Coupling-order constraints for each cut amplitude.\nloops : Range | None\n    Loop interval for each cut amplitude; None is unrestricted."
+                  "body": "Constrain each amplitude separated by a physical cut.\n\nExamples\n--------\n>>> side = hep.CutAmplitude(orders=hep.Orders().max(\"QED\", 2), loops=hep.Range.exact(0))\n>>> assert not side.orders.is_empty()\n>>> short = hep.CutAmplitude(orders={\"QED\": (0, 2)}, loops=0)\n>>> assert repr(short) == repr(side)\n\nParameters\n----------\norders : Orders | Mapping[str, Range | int | tuple[int, int | None]] | None\n    Coupling-order constraints for each cut amplitude; a mapping gives plain orders,\n    exactly as Orders(plain=...).\nloops : Range | int | tuple[int, int | None] | None\n    Loop interval for each cut amplitude; an int is exact, a pair matches Range.between\n    (Range.at_least for a None maximum), and None is unrestricted."
                 },
-                "signature": "def __new__(cls, *, orders: Optional[Orders] = None, loops: Optional[Range] = None) -> CutAmplitude:",
+                "signature": "def __new__(cls, *, orders: Optional[Orders | Mapping[str, Range | int | tuple[int, Optional[int]]]] = None, loops: Optional[Range | int | tuple[int, Optional[int]]] = None) -> CutAmplitude:",
                 "default": null,
                 "members": [
                   {
@@ -2543,9 +2645,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Coupling-order constraints for each cut amplitude."
+                      "body": "Coupling-order constraints for each cut amplitude; a mapping gives plain orders, exactly as Orders(plain=...)."
                     },
-                    "signature": "Optional[Orders]",
+                    "signature": "Optional[Orders | Mapping[str, Range | int | tuple[int, Optional[int]]]]",
                     "default": "None",
                     "members": []
                   },
@@ -2554,9 +2656,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Loop interval for each cut amplitude; None is unrestricted."
+                      "body": "Loop interval for each cut amplitude; an int is exact, a pair matches Range.between (Range.at_least for a None maximum), and None is unrestricted."
                     },
-                    "signature": "Optional[Range]",
+                    "signature": "Optional[Range | int | tuple[int, Optional[int]]]",
                     "default": "None",
                     "members": []
                   }
@@ -2577,7 +2679,7 @@
             "source": {
               "identifier": "feynkit-community::CutAmplitude",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1858,
+              "line": 1954,
               "column": 1
             }
           },
@@ -2652,7 +2754,7 @@
             "source": {
               "identifier": "feynkit-community::CutPartition",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1913,
+              "line": 2013,
               "column": 1
             }
           },
@@ -2818,7 +2920,7 @@
             "source": {
               "identifier": "feynkit-community::CutPropagator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1967,
+              "line": 2067,
               "column": 1
             }
           },
@@ -2905,9 +3007,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Configure physical cut discovery.\n\nExamples\n--------\n>>> cuts = hep.Cuts(spectators=hep.Range.exact(0), symmetrize_left_right=True)\n>>> assert 1 not in cuts.spectators and cuts.symmetrize_left_right\n\nParameters\n----------\namplitude : CutAmplitude | None\n    Constraints on each amplitude separated by the cut.\nblobs : Range | None\n    Allowed number of cut blobs; None is unrestricted.\nspectators : Range | None\n    Allowed spectator count; None is unrestricted.\nsewn_tadpoles : bool\n    Veto graphs in which sewing each incoming leg to its outgoing partner\n    creates a tadpole; False keeps them.\nsymmetrize_left_right : bool\n    Identify equivalent left-right cut assignments."
+                  "body": "Configure physical cut discovery.\n\nExamples\n--------\n>>> cuts = hep.Cuts(blobs=1, spectators=hep.Range.exact(0), symmetrize_left_right=True)\n>>> assert 1 not in cuts.spectators and cuts.symmetrize_left_right\n>>> assert 2 not in cuts.blobs and 5 in hep.Cuts(blobs=(1, None)).blobs\n\nParameters\n----------\namplitude : CutAmplitude | None\n    Constraints on each amplitude separated by the cut.\nblobs : Range | int | tuple[int, int | None] | None\n    Allowed number of cut blobs; an int is exact, a pair matches Range.between\n    (Range.at_least for a None maximum), and None is unrestricted.\nspectators : Range | int | tuple[int, int | None] | None\n    Allowed spectator count, with the same shorthands; None is unrestricted.\nsewn_tadpoles : bool\n    Veto graphs in which sewing each incoming leg to its outgoing partner\n    creates a tadpole; False keeps them.\nsymmetrize_left_right : bool\n    Identify equivalent left-right cut assignments."
                 },
-                "signature": "def __new__(cls, *, amplitude: Optional[CutAmplitude] = None, blobs: Optional[Range] = None, spectators: Optional[Range] = None, sewn_tadpoles: bool = False, symmetrize_left_right: bool = False) -> Cuts:",
+                "signature": "def __new__(cls, *, amplitude: Optional[CutAmplitude] = None, blobs: Optional[Range | int | tuple[int, Optional[int]]] = None, spectators: Optional[Range | int | tuple[int, Optional[int]]] = None, sewn_tadpoles: bool = False, symmetrize_left_right: bool = False) -> Cuts:",
                 "default": null,
                 "members": [
                   {
@@ -2926,9 +3028,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Allowed number of cut blobs; None is unrestricted."
+                      "body": "Allowed number of cut blobs; an int is exact, a pair matches Range.between (Range.at_least for a None maximum), and None is unrestricted."
                     },
-                    "signature": "Optional[Range]",
+                    "signature": "Optional[Range | int | tuple[int, Optional[int]]]",
                     "default": "None",
                     "members": []
                   },
@@ -2937,9 +3039,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Allowed spectator count; None is unrestricted."
+                      "body": "Allowed spectator count, with the same shorthands; None is unrestricted."
                     },
-                    "signature": "Optional[Range]",
+                    "signature": "Optional[Range | int | tuple[int, Optional[int]]]",
                     "default": "None",
                     "members": []
                   },
@@ -2982,7 +3084,7 @@
             "source": {
               "identifier": "feynkit-community::Cuts",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2044,
+              "line": 2144,
               "column": 1
             }
           },
@@ -3135,7 +3237,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramCut",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2132,
+              "line": 2234,
               "column": 1
             }
           },
@@ -3199,7 +3301,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramCutSide",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2254,
+              "line": 2356,
               "column": 1
             }
           },
@@ -3597,7 +3699,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramEdge",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2305,
+              "line": 2407,
               "column": 1
             }
           },
@@ -3627,7 +3729,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2645,
+              "line": 2747,
               "column": 1
             }
           },
@@ -3680,7 +3782,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramGroup",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2665,
+              "line": 2767,
               "column": 1
             }
           },
@@ -3755,7 +3857,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramHalfEdge",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2708,
+              "line": 2810,
               "column": 1
             }
           },
@@ -3808,7 +3910,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramIterator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2759,
+              "line": 2861,
               "column": 1
             }
           },
@@ -3907,9 +4009,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Finalize signed geometry without evaluating local rules or projectors.\n\nExamples\n--------\nUsing the setup in the DiagramSet class example:\n\n>>> routed = discovered.route(hep.NumeratorOptions(naming=hep.Naming.named()))\n>>> assert len(routed) == len(discovered)\n\nParameters\n----------\noptions : NumeratorOptions | None\n    Naming and momentum bases are applied now; numerator settings are retained.\nrun : Run | None\n    Scheduling, cancellation and progress for routing."
+                  "body": "Finalize signed geometry without evaluating local rules or projectors.\n\nExamples\n--------\nUsing the setup in the DiagramSet class example:\n\n>>> routed = discovered.route(hep.NumeratorOptions(naming=hep.Naming.named()))\n>>> assert len(routed) == len(discovered)\n>>> assert len(discovered.route(naming=\"D\")) == len(discovered)\n\nParameters\n----------\noptions : NumeratorOptions | None\n    Naming and momentum bases are applied now; numerator settings are retained.\n    Mutually exclusive with any non-None keyword field below.\nprefactor : Expression | None\n    Inline NumeratorOptions field: global numerator prefactor, retained for construction.\nprojector : Expression | None\n    Inline NumeratorOptions field: optional numerator projector, retained for construction.\nnaming : Naming | str | None\n    Inline NumeratorOptions field: naming policy or name prefix; None requests no names.\nfilter_zero_color : bool | None\n    Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.\nloop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None\n    Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.\nrun : Run | None\n    Scheduling, cancellation and progress for routing.\n\nRaises\n------\nTypeError\n    If options is combined with any non-None inline NumeratorOptions field (including\n    filter_zero_color=False)."
                 },
-                "signature": "def route(self, options: Optional[NumeratorOptions] = None, *, run: Optional[Run] = None) -> RoutedSet:",
+                "signature": "def route(self, options: Optional[NumeratorOptions] = None, *, prefactor: Optional[Expression] = None, projector: Optional[Expression] = None, naming: Optional[Naming | str] = None, filter_zero_color: Optional[bool] = None, loop_momentum_bases: Optional[Sequence[tuple[FeynmanDiagram | str, Sequence[int]]]] = None, run: Optional[Run] = None) -> RoutedSet:",
                 "default": null,
                 "members": [
                   {
@@ -3917,9 +4019,64 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Naming and momentum bases are applied now; numerator settings are retained."
+                      "body": "Naming and momentum bases are applied now; numerator settings are retained. Mutually exclusive with any non-None keyword field below."
                     },
                     "signature": "Optional[NumeratorOptions]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "prefactor",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: global numerator prefactor, retained for construction."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "projector",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: optional numerator projector, retained for construction."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "naming",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: naming policy or name prefix; None requests no names."
+                    },
+                    "signature": "Optional[Naming | str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "filter_zero_color",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: remove diagrams whose color numerator vanishes."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "loop_momentum_bases",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name."
+                    },
+                    "signature": "Optional[Sequence[tuple[FeynmanDiagram | str, Sequence[int]]]]",
                     "default": "None",
                     "members": []
                   },
@@ -3941,9 +4098,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Construct Feynman diagrams and numerators from these compact discoveries.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> built = discovered.build(hep.NumeratorOptions(naming=hep.Naming.named(\"sample\")))\n>>> assert len(built) == len(discovered)\n\nParameters\n----------\noptions : NumeratorOptions | None\n    Numerator, naming, zero-color filtering, and loop-momentum-basis settings.\nrun : Run | None\n    Execution settings, cancellation, and progress callback for this build."
+                  "body": "Construct Feynman diagrams and numerators from these compact discoveries.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> built = discovered.build(hep.NumeratorOptions(naming=hep.Naming.named(\"sample\")))\n>>> assert len(built) == len(discovered)\n>>> short = discovered.build(naming=\"sample\")\n>>> assert [d.name for d in short] == [d.name for d in built]\n\nParameters\n----------\noptions : NumeratorOptions | None\n    Numerator, naming, zero-color filtering, and loop-momentum-basis settings.\n    Mutually exclusive with any non-None keyword field below.\nprefactor : Expression | None\n    Inline NumeratorOptions field: global numerator prefactor.\nprojector : Expression | None\n    Inline NumeratorOptions field: optional numerator projector.\nnaming : Naming | str | None\n    Inline NumeratorOptions field: naming policy or name prefix; None requests no names.\nfilter_zero_color : bool | None\n    Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.\nloop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None\n    Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.\nrun : Run | None\n    Execution settings, cancellation, and progress callback for this build.\n\nRaises\n------\nTypeError\n    If options is combined with any non-None inline NumeratorOptions field (including\n    filter_zero_color=False)."
                 },
-                "signature": "def build(self, options: Optional[NumeratorOptions] = None, *, run: Optional[Run] = None) -> BuiltDiagramSet:",
+                "signature": "def build(self, options: Optional[NumeratorOptions] = None, *, prefactor: Optional[Expression] = None, projector: Optional[Expression] = None, naming: Optional[Naming | str] = None, filter_zero_color: Optional[bool] = None, loop_momentum_bases: Optional[Sequence[tuple[FeynmanDiagram | str, Sequence[int]]]] = None, run: Optional[Run] = None) -> BuiltDiagramSet:",
                 "default": null,
                 "members": [
                   {
@@ -3951,9 +4108,64 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Numerator, naming, zero-color filtering, and loop-momentum-basis settings."
+                      "body": "Numerator, naming, zero-color filtering, and loop-momentum-basis settings. Mutually exclusive with any non-None keyword field below."
                     },
                     "signature": "Optional[NumeratorOptions]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "prefactor",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: global numerator prefactor."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "projector",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: optional numerator projector."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "naming",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: naming policy or name prefix; None requests no names."
+                    },
+                    "signature": "Optional[Naming | str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "filter_zero_color",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: remove diagrams whose color numerator vanishes."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "loop_momentum_bases",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name."
+                    },
+                    "signature": "Optional[Sequence[tuple[FeynmanDiagram | str, Sequence[int]]]]",
                     "default": "None",
                     "members": []
                   },
@@ -3971,11 +4183,124 @@
                 ]
               },
               {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render a notebook gallery of the first prepared diagrams without constructing numerators.\n\nExamples\n--------\nUsing the DiagramSet class example:\n\n>>> html = discovered.render(max_diagrams=2).to_html()\n>>> assert \"<svg\" in html\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Shared layout and drawing overrides.\nstyle : DiagramStyle or None, optional\n    Particle, edge and node index presentation; momenta are assigned by routing.\nmax_diagrams : int or None, optional\n    Maximum number of preview diagrams; None includes the full collection."
+                },
+                "signature": "def render(self, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, max_diagrams: Optional[int] = 6) -> DiagramView:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Shared layout and drawing overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, edge and node index presentation; momenta are assigned by routing."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "max_diagrams",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Maximum number of preview diagrams; None includes the full collection."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "6",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display a static summary and, with anywidget, a live browser of every diagram.\n\nExamples\n--------\nUsing the DiagramSet class example:\n\n>>> bundle = discovered._repr_mimebundle_(include=[\"text/plain\", \"text/html\"])\n>>> assert \"DiagramSet\" in bundle[\"text/html\"]\n\nParameters\n----------\ninclude : sequence[str] or None, optional\n    MIME types to include; None permits every supported representation.\nexclude : sequence[str] or None, optional\n    MIME types to omit from the returned bundle."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to include; None permits every supported representation."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to omit from the returned bundle."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "widget",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the DiagramSet class example:\n\n>>> widget = discovered.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view."
+                },
+                "signature": "def widget(self, *, selected: Optional[int] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "selected",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Initial diagram index (supports negative Python indices); None opens the default view."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data for the live browser, or the static summary without anywidget.\n\nExamples\n--------\nUsing the DiagramSet class example:\n\n>>> mime_type, data = discovered._mime_()\n>>> assert mime_type and data"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
                 "name": "_repr_html_",
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Render discovery counts and completion without constructing diagrams or numerators.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> html = discovered._repr_html_()\n>>> assert \"retained diagrams\" in html"
+                  "body": "Render topologies with their dressing counts and sample diagrams without constructing numerators.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> html = discovered._repr_html_()\n>>> assert \"retained diagrams\" in html"
                 },
                 "signature": "def _repr_html_(self) -> str:",
                 "default": null,
@@ -3996,7 +4321,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramSet",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2795,
+              "line": 2897,
               "column": 1
             }
           },
@@ -4204,7 +4529,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramStyle",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2924,
+              "line": 3130,
               "column": 1
             }
           },
@@ -4279,7 +4604,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramThresholdCandidate",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3041,
+              "line": 3247,
               "column": 1
             }
           },
@@ -4410,7 +4735,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramVertex",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3108,
+              "line": 3314,
               "column": 1
             }
           },
@@ -4573,7 +4898,7 @@
             "source": {
               "identifier": "feynkit-community::EnergySurface",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3220,
+              "line": 3426,
               "column": 1
             }
           },
@@ -4660,7 +4985,7 @@
             "source": {
               "identifier": "feynkit-community::EvaluatedValues",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3364,
+              "line": 3570,
               "column": 1
             }
           },
@@ -4746,7 +5071,7 @@
             "source": {
               "identifier": "feynkit-community::EvaluationRequest",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3426,
+              "line": 3632,
               "column": 1
             }
           },
@@ -4776,7 +5101,7 @@
             "source": {
               "identifier": "feynkit-community::FeynkitError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3510,
+              "line": 3716,
               "column": 1
             }
           },
@@ -6543,7 +6868,7 @@
             "source": {
               "identifier": "feynkit-community::FeynmanDiagram",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3526,
+              "line": 3732,
               "column": 1
             }
           },
@@ -6663,7 +6988,7 @@
             "source": {
               "identifier": "feynkit-community::FormFactor",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 4820,
+              "line": 5026,
               "column": 1
             }
           },
@@ -7167,7 +7492,7 @@
             "source": {
               "identifier": "feynkit-community::FourMomentum",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 4908,
+              "line": 5114,
               "column": 1
             }
           },
@@ -7197,7 +7522,7 @@
             "source": {
               "identifier": "feynkit-community::GenerationError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5306,
+              "line": 5512,
               "column": 1
             }
           },
@@ -7272,7 +7597,7 @@
             "source": {
               "identifier": "feynkit-community::GenerationProgress",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5324,
+              "line": 5530,
               "column": 1
             }
           },
@@ -7370,7 +7695,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Render the report counters as a notebook table.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> assert \"<table>\" in report._repr_html_()"
+                  "body": "Render the report counters as a notebook card.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> assert \"<table>\" in report._repr_html_()"
                 },
                 "signature": "def _repr_html_(self) -> str:",
                 "default": null,
@@ -7380,7 +7705,7 @@
             "source": {
               "identifier": "feynkit-community::GenerationReport",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5386,
+              "line": 5592,
               "column": 1
             }
           },
@@ -7488,7 +7813,7 @@
             "source": {
               "identifier": "feynkit-community::GroupMember",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5476,
+              "line": 5682,
               "column": 1
             }
           },
@@ -7630,7 +7955,7 @@
             "source": {
               "identifier": "feynkit-community::Grouping",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5579,
+              "line": 5785,
               "column": 1
             }
           },
@@ -7796,7 +8121,7 @@
             "source": {
               "identifier": "feynkit-community::Helicity",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5631,
+              "line": 5837,
               "column": 1
             }
           },
@@ -8546,7 +8871,7 @@
             "source": {
               "identifier": "feynkit-community::IntegralFamily",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5760,
+              "line": 5966,
               "column": 1
             }
           },
@@ -8576,7 +8901,7 @@
             "source": {
               "identifier": "feynkit-community::IntegralFamilyError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 6370,
+              "line": 6576,
               "column": 1
             }
           },
@@ -8675,7 +9000,7 @@
             "source": {
               "identifier": "feynkit-community::IntegralMapping",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 6391,
+              "line": 6597,
               "column": 1
             }
           },
@@ -8817,7 +9142,7 @@
             "source": {
               "identifier": "feynkit-community::Jet",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 6473,
+              "line": 6679,
               "column": 1
             }
           },
@@ -9051,7 +9376,7 @@
             "source": {
               "identifier": "feynkit-community::JetDefinition",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 6589,
+              "line": 6795,
               "column": 1
             }
           },
@@ -9474,7 +9799,7 @@
             "source": {
               "identifier": "feynkit-community::Kinematics",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 6740,
+              "line": 6946,
               "column": 1
             }
           },
@@ -9504,7 +9829,7 @@
             "source": {
               "identifier": "feynkit-community::KinematicsError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7033,
+              "line": 7239,
               "column": 1
             }
           },
@@ -9624,7 +9949,7 @@
             "source": {
               "identifier": "feynkit-community::LoadedModel",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7049,
+              "line": 7255,
               "column": 1
             }
           },
@@ -9705,12 +10030,34 @@
                 "signature": "def physical_weight(self) -> fractions.Fraction:",
                 "default": null,
                 "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a compact summary of these single-loop totals.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> assert \"LoopCounts(\" in repr(loop_counts)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render these single-loop counts as an HTML summary card.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> assert \"Loop counts\" in loop_counts._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
               "identifier": "feynkit-community::LoopCounts",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7144,
+              "line": 7350,
               "column": 1
             }
           },
@@ -10039,7 +10386,7 @@
             "source": {
               "identifier": "feynkit-community::LoopMomentumBasis",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7215,
+              "line": 7441,
               "column": 1
             }
           },
@@ -10149,7 +10496,7 @@
             "source": {
               "identifier": "feynkit-community::Loops",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7442,
+              "line": 7668,
               "column": 1
             }
           },
@@ -10269,7 +10616,7 @@
             "source": {
               "identifier": "feynkit-community::LorentzStructure",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7510,
+              "line": 7736,
               "column": 1
             }
           },
@@ -10366,7 +10713,7 @@
             "source": {
               "identifier": "feynkit-community::LtdReport",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7604,
+              "line": 7830,
               "column": 1
             }
           },
@@ -10564,7 +10911,7 @@
             "source": {
               "identifier": "feynkit-community::LtdRepresentation",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7675,
+              "line": 7901,
               "column": 1
             }
           },
@@ -10762,7 +11109,7 @@
             "source": {
               "identifier": "feynkit-community::LtdResidue",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7859,
+              "line": 8085,
               "column": 1
             }
           },
@@ -11605,7 +11952,7 @@
             "source": {
               "identifier": "feynkit-community::Model",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8035,
+              "line": 8261,
               "column": 1
             }
           },
@@ -11635,7 +11982,7 @@
             "source": {
               "identifier": "feynkit-community::ModelError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8746,
+              "line": 8972,
               "column": 1
             }
           },
@@ -11688,7 +12035,7 @@
             "source": {
               "identifier": "feynkit-community::ModelExpression",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8763,
+              "line": 8989,
               "column": 1
             }
           },
@@ -11819,7 +12166,7 @@
             "source": {
               "identifier": "feynkit-community::ModelFunction",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8812,
+              "line": 9038,
               "column": 1
             }
           },
@@ -11950,7 +12297,7 @@
             "source": {
               "identifier": "feynkit-community::MomentumSignature",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8917,
+              "line": 9143,
               "column": 1
             }
           },
@@ -12026,7 +12373,7 @@
             "source": {
               "identifier": "feynkit-community::Naming",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9026,
+              "line": 9252,
               "column": 1
             }
           },
@@ -12102,9 +12449,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Set numerator, naming, color filtering, and loop-momentum-basis demands.\n\nExamples\n--------\n>>> from symbolica import S\n>>> factor = S(\"factor\")\n>>> options = hep.NumeratorOptions(prefactor=factor)\n>>> assert options.prefactor == factor\n\nParameters\n----------\nprefactor : Expression | None\n    Global numerator prefactor; None uses one.\nprojector : Expression | None\n    Optional numerator projector.\nnaming : Naming | None\n    Explicit graph naming policy; None requests no names.\nfilter_zero_color : bool\n    Remove diagrams whose constructed color numerator vanishes.\nloop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None\n    Loop-momentum edge indices keyed by a diagram, stable ID string, or explicit name."
+                  "body": "Set numerator, naming, color filtering, and loop-momentum-basis demands.\n\nExamples\n--------\n>>> from symbolica import S\n>>> factor = S(\"factor\")\n>>> options = hep.NumeratorOptions(prefactor=factor)\n>>> assert options.prefactor == factor\n>>> assert repr(hep.NumeratorOptions(naming=\"D\").naming) == repr(hep.Naming.named(\"D\"))\n\nParameters\n----------\nprefactor : Expression | None\n    Global numerator prefactor; None uses one.\nprojector : Expression | None\n    Optional numerator projector.\nnaming : Naming | str | None\n    Explicit graph naming policy; a string is the prefix of Naming.named(prefix), and\n    None requests no names.\nfilter_zero_color : bool\n    Remove diagrams whose constructed color numerator vanishes.\nloop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None\n    Loop-momentum edge indices keyed by a diagram, stable ID string, or explicit name."
                 },
-                "signature": "def __new__(cls, *, prefactor: Optional[Expression] = None, projector: Optional[Expression] = None, naming: Optional[Naming] = None, filter_zero_color: bool = False, loop_momentum_bases: Optional[Sequence[tuple[FeynmanDiagram | str, Sequence[int]]]] = None) -> NumeratorOptions:",
+                "signature": "def __new__(cls, *, prefactor: Optional[Expression] = None, projector: Optional[Expression] = None, naming: Optional[Naming | str] = None, filter_zero_color: bool = False, loop_momentum_bases: Optional[Sequence[tuple[FeynmanDiagram | str, Sequence[int]]]] = None) -> NumeratorOptions:",
                 "default": null,
                 "members": [
                   {
@@ -12134,9 +12481,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Explicit graph naming policy; None requests no names."
+                      "body": "Explicit graph naming policy; a string is the prefix of Naming.named(prefix), and None requests no names."
                     },
-                    "signature": "Optional[Naming]",
+                    "signature": "Optional[Naming | str]",
                     "default": "None",
                     "members": []
                   },
@@ -12179,7 +12526,7 @@
             "source": {
               "identifier": "feynkit-community::NumeratorOptions",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9069,
+              "line": 9295,
               "column": 1
             }
           },
@@ -12265,7 +12612,7 @@
             "source": {
               "identifier": "feynkit-community::OnShellEnergy",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9149,
+              "line": 9377,
               "column": 1
             }
           },
@@ -12297,9 +12644,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Construct coupling-order bounds for discovery and resolved interference.\n\nExamples\n--------\n>>> orders = hep.Orders(plain={\"QED\": hep.Range.exact(2)})\n>>> assert not orders.is_empty()\n\nParameters\n----------\nplain : dict[str, Range] | None\n    Bounds on coupling powers of each amplitude or generated diagram.\nsquared : dict[str, Range] | None\n    Bounds on summed coupling powers of interfering amplitude pairs.\nperturbative : dict[str, int] | None\n    Perturbative expansion powers for cross-section cut-content resolution."
+                  "body": "Construct coupling-order bounds for discovery and resolved interference.\n\nExamples\n--------\n>>> orders = hep.Orders(plain={\"QED\": hep.Range.exact(2), \"QCD\": (0, 2)})\n>>> assert not orders.is_empty()\n>>> assert repr(hep.Orders(plain={\"QED\": 2})) == repr(hep.Orders().exact(\"QED\", 2))\n\nParameters\n----------\nplain : Mapping[str, Range | int | tuple[int, int | None]] | None\n    Bounds on coupling powers of each amplitude or generated diagram. An int is an\n    exact power and a pair matches Range.between, or Range.at_least for a None maximum.\nsquared : Mapping[str, Range | int | tuple[int, int | None]] | None\n    Bounds on summed coupling powers of interfering amplitude pairs, with the same\n    shorthands as plain.\nperturbative : Mapping[str, int] | None\n    Perturbative expansion powers for cross-section cut-content resolution."
                 },
-                "signature": "def __new__(cls, *, plain: Optional[Mapping[str, Range]] = None, squared: Optional[Mapping[str, Range]] = None, perturbative: Optional[Mapping[str, int]] = None) -> Orders:",
+                "signature": "def __new__(cls, *, plain: Optional[Mapping[str, Range | int | tuple[int, Optional[int]]]] = None, squared: Optional[Mapping[str, Range | int | tuple[int, Optional[int]]]] = None, perturbative: Optional[Mapping[str, int]] = None) -> Orders:",
                 "default": null,
                 "members": [
                   {
@@ -12307,9 +12654,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Bounds on coupling powers of each amplitude or generated diagram."
+                      "body": "Bounds on coupling powers of each amplitude or generated diagram. An int is an exact power and a pair matches Range.between, or Range.at_least for a None maximum."
                     },
-                    "signature": "Optional[Mapping[str, Range]]",
+                    "signature": "Optional[Mapping[str, Range | int | tuple[int, Optional[int]]]]",
                     "default": "None",
                     "members": []
                   },
@@ -12318,9 +12665,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Bounds on summed coupling powers of interfering amplitude pairs."
+                      "body": "Bounds on summed coupling powers of interfering amplitude pairs, with the same shorthands as plain."
                     },
-                    "signature": "Optional[Mapping[str, Range]]",
+                    "signature": "Optional[Mapping[str, Range | int | tuple[int, Optional[int]]]]",
                     "default": "None",
                     "members": []
                   },
@@ -12624,7 +12971,7 @@
             "source": {
               "identifier": "feynkit-community::Orders",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9225,
+              "line": 9453,
               "column": 1
             }
           },
@@ -12832,7 +13179,7 @@
             "source": {
               "identifier": "feynkit-community::Parameter",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9398,
+              "line": 9629,
               "column": 1
             }
           },
@@ -13079,7 +13426,7 @@
             "source": {
               "identifier": "feynkit-community::ParameterCard",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9595,
+              "line": 9826,
               "column": 1
             }
           },
@@ -13642,7 +13989,7 @@
             "source": {
               "identifier": "feynkit-community::Particle",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9759,
+              "line": 9990,
               "column": 1
             }
           },
@@ -13842,7 +14189,7 @@
             "source": {
               "identifier": "feynkit-community::ParticleSelector",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10246,
+              "line": 10477,
               "column": 1
             }
           },
@@ -13967,12 +14314,102 @@
                 "signature": "def __repr__(self) -> str:",
                 "default": null,
                 "members": []
+              },
+              {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Draw this field assignment with its physical particle lines without constructing numerators.\n\nExamples\n--------\nUsing the PreparedDiagram class example:\n\n>>> svg = diagram.render().to_svg()\n>>> assert svg.startswith(\"<svg\")\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Shared layout and drawing overrides.\nstyle : DiagramStyle or None, optional\n    Particle, edge and node index presentation; momenta are assigned by routing."
+                },
+                "signature": "def render(self, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Shared layout and drawing overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, edge and node index presentation; momenta are assigned by routing."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the native drawing and its summary in the requested MIME types.\n\nExamples\n--------\nUsing the PreparedDiagram class example:\n\n>>> bundle = diagram._repr_mimebundle_(include=[\"text/html\"])\n>>> assert \"<svg\" in bundle[\"text/html\"]\n\nParameters\n----------\ninclude : sequence[str] or None, optional\n    MIME types to include; None permits every supported representation.\nexclude : sequence[str] or None, optional\n    MIME types to omit from the returned bundle."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to include; None permits every supported representation."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to omit from the returned bundle."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data for the native drawing.\n\nExamples\n--------\nUsing the PreparedDiagram class example in a Marimo notebook:\n\n>>> mime_type, data = diagram._mime_()"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render this compact prepared diagram metadata as an HTML card without constructing numerators.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> assert \"PreparedDiagram\" in diagram._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
               "identifier": "feynkit-community::PreparedDiagram",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10408,
+              "line": 10639,
               "column": 1
             }
           },
@@ -14047,7 +14484,7 @@
             "source": {
               "identifier": "feynkit-community::PreparedEdge",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10525,
+              "line": 10812,
               "column": 1
             }
           },
@@ -14111,7 +14548,7 @@
             "source": {
               "identifier": "feynkit-community::PreparedLeg",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10588,
+              "line": 10875,
               "column": 1
             }
           },
@@ -14187,7 +14624,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create a displayable blob with the process's physical incoming and outgoing particles.\nAlternative final states are displayed as separate schematics.\n\nExamples\n--------\nUsing the setup in the ``Process`` class example:\n\n>>> drawing = process.render()\n>>> drawing\n>>> svg = drawing.measured(browser=\"chromium\").to_svg()\n\nParameters\n----------\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings or None, optional\n    Particle-label, layout and drawing overrides shared with Feynman diagrams."
+                  "body": "Create a displayable process card pairing the schematic blob with its MathML reaction\nand model/PDG/channel metadata. Alternative final states are displayed side by side.\n\nNotebook HTML renders the split schematic and record card, while ``.to_svg()`` exports\nthe standalone SVG drawing.\n\nExamples\n--------\nUsing the setup in the ``Process`` class example:\n\n>>> drawing = process.render()\n>>> drawing\n>>> svg = drawing.measured(browser=\"chromium\").to_svg()\n\nParameters\n----------\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation.\nconfig : RenderSettings or None, optional\n    Particle-label, layout and drawing overrides shared with Feynman diagrams."
                 },
                 "signature": "def render(self, *, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:",
                 "default": null,
@@ -14289,9 +14726,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create an amplitude (including vacuum) discovery request with explicit total loops.\n\nExamples\n--------\nUsing the setup in the ``Process`` class example:\n\n>>> request = process.amplitude(loops=hep.Loops.total(0))\n>>> compact = request.generate()\n\nParameters\n----------\nloops : Loops\n    Required finite total loop range for amplitudes or forward loop range for cross sections.\norders : Orders or None, optional\n    Plain, squared, and applicable perturbative order constraints.\nrestrict : Restrict or None, optional\n    Model-validated particle and vertex restrictions.\ntopology : TopologyRules or None, optional\n    Explicit topology criteria; None keeps minimal unrestricted defaults.\nsymmetrize : Symmetrize or None, optional\n    External-label permutation symmetries, disabled by default.\nprune_skeletons : callable or None, optional\n    Hereditary bool predicate receiving a scoped graph.SkeletonView.\nprune_dressings : callable or None, optional\n    Hereditary bool predicate receiving a scoped graph.DressingView.\nselect : callable or None, optional\n    Arbitrary bool predicate receiving a complete graph.GenerationDiagramView."
+                  "body": "Create an amplitude (including vacuum) discovery request with explicit total loops.\n\nExamples\n--------\nUsing the setup in the ``Process`` class example:\n\n>>> request = process.amplitude(loops=hep.Loops.total(0))\n>>> compact = request.generate()\n>>> short = process.amplitude(loops=0, orders={\"QED\": 2})\n>>> assert repr(short.loops) == repr(hep.Loops.total(0))\n\nParameters\n----------\nloops : Loops | int | tuple[int, int]\n    Required finite total loop range. An int or (minimum, maximum) pair means\n    Loops.total(...); an explicit Loops must be total.\norders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional\n    Plain and squared order constraints; a mapping gives plain orders, exactly as\n    Orders(plain=...).\nrestrict : Restrict or None, optional\n    Model-validated particle and vertex restrictions.\ntopology : TopologyRules or None, optional\n    Explicit topology criteria; None keeps minimal unrestricted defaults.\nsymmetrize : Symmetrize or None, optional\n    External-label permutation symmetries, disabled by default.\nprune_skeletons : callable or None, optional\n    Hereditary bool predicate receiving a scoped graph.SkeletonView.\nprune_dressings : callable or None, optional\n    Hereditary bool predicate receiving a scoped graph.DressingView.\nselect : callable or None, optional\n    Arbitrary bool predicate receiving a complete graph.GenerationDiagramView."
                 },
-                "signature": "def amplitude(self, *, loops: Loops, orders: Optional[Orders] = None, restrict: Optional[Restrict] = None, topology: Optional[TopologyRules] = None, symmetrize: Optional[Symmetrize] = None, prune_skeletons: Optional[Any] = None, prune_dressings: Optional[Any] = None, select: Optional[Any] = None) -> Request:",
+                "signature": "def amplitude(self, *, loops: Loops | int | tuple[int, int], orders: Optional[Orders | Mapping[str, Range | int | tuple[int, Optional[int]]]] = None, restrict: Optional[Restrict] = None, topology: Optional[TopologyRules] = None, symmetrize: Optional[Symmetrize] = None, prune_skeletons: Optional[Any] = None, prune_dressings: Optional[Any] = None, select: Optional[Any] = None) -> Request:",
                 "default": null,
                 "members": [
                   {
@@ -14299,9 +14736,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Required finite total loop range for amplitudes or forward loop range for cross sections."
+                      "body": "Required finite total loop range. An int or (minimum, maximum) pair means Loops.total(...); an explicit Loops must be total."
                     },
-                    "signature": "Loops",
+                    "signature": "Loops | int | tuple[int, int]",
                     "default": null,
                     "members": []
                   },
@@ -14310,9 +14747,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Plain, squared, and applicable perturbative order constraints."
+                      "body": "Plain and squared order constraints; a mapping gives plain orders, exactly as Orders(plain=...)."
                     },
-                    "signature": "Optional[Orders]",
+                    "signature": "Optional[Orders | Mapping[str, Range | int | tuple[int, Optional[int]]]]",
                     "default": "None",
                     "members": []
                   },
@@ -14389,9 +14826,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create a cross-section discovery request with explicit forward loops.\n\nExamples\n--------\nUsing the setup in the ``Process`` class example:\n\n>>> forward = process.cross_section(loops=hep.Loops.forward(1),\n...     cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)))\n>>> compact = forward.generate()\n\nParameters\n----------\nloops : Loops\n    Required finite total loop range for amplitudes or forward loop range for cross sections.\norders : Orders or None, optional\n    Plain, squared, and applicable perturbative order constraints.\nrestrict : Restrict or None, optional\n    Model-validated particle and vertex restrictions.\ntopology : TopologyRules or None, optional\n    Explicit topology criteria; None keeps minimal unrestricted defaults.\ncuts : Cuts or None, optional\n    Physical cut content and ranges; blobs and spectators default unrestricted.\nsymmetrize : Symmetrize or None, optional\n    External-label permutation symmetries, disabled by default.\nprune_skeletons : callable or None, optional\n    Hereditary bool predicate receiving a scoped graph.SkeletonView.\nprune_dressings : callable or None, optional\n    Hereditary bool predicate receiving a scoped graph.DressingView.\nselect : callable or None, optional\n    Arbitrary bool predicate receiving a complete graph.GenerationDiagramView."
+                  "body": "Create a cross-section discovery request with explicit forward loops.\n\nExamples\n--------\nUsing the setup in the ``Process`` class example:\n\n>>> forward = process.cross_section(loops=hep.Loops.forward(1),\n...     cuts=hep.Cuts(blobs=hep.Range.exact(1), spectators=hep.Range.exact(0)))\n>>> compact = forward.generate()\n>>> short = process.cross_section(loops=1, cuts=hep.Cuts(blobs=1, spectators=0))\n>>> assert repr(short.loops) == repr(hep.Loops.forward(1))\n\nParameters\n----------\nloops : Loops | int | tuple[int, int]\n    Required finite forward-graph loop range. An int or (minimum, maximum) pair means\n    Loops.forward(...); an explicit Loops must be forward.\norders : Orders | Mapping[str, Range | int | tuple[int, int | None]] or None, optional\n    Plain, squared, and perturbative order constraints; a mapping gives plain orders,\n    exactly as Orders(plain=...).\nrestrict : Restrict or None, optional\n    Model-validated particle and vertex restrictions.\ntopology : TopologyRules or None, optional\n    Explicit topology criteria; None keeps minimal unrestricted defaults.\ncuts : Cuts or None, optional\n    Physical cut content and ranges; blobs and spectators default unrestricted.\nsymmetrize : Symmetrize or None, optional\n    External-label permutation symmetries, disabled by default.\nprune_skeletons : callable or None, optional\n    Hereditary bool predicate receiving a scoped graph.SkeletonView.\nprune_dressings : callable or None, optional\n    Hereditary bool predicate receiving a scoped graph.DressingView.\nselect : callable or None, optional\n    Arbitrary bool predicate receiving a complete graph.GenerationDiagramView."
                 },
-                "signature": "def cross_section(self, *, loops: Loops, orders: Optional[Orders] = None, restrict: Optional[Restrict] = None, topology: Optional[TopologyRules] = None, cuts: Optional[Cuts] = None, symmetrize: Optional[Symmetrize] = None, prune_skeletons: Optional[Any] = None, prune_dressings: Optional[Any] = None, select: Optional[Any] = None) -> Request:",
+                "signature": "def cross_section(self, *, loops: Loops | int | tuple[int, int], orders: Optional[Orders | Mapping[str, Range | int | tuple[int, Optional[int]]]] = None, restrict: Optional[Restrict] = None, topology: Optional[TopologyRules] = None, cuts: Optional[Cuts] = None, symmetrize: Optional[Symmetrize] = None, prune_skeletons: Optional[Any] = None, prune_dressings: Optional[Any] = None, select: Optional[Any] = None) -> Request:",
                 "default": null,
                 "members": [
                   {
@@ -14399,9 +14836,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Required finite total loop range for amplitudes or forward loop range for cross sections."
+                      "body": "Required finite forward-graph loop range. An int or (minimum, maximum) pair means Loops.forward(...); an explicit Loops must be forward."
                     },
-                    "signature": "Loops",
+                    "signature": "Loops | int | tuple[int, int]",
                     "default": null,
                     "members": []
                   },
@@ -14410,9 +14847,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Plain, squared, and applicable perturbative order constraints."
+                      "body": "Plain, squared, and perturbative order constraints; a mapping gives plain orders, exactly as Orders(plain=...)."
                     },
-                    "signature": "Optional[Orders]",
+                    "signature": "Optional[Orders | Mapping[str, Range | int | tuple[int, Optional[int]]]]",
                     "default": "None",
                     "members": []
                   },
@@ -14499,7 +14936,7 @@
             "source": {
               "identifier": "feynkit-community::Process",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10637,
+              "line": 10924,
               "column": 1
             }
           },
@@ -14630,7 +15067,7 @@
             "source": {
               "identifier": "feynkit-community::Propagator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10827,
+              "line": 11125,
               "column": 1
             }
           },
@@ -14695,7 +15132,7 @@
             "source": {
               "identifier": "feynkit-community::PropagatorMapping",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10928,
+              "line": 11226,
               "column": 1
             }
           },
@@ -14930,7 +15367,7 @@
             "source": {
               "identifier": "feynkit-community::Range",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10983,
+              "line": 11281,
               "column": 1
             }
           },
@@ -15228,6 +15665,95 @@
                 ]
               },
               {
+                "name": "build",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Discover diagrams and construct their numerators, as ``generate().build(...)``\nunder one Run.\n\nHooks, ``check_heredity``, ``class_dressings``, cancellation and the Run settings\napply to discovery exactly as in :meth:`generate`. When this call returns normally\n(including an incomplete result after cancellation), progress receives one terminal\n``Stage.Done`` after numerator construction; errors raise before emitting ``Stage.Done``.\nThe result is a BuiltDiagramSet, not an amplitude: call ``into_amplitude()`` to check\ncompletion and keep squared-order pairs.\n\nExamples\n--------\nUsing the setup in the ``Request`` class example:\n\n>>> built = request.build(naming=\"D\", run=hep.Run(threads=1))\n>>> assert built.report.completed and all(d.name.startswith(\"D\") for d in built)\n>>> amplitude = built.into_amplitude()\n\nParameters\n----------\noptions : NumeratorOptions | None\n    Complete numerator options; mutually exclusive with any non-None keyword field below.\nprefactor : Expression | None\n    Inline NumeratorOptions field: global numerator prefactor.\nprojector : Expression | None\n    Inline NumeratorOptions field: optional numerator projector.\nnaming : Naming | str | None\n    Inline NumeratorOptions field: naming policy or name prefix; None requests no names.\nfilter_zero_color : bool | None\n    Inline NumeratorOptions field: remove diagrams whose color numerator vanishes.\nloop_momentum_bases : sequence[tuple[FeynmanDiagram | str, sequence[int]]] | None\n    Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name.\nrun : Run | None\n    Execution settings, cancellation, and progress for discovery and construction.\n\nRaises\n------\nTypeError\n    If options is combined with any non-None inline NumeratorOptions field (including\n    filter_zero_color=False)."
+                },
+                "signature": "def build(self, options: Optional[NumeratorOptions] = None, *, prefactor: Optional[Expression] = None, projector: Optional[Expression] = None, naming: Optional[Naming | str] = None, filter_zero_color: Optional[bool] = None, loop_momentum_bases: Optional[Sequence[tuple[FeynmanDiagram | str, Sequence[int]]]] = None, run: Optional[Run] = None) -> BuiltDiagramSet:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "options",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Complete numerator options; mutually exclusive with any non-None keyword field below."
+                    },
+                    "signature": "Optional[NumeratorOptions]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "prefactor",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: global numerator prefactor."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "projector",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: optional numerator projector."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "naming",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: naming policy or name prefix; None requests no names."
+                    },
+                    "signature": "Optional[Naming | str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "filter_zero_color",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: remove diagrams whose color numerator vanishes."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "loop_momentum_bases",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Inline NumeratorOptions field: loop-momentum edges keyed by diagram, ID, or name."
+                    },
+                    "signature": "Optional[Sequence[tuple[FeynmanDiagram | str, Sequence[int]]]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "run",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Execution settings, cancellation, and progress for discovery and construction."
+                    },
+                    "signature": "Optional[Run]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
                 "name": "count",
                 "kind": "method",
                 "docs": {
@@ -15262,6 +15788,17 @@
                 "members": []
               },
               {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render this request's physics criteria and active hooks as an HTML summary card.\n\nExamples\n--------\nUsing the setup in the ``Request`` class example:\n\n>>> html = request._repr_html_()\n>>> assert \"Generation request\" in html"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
                 "name": "__repr__",
                 "kind": "method",
                 "docs": {
@@ -15276,7 +15813,7 @@
             "source": {
               "identifier": "feynkit-community::Request",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11129,
+              "line": 11427,
               "column": 1
             }
           },
@@ -15444,7 +15981,7 @@
             "source": {
               "identifier": "feynkit-community::Restrict",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11415,
+              "line": 11767,
               "column": 1
             }
           },
@@ -15646,7 +16183,7 @@
             "source": {
               "identifier": "feynkit-community::Rotation",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11515,
+              "line": 11867,
               "column": 1
             }
           },
@@ -15774,12 +16311,147 @@
                     "members": []
                   }
                 ]
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Describe the routed diagram count and completion state.\n\nExamples\n--------\nUsing the class example:\n\n>>> assert \"RoutedSet(\" in repr(routed)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render a notebook gallery of the first signed geometries without constructing numerators.\n\nExamples\n--------\nUsing the RoutedSet class example:\n\n>>> html = routed.render(max_diagrams=2).to_html()\n>>> assert \"<svg\" in html\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Shared layout and drawing overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation; momenta are shown by default.\nmax_diagrams : int or None, optional\n    Maximum number of preview diagrams; None includes the full collection."
+                },
+                "signature": "def render(self, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None, max_diagrams: Optional[int] = 6) -> DiagramView:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Shared layout and drawing overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation; momenta are shown by default."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "max_diagrams",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Maximum number of preview diagrams; None includes the full collection."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "6",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display a static summary and, with anywidget, a live browser of every diagram.\n\nExamples\n--------\nUsing the RoutedSet class example:\n\n>>> bundle = routed._repr_mimebundle_(include=[\"text/plain\", \"text/html\"])\n>>> assert \"RoutedSet\" in bundle[\"text/html\"]\n\nParameters\n----------\ninclude : sequence[str] or None, optional\n    MIME types to include; None permits every supported representation.\nexclude : sequence[str] or None, optional\n    MIME types to omit from the returned bundle."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to include; None permits every supported representation."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to omit from the returned bundle."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "widget",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the RoutedSet class example:\n\n>>> explorer = routed.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view."
+                },
+                "signature": "def widget(self, *, selected: Optional[int] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "selected",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Initial diagram index (supports negative Python indices); None opens the default view."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data for the live browser, or the static summary without anywidget.\n\nExamples\n--------\nUsing the RoutedSet class example:\n\n>>> mime_type, data = routed._mime_()\n>>> assert mime_type and data"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render topologies with their dressing counts and signed sample diagrams without constructing numerators.\n\nExamples\n--------\nUsing the class example:\n\n>>> assert \"RoutedSet\" in routed._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
               "identifier": "feynkit-community::RoutedSet",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11641,
+              "line": 11993,
               "column": 1
             }
           },
@@ -15822,9 +16494,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Construct execution controls.\n\nExamples\n--------\nUsing the setup in the ``Run`` class example:\n\n>>> run = hep.Run(threads=1, progress=lambda update: None)\n\nParameters\n----------\nthreads : int or None, optional\n    Positive native worker limit; None uses the native default.\nclasses : graph.Classes or None, optional\n    Flavour-class search policy for this execution; None uses Classes.auto().\nparallel : bool, optional\n    Permit native parallel search, default True; WebAssembly runs inline.\ncheck_heredity : bool, optional\n    Check that pruning callbacks preserve hereditary rejection.\ncancellation : CancellationToken or None, optional\n    Shared cancellation flag; None creates an execution control token.\nprogress : callable, str or None, optional\n    Calling-thread observer of each stage's latest snapshot, at most every 150 ms;\n    \"auto\" for notebook display, or None.\nthread_safe : bool, optional\n    Opt into one reused predicate worker; Graph snapshots require False."
+                  "body": "Construct execution controls.\n\nExamples\n--------\nUsing the setup in the ``Run`` class example:\n\n>>> run = hep.Run(threads=1, progress=lambda update: None)\n\nParameters\n----------\nthreads : int or None, optional\n    Positive native worker limit; None uses the native default.\nclasses : graph.Classes or None, optional\n    Flavour-class search policy for this execution; None uses Classes.auto().\nparallel : bool, optional\n    Permit native parallel search, default True; WebAssembly runs inline.\ncheck_heredity : bool, optional\n    Check that pruning callbacks preserve hereditary rejection.\ncancellation : CancellationToken or None, optional\n    Shared cancellation flag; None creates an execution control token.\nprogress : callable, str or None, optional\n    Defaults to \"auto\": show a live Marimo progress bar (for stages with a known\n    total) or spinner (for unknown totals) when running in a Marimo notebook.\n    Pass None to disable progress display, or a calling-thread observer receiving\n    each stage's latest snapshot (at most every 150 ms).\nthread_safe : bool, optional\n    Opt into one reused predicate worker; Graph snapshots require False."
                 },
-                "signature": "def __new__(cls, *, threads: Optional[int] = None, classes: Optional[Classes] = None, parallel: bool = True, check_heredity: bool = False, cancellation: Optional[CancellationToken] = None, progress: Optional[Any] = None, thread_safe: bool = False) -> Run:",
+                "signature": "def __new__(cls, *, threads: Optional[int] = None, classes: Optional[Classes] = None, parallel: bool = True, check_heredity: bool = False, cancellation: Optional[CancellationToken] = None, progress: Literal['auto'] | collections.abc.Callable[[GenerationProgress], bool | None] | None = 'auto', thread_safe: bool = False) -> Run:",
                 "default": null,
                 "members": [
                   {
@@ -15887,10 +16559,10 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Calling-thread observer of each stage's latest snapshot, at most every 150 ms; \"auto\" for notebook display, or None."
+                      "body": "Defaults to \"auto\": show a live Marimo progress bar (for stages with a known total) or spinner (for unknown totals) when running in a Marimo notebook. Pass None to disable progress display, or a calling-thread observer receiving each stage's latest snapshot (at most every 150 ms)."
                     },
-                    "signature": "Optional[Any]",
-                    "default": "None",
+                    "signature": "Literal['auto'] | collections.abc.Callable[[GenerationProgress], bool | None] | None",
+                    "default": "'auto'",
                     "members": []
                   },
                   {
@@ -15921,7 +16593,7 @@
             "source": {
               "identifier": "feynkit-community::Run",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11724,
+              "line": 12163,
               "column": 1
             }
           },
@@ -16008,7 +16680,7 @@
             "source": {
               "identifier": "feynkit-community::Selection",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11798,
+              "line": 12239,
               "column": 1
             }
           },
@@ -16111,12 +16783,113 @@
                 "signature": "def validate(self) -> None:",
                 "default": null,
                 "members": []
+              },
+              {
+                "name": "__repr__",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Describe the finalized routed diagram name, sign, and symmetry weight.\n\nExamples\n--------\nUsing the class example:\n\n>>> assert \"SignedRoutedDiagram(\" in repr(first)"
+                },
+                "signature": "def __repr__(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Draw this signed geometry with its momentum routing without constructing numerators.\n\nExamples\n--------\nUsing the SignedRoutedDiagram class example:\n\n>>> svg = first.render().to_svg()\n>>> assert svg.startswith(\"<svg\")\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Shared layout and drawing overrides.\nstyle : DiagramStyle or None, optional\n    Particle, momentum, and physical index presentation; momenta are shown by default."
+                },
+                "signature": "def render(self, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Shared layout and drawing overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Particle, momentum, and physical index presentation; momenta are shown by default."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the native drawing and its summary in the requested MIME types.\n\nExamples\n--------\nUsing the SignedRoutedDiagram class example:\n\n>>> bundle = first._repr_mimebundle_(include=[\"text/html\"])\n>>> assert \"<svg\" in bundle[\"text/html\"]\n\nParameters\n----------\ninclude : sequence[str] or None, optional\n    MIME types to include; None permits every supported representation.\nexclude : sequence[str] or None, optional\n    MIME types to omit from the returned bundle."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to include; None permits every supported representation."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to omit from the returned bundle."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data for the native drawing.\n\nExamples\n--------\nUsing the SignedRoutedDiagram class example in a Marimo notebook:\n\n>>> mime_type, data = first._mime_()"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render this finalized signed geometry as an HTML summary card without constructing numerators.\n\nExamples\n--------\nUsing the class example:\n\n>>> assert \"SignedRoutedDiagram\" in first._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
               "identifier": "feynkit-community::SignedRoutedDiagram",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11836,
+              "line": 12277,
               "column": 1
             }
           },
@@ -16197,12 +16970,102 @@
                 "signature": "def __repr__(self) -> str:",
                 "default": null,
                 "members": []
+              },
+              {
+                "name": "render",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Draw the untyped wireframe of this skeleton without constructing numerators.\n\nExamples\n--------\nUsing the Skeleton class example:\n\n>>> svg = skeleton.render().to_svg()\n>>> assert svg.startswith(\"<svg\")\n\nParameters\n----------\nconfig : RenderSettings or None, optional\n    Shared layout and drawing overrides.\nstyle : DiagramStyle or None, optional\n    Edge and node index labels; a skeleton has neither particle lines nor momenta."
+                },
+                "signature": "def render(self, config: Optional[RenderSettings] = None, style: Optional[DiagramStyle] = None) -> DiagramView:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "config",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Shared layout and drawing overrides."
+                    },
+                    "signature": "Optional[RenderSettings]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "style",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Edge and node index labels; a skeleton has neither particle lines nor momenta."
+                    },
+                    "signature": "Optional[DiagramStyle]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_repr_mimebundle_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Display the native drawing and its summary in the requested MIME types.\n\nExamples\n--------\nUsing the Skeleton class example:\n\n>>> bundle = skeleton._repr_mimebundle_(include=[\"text/html\"])\n>>> assert \"<svg\" in bundle[\"text/html\"]\n\nParameters\n----------\ninclude : sequence[str] or None, optional\n    MIME types to include; None permits every supported representation.\nexclude : sequence[str] or None, optional\n    MIME types to omit from the returned bundle."
+                },
+                "signature": "def _repr_mimebundle_(self, include: Optional[Sequence[str]] = None, exclude: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "include",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to include; None permits every supported representation."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "exclude",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "MIME types to omit from the returned bundle."
+                    },
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "_mime_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return Marimo MIME data for the native drawing.\n\nExamples\n--------\nUsing the Skeleton class example in a Marimo notebook:\n\n>>> mime_type, data = skeleton._mime_()"
+                },
+                "signature": "def _mime_(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "_repr_html_",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Render this skeleton summary as an HTML card.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> assert \"Skeleton\" in skeleton._repr_html_()"
+                },
+                "signature": "def _repr_html_(self) -> str:",
+                "default": null,
+                "members": []
               }
             ],
             "source": {
               "identifier": "feynkit-community::Skeleton",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11926,
+              "line": 12433,
               "column": 1
             }
           },
@@ -16255,7 +17118,7 @@
             "source": {
               "identifier": "feynkit-community::SkeletonIterator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12000,
+              "line": 12563,
               "column": 1
             }
           },
@@ -16331,7 +17194,7 @@
             "source": {
               "identifier": "feynkit-community::Skeletons",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12037,
+              "line": 12600,
               "column": 1
             }
           },
@@ -16653,7 +17516,7 @@
             "source": {
               "identifier": "feynkit-community::SquaredAmplitude",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12088,
+              "line": 12651,
               "column": 1
             }
           },
@@ -16864,7 +17727,7 @@
             "source": {
               "identifier": "feynkit-community::Subgraph",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12292,
+              "line": 12855,
               "column": 1
             }
           },
@@ -16973,7 +17836,7 @@
             "source": {
               "identifier": "feynkit-community::SurfaceFactor",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12468,
+              "line": 13031,
               "column": 1
             }
           },
@@ -17048,7 +17911,7 @@
             "source": {
               "identifier": "feynkit-community::SurfacePair",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12554,
+              "line": 13117,
               "column": 1
             }
           },
@@ -17189,7 +18052,7 @@
             "source": {
               "identifier": "feynkit-community::Symbols",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12621,
+              "line": 13184,
               "column": 1
             }
           },
@@ -17398,7 +18261,7 @@
             "source": {
               "identifier": "feynkit-community::Symmetrize",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12743,
+              "line": 13306,
               "column": 1
             }
           },
@@ -17645,7 +18508,7 @@
             "source": {
               "identifier": "feynkit-community::TensorReducer",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12867,
+              "line": 13430,
               "column": 1
             }
           },
@@ -17675,7 +18538,7 @@
             "source": {
               "identifier": "feynkit-community::TensorReductionError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13092,
+              "line": 13655,
               "column": 1
             }
           },
@@ -18113,7 +18976,7 @@
             "source": {
               "identifier": "feynkit-community::ThreeMomentum",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13114,
+              "line": 13677,
               "column": 1
             }
           },
@@ -18130,9 +18993,9 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "Topology constraints with shared native defaults and no process-dependent presets.\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> rules = hep.TopologyRules(self_loops=False, tadpoles=hep.Veto.all())\n>>> assert not rules.self_loops and rules.tadpoles.enabled()"
+              "body": "Topology constraints with shared native defaults. The defaults are unrestricted; the only\npreset, amputated(), is the same opt-in as Rust's TopologyRules::amputated().\n\nExamples\n--------\n>>> from symbolica.community import hepkit as hep\n>>> rules = hep.TopologyRules(self_loops=False, tadpoles=hep.Veto.all())\n>>> assert not rules.self_loops and rules.tadpoles.enabled()"
             },
-            "summary": "Topology constraints with shared native defaults and no process-dependent presets.",
+            "summary": "Topology constraints with shared native defaults.",
             "signature": "class TopologyRules:",
             "since": null,
             "keywords": [],
@@ -18244,9 +19107,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Set independent topology constraints for discovery.\n\nExamples\n--------\n>>> rules = hep.TopologyRules(max_vertices=4, fermion_loops=hep.Range.exact(0))\n>>> assert rules.max_vertices == 4 and 1 not in rules.fermion_loops\n\nParameters\n----------\nbridges : Bridges | None\n    Bridge constraints from symbolica.community.graph; None uses native unrestricted defaults.\nself_loops : bool\n    Allow graph edges joining a vertex to itself.\nzero_flow_edges : bool\n    Allow edges carrying identically zero momentum.\nmax_vertices : int | None\n    Optional upper bound on the number of internal vertices.\nself_energies : Veto | None\n    Mass-qualified self-energy veto; None disables it.\ntadpoles : Veto | None\n    Mass-qualified tadpole veto; None disables it.\nsnails : Veto | None\n    Mass-qualified snail veto; None disables it.\nfermion_loops : Range | None\n    Allowed number of closed fermion loops; None is unrestricted.\nfactorized_loops : Range | None\n    Allowed number of factorized loops; None is unrestricted."
+                  "body": "Set independent topology constraints for discovery.\n\nExamples\n--------\n>>> rules = hep.TopologyRules(max_vertices=4, fermion_loops=0, factorized_loops=(0, 1))\n>>> assert rules.max_vertices == 4 and 1 not in rules.fermion_loops\n>>> assert 1 in rules.factorized_loops and 2 not in rules.factorized_loops\n\nParameters\n----------\nbridges : Bridges | None\n    Bridge constraints from symbolica.community.graph; None uses native unrestricted defaults.\nself_loops : bool\n    Allow graph edges joining a vertex to itself.\nzero_flow_edges : bool\n    Allow edges carrying identically zero momentum.\nmax_vertices : int | None\n    Optional upper bound on the number of internal vertices.\nself_energies : Veto | None\n    Mass-qualified self-energy veto; None disables it.\ntadpoles : Veto | None\n    Mass-qualified tadpole veto; None disables it.\nsnails : Veto | None\n    Mass-qualified snail veto; None disables it.\nfermion_loops : Range | int | tuple[int, int | None] | None\n    Allowed number of closed fermion loops; an int is exact, a pair matches\n    Range.between (Range.at_least for a None maximum), and None is unrestricted.\nfactorized_loops : Range | int | tuple[int, int | None] | None\n    Allowed number of factorized loops, with the same shorthands; None is unrestricted."
                 },
-                "signature": "def __new__(cls, *, bridges: Optional[Bridges] = None, self_loops: bool = True, zero_flow_edges: bool = False, max_vertices: Optional[int] = None, self_energies: Optional[Veto] = None, tadpoles: Optional[Veto] = None, snails: Optional[Veto] = None, fermion_loops: Optional[Range] = None, factorized_loops: Optional[Range] = None) -> TopologyRules:",
+                "signature": "def __new__(cls, *, bridges: Optional[Bridges] = None, self_loops: bool = True, zero_flow_edges: bool = False, max_vertices: Optional[int] = None, self_energies: Optional[Veto] = None, tadpoles: Optional[Veto] = None, snails: Optional[Veto] = None, fermion_loops: Optional[Range | int | tuple[int, Optional[int]]] = None, factorized_loops: Optional[Range | int | tuple[int, Optional[int]]] = None) -> TopologyRules:",
                 "default": null,
                 "members": [
                   {
@@ -18331,9 +19194,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Allowed number of closed fermion loops; None is unrestricted."
+                      "body": "Allowed number of closed fermion loops; an int is exact, a pair matches Range.between (Range.at_least for a None maximum), and None is unrestricted."
                     },
-                    "signature": "Optional[Range]",
+                    "signature": "Optional[Range | int | tuple[int, Optional[int]]]",
                     "default": "None",
                     "members": []
                   },
@@ -18342,9 +19205,120 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Allowed number of factorized loops; None is unrestricted."
+                      "body": "Allowed number of factorized loops, with the same shorthands; None is unrestricted."
                     },
-                    "signature": "Optional[Range]",
+                    "signature": "Optional[Range | int | tuple[int, Optional[int]]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "amputated",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Amputated-amplitude preset shared with Rust's TopologyRules::amputated(): enable the\nself_energies, tadpoles and snails vetoes for both massive and massless insertions\n(Veto.all()). All other fields retain their TopologyRules() defaults.\n\nThe keywords match the constructor. Omitted or None self_energies, tadpoles and snails\nkeep the preset's Veto.all(); an explicit Veto, such as Veto() or Veto.massless(),\nreplaces it.\n\nExamples\n--------\n>>> rules = hep.TopologyRules.amputated(snails=hep.Veto.massless())\n>>> assert rules.self_energies.enabled() and rules.tadpoles.enabled()\n>>> assert repr(rules.snails) == repr(hep.Veto.massless())\n>>> assert not hep.TopologyRules.amputated(tadpoles=hep.Veto()).tadpoles.enabled()\n\nParameters\n----------\nbridges : Bridges | None\n    Bridge constraints from symbolica.community.graph; None uses native unrestricted defaults.\nself_loops : bool\n    Allow graph edges joining a vertex to itself.\nzero_flow_edges : bool\n    Allow edges carrying identically zero momentum.\nmax_vertices : int | None\n    Optional upper bound on the number of internal vertices.\nself_energies : Veto | None\n    Mass-qualified self-energy veto; None keeps Veto.all().\ntadpoles : Veto | None\n    Mass-qualified tadpole veto; None keeps Veto.all().\nsnails : Veto | None\n    Mass-qualified snail veto; None keeps Veto.all().\nfermion_loops : Range | int | tuple[int, int | None] | None\n    Allowed number of closed fermion loops, with the constructor's shorthands; None is\n    unrestricted.\nfactorized_loops : Range | int | tuple[int, int | None] | None\n    Allowed number of factorized loops, with the constructor's shorthands; None is\n    unrestricted."
+                },
+                "signature": "def amputated(*, bridges: Optional[Bridges] = None, self_loops: bool = True, zero_flow_edges: bool = False, max_vertices: Optional[int] = None, self_energies: Optional[Veto] = None, tadpoles: Optional[Veto] = None, snails: Optional[Veto] = None, fermion_loops: Optional[Range | int | tuple[int, Optional[int]]] = None, factorized_loops: Optional[Range | int | tuple[int, Optional[int]]] = None) -> TopologyRules:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "bridges",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Bridge constraints from symbolica.community.graph; None uses native unrestricted defaults."
+                    },
+                    "signature": "Optional[Bridges]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "self_loops",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Allow graph edges joining a vertex to itself."
+                    },
+                    "signature": "bool",
+                    "default": "True",
+                    "members": []
+                  },
+                  {
+                    "name": "zero_flow_edges",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Allow edges carrying identically zero momentum."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "max_vertices",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Optional upper bound on the number of internal vertices."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "self_energies",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Mass-qualified self-energy veto; None keeps Veto.all()."
+                    },
+                    "signature": "Optional[Veto]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "tadpoles",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Mass-qualified tadpole veto; None keeps Veto.all()."
+                    },
+                    "signature": "Optional[Veto]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "snails",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Mass-qualified snail veto; None keeps Veto.all()."
+                    },
+                    "signature": "Optional[Veto]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "fermion_loops",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Allowed number of closed fermion loops, with the constructor's shorthands; None is unrestricted."
+                    },
+                    "signature": "Optional[Range | int | tuple[int, Optional[int]]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "factorized_loops",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Allowed number of factorized loops, with the constructor's shorthands; None is unrestricted."
+                    },
+                    "signature": "Optional[Range | int | tuple[int, Optional[int]]]",
                     "default": "None",
                     "members": []
                   }
@@ -18365,7 +19339,7 @@
             "source": {
               "identifier": "feynkit-community::TopologyRules",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13448,
+              "line": 14011,
               "column": 1
             }
           },
@@ -18533,7 +19507,7 @@
             "source": {
               "identifier": "feynkit-community::TraversalTree",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13581,
+              "line": 14188,
               "column": 1
             }
           },
@@ -18774,7 +19748,7 @@
             "source": {
               "identifier": "feynkit-community::UfoLoadDiagnostics",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13684,
+              "line": 14291,
               "column": 1
             }
           },
@@ -18804,7 +19778,7 @@
             "source": {
               "identifier": "feynkit-community::UfoLoadError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13896,
+              "line": 14503,
               "column": 1
             }
           },
@@ -18936,7 +19910,7 @@
             "source": {
               "identifier": "feynkit-community::UfoLoader",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13912,
+              "line": 14519,
               "column": 1
             }
           },
@@ -19089,7 +20063,7 @@
             "source": {
               "identifier": "feynkit-community::VertexRule",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14010,
+              "line": 14617,
               "column": 1
             }
           },
@@ -19209,7 +20183,7 @@
             "source": {
               "identifier": "feynkit-community::Veto",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14136,
+              "line": 14743,
               "column": 1
             }
           },
@@ -19318,7 +20292,7 @@
             "source": {
               "identifier": "feynkit-community::Wavefunction",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14207,
+              "line": 14814,
               "column": 1
             }
           },
@@ -19373,7 +20347,7 @@
             "source": {
               "identifier": "feynkit-community::Axis",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14298,
+              "line": 14905,
               "column": 1
             }
           },
@@ -19428,7 +20402,7 @@
             "source": {
               "identifier": "feynkit-community::JetAlgorithm",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14313,
+              "line": 14920,
               "column": 1
             }
           },
@@ -19475,7 +20449,7 @@
             "source": {
               "identifier": "feynkit-community::ParameterNature",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14330,
+              "line": 14937,
               "column": 1
             }
           },
@@ -19522,7 +20496,7 @@
             "source": {
               "identifier": "feynkit-community::ParameterType",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14346,
+              "line": 14953,
               "column": 1
             }
           },
@@ -19649,7 +20623,7 @@
             "source": {
               "identifier": "feynkit-community::Stage",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14362,
+              "line": 14969,
               "column": 1
             }
           }

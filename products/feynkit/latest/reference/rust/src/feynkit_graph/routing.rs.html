@@ -1646,7 +1646,7 @@
 <a href=#1645 id=1645 data-nosnippet>1645</a>        ordered: <span class="kw-2">&amp;</span>[<span class="kw">crate</span>::EdgeId],
 <a href=#1646 id=1646 data-nosnippet>1646</a>        tree: <span class="kw-2">&amp;</span>SimpleTraversalTree,
 <a href=#1647 id=1647 data-nosnippet>1647</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;<span class="kw">crate</span>::LoopMomentumBasis&gt;, <span class="kw">crate</span>::DiagramError&gt; {
-<a href=#1648 id=1648 data-nosnippet>1648</a>        <span class="kw">let </span>graph = <span class="kw-2">&amp;</span><span class="self">self</span>.graph;
+<a href=#1648 id=1648 data-nosnippet>1648</a>        <span class="kw">let </span>graph = <span class="kw-2">&amp;*</span><span class="self">self</span>.graph;
 <a href=#1649 id=1649 data-nosnippet>1649</a>        <span class="kw">let </span>n_nodes = graph.node_bound();
 <a href=#1650 id=1650 data-nosnippet>1650</a>        <span class="kw">let </span>n_tree = tree.tree_subgraph.n_included() / <span class="number">2</span>;
 <a href=#1651 id=1651 data-nosnippet>1651</a>        <span class="kw">if </span>n_nodes &lt; <span class="number">2 </span>|| graph.n_live() != n_nodes || n_tree + <span class="number">1 </span>!= n_nodes {

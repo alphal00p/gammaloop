@@ -10,7 +10,7 @@
 <a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span><span class="kw">crate</span>::generation::{DiagramPair, GenerationError, GenerationReport};
 <a href=#10 id=10 data-nosnippet>10</a><span class="kw">use </span><span class="kw">crate</span>::grouping;
 <a href=#11 id=11 data-nosnippet>11</a><span class="kw">use </span><span class="kw">crate</span>::grouping::DiagramLabels;
-<a href=#12 id=12 data-nosnippet>12</a><span class="kw">use crate</span>::{GenerationControl, Grouping, Naming, NumeratorOptions, Run, Selection, Stage};
+<a href=#12 id=12 data-nosnippet>12</a><span class="kw">use crate</span>::{Grouping, Naming, NumeratorOptions, Run, Selection, Stage};
 <a href=#13 id=13 data-nosnippet>13</a><span class="attr">#[cfg(test)]
 <a href=#14 id=14 data-nosnippet>14</a></span><span class="kw">use </span>serde_json::json;
 <a href=#15 id=15 data-nosnippet>15</a><span class="kw">use </span>std::collections::{BTreeMap, BTreeSet};
@@ -56,303 +56,343 @@
 <a href=#55 id=55 data-nosnippet>55</a>                <span class="self">self</span>.context.search.request.kind,
 <a href=#56 id=56 data-nosnippet>56</a>                <span class="kw-2">&amp;</span>input.input,
 <a href=#57 id=57 data-nosnippet>57</a>            )<span class="question-mark">?</span>;
-<a href=#58 id=58 data-nosnippet>58</a>            <span class="kw">let </span><span class="kw-2">mut </span>completed = completed.lock().expect(<span class="string">"routing progress lock"</span>);
-<a href=#59 id=59 data-nosnippet>59</a>            <span class="kw-2">*</span>completed += <span class="number">1</span>;
-<a href=#60 id=60 data-nosnippet>60</a>            run.report_progress(Stage::Routing, <span class="kw-2">*</span>completed, <span class="prelude-val">Some</span>(<span class="self">self</span>.len()));
-<a href=#61 id=61 data-nosnippet>61</a>            <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>((diagram, index)))
-<a href=#62 id=62 data-nosnippet>62</a>        };
-<a href=#63 id=63 data-nosnippet>63</a>        <span class="kw">let </span>(diagrams, sources) = run
-<a href=#64 id=64 data-nosnippet>64</a>            .in_pool(|| run.map_ordered(<span class="self">self</span>.diagrams.iter().enumerate().collect(), route))<span class="question-mark">?
-<a href=#65 id=65 data-nosnippet>65</a>            </span>.into_iter()
-<a href=#66 id=66 data-nosnippet>66</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw">_</span>&gt;, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?
-<a href=#67 id=67 data-nosnippet>67</a>            </span>.into_iter()
-<a href=#68 id=68 data-nosnippet>68</a>            .flatten()
-<a href=#69 id=69 data-nosnippet>69</a>            .unzip();
-<a href=#70 id=70 data-nosnippet>70</a>        <span class="kw">let </span><span class="kw-2">mut </span>report = <span class="self">self</span>.report.clone();
-<a href=#71 id=71 data-nosnippet>71</a>        report.completed &amp;= !run.cancellation_requested();
-<a href=#72 id=72 data-nosnippet>72</a>        <span class="kw">let </span><span class="kw-2">mut </span>result = RoutedSet {
-<a href=#73 id=73 data-nosnippet>73</a>            identities: BTreeMap::new(),
-<a href=#74 id=74 data-nosnippet>74</a>            explicit_bases: BTreeSet::new(),
-<a href=#75 id=75 data-nosnippet>75</a>            diagrams,
-<a href=#76 id=76 data-nosnippet>76</a>            sources,
-<a href=#77 id=77 data-nosnippet>77</a>            report,
-<a href=#78 id=78 data-nosnippet>78</a>            canonical_names: <span class="self">self</span>.report.completed,
-<a href=#79 id=79 data-nosnippet>79</a>            prepared: Arc::new(<span class="self">self</span>.clone()),
-<a href=#80 id=80 data-nosnippet>80</a>            options: options.clone(),
-<a href=#81 id=81 data-nosnippet>81</a>        };
-<a href=#82 id=82 data-nosnippet>82</a>        <span class="comment">// Resolve every key against the original finalized identities before rerouting or
-<a href=#83 id=83 data-nosnippet>83</a>        // color filtering can remove a requested source. Pins protect this exact edge frame.
-<a href=#84 id=84 data-nosnippet>84</a>        </span>result.apply_loop_momentum_bases()<span class="question-mark">?</span>;
-<a href=#85 id=85 data-nosnippet>85</a>        <span class="prelude-val">Ok</span>(result.done(run))
-<a href=#86 id=86 data-nosnippet>86</a>    }
-<a href=#87 id=87 data-nosnippet>87</a>
-<a href=#88 id=88 data-nosnippet>88</a>    <span class="doccomment">/// Compose [`Self::route`] and [`RoutedSet::numerators`] with the same owners.
-<a href=#89 id=89 data-nosnippet>89</a>    /// Cancellation during routing leaves this composed operation with no built diagrams;
-<a href=#90 id=90 data-nosnippet>90</a>    /// cancellation during numerator construction retains the diagrams already completed.
-<a href=#91 id=91 data-nosnippet>91</a>    ///
-<a href=#92 id=92 data-nosnippet>92</a>    /// # Errors
-<a href=#93 id=93 data-nosnippet>93</a>    /// Propagates routing and numerator-construction errors from the two stages.
-<a href=#94 id=94 data-nosnippet>94</a>    </span><span class="kw">pub fn </span>build(
-<a href=#95 id=95 data-nosnippet>95</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#96 id=96 data-nosnippet>96</a>        options: <span class="kw-2">&amp;</span>NumeratorOptions,
-<a href=#97 id=97 data-nosnippet>97</a>        run: <span class="kw-2">&amp;</span>Run,
-<a href=#98 id=98 data-nosnippet>98</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;BuiltDiagramSet, GenerationError&gt; {
-<a href=#99 id=99 data-nosnippet>99</a>        <span class="comment">// The composed operation has one terminal notification; route's intermediate Done
-<a href=#100 id=100 data-nosnippet>100</a>        // must not finish the caller's progress display or trigger terminal cancellation.
-<a href=#101 id=101 data-nosnippet>101</a>        </span><span class="kw">let </span>routing_run = <span class="kw">match </span><span class="kw-2">&amp;</span>run.progress {
-<a href=#102 id=102 data-nosnippet>102</a>            <span class="prelude-val">Some</span>(callback) =&gt; {
-<a href=#103 id=103 data-nosnippet>103</a>                <span class="kw">let </span>callback = Arc::clone(callback);
-<a href=#104 id=104 data-nosnippet>104</a>                run.clone().progress(<span class="kw">move </span>|progress| {
-<a href=#105 id=105 data-nosnippet>105</a>                    <span class="kw">if </span>progress.stage == Stage::Done {
-<a href=#106 id=106 data-nosnippet>106</a>                        GenerationControl::Continue
-<a href=#107 id=107 data-nosnippet>107</a>                    } <span class="kw">else </span>{
-<a href=#108 id=108 data-nosnippet>108</a>                        callback(progress)
-<a href=#109 id=109 data-nosnippet>109</a>                    }
-<a href=#110 id=110 data-nosnippet>110</a>                })
-<a href=#111 id=111 data-nosnippet>111</a>            }
-<a href=#112 id=112 data-nosnippet>112</a>            <span class="prelude-val">None </span>=&gt; run.clone(),
-<a href=#113 id=113 data-nosnippet>113</a>        };
-<a href=#114 id=114 data-nosnippet>114</a>        <span class="self">self</span>.route(options, <span class="kw-2">&amp;</span>routing_run)<span class="question-mark">?</span>.numerators(run)
-<a href=#115 id=115 data-nosnippet>115</a>    }
-<a href=#116 id=116 data-nosnippet>116</a>}
-<a href=#117 id=117 data-nosnippet>117</a>
-<a href=#118 id=118 data-nosnippet>118</a><span class="doccomment">/// Finalized signed diagrams before local numerators and external projectors.
-<a href=#119 id=119 data-nosnippet>119</a>/// See [`DiagramSet::route`] for routing, selection and construction of a subset.
-<a href=#120 id=120 data-nosnippet>120</a></span><span class="attr">#[derive(Clone, Debug)]
-<a href=#121 id=121 data-nosnippet>121</a></span><span class="kw">pub struct </span>RoutedSet {
-<a href=#122 id=122 data-nosnippet>122</a>    <span class="comment">// Cutting a source can change its structural ID; provenance still identifies the
-<a href=#123 id=123 data-nosnippet>123</a>    // original finalized source, exactly as selection after full construction does.
-<a href=#124 id=124 data-nosnippet>124</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) identities: BTreeMap&lt;usize, SourceIdentity&gt;,
-<a href=#125 id=125 data-nosnippet>125</a>    <span class="kw">pub</span>(<span class="kw">super</span>) diagrams: Vec&lt;SignedRoutedDiagram&gt;,
-<a href=#126 id=126 data-nosnippet>126</a>    <span class="kw">pub</span>(<span class="kw">super</span>) sources: Vec&lt;usize&gt;,
-<a href=#127 id=127 data-nosnippet>127</a>    <span class="kw">pub</span>(<span class="kw">super</span>) explicit_bases: BTreeSet&lt;usize&gt;,
-<a href=#128 id=128 data-nosnippet>128</a>    <span class="kw">pub</span>(<span class="kw">super</span>) report: GenerationReport,
-<a href=#129 id=129 data-nosnippet>129</a>    <span class="kw">pub</span>(<span class="kw">super</span>) canonical_names: bool,
-<a href=#130 id=130 data-nosnippet>130</a>    <span class="kw">pub</span>(<span class="kw">super</span>) prepared: Arc&lt;DiagramSet&gt;,
-<a href=#131 id=131 data-nosnippet>131</a>    <span class="kw">pub</span>(<span class="kw">super</span>) options: NumeratorOptions,
-<a href=#132 id=132 data-nosnippet>132</a>}
-<a href=#133 id=133 data-nosnippet>133</a>
-<a href=#134 id=134 data-nosnippet>134</a><span class="kw">impl </span>RoutedSet {
-<a href=#135 id=135 data-nosnippet>135</a>    <span class="doccomment">/// Number of finalized geometries. See [`DiagramSet::route`] for an example.
-<a href=#136 id=136 data-nosnippet>136</a>    </span><span class="kw">pub fn </span>len(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
-<a href=#137 id=137 data-nosnippet>137</a>        <span class="self">self</span>.diagrams.len()
-<a href=#138 id=138 data-nosnippet>138</a>    }
-<a href=#139 id=139 data-nosnippet>139</a>    <span class="doccomment">/// Whether routing retained no geometries. See [`DiagramSet::route`] for an example.
-<a href=#140 id=140 data-nosnippet>140</a>    </span><span class="kw">pub fn </span>is_empty(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#141 id=141 data-nosnippet>141</a>        <span class="self">self</span>.diagrams.is_empty()
-<a href=#142 id=142 data-nosnippet>142</a>    }
-<a href=#143 id=143 data-nosnippet>143</a>    <span class="doccomment">/// Borrow a finalized geometry by its retained position. See [`DiagramSet::route`] for an example.
-<a href=#144 id=144 data-nosnippet>144</a>    </span><span class="kw">pub fn </span>get(<span class="kw-2">&amp;</span><span class="self">self</span>, index: usize) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>SignedRoutedDiagram&gt; {
-<a href=#145 id=145 data-nosnippet>145</a>        <span class="self">self</span>.diagrams.get(index)
-<a href=#146 id=146 data-nosnippet>146</a>    }
-<a href=#147 id=147 data-nosnippet>147</a>    <span class="doccomment">/// Iterate finalized geometries in canonical prepared order. See [`DiagramSet::route`] for an example.
-<a href=#148 id=148 data-nosnippet>148</a>    </span><span class="kw">pub fn </span>iter(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Iter&lt;<span class="lifetime">'_</span>, SignedRoutedDiagram&gt; {
-<a href=#149 id=149 data-nosnippet>149</a>        <span class="self">self</span>.diagrams.iter()
-<a href=#150 id=150 data-nosnippet>150</a>    }
-<a href=#151 id=151 data-nosnippet>151</a>    <span class="doccomment">/// Completion, discovery totals and retained count for this stage. See [`DiagramSet::route`] for an example.
-<a href=#152 id=152 data-nosnippet>152</a>    </span><span class="kw">pub fn </span>report(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>GenerationReport {
-<a href=#153 id=153 data-nosnippet>153</a>        <span class="kw-2">&amp;</span><span class="self">self</span>.report
-<a href=#154 id=154 data-nosnippet>154</a>    }
-<a href=#155 id=155 data-nosnippet>155</a>
-<a href=#156 id=156 data-nosnippet>156</a>    <span class="kw">fn </span>done(<span class="kw-2">mut </span><span class="self">self</span>, run: <span class="kw-2">&amp;</span>Run) -&gt; <span class="self">Self </span>{
-<a href=#157 id=157 data-nosnippet>157</a>        <span class="self">self</span>.report.retained_count = <span class="self">self</span>.len().into();
-<a href=#158 id=158 data-nosnippet>158</a>        run.report_progress(Stage::Done, <span class="self">self</span>.len(), <span class="prelude-val">Some</span>(<span class="self">self</span>.len()));
-<a href=#159 id=159 data-nosnippet>159</a>        <span class="self">self</span>.report.completed &amp;= !run.cancellation_requested();
-<a href=#160 id=160 data-nosnippet>160</a>        <span class="self">self
-<a href=#161 id=161 data-nosnippet>161</a>    </span>}
-<a href=#162 id=162 data-nosnippet>162</a>
-<a href=#163 id=163 data-nosnippet>163</a>    <span class="doccomment">/// Construct only this set's retained diagrams, consuming their finalized geometry.
-<a href=#164 id=164 data-nosnippet>164</a>    /// See [`DiagramSet::route`] for an example. The original preparations remain available
-<a href=#165 id=165 data-nosnippet>165</a>    /// to grouping, which owns comparison-frame reconstruction and full-result caches.
-<a href=#166 id=166 data-nosnippet>166</a>    /// Zero-color filtering runs here, after any routed selection. A valid selected source
-<a href=#167 id=167 data-nosnippet>167</a>    /// or forced cut may therefore leave no built diagrams. The report's zero count covers
-<a href=#168 id=168 data-nosnippet>168</a>    /// only constructed sources examined by filtering, excluding sources rejected by selection.
-<a href=#169 id=169 data-nosnippet>169</a>    ///
-<a href=#170 id=170 data-nosnippet>170</a>    /// # Errors
-<a href=#171 id=171 data-nosnippet>171</a>    /// Returns errors from local Feynman rules, supplied or generated projectors, tensor
-<a href=#172 id=172 data-nosnippet>172</a>    /// interfaces, deferred prefactor transport, color filtering, or group validation.
-<a href=#173 id=173 data-nosnippet>173</a>    </span><span class="kw">pub fn </span>numerators(<span class="self">self</span>, run: <span class="kw-2">&amp;</span>Run) -&gt; <span class="prelude-ty">Result</span>&lt;BuiltDiagramSet, GenerationError&gt; {
-<a href=#174 id=174 data-nosnippet>174</a>        <span class="kw">let </span>count = <span class="self">self</span>.len();
-<a href=#175 id=175 data-nosnippet>175</a>        <span class="kw">let </span>options = <span class="kw-2">&amp;</span><span class="self">self</span>.options;
-<a href=#176 id=176 data-nosnippet>176</a>        run.report_progress(Stage::Numerators, <span class="number">0usize</span>, <span class="prelude-val">Some</span>(count));
-<a href=#177 id=177 data-nosnippet>177</a>        <span class="kw">let </span>completed = Mutex::new(<span class="number">0usize</span>);
-<a href=#178 id=178 data-nosnippet>178</a>        <span class="kw">let </span>build = |(routed, index)| -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, GenerationError&gt; {
-<a href=#179 id=179 data-nosnippet>179</a>            <span class="kw">if </span>run.cancellation_requested() {
-<a href=#180 id=180 data-nosnippet>180</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
-<a href=#181 id=181 data-nosnippet>181</a>            }
-<a href=#182 id=182 data-nosnippet>182</a>            <span class="kw">let </span>diagram = <span class="self">self
-<a href=#183 id=183 data-nosnippet>183</a>                </span>.prepared
-<a href=#184 id=184 data-nosnippet>184</a>                .context
-<a href=#185 id=185 data-nosnippet>185</a>                .generator
-<a href=#186 id=186 data-nosnippet>186</a>                .routed_numerators(routed, options)<span class="question-mark">?</span>;
-<a href=#187 id=187 data-nosnippet>187</a>            <span class="attr">#[cfg(test)]
-<a href=#188 id=188 data-nosnippet>188</a>            </span>cp_merge_diagnostic::record(
-<a href=#189 id=189 data-nosnippet>189</a>                || <span class="macro">json!</span>({<span class="string">"stage"</span>: <span class="string">"built_source"</span>, <span class="string">"prepared_source"</span>: index, <span class="string">"diagram"</span>: cp_merge_diagnostic::operator(<span class="kw-2">&amp;</span>diagram)}),
-<a href=#190 id=190 data-nosnippet>190</a>            );
-<a href=#191 id=191 data-nosnippet>191</a>            <span class="kw">let </span><span class="kw-2">mut </span>completed = completed.lock().expect(<span class="string">"numerator progress lock"</span>);
-<a href=#192 id=192 data-nosnippet>192</a>            <span class="kw-2">*</span>completed += <span class="number">1</span>;
-<a href=#193 id=193 data-nosnippet>193</a>            run.report_progress(Stage::Numerators, <span class="kw-2">*</span>completed, <span class="prelude-val">Some</span>(count));
-<a href=#194 id=194 data-nosnippet>194</a>            <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>((diagram, index)))
-<a href=#195 id=195 data-nosnippet>195</a>        };
-<a href=#196 id=196 data-nosnippet>196</a>        <span class="comment">// A cancelled numerator stage keeps completed diagrams in their routed order.
-<a href=#197 id=197 data-nosnippet>197</a>        // An already-cancelled Run (including cancellation in build's routing phase)
-<a href=#198 id=198 data-nosnippet>198</a>        // starts no numerator work and therefore produces an empty, incomplete built set.
-<a href=#199 id=199 data-nosnippet>199</a>        </span><span class="kw">let </span>(diagrams, sources): (Vec&lt;<span class="kw">_</span>&gt;, Vec&lt;<span class="kw">_</span>&gt;) = run
-<a href=#200 id=200 data-nosnippet>200</a>            .in_pool(|| {
-<a href=#201 id=201 data-nosnippet>201</a>                run.map_ordered(<span class="self">self</span>.diagrams.into_iter().zip(<span class="self">self</span>.sources).collect(), build)
-<a href=#202 id=202 data-nosnippet>202</a>            })<span class="question-mark">?
-<a href=#203 id=203 data-nosnippet>203</a>            </span>.into_iter()
-<a href=#204 id=204 data-nosnippet>204</a>            .collect::&lt;<span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw">_</span>&gt;, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?
-<a href=#205 id=205 data-nosnippet>205</a>            </span>.into_iter()
-<a href=#206 id=206 data-nosnippet>206</a>            .flatten()
-<a href=#207 id=207 data-nosnippet>207</a>            .unzip();
-<a href=#208 id=208 data-nosnippet>208</a>        <span class="kw">let </span><span class="kw-2">mut </span>report = <span class="self">self</span>.report;
-<a href=#209 id=209 data-nosnippet>209</a>        report.completed &amp;= !run.cancellation_requested();
-<a href=#210 id=210 data-nosnippet>210</a>        <span class="kw">let </span>classes = sources
-<a href=#211 id=211 data-nosnippet>211</a>            .iter()
-<a href=#212 id=212 data-nosnippet>212</a>            .map(|<span class="kw-2">&amp;</span>source| {
-<a href=#213 id=213 data-nosnippet>213</a>                <span class="self">self</span>.prepared.classes.as_ref().map_or(<span class="number">0</span>, |classes| {
-<a href=#214 id=214 data-nosnippet>214</a>                    classes.class(<span class="kw-2">&amp;</span><span class="self">self</span>.prepared.diagrams[source].orders)
-<a href=#215 id=215 data-nosnippet>215</a>                })
-<a href=#216 id=216 data-nosnippet>216</a>            })
-<a href=#217 id=217 data-nosnippet>217</a>            .collect();
-<a href=#218 id=218 data-nosnippet>218</a>        <span class="kw">let </span><span class="kw-2">mut </span>result = BuiltDiagramSet {
-<a href=#219 id=219 data-nosnippet>219</a>            diagrams,
-<a href=#220 id=220 data-nosnippet>220</a>            groups: Vec::new(),
-<a href=#221 id=221 data-nosnippet>221</a>            report,
-<a href=#222 id=222 data-nosnippet>222</a>            canonical_names: <span class="self">self</span>.canonical_names,
-<a href=#223 id=223 data-nosnippet>223</a>            prepared: <span class="prelude-val">Some</span>(Arc::clone(<span class="kw-2">&amp;</span><span class="self">self</span>.prepared)),
-<a href=#224 id=224 data-nosnippet>224</a>            relation: <span class="self">self</span>.prepared.classes.clone(),
-<a href=#225 id=225 data-nosnippet>225</a>            options: options.clone(),
-<a href=#226 id=226 data-nosnippet>226</a>            sources,
-<a href=#227 id=227 data-nosnippet>227</a>            explicit_bases: <span class="self">self</span>.explicit_bases,
-<a href=#228 id=228 data-nosnippet>228</a>            classes,
-<a href=#229 id=229 data-nosnippet>229</a>        };
-<a href=#230 id=230 data-nosnippet>230</a>        <span class="kw">if </span>options.filter_zero_color {
-<a href=#231 id=231 data-nosnippet>231</a>            <span class="kw">let </span>filtered = run.in_pool(|| {
-<a href=#232 id=232 data-nosnippet>232</a>                grouping::group_diagrams(
-<a href=#233 id=233 data-nosnippet>233</a>                    mem::take(<span class="kw-2">&amp;mut </span>result.diagrams)
-<a href=#234 id=234 data-nosnippet>234</a>                        .into_iter()
-<a href=#235 id=235 data-nosnippet>235</a>                        .map(DiagramPair::Shared)
-<a href=#236 id=236 data-nosnippet>236</a>                        .collect(),
-<a href=#237 id=237 data-nosnippet>237</a>                    <span class="kw-2">&amp;</span><span class="self">self</span>.prepared.context.generator.model,
-<a href=#238 id=238 data-nosnippet>238</a>                    <span class="kw-2">&amp;</span>Grouping::None,
-<a href=#239 id=239 data-nosnippet>239</a>                    <span class="bool-val">false</span>,
-<a href=#240 id=240 data-nosnippet>240</a>                    run,
-<a href=#241 id=241 data-nosnippet>241</a>                    <span class="bool-val">true</span>,
-<a href=#242 id=242 data-nosnippet>242</a>                    DiagramLabels::default(),
-<a href=#243 id=243 data-nosnippet>243</a>                )
-<a href=#244 id=244 data-nosnippet>244</a>            })<span class="question-mark">??</span>;
-<a href=#245 id=245 data-nosnippet>245</a>            <span class="kw">let </span>indices = filtered
-<a href=#246 id=246 data-nosnippet>246</a>                .groups
-<a href=#247 id=247 data-nosnippet>247</a>                .iter()
-<a href=#248 id=248 data-nosnippet>248</a>                .map(|group| group.members[<span class="number">0</span>].source_diagram)
-<a href=#249 id=249 data-nosnippet>249</a>                .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#250 id=250 data-nosnippet>250</a>            result.sources = indices.iter().map(|<span class="kw-2">&amp;</span>i| result.sources[i]).collect();
-<a href=#251 id=251 data-nosnippet>251</a>            result.classes = indices.iter().map(|<span class="kw-2">&amp;</span>i| result.classes[i]).collect();
-<a href=#252 id=252 data-nosnippet>252</a>            result.diagrams = filtered.diagrams;
-<a href=#253 id=253 data-nosnippet>253</a>            result.report.zero_numerator_count = filtered.zero_numerator_count.into();
-<a href=#254 id=254 data-nosnippet>254</a>        }
-<a href=#255 id=255 data-nosnippet>255</a>        result.singleton_groups()<span class="question-mark">?</span>;
-<a href=#256 id=256 data-nosnippet>256</a>        <span class="kw">for </span>group <span class="kw">in </span><span class="kw-2">&amp;mut </span>result.groups {
-<a href=#257 id=257 data-nosnippet>257</a>            <span class="kw">let </span>member = <span class="kw-2">&amp;mut </span>group.members[<span class="number">0</span>];
-<a href=#258 id=258 data-nosnippet>258</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(identity) = <span class="self">self</span>.identities.get(<span class="kw-2">&amp;</span>member.source_diagram) {
-<a href=#259 id=259 data-nosnippet>259</a>                member.source_identity = <span class="prelude-val">Some</span>(identity.clone());
-<a href=#260 id=260 data-nosnippet>260</a>            }
-<a href=#261 id=261 data-nosnippet>261</a>        }
-<a href=#262 id=262 data-nosnippet>262</a>        result.report.retained_count = result.len().into();
-<a href=#263 id=263 data-nosnippet>263</a>        <span class="prelude-val">Ok</span>(result.done(run))
-<a href=#264 id=264 data-nosnippet>264</a>    }
-<a href=#265 id=265 data-nosnippet>265</a>}
-<a href=#266 id=266 data-nosnippet>266</a>
-<a href=#267 id=267 data-nosnippet>267</a><span class="kw">impl </span>RoutedSet {
-<a href=#268 id=268 data-nosnippet>268</a>    <span class="doccomment">/// Select finalized identities and cuts before any numerator work. Uses the same strict
-<a href=#269 id=269 data-nosnippet>269</a>    /// names, pins and interruption semantics as [`BuiltDiagramSet::select`].
-<a href=#270 id=270 data-nosnippet>270</a>    /// Keys and forced cuts are resolved against this routed set before zero-color filtering.
-<a href=#271 id=271 data-nosnippet>271</a>    /// Matching sources may later be removed by [`Self::numerators`] without a selection error;
-<a href=#272 id=272 data-nosnippet>272</a>    /// unknown keys and stale pins still fail here. Vetoed sources need no numerator construction.
-<a href=#273 id=273 data-nosnippet>273</a>    /// See [`DiagramSet::route`] for an example.
-<a href=#274 id=274 data-nosnippet>274</a>    ///
-<a href=#275 id=275 data-nosnippet>275</a>    /// # Errors
-<a href=#276 id=276 data-nosnippet>276</a>    /// Returns errors for invalid or ambiguous selectors, unknown names or IDs on a complete
-<a href=#277 id=277 data-nosnippet>277</a>    /// set, stale pins, named selection on unnamed output, or forced cuts with no matching source.
-<a href=#278 id=278 data-nosnippet>278</a>    /// Cut updates can also fail geometry validation.
-<a href=#279 id=279 data-nosnippet>279</a>    </span><span class="kw">pub fn </span>select(<span class="kw-2">&amp;</span><span class="self">self</span>, selection: <span class="kw-2">&amp;</span>Selection, run: <span class="kw-2">&amp;</span>Run) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, GenerationError&gt; {
-<a href=#280 id=280 data-nosnippet>280</a>        <span class="kw">if </span><span class="macro">matches!</span>(<span class="self">self</span>.options.naming, Naming::None)
-<a href=#281 id=281 data-nosnippet>281</a>            &amp;&amp; (selection
-<a href=#282 id=282 data-nosnippet>282</a>                .selected_diagram_names
-<a href=#283 id=283 data-nosnippet>283</a>                .as_ref()
-<a href=#284 id=284 data-nosnippet>284</a>                .is_some_and(|names| !names.is_empty())
-<a href=#285 id=285 data-nosnippet>285</a>                || !selection.vetoed_diagram_names.is_empty())
-<a href=#286 id=286 data-nosnippet>286</a>        {
-<a href=#287 id=287 data-nosnippet>287</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(GenerationError::NamesRequireNamedOutput);
-<a href=#288 id=288 data-nosnippet>288</a>        }
-<a href=#289 id=289 data-nosnippet>289</a>        <span class="kw">let </span><span class="kw-2">mut </span>result = <span class="self">Self </span>{
-<a href=#290 id=290 data-nosnippet>290</a>            identities: <span class="self">self</span>.identities.clone(),
-<a href=#291 id=291 data-nosnippet>291</a>            explicit_bases: <span class="self">self</span>.explicit_bases.clone(),
-<a href=#292 id=292 data-nosnippet>292</a>            diagrams: Vec::new(),
-<a href=#293 id=293 data-nosnippet>293</a>            sources: Vec::new(),
-<a href=#294 id=294 data-nosnippet>294</a>            report: <span class="self">self</span>.report.clone(),
-<a href=#295 id=295 data-nosnippet>295</a>            canonical_names: <span class="self">self</span>.canonical_names,
-<a href=#296 id=296 data-nosnippet>296</a>            prepared: Arc::clone(<span class="kw-2">&amp;</span><span class="self">self</span>.prepared),
-<a href=#297 id=297 data-nosnippet>297</a>            options: <span class="self">self</span>.options.clone(),
-<a href=#298 id=298 data-nosnippet>298</a>        };
-<a href=#299 id=299 data-nosnippet>299</a>        run.report_progress(Stage::Selection, <span class="number">0usize</span>, <span class="prelude-val">Some</span>(<span class="self">self</span>.len()));
-<a href=#300 id=300 data-nosnippet>300</a>        <span class="kw">if </span>run.cancellation_requested() {
-<a href=#301 id=301 data-nosnippet>301</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(result.done(run));
+<a href=#58 id=58 data-nosnippet>58</a>            <span class="kw">if </span>run.has_progress() {
+<a href=#59 id=59 data-nosnippet>59</a>                <span class="kw">let </span><span class="kw-2">mut </span>completed = completed.lock().expect(<span class="string">"routing progress lock"</span>);
+<a href=#60 id=60 data-nosnippet>60</a>                <span class="kw-2">*</span>completed += <span class="number">1</span>;
+<a href=#61 id=61 data-nosnippet>61</a>                run.report_progress(Stage::Routing, <span class="kw-2">*</span>completed, <span class="prelude-val">Some</span>(<span class="self">self</span>.len()));
+<a href=#62 id=62 data-nosnippet>62</a>            }
+<a href=#63 id=63 data-nosnippet>63</a>            <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>((diagram, index)))
+<a href=#64 id=64 data-nosnippet>64</a>        };
+<a href=#65 id=65 data-nosnippet>65</a>        <span class="kw">let </span>(diagrams, sources) = retained(
+<a href=#66 id=66 data-nosnippet>66</a>            run.in_pool(|| run.map_ordered(<span class="self">self</span>.diagrams.iter().enumerate().collect(), route))<span class="question-mark">?</span>,
+<a href=#67 id=67 data-nosnippet>67</a>        )<span class="question-mark">?</span>;
+<a href=#68 id=68 data-nosnippet>68</a>        <span class="kw">let </span><span class="kw-2">mut </span>report = <span class="self">self</span>.report.clone();
+<a href=#69 id=69 data-nosnippet>69</a>        report.completed &amp;= !run.cancellation_requested();
+<a href=#70 id=70 data-nosnippet>70</a>        <span class="kw">let </span><span class="kw-2">mut </span>result = RoutedSet {
+<a href=#71 id=71 data-nosnippet>71</a>            identities: BTreeMap::new(),
+<a href=#72 id=72 data-nosnippet>72</a>            explicit_bases: BTreeSet::new(),
+<a href=#73 id=73 data-nosnippet>73</a>            diagrams,
+<a href=#74 id=74 data-nosnippet>74</a>            sources,
+<a href=#75 id=75 data-nosnippet>75</a>            report,
+<a href=#76 id=76 data-nosnippet>76</a>            canonical_names: <span class="self">self</span>.report.completed,
+<a href=#77 id=77 data-nosnippet>77</a>            prepared: Arc::new(<span class="self">self</span>.clone()),
+<a href=#78 id=78 data-nosnippet>78</a>            options: options.clone(),
+<a href=#79 id=79 data-nosnippet>79</a>        };
+<a href=#80 id=80 data-nosnippet>80</a>        <span class="comment">// Resolve every key against the original finalized identities before rerouting or
+<a href=#81 id=81 data-nosnippet>81</a>        // color filtering can remove a requested source. Pins protect this exact edge frame.
+<a href=#82 id=82 data-nosnippet>82</a>        </span>result.apply_loop_momentum_bases()<span class="question-mark">?</span>;
+<a href=#83 id=83 data-nosnippet>83</a>        <span class="prelude-val">Ok</span>(result.done(run))
+<a href=#84 id=84 data-nosnippet>84</a>    }
+<a href=#85 id=85 data-nosnippet>85</a>
+<a href=#86 id=86 data-nosnippet>86</a>    <span class="doccomment">/// Compose [`Self::route`] and [`RoutedSet::numerators`] with the same owners.
+<a href=#87 id=87 data-nosnippet>87</a>    /// Cancellation during routing leaves this composed operation with no built diagrams;
+<a href=#88 id=88 data-nosnippet>88</a>    /// cancellation during numerator construction retains the diagrams already completed.
+<a href=#89 id=89 data-nosnippet>89</a>    ///
+<a href=#90 id=90 data-nosnippet>90</a>    /// # Errors
+<a href=#91 id=91 data-nosnippet>91</a>    /// Propagates routing and numerator-construction errors from the two stages.
+<a href=#92 id=92 data-nosnippet>92</a>    </span><span class="kw">pub fn </span>build(
+<a href=#93 id=93 data-nosnippet>93</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#94 id=94 data-nosnippet>94</a>        options: <span class="kw-2">&amp;</span>NumeratorOptions,
+<a href=#95 id=95 data-nosnippet>95</a>        run: <span class="kw-2">&amp;</span>Run,
+<a href=#96 id=96 data-nosnippet>96</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;BuiltDiagramSet, GenerationError&gt; {
+<a href=#97 id=97 data-nosnippet>97</a>        <span class="comment">// The composed operation has one terminal notification; route's intermediate Done
+<a href=#98 id=98 data-nosnippet>98</a>        // must not finish the caller's progress display or trigger terminal cancellation.
+<a href=#99 id=99 data-nosnippet>99</a>        </span><span class="self">self</span>.route(options, <span class="kw-2">&amp;</span>run.intermediate_stage())<span class="question-mark">?
+<a href=#100 id=100 data-nosnippet>100</a>            </span>.numerators(run)
+<a href=#101 id=101 data-nosnippet>101</a>    }
+<a href=#102 id=102 data-nosnippet>102</a>}
+<a href=#103 id=103 data-nosnippet>103</a>
+<a href=#104 id=104 data-nosnippet>104</a><span class="doccomment">/// Finalized signed diagrams before local numerators and external projectors.
+<a href=#105 id=105 data-nosnippet>105</a>/// See [`DiagramSet::route`] for routing, selection and construction of a subset.
+<a href=#106 id=106 data-nosnippet>106</a></span><span class="attr">#[derive(Clone, Debug)]
+<a href=#107 id=107 data-nosnippet>107</a></span><span class="kw">pub struct </span>RoutedSet {
+<a href=#108 id=108 data-nosnippet>108</a>    <span class="comment">// Cutting a source can change its structural ID; provenance still identifies the
+<a href=#109 id=109 data-nosnippet>109</a>    // original finalized source, exactly as selection after full construction does.
+<a href=#110 id=110 data-nosnippet>110</a>    </span><span class="kw">pub</span>(<span class="kw">super</span>) identities: BTreeMap&lt;usize, SourceIdentity&gt;,
+<a href=#111 id=111 data-nosnippet>111</a>    <span class="kw">pub</span>(<span class="kw">super</span>) diagrams: Vec&lt;SignedRoutedDiagram&gt;,
+<a href=#112 id=112 data-nosnippet>112</a>    <span class="kw">pub</span>(<span class="kw">super</span>) sources: Vec&lt;usize&gt;,
+<a href=#113 id=113 data-nosnippet>113</a>    <span class="kw">pub</span>(<span class="kw">super</span>) explicit_bases: BTreeSet&lt;usize&gt;,
+<a href=#114 id=114 data-nosnippet>114</a>    <span class="kw">pub</span>(<span class="kw">super</span>) report: GenerationReport,
+<a href=#115 id=115 data-nosnippet>115</a>    <span class="kw">pub</span>(<span class="kw">super</span>) canonical_names: bool,
+<a href=#116 id=116 data-nosnippet>116</a>    <span class="kw">pub</span>(<span class="kw">super</span>) prepared: Arc&lt;DiagramSet&gt;,
+<a href=#117 id=117 data-nosnippet>117</a>    <span class="kw">pub</span>(<span class="kw">super</span>) options: NumeratorOptions,
+<a href=#118 id=118 data-nosnippet>118</a>}
+<a href=#119 id=119 data-nosnippet>119</a>
+<a href=#120 id=120 data-nosnippet>120</a><span class="kw">impl </span>RoutedSet {
+<a href=#121 id=121 data-nosnippet>121</a>    <span class="doccomment">/// Number of finalized geometries. See [`DiagramSet::route`] for an example.
+<a href=#122 id=122 data-nosnippet>122</a>    </span><span class="kw">pub fn </span>len(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
+<a href=#123 id=123 data-nosnippet>123</a>        <span class="self">self</span>.diagrams.len()
+<a href=#124 id=124 data-nosnippet>124</a>    }
+<a href=#125 id=125 data-nosnippet>125</a>    <span class="doccomment">/// Whether routing retained no geometries. See [`DiagramSet::route`] for an example.
+<a href=#126 id=126 data-nosnippet>126</a>    </span><span class="kw">pub fn </span>is_empty(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#127 id=127 data-nosnippet>127</a>        <span class="self">self</span>.diagrams.is_empty()
+<a href=#128 id=128 data-nosnippet>128</a>    }
+<a href=#129 id=129 data-nosnippet>129</a>    <span class="doccomment">/// Borrow a finalized geometry by its retained position. See [`DiagramSet::route`] for an example.
+<a href=#130 id=130 data-nosnippet>130</a>    </span><span class="kw">pub fn </span>get(<span class="kw-2">&amp;</span><span class="self">self</span>, index: usize) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>SignedRoutedDiagram&gt; {
+<a href=#131 id=131 data-nosnippet>131</a>        <span class="self">self</span>.diagrams.get(index)
+<a href=#132 id=132 data-nosnippet>132</a>    }
+<a href=#133 id=133 data-nosnippet>133</a>    <span class="doccomment">/// Iterate finalized geometries in canonical prepared order. See [`DiagramSet::route`] for an example.
+<a href=#134 id=134 data-nosnippet>134</a>    </span><span class="kw">pub fn </span>iter(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Iter&lt;<span class="lifetime">'_</span>, SignedRoutedDiagram&gt; {
+<a href=#135 id=135 data-nosnippet>135</a>        <span class="self">self</span>.diagrams.iter()
+<a href=#136 id=136 data-nosnippet>136</a>    }
+<a href=#137 id=137 data-nosnippet>137</a>    <span class="doccomment">/// Completion, discovery totals and retained count for this stage. See [`DiagramSet::route`] for an example.
+<a href=#138 id=138 data-nosnippet>138</a>    </span><span class="kw">pub fn </span>report(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>GenerationReport {
+<a href=#139 id=139 data-nosnippet>139</a>        <span class="kw-2">&amp;</span><span class="self">self</span>.report
+<a href=#140 id=140 data-nosnippet>140</a>    }
+<a href=#141 id=141 data-nosnippet>141</a>    <span class="doccomment">/// Originating compact discovery set backing these routed geometries.
+<a href=#142 id=142 data-nosnippet>142</a>    ///
+<a href=#143 id=143 data-nosnippet>143</a>    /// A routed set always retains it. [`Self::numerators`] hands it on to the built
+<a href=#144 id=144 data-nosnippet>144</a>    /// set, whose grouping releases it (see [`BuiltDiagramSet::prepared`]); keep this
+<a href=#145 id=145 data-nosnippet>145</a>    /// `Arc` before grouping when later stages need to look back at the preparations.
+<a href=#146 id=146 data-nosnippet>146</a>    </span><span class="kw">pub fn </span>prepared(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>Arc&lt;DiagramSet&gt; {
+<a href=#147 id=147 data-nosnippet>147</a>        <span class="kw-2">&amp;</span><span class="self">self</span>.prepared
+<a href=#148 id=148 data-nosnippet>148</a>    }
+<a href=#149 id=149 data-nosnippet>149</a>    <span class="doccomment">/// Indices into [`Self::prepared`] for each retained routed diagram in order.
+<a href=#150 id=150 data-nosnippet>150</a>    ///
+<a href=#151 id=151 data-nosnippet>151</a>    /// Always one index per routed diagram; unlike [`BuiltDiagramSet::sources`], no
+<a href=#152 id=152 data-nosnippet>152</a>    /// later stage clears them on this set.
+<a href=#153 id=153 data-nosnippet>153</a>    </span><span class="kw">pub fn </span>sources(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>[usize] {
+<a href=#154 id=154 data-nosnippet>154</a>        <span class="kw-2">&amp;</span><span class="self">self</span>.sources
+<a href=#155 id=155 data-nosnippet>155</a>    }
+<a href=#156 id=156 data-nosnippet>156</a>
+<a href=#157 id=157 data-nosnippet>157</a>    <span class="kw">fn </span>done(<span class="kw-2">mut </span><span class="self">self</span>, run: <span class="kw-2">&amp;</span>Run) -&gt; <span class="self">Self </span>{
+<a href=#158 id=158 data-nosnippet>158</a>        <span class="self">self</span>.report.retained_count = <span class="self">self</span>.len().into();
+<a href=#159 id=159 data-nosnippet>159</a>        run.report_progress(Stage::Done, <span class="self">self</span>.len(), <span class="prelude-val">Some</span>(<span class="self">self</span>.len()));
+<a href=#160 id=160 data-nosnippet>160</a>        <span class="self">self</span>.report.completed &amp;= !run.cancellation_requested();
+<a href=#161 id=161 data-nosnippet>161</a>        <span class="self">self
+<a href=#162 id=162 data-nosnippet>162</a>    </span>}
+<a href=#163 id=163 data-nosnippet>163</a>
+<a href=#164 id=164 data-nosnippet>164</a>    <span class="doccomment">/// Construct only this set's retained diagrams, consuming their finalized geometry.
+<a href=#165 id=165 data-nosnippet>165</a>    /// See [`DiagramSet::route`] for an example. The original preparations remain available
+<a href=#166 id=166 data-nosnippet>166</a>    /// to grouping, which owns comparison-frame reconstruction and full-result caches.
+<a href=#167 id=167 data-nosnippet>167</a>    /// Zero-color filtering runs here, after any routed selection. A valid selected source
+<a href=#168 id=168 data-nosnippet>168</a>    /// or forced cut may therefore leave no built diagrams. The report's zero count covers
+<a href=#169 id=169 data-nosnippet>169</a>    /// only constructed sources examined by filtering, excluding sources rejected by selection.
+<a href=#170 id=170 data-nosnippet>170</a>    ///
+<a href=#171 id=171 data-nosnippet>171</a>    /// # Errors
+<a href=#172 id=172 data-nosnippet>172</a>    /// Returns errors from local Feynman rules, supplied or generated projectors, tensor
+<a href=#173 id=173 data-nosnippet>173</a>    /// interfaces, deferred prefactor transport, color filtering, or group validation.
+<a href=#174 id=174 data-nosnippet>174</a>    </span><span class="kw">pub fn </span>numerators(<span class="kw-2">mut </span><span class="self">self</span>, run: <span class="kw-2">&amp;</span>Run) -&gt; <span class="prelude-ty">Result</span>&lt;BuiltDiagramSet, GenerationError&gt; {
+<a href=#175 id=175 data-nosnippet>175</a>        <span class="kw">let </span>items = mem::take(<span class="kw-2">&amp;mut </span><span class="self">self</span>.diagrams)
+<a href=#176 id=176 data-nosnippet>176</a>            .into_iter()
+<a href=#177 id=177 data-nosnippet>177</a>            .zip(<span class="self">self</span>.sources.iter().copied())
+<a href=#178 id=178 data-nosnippet>178</a>            .collect();
+<a href=#179 id=179 data-nosnippet>179</a>        <span class="self">self</span>.construct(items, |routed| routed, run)
+<a href=#180 id=180 data-nosnippet>180</a>    }
+<a href=#181 id=181 data-nosnippet>181</a>
+<a href=#182 id=182 data-nosnippet>182</a>    <span class="doccomment">/// [`Self::numerators`] without consuming this set: each retained geometry is copied only
+<a href=#183 id=183 data-nosnippet>183</a>    /// when its own numerators are constructed, so the set itself is never cloned whole.
+<a href=#184 id=184 data-nosnippet>184</a>    ///
+<a href=#185 id=185 data-nosnippet>185</a>    /// # Errors
+<a href=#186 id=186 data-nosnippet>186</a>    /// As [`Self::numerators`].
+<a href=#187 id=187 data-nosnippet>187</a>    </span><span class="kw">pub fn </span>numerators_ref(<span class="kw-2">&amp;</span><span class="self">self</span>, run: <span class="kw-2">&amp;</span>Run) -&gt; <span class="prelude-ty">Result</span>&lt;BuiltDiagramSet, GenerationError&gt; {
+<a href=#188 id=188 data-nosnippet>188</a>        <span class="kw">let </span>items = <span class="self">self
+<a href=#189 id=189 data-nosnippet>189</a>            </span>.diagrams
+<a href=#190 id=190 data-nosnippet>190</a>            .iter()
+<a href=#191 id=191 data-nosnippet>191</a>            .zip(<span class="self">self</span>.sources.iter().copied())
+<a href=#192 id=192 data-nosnippet>192</a>            .collect();
+<a href=#193 id=193 data-nosnippet>193</a>        <span class="self">self</span>.construct(items, SignedRoutedDiagram::clone, run)
+<a href=#194 id=194 data-nosnippet>194</a>    }
+<a href=#195 id=195 data-nosnippet>195</a>
+<a href=#196 id=196 data-nosnippet>196</a>    <span class="doccomment">/// Construct the numerators of the geometries `items`, each with its prepared source,
+<a href=#197 id=197 data-nosnippet>197</a>    /// with this set's options and provenance.
+<a href=#198 id=198 data-nosnippet>198</a>    </span><span class="kw">fn </span>construct&lt;T: Send&gt;(
+<a href=#199 id=199 data-nosnippet>199</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#200 id=200 data-nosnippet>200</a>        items: Vec&lt;(T, usize)&gt;,
+<a href=#201 id=201 data-nosnippet>201</a>        geometry: <span class="kw">impl </span>Fn(T) -&gt; SignedRoutedDiagram + Sync,
+<a href=#202 id=202 data-nosnippet>202</a>        run: <span class="kw-2">&amp;</span>Run,
+<a href=#203 id=203 data-nosnippet>203</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;BuiltDiagramSet, GenerationError&gt; {
+<a href=#204 id=204 data-nosnippet>204</a>        <span class="kw">let </span>count = items.len();
+<a href=#205 id=205 data-nosnippet>205</a>        <span class="kw">let </span>options = <span class="kw-2">&amp;</span><span class="self">self</span>.options;
+<a href=#206 id=206 data-nosnippet>206</a>        run.report_progress(Stage::Numerators, <span class="number">0usize</span>, <span class="prelude-val">Some</span>(count));
+<a href=#207 id=207 data-nosnippet>207</a>        <span class="kw">let </span>completed = Mutex::new(<span class="number">0usize</span>);
+<a href=#208 id=208 data-nosnippet>208</a>        <span class="kw">let </span>build = |(item, index)| -&gt; <span class="prelude-ty">Result</span>&lt;<span class="kw">_</span>, GenerationError&gt; {
+<a href=#209 id=209 data-nosnippet>209</a>            <span class="kw">if </span>run.cancellation_requested() {
+<a href=#210 id=210 data-nosnippet>210</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#211 id=211 data-nosnippet>211</a>            }
+<a href=#212 id=212 data-nosnippet>212</a>            <span class="kw">let </span>diagram = <span class="self">self
+<a href=#213 id=213 data-nosnippet>213</a>                </span>.prepared
+<a href=#214 id=214 data-nosnippet>214</a>                .context
+<a href=#215 id=215 data-nosnippet>215</a>                .generator
+<a href=#216 id=216 data-nosnippet>216</a>                .routed_numerators(geometry(item), options)<span class="question-mark">?</span>;
+<a href=#217 id=217 data-nosnippet>217</a>            <span class="attr">#[cfg(test)]
+<a href=#218 id=218 data-nosnippet>218</a>            </span>cp_merge_diagnostic::record(
+<a href=#219 id=219 data-nosnippet>219</a>                || <span class="macro">json!</span>({<span class="string">"stage"</span>: <span class="string">"built_source"</span>, <span class="string">"prepared_source"</span>: index, <span class="string">"diagram"</span>: cp_merge_diagnostic::operator(<span class="kw-2">&amp;</span>diagram)}),
+<a href=#220 id=220 data-nosnippet>220</a>            );
+<a href=#221 id=221 data-nosnippet>221</a>            <span class="kw">if </span>run.has_progress() {
+<a href=#222 id=222 data-nosnippet>222</a>                <span class="kw">let </span><span class="kw-2">mut </span>completed = completed.lock().expect(<span class="string">"numerator progress lock"</span>);
+<a href=#223 id=223 data-nosnippet>223</a>                <span class="kw-2">*</span>completed += <span class="number">1</span>;
+<a href=#224 id=224 data-nosnippet>224</a>                run.report_progress(Stage::Numerators, <span class="kw-2">*</span>completed, <span class="prelude-val">Some</span>(count));
+<a href=#225 id=225 data-nosnippet>225</a>            }
+<a href=#226 id=226 data-nosnippet>226</a>            <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>((diagram, index)))
+<a href=#227 id=227 data-nosnippet>227</a>        };
+<a href=#228 id=228 data-nosnippet>228</a>        <span class="comment">// A cancelled numerator stage keeps completed diagrams in their routed order.
+<a href=#229 id=229 data-nosnippet>229</a>        // An already-cancelled Run (including cancellation in build's routing phase)
+<a href=#230 id=230 data-nosnippet>230</a>        // starts no numerator work and therefore produces an empty, incomplete built set.
+<a href=#231 id=231 data-nosnippet>231</a>        </span><span class="kw">let </span>(diagrams, sources) = retained(run.in_pool(|| run.map_ordered(items, build))<span class="question-mark">?</span>)<span class="question-mark">?</span>;
+<a href=#232 id=232 data-nosnippet>232</a>        <span class="kw">let </span><span class="kw-2">mut </span>report = <span class="self">self</span>.report.clone();
+<a href=#233 id=233 data-nosnippet>233</a>        report.completed &amp;= !run.cancellation_requested();
+<a href=#234 id=234 data-nosnippet>234</a>        <span class="kw">let </span>classes = sources
+<a href=#235 id=235 data-nosnippet>235</a>            .iter()
+<a href=#236 id=236 data-nosnippet>236</a>            .map(|<span class="kw-2">&amp;</span>source| {
+<a href=#237 id=237 data-nosnippet>237</a>                <span class="self">self</span>.prepared.classes.as_ref().map_or(<span class="number">0</span>, |classes| {
+<a href=#238 id=238 data-nosnippet>238</a>                    classes.class(<span class="kw-2">&amp;</span><span class="self">self</span>.prepared.diagrams[source].orders)
+<a href=#239 id=239 data-nosnippet>239</a>                })
+<a href=#240 id=240 data-nosnippet>240</a>            })
+<a href=#241 id=241 data-nosnippet>241</a>            .collect();
+<a href=#242 id=242 data-nosnippet>242</a>        <span class="kw">let </span><span class="kw-2">mut </span>result = BuiltDiagramSet {
+<a href=#243 id=243 data-nosnippet>243</a>            diagrams,
+<a href=#244 id=244 data-nosnippet>244</a>            groups: Vec::new(),
+<a href=#245 id=245 data-nosnippet>245</a>            report,
+<a href=#246 id=246 data-nosnippet>246</a>            canonical_names: <span class="self">self</span>.canonical_names,
+<a href=#247 id=247 data-nosnippet>247</a>            prepared: <span class="prelude-val">Some</span>(Arc::clone(<span class="kw-2">&amp;</span><span class="self">self</span>.prepared)),
+<a href=#248 id=248 data-nosnippet>248</a>            relation: <span class="self">self</span>.prepared.classes.clone(),
+<a href=#249 id=249 data-nosnippet>249</a>            options: options.clone(),
+<a href=#250 id=250 data-nosnippet>250</a>            sources,
+<a href=#251 id=251 data-nosnippet>251</a>            explicit_bases: <span class="self">self</span>.explicit_bases.clone(),
+<a href=#252 id=252 data-nosnippet>252</a>            classes,
+<a href=#253 id=253 data-nosnippet>253</a>        };
+<a href=#254 id=254 data-nosnippet>254</a>        <span class="kw">if </span>options.filter_zero_color {
+<a href=#255 id=255 data-nosnippet>255</a>            <span class="kw">let </span>filtered = run.in_pool(|| {
+<a href=#256 id=256 data-nosnippet>256</a>                grouping::group_diagrams(
+<a href=#257 id=257 data-nosnippet>257</a>                    mem::take(<span class="kw-2">&amp;mut </span>result.diagrams)
+<a href=#258 id=258 data-nosnippet>258</a>                        .into_iter()
+<a href=#259 id=259 data-nosnippet>259</a>                        .map(DiagramPair::Shared)
+<a href=#260 id=260 data-nosnippet>260</a>                        .collect(),
+<a href=#261 id=261 data-nosnippet>261</a>                    <span class="kw-2">&amp;</span><span class="self">self</span>.prepared.context.generator.model,
+<a href=#262 id=262 data-nosnippet>262</a>                    <span class="kw-2">&amp;</span>Grouping::None,
+<a href=#263 id=263 data-nosnippet>263</a>                    <span class="bool-val">false</span>,
+<a href=#264 id=264 data-nosnippet>264</a>                    run,
+<a href=#265 id=265 data-nosnippet>265</a>                    <span class="bool-val">true</span>,
+<a href=#266 id=266 data-nosnippet>266</a>                    DiagramLabels::default(),
+<a href=#267 id=267 data-nosnippet>267</a>                )
+<a href=#268 id=268 data-nosnippet>268</a>            })<span class="question-mark">??</span>;
+<a href=#269 id=269 data-nosnippet>269</a>            <span class="kw">let </span>indices = filtered
+<a href=#270 id=270 data-nosnippet>270</a>                .groups
+<a href=#271 id=271 data-nosnippet>271</a>                .iter()
+<a href=#272 id=272 data-nosnippet>272</a>                .map(|group| group.members[<span class="number">0</span>].source_diagram)
+<a href=#273 id=273 data-nosnippet>273</a>                .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#274 id=274 data-nosnippet>274</a>            result.sources = indices.iter().map(|<span class="kw-2">&amp;</span>i| result.sources[i]).collect();
+<a href=#275 id=275 data-nosnippet>275</a>            result.classes = indices.iter().map(|<span class="kw-2">&amp;</span>i| result.classes[i]).collect();
+<a href=#276 id=276 data-nosnippet>276</a>            result.diagrams = filtered.diagrams;
+<a href=#277 id=277 data-nosnippet>277</a>            result.report.zero_numerator_count = filtered.zero_numerator_count.into();
+<a href=#278 id=278 data-nosnippet>278</a>        }
+<a href=#279 id=279 data-nosnippet>279</a>        result.singleton_groups()<span class="question-mark">?</span>;
+<a href=#280 id=280 data-nosnippet>280</a>        <span class="kw">for </span>group <span class="kw">in </span><span class="kw-2">&amp;mut </span>result.groups {
+<a href=#281 id=281 data-nosnippet>281</a>            <span class="kw">let </span>member = <span class="kw-2">&amp;mut </span>group.members[<span class="number">0</span>];
+<a href=#282 id=282 data-nosnippet>282</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(identity) = <span class="self">self</span>.identities.get(<span class="kw-2">&amp;</span>member.source_diagram) {
+<a href=#283 id=283 data-nosnippet>283</a>                member.source_identity = <span class="prelude-val">Some</span>(identity.clone());
+<a href=#284 id=284 data-nosnippet>284</a>            }
+<a href=#285 id=285 data-nosnippet>285</a>        }
+<a href=#286 id=286 data-nosnippet>286</a>        result.report.retained_count = result.len().into();
+<a href=#287 id=287 data-nosnippet>287</a>        <span class="prelude-val">Ok</span>(result.done(run))
+<a href=#288 id=288 data-nosnippet>288</a>    }
+<a href=#289 id=289 data-nosnippet>289</a>}
+<a href=#290 id=290 data-nosnippet>290</a>
+<a href=#291 id=291 data-nosnippet>291</a><span class="doccomment">/// The retained outputs of an ordered stage map with their sources, in item order. The first
+<a href=#292 id=292 data-nosnippet>292</a>/// failure in item order is returned, as a serial loop would.
+<a href=#293 id=293 data-nosnippet>293</a></span><span class="kw">fn </span>retained&lt;T&gt;(
+<a href=#294 id=294 data-nosnippet>294</a>    results: Vec&lt;<span class="prelude-ty">Result</span>&lt;<span class="prelude-ty">Option</span>&lt;(T, usize)&gt;, GenerationError&gt;&gt;,
+<a href=#295 id=295 data-nosnippet>295</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(Vec&lt;T&gt;, Vec&lt;usize&gt;), GenerationError&gt; {
+<a href=#296 id=296 data-nosnippet>296</a>    <span class="kw">let </span><span class="kw-2">mut </span>outputs = Vec::with_capacity(results.len());
+<a href=#297 id=297 data-nosnippet>297</a>    <span class="kw">let </span><span class="kw-2">mut </span>sources = Vec::with_capacity(results.len());
+<a href=#298 id=298 data-nosnippet>298</a>    <span class="kw">for </span>result <span class="kw">in </span>results {
+<a href=#299 id=299 data-nosnippet>299</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>((output, source)) = result<span class="question-mark">? </span>{
+<a href=#300 id=300 data-nosnippet>300</a>            outputs.push(output);
+<a href=#301 id=301 data-nosnippet>301</a>            sources.push(source);
 <a href=#302 id=302 data-nosnippet>302</a>        }
-<a href=#303 id=303 data-nosnippet>303</a>        <span class="kw">let </span>(selected, vetoed) = Selectors::new(
-<a href=#304 id=304 data-nosnippet>304</a>            <span class="self">self</span>.diagrams.iter().map(|d| <span class="kw-2">&amp;</span>d.geometry),
-<a href=#305 id=305 data-nosnippet>305</a>            <span class="self">self</span>.report.completed,
-<a href=#306 id=306 data-nosnippet>306</a>            <span class="self">self</span>.canonical_names,
-<a href=#307 id=307 data-nosnippet>307</a>        )
-<a href=#308 id=308 data-nosnippet>308</a>        .resolve_selection(selection)<span class="question-mark">?</span>;
-<a href=#309 id=309 data-nosnippet>309</a>        <span class="kw">let </span><span class="kw-2">mut </span>matched = <span class="macro">vec!</span>[<span class="bool-val">false</span>; selection.forced_cuts.len()];
-<a href=#310 id=310 data-nosnippet>310</a>        <span class="kw">for </span>(index, diagram) <span class="kw">in </span><span class="self">self</span>.diagrams.iter().enumerate() {
-<a href=#311 id=311 data-nosnippet>311</a>            <span class="kw">if </span>run.cancellation_requested() {
-<a href=#312 id=312 data-nosnippet>312</a>                <span class="kw">break</span>;
-<a href=#313 id=313 data-nosnippet>313</a>            }
-<a href=#314 id=314 data-nosnippet>314</a>            <span class="lifetime">'candidate</span>: {
-<a href=#315 id=315 data-nosnippet>315</a>                selection.match_forced_cuts(<span class="kw-2">&amp;</span>diagram.geometry, <span class="kw-2">&amp;mut </span>matched);
-<a href=#316 id=316 data-nosnippet>316</a>                <span class="kw">if </span>selected
-<a href=#317 id=317 data-nosnippet>317</a>                    .as_ref()
-<a href=#318 id=318 data-nosnippet>318</a>                    .is_some_and(|indices| !indices.contains(<span class="kw-2">&amp;</span>index))
-<a href=#319 id=319 data-nosnippet>319</a>                    || vetoed.contains(<span class="kw-2">&amp;</span>index)
-<a href=#320 id=320 data-nosnippet>320</a>                {
-<a href=#321 id=321 data-nosnippet>321</a>                    <span class="kw">break </span><span class="lifetime">'candidate</span>;
-<a href=#322 id=322 data-nosnippet>322</a>                }
-<a href=#323 id=323 data-nosnippet>323</a>                <span class="kw">let </span><span class="kw-2">mut </span>diagram = diagram.clone();
-<a href=#324 id=324 data-nosnippet>324</a>                <span class="kw">if </span>!selection.forced_cuts.is_empty() {
-<a href=#325 id=325 data-nosnippet>325</a>                    <span class="kw">if let </span><span class="prelude-val">Some</span>(identity) = staged::source_identity(<span class="kw-2">&amp;</span>diagram.geometry)<span class="question-mark">? </span>{
-<a href=#326 id=326 data-nosnippet>326</a>                        result
-<a href=#327 id=327 data-nosnippet>327</a>                            .identities
-<a href=#328 id=328 data-nosnippet>328</a>                            .entry(<span class="self">self</span>.sources[index])
-<a href=#329 id=329 data-nosnippet>329</a>                            .or_insert(identity);
-<a href=#330 id=330 data-nosnippet>330</a>                    }
-<a href=#331 id=331 data-nosnippet>331</a>                    <span class="kw">let </span><span class="prelude-val">Some</span>(geometry) = selection.retain_cuts(diagram.geometry, <span class="kw-2">&amp;mut </span>matched)<span class="question-mark">?
-<a href=#332 id=332 data-nosnippet>332</a>                    </span><span class="kw">else </span>{
-<a href=#333 id=333 data-nosnippet>333</a>                        <span class="kw">break </span><span class="lifetime">'candidate</span>;
-<a href=#334 id=334 data-nosnippet>334</a>                    };
-<a href=#335 id=335 data-nosnippet>335</a>                    diagram.geometry = geometry;
-<a href=#336 id=336 data-nosnippet>336</a>                }
-<a href=#337 id=337 data-nosnippet>337</a>                result.diagrams.push(diagram);
-<a href=#338 id=338 data-nosnippet>338</a>                result.sources.push(<span class="self">self</span>.sources[index]);
-<a href=#339 id=339 data-nosnippet>339</a>            }
-<a href=#340 id=340 data-nosnippet>340</a>            run.report_progress(Stage::Selection, index + <span class="number">1</span>, <span class="prelude-val">Some</span>(<span class="self">self</span>.len()));
-<a href=#341 id=341 data-nosnippet>341</a>        }
-<a href=#342 id=342 data-nosnippet>342</a>        result.report.completed &amp;= !run.cancellation_requested();
-<a href=#343 id=343 data-nosnippet>343</a>        <span class="kw">if </span>result.report.completed
-<a href=#344 id=344 data-nosnippet>344</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>((<span class="kw">_</span>, cut)) = selection
-<a href=#345 id=345 data-nosnippet>345</a>                .forced_cuts
-<a href=#346 id=346 data-nosnippet>346</a>                .iter()
-<a href=#347 id=347 data-nosnippet>347</a>                .enumerate()
-<a href=#348 id=348 data-nosnippet>348</a>                .find(|(i, <span class="kw">_</span>)| !matched[<span class="kw-2">*</span>i])
-<a href=#349 id=349 data-nosnippet>349</a>        {
-<a href=#350 id=350 data-nosnippet>350</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(GenerationError::UnknownForcedCut {
-<a href=#351 id=351 data-nosnippet>351</a>                edges: cut.iter().map(|e| e.<span class="number">0</span>).collect(),
-<a href=#352 id=352 data-nosnippet>352</a>            });
-<a href=#353 id=353 data-nosnippet>353</a>        }
-<a href=#354 id=354 data-nosnippet>354</a>        <span class="prelude-val">Ok</span>(result.done(run))
-<a href=#355 id=355 data-nosnippet>355</a>    }
-<a href=#356 id=356 data-nosnippet>356</a>}
+<a href=#303 id=303 data-nosnippet>303</a>    }
+<a href=#304 id=304 data-nosnippet>304</a>    <span class="prelude-val">Ok</span>((outputs, sources))
+<a href=#305 id=305 data-nosnippet>305</a>}
+<a href=#306 id=306 data-nosnippet>306</a>
+<a href=#307 id=307 data-nosnippet>307</a><span class="kw">impl </span>RoutedSet {
+<a href=#308 id=308 data-nosnippet>308</a>    <span class="doccomment">/// Select finalized identities and cuts before any numerator work. Uses the same strict
+<a href=#309 id=309 data-nosnippet>309</a>    /// names, pins and interruption semantics as [`BuiltDiagramSet::select`].
+<a href=#310 id=310 data-nosnippet>310</a>    /// Keys and forced cuts are resolved against this routed set before zero-color filtering.
+<a href=#311 id=311 data-nosnippet>311</a>    /// Matching sources may later be removed by [`Self::numerators`] without a selection error;
+<a href=#312 id=312 data-nosnippet>312</a>    /// unknown keys and stale pins still fail here. Vetoed sources need no numerator construction.
+<a href=#313 id=313 data-nosnippet>313</a>    /// See [`DiagramSet::route`] for an example.
+<a href=#314 id=314 data-nosnippet>314</a>    ///
+<a href=#315 id=315 data-nosnippet>315</a>    /// # Errors
+<a href=#316 id=316 data-nosnippet>316</a>    /// Returns errors for invalid or ambiguous selectors, unknown names or IDs on a complete
+<a href=#317 id=317 data-nosnippet>317</a>    /// set, stale pins, named selection on unnamed output, or forced cuts with no matching source.
+<a href=#318 id=318 data-nosnippet>318</a>    /// Cut updates can also fail geometry validation.
+<a href=#319 id=319 data-nosnippet>319</a>    </span><span class="kw">pub fn </span>select(<span class="kw-2">&amp;</span><span class="self">self</span>, selection: <span class="kw-2">&amp;</span>Selection, run: <span class="kw-2">&amp;</span>Run) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, GenerationError&gt; {
+<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">if </span><span class="macro">matches!</span>(<span class="self">self</span>.options.naming, Naming::None)
+<a href=#321 id=321 data-nosnippet>321</a>            &amp;&amp; (selection
+<a href=#322 id=322 data-nosnippet>322</a>                .selected_diagram_names
+<a href=#323 id=323 data-nosnippet>323</a>                .as_ref()
+<a href=#324 id=324 data-nosnippet>324</a>                .is_some_and(|names| !names.is_empty())
+<a href=#325 id=325 data-nosnippet>325</a>                || !selection.vetoed_diagram_names.is_empty())
+<a href=#326 id=326 data-nosnippet>326</a>        {
+<a href=#327 id=327 data-nosnippet>327</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(GenerationError::NamesRequireNamedOutput);
+<a href=#328 id=328 data-nosnippet>328</a>        }
+<a href=#329 id=329 data-nosnippet>329</a>        <span class="kw">let </span><span class="kw-2">mut </span>result = <span class="self">Self </span>{
+<a href=#330 id=330 data-nosnippet>330</a>            identities: <span class="self">self</span>.identities.clone(),
+<a href=#331 id=331 data-nosnippet>331</a>            explicit_bases: <span class="self">self</span>.explicit_bases.clone(),
+<a href=#332 id=332 data-nosnippet>332</a>            diagrams: Vec::new(),
+<a href=#333 id=333 data-nosnippet>333</a>            sources: Vec::new(),
+<a href=#334 id=334 data-nosnippet>334</a>            report: <span class="self">self</span>.report.clone(),
+<a href=#335 id=335 data-nosnippet>335</a>            canonical_names: <span class="self">self</span>.canonical_names,
+<a href=#336 id=336 data-nosnippet>336</a>            prepared: Arc::clone(<span class="kw-2">&amp;</span><span class="self">self</span>.prepared),
+<a href=#337 id=337 data-nosnippet>337</a>            options: <span class="self">self</span>.options.clone(),
+<a href=#338 id=338 data-nosnippet>338</a>        };
+<a href=#339 id=339 data-nosnippet>339</a>        run.report_progress(Stage::Selection, <span class="number">0usize</span>, <span class="prelude-val">Some</span>(<span class="self">self</span>.len()));
+<a href=#340 id=340 data-nosnippet>340</a>        <span class="kw">if </span>run.cancellation_requested() {
+<a href=#341 id=341 data-nosnippet>341</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(result.done(run));
+<a href=#342 id=342 data-nosnippet>342</a>        }
+<a href=#343 id=343 data-nosnippet>343</a>        <span class="kw">let </span>(selected, vetoed) = Selectors::new(
+<a href=#344 id=344 data-nosnippet>344</a>            <span class="self">self</span>.diagrams.iter().map(|d| <span class="kw-2">&amp;</span>d.geometry),
+<a href=#345 id=345 data-nosnippet>345</a>            <span class="self">self</span>.report.completed,
+<a href=#346 id=346 data-nosnippet>346</a>            <span class="self">self</span>.canonical_names,
+<a href=#347 id=347 data-nosnippet>347</a>        )
+<a href=#348 id=348 data-nosnippet>348</a>        .resolve_selection(selection)<span class="question-mark">?</span>;
+<a href=#349 id=349 data-nosnippet>349</a>        <span class="kw">let </span><span class="kw-2">mut </span>matched = <span class="macro">vec!</span>[<span class="bool-val">false</span>; selection.forced_cuts.len()];
+<a href=#350 id=350 data-nosnippet>350</a>        <span class="kw">for </span>(index, diagram) <span class="kw">in </span><span class="self">self</span>.diagrams.iter().enumerate() {
+<a href=#351 id=351 data-nosnippet>351</a>            <span class="kw">if </span>run.cancellation_requested() {
+<a href=#352 id=352 data-nosnippet>352</a>                <span class="kw">break</span>;
+<a href=#353 id=353 data-nosnippet>353</a>            }
+<a href=#354 id=354 data-nosnippet>354</a>            <span class="lifetime">'candidate</span>: {
+<a href=#355 id=355 data-nosnippet>355</a>                selection.match_forced_cuts(<span class="kw-2">&amp;</span>diagram.geometry, <span class="kw-2">&amp;mut </span>matched);
+<a href=#356 id=356 data-nosnippet>356</a>                <span class="kw">if </span>selected
+<a href=#357 id=357 data-nosnippet>357</a>                    .as_ref()
+<a href=#358 id=358 data-nosnippet>358</a>                    .is_some_and(|indices| !indices.contains(<span class="kw-2">&amp;</span>index))
+<a href=#359 id=359 data-nosnippet>359</a>                    || vetoed.contains(<span class="kw-2">&amp;</span>index)
+<a href=#360 id=360 data-nosnippet>360</a>                {
+<a href=#361 id=361 data-nosnippet>361</a>                    <span class="kw">break </span><span class="lifetime">'candidate</span>;
+<a href=#362 id=362 data-nosnippet>362</a>                }
+<a href=#363 id=363 data-nosnippet>363</a>                <span class="kw">let </span><span class="kw-2">mut </span>diagram = diagram.clone();
+<a href=#364 id=364 data-nosnippet>364</a>                <span class="kw">if </span>!selection.forced_cuts.is_empty() {
+<a href=#365 id=365 data-nosnippet>365</a>                    <span class="kw">if let </span><span class="prelude-val">Some</span>(identity) = staged::source_identity(<span class="kw-2">&amp;</span>diagram.geometry)<span class="question-mark">? </span>{
+<a href=#366 id=366 data-nosnippet>366</a>                        result
+<a href=#367 id=367 data-nosnippet>367</a>                            .identities
+<a href=#368 id=368 data-nosnippet>368</a>                            .entry(<span class="self">self</span>.sources[index])
+<a href=#369 id=369 data-nosnippet>369</a>                            .or_insert(identity);
+<a href=#370 id=370 data-nosnippet>370</a>                    }
+<a href=#371 id=371 data-nosnippet>371</a>                    <span class="kw">let </span><span class="prelude-val">Some</span>(geometry) = selection.retain_cuts(diagram.geometry, <span class="kw-2">&amp;mut </span>matched)<span class="question-mark">?
+<a href=#372 id=372 data-nosnippet>372</a>                    </span><span class="kw">else </span>{
+<a href=#373 id=373 data-nosnippet>373</a>                        <span class="kw">break </span><span class="lifetime">'candidate</span>;
+<a href=#374 id=374 data-nosnippet>374</a>                    };
+<a href=#375 id=375 data-nosnippet>375</a>                    diagram.geometry = geometry;
+<a href=#376 id=376 data-nosnippet>376</a>                }
+<a href=#377 id=377 data-nosnippet>377</a>                result.diagrams.push(diagram);
+<a href=#378 id=378 data-nosnippet>378</a>                result.sources.push(<span class="self">self</span>.sources[index]);
+<a href=#379 id=379 data-nosnippet>379</a>            }
+<a href=#380 id=380 data-nosnippet>380</a>            run.report_progress(Stage::Selection, index + <span class="number">1</span>, <span class="prelude-val">Some</span>(<span class="self">self</span>.len()));
+<a href=#381 id=381 data-nosnippet>381</a>        }
+<a href=#382 id=382 data-nosnippet>382</a>        result.report.completed &amp;= !run.cancellation_requested();
+<a href=#383 id=383 data-nosnippet>383</a>        <span class="kw">if </span>result.report.completed
+<a href=#384 id=384 data-nosnippet>384</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>((<span class="kw">_</span>, cut)) = selection
+<a href=#385 id=385 data-nosnippet>385</a>                .forced_cuts
+<a href=#386 id=386 data-nosnippet>386</a>                .iter()
+<a href=#387 id=387 data-nosnippet>387</a>                .enumerate()
+<a href=#388 id=388 data-nosnippet>388</a>                .find(|(i, <span class="kw">_</span>)| !matched[<span class="kw-2">*</span>i])
+<a href=#389 id=389 data-nosnippet>389</a>        {
+<a href=#390 id=390 data-nosnippet>390</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(GenerationError::UnknownForcedCut {
+<a href=#391 id=391 data-nosnippet>391</a>                edges: cut.iter().map(|e| e.<span class="number">0</span>).collect(),
+<a href=#392 id=392 data-nosnippet>392</a>            });
+<a href=#393 id=393 data-nosnippet>393</a>        }
+<a href=#394 id=394 data-nosnippet>394</a>        <span class="prelude-val">Ok</span>(result.done(run))
+<a href=#395 id=395 data-nosnippet>395</a>    }
+<a href=#396 id=396 data-nosnippet>396</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

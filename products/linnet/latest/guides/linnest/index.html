@@ -57,23 +57,45 @@ svg[data-linnet-interactive] .linnet-viewport.linnet-panning,
 svg[data-linnet-interactive] .linnet-panning [data-linnet-kind] {
   cursor: grabbing;
 }
+/* Navigation floats over the top-right corner and reserves no canvas row.
+   WebKit misplaces opacity layers inside SVG foreignObject, so the idle state
+   hides the pill with transparent colors rather than the element opacity: the
+   border, background and currentColor glyphs paint nothing at rest while the
+   controls stay in the accessibility tree and tab order. Hover, focus and a
+   zoomed camera reveal it. Only the help affordance takes pointer events so the
+   zoom pill never blocks graph interaction beneath it. */
 svg[data-linnet-interactive] .linnet-toolbar {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  box-sizing: border-box;
   width: max-content;
-  height: 26px;
+  height: 22px;
   margin-left: auto;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--linnet-panel-bg) 90%, transparent);
-  color: var(--linnet-panel-ink);
-  font: 12px/1.4 system-ui, sans-serif;
-  pointer-events: auto;
+  padding: 0 3px 0 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: transparent;
+  font: 11px/1 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: color .15s, background-color .15s, border-color .15s;
 }
+svg[data-linnet-interactive]:is(:hover, :focus-within) .linnet-toolbar,
+svg[data-linnet-interactive] .linnet-toolbar[data-zoomed] {
+  border-color: color-mix(in srgb, var(--linnet-panel-ink) 24%, transparent);
+  background: color-mix(in srgb, var(--linnet-panel-bg) 94%, transparent);
+  color: var(--linnet-panel-ink);
+}
+/* Host notebook stylesheets may color output elements or spans directly. The zoom label
+   and help glyph inherit the toolbar's color explicitly, so they stay transparent
+   at rest and follow the panel ink once revealed. */
 svg[data-linnet-interactive] .linnet-toolbar output {
+  color: inherit;
   min-width: 4ch;
+  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 svg[data-linnet-interactive] foreignObject:has(.linnet-toolbar) {
@@ -81,44 +103,41 @@ svg[data-linnet-interactive] foreignObject:has(.linnet-toolbar) {
   pointer-events: none;
 }
 svg[data-linnet-interactive] .linnet-navigation-help {
+  color: inherit;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
   cursor: help;
-  color: color-mix(in srgb, var(--linnet-panel-ink) 65%, var(--linnet-panel-bg));
+  pointer-events: auto;
 }
 svg[data-linnet-interactive] .linnet-navigation-help::before {
   content: 'i';
-  width: 14px;
-  height: 14px;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
   border: 1px solid currentColor;
   border-radius: 50%;
   text-align: center;
-  font: bold 11px/14px serif;
+  font: bold 9px/11px serif;
 }
 svg[data-linnet-interactive] .linnet-navigation-help:focus-visible {
   outline: 2px solid var(--linnet-selection);
 }
 svg[data-linnet-interactive] .linnet-navigation-hint {
-  display: none;
-  position: absolute;
-  top: 100%;
-  right: 0;
   box-sizing: border-box;
   width: max-content;
-  max-width: var(--linnet-hint-width);
+  max-width: var(--linnet-hint-width, calc(100vw - 16px));
   padding: 6px 8px;
   border: 1px solid color-mix(in srgb, var(--linnet-panel-ink) 20%, transparent);
   border-radius: 4px;
   background: var(--linnet-panel-bg);
   color: var(--linnet-panel-ink);
+  font: 12px/1.4 system-ui, sans-serif;
+  white-space: normal;
   box-shadow: 0 2px 8px #00000014;
-}
-svg[data-linnet-interactive] .linnet-navigation-help:is(:hover, :focus) .linnet-navigation-hint {
-  display: block;
 }
 svg[data-linnet-interactive] [data-linnet-kind] {
   cursor: pointer;
@@ -392,9 +411,17 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
     controls.setAttribute('aria-label', 'Graph navigation');
     const zoomLabel = html('output');
     zoomLabel.setAttribute('aria-label', 'Graph zoom');
+    const fitScale = () => Math.min(1,
+      viewport.width.baseVal.value / (box.width * naturalScale),
+      viewport.height.baseVal.value / (box.height * naturalScale));
     const paintCamera = () => {
       viewport.setAttribute('viewBox', `${camera.x} ${camera.y} ${camera.width} ${camera.height}`);
-      zoomLabel.textContent = `${Math.round(100 * scale)}%`;
+      const percent = Math.round(100 * scale);
+      zoomLabel.textContent = `${percent}%`;
+      /* Brighten the idle corner overlay only when zoom departs from the
+         current fitted scale; panning at fitted scale keeps it muted. */
+      const fit = fitScale();
+      controls.toggleAttribute('data-zoomed', !fitted && fit > 0 && Math.abs(scale - fit) > 1e-3);
       schedulePopupPosition();
     };
     const zoom = (factor, anchor = { x: camera.x + camera.width / 2, y: camera.y + camera.height / 2 }) => {
@@ -408,9 +435,6 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
       camera.height *= ratio;
       paintCamera();
     };
-    const fitScale = () => Math.min(1,
-      viewport.width.baseVal.value / (box.width * naturalScale),
-      viewport.height.baseVal.value / (box.height * naturalScale));
     const reset = () => { fitted = true; layout(); };
     controls.append(zoomLabel);
     const help = html('span');
@@ -419,10 +443,6 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
     help.setAttribute('role', 'img');
     const shortcuts = 'Drag to pan · Ctrl/⌘ + scroll or +/− to zoom · 0 to fit · 100% = default size';
     help.setAttribute('aria-label', shortcuts);
-    const hint = html('span', shortcuts);
-    hint.className = 'linnet-navigation-hint';
-    hint.setAttribute('aria-hidden', 'true');
-    help.append(hint);
     controls.append(help);
     toolbar.append(controls);
     /* Use the accessible notebook document's top layer. Neither SVG bounds
@@ -436,16 +456,26 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
       + 'background:transparent;width:320px;max-width:calc(100vw - 16px);overflow:visible;';
     const popupRoot = panel.attachShadow({mode:'open'});
     const popupStyle = html('style');
-    /* The SVG stylesheet remains the sole owner of inspector styling. Copy
-       its rules into the portal's shadow root, without notebook CSS resets. */
+    const hintPanel = html('div');
+    hintPanel.className = 'linnet-navigation-hint-popup';
+    hintPanel.setAttribute('popover', 'manual');
+    hintPanel.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;border:0;'
+      + 'background:transparent;overflow:visible;';
+    const hintRoot = hintPanel.attachShadow({mode:'open'});
+    const hintStyle = html('style');
+    /* The SVG stylesheet remains the sole owner of popup styling. Copy
+       its rules into each portal's shadow root, without notebook CSS resets. */
     const prefix = 'svg[data-linnet-interactive] ';
     const inspectorRules = new Set();
+    const hintRules = new Set();
     for (const sheet of document.styleSheets) {
       let rules;
       try { rules = sheet.cssRules; } catch (_) { continue; }
       for (const rule of rules) {
         if (rule.selectorText?.startsWith(prefix + '.linnet-inspector'))
           inspectorRules.add(rule.cssText.replaceAll(prefix, ''));
+        if (rule.selectorText?.startsWith(prefix + '.linnet-navigation-hint'))
+          hintRules.add(rule.cssText.replaceAll(prefix, ''));
       }
     }
     popupStyle.textContent = [...inspectorRules].join('\n');
@@ -453,37 +483,68 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
     content.className = 'linnet-inspector';
     content.style.cssText = 'max-height:calc(100vh - 16px);overflow:auto;text-align:left;';
     popupRoot.append(popupStyle, content);
+    hintStyle.textContent = [...hintRules].join('\n');
+    const hint = html('div', shortcuts);
+    hint.className = 'linnet-navigation-hint';
+    hint.setAttribute('aria-hidden', 'true');
+    hintRoot.append(hintStyle, hint);
     svg.append(toolbar);
     let anchor = {x:.5, y:.5};
     let positionFrame;
-    const positionPopup = () => {
-      positionFrame = null;
-      if (!panel.isConnected || !inspected?.isConnected) return;
-      const target = inspected.getBoundingClientRect();
-      let x = target.left + anchor.x * target.width;
-      let y = target.top + anchor.y * target.height;
+    const projectPoint = (x, y) => {
       for (const frame of frames) {
         const rect = frame.getBoundingClientRect();
         const sx = rect.width / frame.offsetWidth, sy = rect.height / frame.offsetHeight;
         x = rect.left + (frame.clientLeft + x) * sx;
         y = rect.top + (frame.clientTop + y) * sy;
       }
+      return { x, y };
+    };
+    const positionHint = () => {
+      if (!hintPanel.isConnected || !help.isConnected) return;
+      const helpRect = help.getBoundingClientRect();
+      const svgRect = svg.getBoundingClientRect();
+      const topRight = projectPoint(helpRect.right, helpRect.top);
+      const bottomRight = projectPoint(helpRect.right, helpRect.bottom);
+      const svgLeft = projectPoint(svgRect.left, svgRect.top).x;
+      const svgRight = projectPoint(svgRect.right, svgRect.top).x;
+      const view = popupDocument.defaultView;
+      const maxHintWidth = Math.max(1, Math.min(svgRight - svgLeft - 8, view.innerWidth - 16));
+      hintPanel.style.setProperty('--linnet-hint-width', `${maxHintWidth}px`);
+      const width = hintPanel.offsetWidth, height = hintPanel.offsetHeight;
+      const right = view.innerWidth - 8, bottom = view.innerHeight - 8;
+      const left = Math.max(8, Math.min(right - width, topRight.x - width));
+      const top = bottomRight.y + 4 + height <= bottom
+        ? bottomRight.y + 4
+        : Math.max(8, topRight.y - 4 - height);
+      hintPanel.style.left = `${left}px`;
+      hintPanel.style.top = `${top}px`;
+    };
+    const positionPopup = () => {
+      positionFrame = null;
+      if (hintPanel.isConnected) positionHint();
+      if (!panel.isConnected || !inspected?.isConnected) return;
+      const target = inspected.getBoundingClientRect();
+      const point = projectPoint(target.left + anchor.x * target.width, target.top + anchor.y * target.height);
       const view = popupDocument.defaultView;
       const width = panel.offsetWidth, height = panel.offsetHeight;
       const right = view.innerWidth - 8, bottom = view.innerHeight - 8;
       panel.style.left = Math.max(8, Math.min(right - width,
-        x + 12 + width <= right ? x + 12 : x - width - 12)) + 'px';
+        point.x + 12 + width <= right ? point.x + 12 : point.x - width - 12)) + 'px';
       panel.style.top = Math.max(8, Math.min(bottom - height,
-        y + 12 + height <= bottom ? y + 12 : y - height - 12)) + 'px';
+        point.y + 12 + height <= bottom ? point.y + 12 : point.y - height - 12)) + 'px';
     };
     const schedulePopupPosition = () => {
-      if (!panel.isConnected || positionFrame) return;
+      if ((!panel.isConnected && !hintPanel.isConnected) || positionFrame) return;
       positionFrame = requestAnimationFrame(positionPopup);
     };
     syncPopupTheme = () => {
       const style = getComputedStyle(svg);
-      for (const name of ['--linnet-selection', '--linnet-panel-bg', '--linnet-panel-ink'])
-        panel.style.setProperty(name, style.getPropertyValue(name));
+      for (const name of ['--linnet-selection', '--linnet-panel-bg', '--linnet-panel-ink']) {
+        const value = style.getPropertyValue(name);
+        panel.style.setProperty(name, value);
+        hintPanel.style.setProperty(name, value);
+      }
     };
     const rememberAnchor = (target, event) => {
       const rect = target.getBoundingClientRect();
@@ -494,12 +555,36 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
     /* An SVG document has no HTML body. A zero-sized foreignObject supplies
        the HTML mounting context; the popover still paints in the top layer. */
     const popupMount = popupDocument.body || svg.appendChild(svgElement('foreignObject'));
+    const hideHint = () => {
+      if (hintPanel.matches(':popover-open')) hintPanel.hidePopover();
+      hintPanel.remove();
+    };
+    const showHint = () => {
+      syncPopupTheme();
+      if (!hintPanel.isConnected) popupMount.append(hintPanel);
+      if (!hintPanel.matches(':popover-open')) hintPanel.showPopover();
+      positionHint();
+    };
+    help.addEventListener('pointerenter', showHint);
+    help.addEventListener('focus', showHint);
+    help.addEventListener('pointerleave', () => {
+      if (document.activeElement !== help) hideHint();
+    });
+    help.addEventListener('blur', () => {
+      if (!help.matches(':hover')) hideHint();
+    });
+    help.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      hideHint();
+    });
     const close = event => {
       /* Removing a pinned popup can expose a hit target under its Close
          button. Resume previews on pointer motion, not that synthetic enter. */
       if (event?.type === 'click' || event?.type === 'keydown') hoverDismissed = true;
       if (panel.matches(':popover-open')) panel.hidePopover();
       panel.remove();
+      hideHint();
       content.replaceChildren();
       cancelAnimationFrame(positionFrame);
       positionFrame = null;
@@ -537,7 +622,7 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
       toolbar.setAttribute('x', Math.max(0, width - controlWidth - 4));
       toolbar.setAttribute('y', 4);
       toolbar.setAttribute('width', controlWidth);
-      toolbar.setAttribute('height', 28);
+      toolbar.setAttribute('height', 24);
       controls.style.setProperty('--linnet-hint-width', `${Math.max(1, width - 8)}px`);
       viewport.setAttribute('x', 0);
       viewport.setAttribute('y', 0);
@@ -572,6 +657,9 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
       if (Math.abs(svg.getBoundingClientRect().width - layoutWidth) > .5) requestAnimationFrame(layout);
     });
     layoutObserver.observe(svg);
+    /* Detaching the drawing ends the lifecycle, which also releases this observer. */
+    if (lifecycle.signal.aborted) layoutObserver.disconnect();
+    else lifecycle.signal.addEventListener('abort', () => layoutObserver.disconnect(), { once: true });
     layout();
     const show = (target, event) => {
       /* Pinning holds the shared inspector even while crossing another graph
@@ -994,23 +1082,45 @@ svg[data-linnet-interactive] .linnet-viewport.linnet-panning,
 svg[data-linnet-interactive] .linnet-panning [data-linnet-kind] {
   cursor: grabbing;
 }
+/* Navigation floats over the top-right corner and reserves no canvas row.
+   WebKit misplaces opacity layers inside SVG foreignObject, so the idle state
+   hides the pill with transparent colors rather than the element opacity: the
+   border, background and currentColor glyphs paint nothing at rest while the
+   controls stay in the accessibility tree and tab order. Hover, focus and a
+   zoomed camera reveal it. Only the help affordance takes pointer events so the
+   zoom pill never blocks graph interaction beneath it. */
 svg[data-linnet-interactive] .linnet-toolbar {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  box-sizing: border-box;
   width: max-content;
-  height: 26px;
+  height: 22px;
   margin-left: auto;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--linnet-panel-bg) 90%, transparent);
-  color: var(--linnet-panel-ink);
-  font: 12px/1.4 system-ui, sans-serif;
-  pointer-events: auto;
+  padding: 0 3px 0 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: transparent;
+  font: 11px/1 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: color .15s, background-color .15s, border-color .15s;
 }
+svg[data-linnet-interactive]:is(:hover, :focus-within) .linnet-toolbar,
+svg[data-linnet-interactive] .linnet-toolbar[data-zoomed] {
+  border-color: color-mix(in srgb, var(--linnet-panel-ink) 24%, transparent);
+  background: color-mix(in srgb, var(--linnet-panel-bg) 94%, transparent);
+  color: var(--linnet-panel-ink);
+}
+/* Host notebook stylesheets may color output elements or spans directly. The zoom label
+   and help glyph inherit the toolbar's color explicitly, so they stay transparent
+   at rest and follow the panel ink once revealed. */
 svg[data-linnet-interactive] .linnet-toolbar output {
+  color: inherit;
   min-width: 4ch;
+  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 svg[data-linnet-interactive] foreignObject:has(.linnet-toolbar) {
@@ -1018,44 +1128,41 @@ svg[data-linnet-interactive] foreignObject:has(.linnet-toolbar) {
   pointer-events: none;
 }
 svg[data-linnet-interactive] .linnet-navigation-help {
+  color: inherit;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
   cursor: help;
-  color: color-mix(in srgb, var(--linnet-panel-ink) 65%, var(--linnet-panel-bg));
+  pointer-events: auto;
 }
 svg[data-linnet-interactive] .linnet-navigation-help::before {
   content: 'i';
-  width: 14px;
-  height: 14px;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
   border: 1px solid currentColor;
   border-radius: 50%;
   text-align: center;
-  font: bold 11px/14px serif;
+  font: bold 9px/11px serif;
 }
 svg[data-linnet-interactive] .linnet-navigation-help:focus-visible {
   outline: 2px solid var(--linnet-selection);
 }
 svg[data-linnet-interactive] .linnet-navigation-hint {
-  display: none;
-  position: absolute;
-  top: 100%;
-  right: 0;
   box-sizing: border-box;
   width: max-content;
-  max-width: var(--linnet-hint-width);
+  max-width: var(--linnet-hint-width, calc(100vw - 16px));
   padding: 6px 8px;
   border: 1px solid color-mix(in srgb, var(--linnet-panel-ink) 20%, transparent);
   border-radius: 4px;
   background: var(--linnet-panel-bg);
   color: var(--linnet-panel-ink);
+  font: 12px/1.4 system-ui, sans-serif;
+  white-space: normal;
   box-shadow: 0 2px 8px #00000014;
-}
-svg[data-linnet-interactive] .linnet-navigation-help:is(:hover, :focus) .linnet-navigation-hint {
-  display: block;
 }
 svg[data-linnet-interactive] [data-linnet-kind] {
   cursor: pointer;
@@ -1329,9 +1436,17 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
     controls.setAttribute('aria-label', 'Graph navigation');
     const zoomLabel = html('output');
     zoomLabel.setAttribute('aria-label', 'Graph zoom');
+    const fitScale = () => Math.min(1,
+      viewport.width.baseVal.value / (box.width * naturalScale),
+      viewport.height.baseVal.value / (box.height * naturalScale));
     const paintCamera = () => {
       viewport.setAttribute('viewBox', `${camera.x} ${camera.y} ${camera.width} ${camera.height}`);
-      zoomLabel.textContent = `${Math.round(100 * scale)}%`;
+      const percent = Math.round(100 * scale);
+      zoomLabel.textContent = `${percent}%`;
+      /* Brighten the idle corner overlay only when zoom departs from the
+         current fitted scale; panning at fitted scale keeps it muted. */
+      const fit = fitScale();
+      controls.toggleAttribute('data-zoomed', !fitted && fit > 0 && Math.abs(scale - fit) > 1e-3);
       schedulePopupPosition();
     };
     const zoom = (factor, anchor = { x: camera.x + camera.width / 2, y: camera.y + camera.height / 2 }) => {
@@ -1345,9 +1460,6 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
       camera.height *= ratio;
       paintCamera();
     };
-    const fitScale = () => Math.min(1,
-      viewport.width.baseVal.value / (box.width * naturalScale),
-      viewport.height.baseVal.value / (box.height * naturalScale));
     const reset = () => { fitted = true; layout(); };
     controls.append(zoomLabel);
     const help = html('span');
@@ -1356,10 +1468,6 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
     help.setAttribute('role', 'img');
     const shortcuts = 'Drag to pan · Ctrl/⌘ + scroll or +/− to zoom · 0 to fit · 100% = default size';
     help.setAttribute('aria-label', shortcuts);
-    const hint = html('span', shortcuts);
-    hint.className = 'linnet-navigation-hint';
-    hint.setAttribute('aria-hidden', 'true');
-    help.append(hint);
     controls.append(help);
     toolbar.append(controls);
     /* Use the accessible notebook document's top layer. Neither SVG bounds
@@ -1373,16 +1481,26 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
       + 'background:transparent;width:320px;max-width:calc(100vw - 16px);overflow:visible;';
     const popupRoot = panel.attachShadow({mode:'open'});
     const popupStyle = html('style');
-    /* The SVG stylesheet remains the sole owner of inspector styling. Copy
-       its rules into the portal's shadow root, without notebook CSS resets. */
+    const hintPanel = html('div');
+    hintPanel.className = 'linnet-navigation-hint-popup';
+    hintPanel.setAttribute('popover', 'manual');
+    hintPanel.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;border:0;'
+      + 'background:transparent;overflow:visible;';
+    const hintRoot = hintPanel.attachShadow({mode:'open'});
+    const hintStyle = html('style');
+    /* The SVG stylesheet remains the sole owner of popup styling. Copy
+       its rules into each portal's shadow root, without notebook CSS resets. */
     const prefix = 'svg[data-linnet-interactive] ';
     const inspectorRules = new Set();
+    const hintRules = new Set();
     for (const sheet of document.styleSheets) {
       let rules;
       try { rules = sheet.cssRules; } catch (_) { continue; }
       for (const rule of rules) {
         if (rule.selectorText?.startsWith(prefix + '.linnet-inspector'))
           inspectorRules.add(rule.cssText.replaceAll(prefix, ''));
+        if (rule.selectorText?.startsWith(prefix + '.linnet-navigation-hint'))
+          hintRules.add(rule.cssText.replaceAll(prefix, ''));
       }
     }
     popupStyle.textContent = [...inspectorRules].join('\n');
@@ -1390,37 +1508,68 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
     content.className = 'linnet-inspector';
     content.style.cssText = 'max-height:calc(100vh - 16px);overflow:auto;text-align:left;';
     popupRoot.append(popupStyle, content);
+    hintStyle.textContent = [...hintRules].join('\n');
+    const hint = html('div', shortcuts);
+    hint.className = 'linnet-navigation-hint';
+    hint.setAttribute('aria-hidden', 'true');
+    hintRoot.append(hintStyle, hint);
     svg.append(toolbar);
     let anchor = {x:.5, y:.5};
     let positionFrame;
-    const positionPopup = () => {
-      positionFrame = null;
-      if (!panel.isConnected || !inspected?.isConnected) return;
-      const target = inspected.getBoundingClientRect();
-      let x = target.left + anchor.x * target.width;
-      let y = target.top + anchor.y * target.height;
+    const projectPoint = (x, y) => {
       for (const frame of frames) {
         const rect = frame.getBoundingClientRect();
         const sx = rect.width / frame.offsetWidth, sy = rect.height / frame.offsetHeight;
         x = rect.left + (frame.clientLeft + x) * sx;
         y = rect.top + (frame.clientTop + y) * sy;
       }
+      return { x, y };
+    };
+    const positionHint = () => {
+      if (!hintPanel.isConnected || !help.isConnected) return;
+      const helpRect = help.getBoundingClientRect();
+      const svgRect = svg.getBoundingClientRect();
+      const topRight = projectPoint(helpRect.right, helpRect.top);
+      const bottomRight = projectPoint(helpRect.right, helpRect.bottom);
+      const svgLeft = projectPoint(svgRect.left, svgRect.top).x;
+      const svgRight = projectPoint(svgRect.right, svgRect.top).x;
+      const view = popupDocument.defaultView;
+      const maxHintWidth = Math.max(1, Math.min(svgRight - svgLeft - 8, view.innerWidth - 16));
+      hintPanel.style.setProperty('--linnet-hint-width', `${maxHintWidth}px`);
+      const width = hintPanel.offsetWidth, height = hintPanel.offsetHeight;
+      const right = view.innerWidth - 8, bottom = view.innerHeight - 8;
+      const left = Math.max(8, Math.min(right - width, topRight.x - width));
+      const top = bottomRight.y + 4 + height <= bottom
+        ? bottomRight.y + 4
+        : Math.max(8, topRight.y - 4 - height);
+      hintPanel.style.left = `${left}px`;
+      hintPanel.style.top = `${top}px`;
+    };
+    const positionPopup = () => {
+      positionFrame = null;
+      if (hintPanel.isConnected) positionHint();
+      if (!panel.isConnected || !inspected?.isConnected) return;
+      const target = inspected.getBoundingClientRect();
+      const point = projectPoint(target.left + anchor.x * target.width, target.top + anchor.y * target.height);
       const view = popupDocument.defaultView;
       const width = panel.offsetWidth, height = panel.offsetHeight;
       const right = view.innerWidth - 8, bottom = view.innerHeight - 8;
       panel.style.left = Math.max(8, Math.min(right - width,
-        x + 12 + width <= right ? x + 12 : x - width - 12)) + 'px';
+        point.x + 12 + width <= right ? point.x + 12 : point.x - width - 12)) + 'px';
       panel.style.top = Math.max(8, Math.min(bottom - height,
-        y + 12 + height <= bottom ? y + 12 : y - height - 12)) + 'px';
+        point.y + 12 + height <= bottom ? point.y + 12 : point.y - height - 12)) + 'px';
     };
     const schedulePopupPosition = () => {
-      if (!panel.isConnected || positionFrame) return;
+      if ((!panel.isConnected && !hintPanel.isConnected) || positionFrame) return;
       positionFrame = requestAnimationFrame(positionPopup);
     };
     syncPopupTheme = () => {
       const style = getComputedStyle(svg);
-      for (const name of ['--linnet-selection', '--linnet-panel-bg', '--linnet-panel-ink'])
-        panel.style.setProperty(name, style.getPropertyValue(name));
+      for (const name of ['--linnet-selection', '--linnet-panel-bg', '--linnet-panel-ink']) {
+        const value = style.getPropertyValue(name);
+        panel.style.setProperty(name, value);
+        hintPanel.style.setProperty(name, value);
+      }
     };
     const rememberAnchor = (target, event) => {
       const rect = target.getBoundingClientRect();
@@ -1431,12 +1580,36 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
     /* An SVG document has no HTML body. A zero-sized foreignObject supplies
        the HTML mounting context; the popover still paints in the top layer. */
     const popupMount = popupDocument.body || svg.appendChild(svgElement('foreignObject'));
+    const hideHint = () => {
+      if (hintPanel.matches(':popover-open')) hintPanel.hidePopover();
+      hintPanel.remove();
+    };
+    const showHint = () => {
+      syncPopupTheme();
+      if (!hintPanel.isConnected) popupMount.append(hintPanel);
+      if (!hintPanel.matches(':popover-open')) hintPanel.showPopover();
+      positionHint();
+    };
+    help.addEventListener('pointerenter', showHint);
+    help.addEventListener('focus', showHint);
+    help.addEventListener('pointerleave', () => {
+      if (document.activeElement !== help) hideHint();
+    });
+    help.addEventListener('blur', () => {
+      if (!help.matches(':hover')) hideHint();
+    });
+    help.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      hideHint();
+    });
     const close = event => {
       /* Removing a pinned popup can expose a hit target under its Close
          button. Resume previews on pointer motion, not that synthetic enter. */
       if (event?.type === 'click' || event?.type === 'keydown') hoverDismissed = true;
       if (panel.matches(':popover-open')) panel.hidePopover();
       panel.remove();
+      hideHint();
       content.replaceChildren();
       cancelAnimationFrame(positionFrame);
       positionFrame = null;
@@ -1474,7 +1647,7 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
       toolbar.setAttribute('x', Math.max(0, width - controlWidth - 4));
       toolbar.setAttribute('y', 4);
       toolbar.setAttribute('width', controlWidth);
-      toolbar.setAttribute('height', 28);
+      toolbar.setAttribute('height', 24);
       controls.style.setProperty('--linnet-hint-width', `${Math.max(1, width - 8)}px`);
       viewport.setAttribute('x', 0);
       viewport.setAttribute('y', 0);
@@ -1509,6 +1682,9 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
       if (Math.abs(svg.getBoundingClientRect().width - layoutWidth) > .5) requestAnimationFrame(layout);
     });
     layoutObserver.observe(svg);
+    /* Detaching the drawing ends the lifecycle, which also releases this observer. */
+    if (lifecycle.signal.aborted) layoutObserver.disconnect();
+    else lifecycle.signal.addEventListener('abort', () => layoutObserver.disconnect(), { once: true });
     layout();
     const show = (target, event) => {
       /* Pinning holds the shared inspector even while crossing another graph
@@ -1832,4 +2008,4 @@ svg[data-linnet-interactive] .linnet-inspector-shortcuts {
     }
   }
 })();
-]]></script></svg><h3 id="graph-objects">Graph Objects</h3><p>Graph values combine archived Linnet topology with native Typst data. The <a href="../../reference/typst/graph/#graph-object-api">focused graph reference</a> documents their constructors, transforms, queries, and update operations.</p><h2 id="continue-into-the-api">Continue into the API</h2><p>Use the <a href="../../reference/typst/graph/">graph module</a> for construction and queries, the <a href="../../reference/typst/layout/">layout functions</a> for placement, and the <a href="../../reference/typst/drawing/">drawing functions</a> for CeTZ output. Domain-template composition and subgraph objects have their own focused reference pages.</p></article><nav class="page-nav" aria-label="Documentation pagination"><a class="page-nav-link" href="../../guides/clinnet/"><span class="page-nav-label">← Previous</span>Clinnet DOT rendering</a><a class="page-nav-link next" href="../../reference/interfaces/"><span class="page-nav-label">Next →</span>Rust, Python, and Typst interfaces</a></nav><nav class="page-feedback" aria-label="Documentation feedback"><a href="https://github.com/alphal00p/gammaloop/blob/4fdccea966fdcad26341fc4a176a4b1e6299c706/docs/products/linnet/content/linnest.typ">View page source at this revision <span aria-hidden="true">↗</span></a><a href="https://github.com/alphal00p/gammaloop/issues/new?labels=documentation&amp;title=%5Bdocs%5D%20Linnet%3A%20Build%20and%20draw%20with%20Linnest&amp;body=Documentation%20page%3A%20https%3A%2F%2Falphal00p%2Egithub%2Eio%2Fgammaloop%2Fproducts%2Flinnet%2Flatest%2Fguides%2Flinnest%2F%0ADocumented%20revision%3A%204fdccea966fdcad26341fc4a176a4b1e6299c706%0A%0AWhat%20should%20be%20corrected%20or%20clarified%3F">Report a documentation issue <span aria-hidden="true">↗</span></a></nav><footer class="page-footer">latest · <a href="../../manual.pdf">Complete PDF manual</a> · documented revision <code>4fdccea966fd</code></footer></main><aside class="docs-toc" aria-label="On this page"><p class="toc-title">On this page</p><a class="toc-link" data-level="2" href="#linnet">Linnet</a><a class="toc-link" data-level="2" href="#linnest">Linnest</a><a class="toc-link" data-level="3" href="#choose-an-import-path">Choose an import path</a><a class="toc-link" data-level="3" href="#minimal-build-example">Minimal Build Example</a><a class="toc-link" data-level="3" href="#graph-objects">Graph Objects</a><a class="toc-link" data-level="2" href="#continue-into-the-api">Continue into the API</a></aside></div><button class="sidebar-backdrop" type="button" data-sidebar-backdrop aria-label="Close navigation"></button><dialog class="search-dialog" data-search-dialog><form class="search-form" method="dialog"><input class="search-input" type="search" data-search-input placeholder="Search all projects and developer notes" aria-label="Search all documentation"><button class="header-button" type="button" data-search-close>Close</button></form><ul class="search-results" data-search-results></ul></dialog></body></html>
+]]></script></svg><h3 id="graph-objects">Graph Objects</h3><p>Graph values combine archived Linnet topology with native Typst data. The <a href="../../reference/typst/graph/#graph-object-api">focused graph reference</a> documents their constructors, transforms, queries, and update operations.</p><h2 id="continue-into-the-api">Continue into the API</h2><p>Use the <a href="../../reference/typst/graph/">graph module</a> for construction and queries, the <a href="../../reference/typst/layout/">layout functions</a> for placement, and the <a href="../../reference/typst/drawing/">drawing functions</a> for CeTZ output. Domain-template composition and subgraph objects have their own focused reference pages.</p></article><nav class="page-nav" aria-label="Documentation pagination"><a class="page-nav-link" href="../../guides/clinnet/"><span class="page-nav-label">← Previous</span>Clinnet DOT rendering</a><a class="page-nav-link next" href="../../reference/interfaces/"><span class="page-nav-label">Next →</span>Rust, Python, and Typst interfaces</a></nav><nav class="page-feedback" aria-label="Documentation feedback"><a href="https://github.com/alphal00p/gammaloop/blob/406b0cb42b75a3a04f9f7652703b38faa020815e/docs/products/linnet/content/linnest.typ">View page source at this revision <span aria-hidden="true">↗</span></a><a href="https://github.com/alphal00p/gammaloop/issues/new?labels=documentation&amp;title=%5Bdocs%5D%20Linnet%3A%20Build%20and%20draw%20with%20Linnest&amp;body=Documentation%20page%3A%20https%3A%2F%2Falphal00p%2Egithub%2Eio%2Fgammaloop%2Fproducts%2Flinnet%2Flatest%2Fguides%2Flinnest%2F%0ADocumented%20revision%3A%20406b0cb42b75a3a04f9f7652703b38faa020815e%0A%0AWhat%20should%20be%20corrected%20or%20clarified%3F">Report a documentation issue <span aria-hidden="true">↗</span></a></nav><footer class="page-footer">latest · <a href="../../manual.pdf">Complete PDF manual</a> · documented revision <code>406b0cb42b75</code></footer></main><aside class="docs-toc" aria-label="On this page"><p class="toc-title">On this page</p><a class="toc-link" data-level="2" href="#linnet">Linnet</a><a class="toc-link" data-level="2" href="#linnest">Linnest</a><a class="toc-link" data-level="3" href="#choose-an-import-path">Choose an import path</a><a class="toc-link" data-level="3" href="#minimal-build-example">Minimal Build Example</a><a class="toc-link" data-level="3" href="#graph-objects">Graph Objects</a><a class="toc-link" data-level="2" href="#continue-into-the-api">Continue into the API</a></aside></div><button class="sidebar-backdrop" type="button" data-sidebar-backdrop aria-label="Close navigation"></button><dialog class="search-dialog" data-search-dialog><form class="search-form" method="dialog"><input class="search-input" type="search" data-search-input placeholder="Search all projects and developer notes" aria-label="Search all documentation"><button class="header-button" type="button" data-search-close>Close</button></form><ul class="search-results" data-search-results></ul></dialog></body></html>
