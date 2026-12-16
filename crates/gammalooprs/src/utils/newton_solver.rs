@@ -657,6 +657,12 @@ fn is_finite<T: FloatLike>(value: &F<T>) -> bool {
 /// Newton steps are used only when their derivative and proposed radius are
 /// finite and the proposed radius stays strictly inside the bracket. Otherwise
 /// the next iterate is the bracket midpoint.
+///
+/// Any strictly negative inside value opens the bracket. The residual tolerance says how well a
+/// root is resolved, not which centers are interior: callers certify their center beforehand, with
+/// a margin which can be smaller than this tolerance. The residual must also not exceed the depth
+/// of the center. Otherwise a center within the tolerance would itself count as a root. On a
+/// convex surface, this keeps the error of the radius below the distance from center to root.
 pub(crate) fn safeguarded_newton_iteration_and_derivative<T: FloatLike>(
     inside_radius: &F<T>,
     outside_radius_guess: &F<T>,
@@ -668,14 +674,20 @@ pub(crate) fn safeguarded_newton_iteration_and_derivative<T: FloatLike>(
 ) -> Result<NewtonIterationResult<T>, SafeguardedNewtonError<T>> {
     let zero = inside_radius.zero();
     let two = inside_radius.from_i64(2);
-    let maximum_residual = inside_radius.epsilon() * tolerance * e_cm;
     let (inside_value, _) = f_x_and_df_x(inside_radius);
-    if !is_finite(&inside_value) || inside_value >= -maximum_residual.clone() {
+    if !is_finite(&inside_value) || inside_value >= zero {
         return Err(SafeguardedNewtonError::InvalidInside {
             radius: inside_radius.clone(),
             value: inside_value,
         });
     }
+    let tolerated_residual = inside_radius.epsilon() * tolerance * e_cm;
+    let center_depth = -inside_value;
+    let maximum_residual = if center_depth < tolerated_residual {
+        center_depth
+    } else {
+        tolerated_residual
+    };
 
     let mut lower_bound = inside_radius.clone();
     let mut upper_bound = outside_radius_guess.clone();
@@ -1036,6 +1048,45 @@ mod tests {
             error,
             SafeguardedNewtonError::InvalidInside { .. }
         ));
+    }
+
+    /// The residual tolerance does not bound how close to the surface a center may lie.
+    #[test]
+    fn safeguarded_newton_resolves_a_root_around_a_shallow_center() {
+        fn check<T: FloatLike>() {
+            let zero = F::<T>::default();
+            let one = zero.one();
+            let solve = |inside_value: F<T>| {
+                safeguarded_newton_iteration_and_derivative(
+                    &zero,
+                    &one,
+                    |x| (x * x + &inside_value, x * x.from_i64(2)),
+                    &zero.from_i64(ROOT_TOLERANCE),
+                    2000,
+                    64,
+                    &one,
+                )
+            };
+            for ulps in [1, 8, 9, 16, 17, 63, 64, 65, 128] {
+                let depth = zero.epsilon() * zero.from_i64(ulps);
+                let result = solve(-depth.clone()).unwrap();
+                let tolerance = zero.epsilon() * zero.from_i64(ulps.min(ROOT_TOLERANCE));
+                assert!(result.error_of_function.abs() <= tolerance, "{ulps} ulps");
+                // The convex bound on the radius, which fails for a residual above the depth.
+                let root = depth.sqrt();
+                assert!((&result.solution - &root).abs() <= root, "{ulps} ulps");
+            }
+            for inside_value in [zero.clone(), zero.epsilon(), &zero / &zero] {
+                assert!(matches!(
+                    solve(inside_value),
+                    Err(SafeguardedNewtonError::InvalidInside { .. })
+                ));
+            }
+        }
+
+        check::<f64>();
+        check::<f128>();
+        check::<ArbPrec>();
     }
 
     #[test]

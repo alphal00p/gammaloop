@@ -4,6 +4,7 @@ use crate::cff::esurface::{Esurface, esurface_value_is_strictly_inside};
 use crate::dot;
 use crate::initialisation::test_initialise;
 use crate::momentum::{FourMomentum, Rotatable, RotationMethod};
+use crate::utils::newton_solver::{RadialRootDiagnostics, RadialRootIdentity};
 use crate::utils::{ArbPrec, FloatLike};
 use linnet::half_edge::involution::EdgeIndex;
 use typed_index_collections::ti_vec;
@@ -531,6 +532,88 @@ fn deeply_interior_origin_is_accepted_with_a_large_cancelling_complement() {
                 "draw {draw} at depth {depth}"
             );
         }
+    }
+}
+
+/// The margin of an accepted center can be smaller than the residual tolerance of the threshold
+/// root. The solver must still find the root from every center which the overlap tests accept.
+#[test]
+fn every_accepted_center_opens_the_threshold_root_bracket() {
+    let mut fixture = CancellingComplement::new();
+    // Powers of two make every depth below exact.
+    let e_cm = F(128.0);
+    fixture.settings.kinematics.e_cm = e_cm.0;
+    let lmb = &fixture.lmbs[LmbIndex::from(0)];
+    let surface_id = EsurfaceID(0);
+    let surface = &fixture.thresholds[surface_id];
+    let masses = fixture.masses();
+    let unit = e_cm.epsilon() * e_cm;
+    let tolerance = fixture.settings.subtraction.radial_root_residual_tolerance;
+    let mut displacement = CancellingComplement::origin();
+    displacement[LoopIndex(0)] = ThreeMomentum::new(F(60.0), F(-48.0), F(64.0));
+
+    // The surface is the sphere |k0| = radius. The center lies on the x axis, `depth` inside it.
+    // The summed magnitude is about twice the radius, so the margin is 16 or 24 units.
+    for (sphere_radius, margin) in [(None, 16), (Some(e_cm / F(4.0)), 24)] {
+        let mut accepted_below_tolerance = 0;
+        for depth_in_units in 1..=80_i64 {
+            let depth = unit * unit.from_i64(depth_in_units);
+            let sphere_radius = sphere_radius.unwrap_or(depth);
+            let mut center = CancellingComplement::origin();
+            center[LoopIndex(0)].px = sphere_radius - depth;
+            let kinematics = [(); 2].map(|_| OverlapKinematics {
+                loop_moms: CancellingComplement::origin(),
+                external_momenta: CancellingComplement::externals(sphere_radius.0),
+                edge_masses: None,
+            });
+            let externals = &kinematics[0].external_momenta;
+            let value = surface.compute_from_momenta(lmb, &masses, &center, externals);
+            assert_eq!(value, -depth);
+
+            let is_center = check_global_center(
+                &fixture.input(&kinematics),
+                &ti_vec![surface_id],
+                &center,
+                &kinematics[0].loop_moms,
+                externals,
+            );
+            // The margin itself depends on how its own product rounds.
+            if depth_in_units != margin {
+                assert_eq!(is_center, depth_in_units > margin, "{depth_in_units} units");
+            }
+            // The native recheck of a frozen center has the smaller margin of 8 units.
+            let is_inside = esurface_value_is_strictly_inside(&value, &e_cm);
+            assert_eq!(is_inside, depth_in_units > 8, "{depth_in_units} units");
+            if !is_inside {
+                continue;
+            }
+            accepted_below_tolerance += usize::from(is_center && depth <= unit * F(tolerance));
+
+            let ray = surface.subspace_ray(
+                &displacement,
+                &center,
+                externals,
+                &masses,
+                &fixture.subspace,
+                &fixture.lmbs,
+                &fixture.graph,
+            );
+            let root = RadialRootDiagnostics::default()
+                .solve(
+                    &RadialRootIdentity::new("shallow center".to_string()),
+                    &F(0.0),
+                    &F(1.0),
+                    |radius| ray.evaluate(radius),
+                    &F(tolerance),
+                    40,
+                    64,
+                    &e_cm,
+                )
+                .unwrap_or_else(|error| panic!("{depth_in_units} units: {error}"));
+            assert!(root.solution > F(0.0) && root.derivative_at_solution > F(0.0));
+            assert!(root.error_of_function.abs() <= depth);
+        }
+        assert!(accepted_below_tolerance > 0);
     }
 }
 
