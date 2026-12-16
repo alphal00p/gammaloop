@@ -346,7 +346,7 @@ fn lu_differential_json_observables_resume_from_workspace() -> Result<()> {
     let manifest: TomlValue = toml::from_str(&fs::read_to_string(
         cli.cli_settings.state.folder.join("state_manifest.toml"),
     )?)?;
-    assert_eq!(manifest["version"].as_integer(), Some(27));
+    assert_eq!(manifest["version"].as_integer(), Some(28));
     cli.state = State::load(cli.cli_settings.state.folder.clone(), None, None)?;
     assert_eq!(integrand_fingerprint(&cli.state)?, fingerprint_before_save);
     cli.state.activate_loaded_integrand_backends(false)?;

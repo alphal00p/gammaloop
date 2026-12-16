@@ -67,7 +67,7 @@ impl Graph {
             None
         };
 
-        settings.validate_medium_uv_compatibility()?;
+        settings.validate_explicit_orientation_sum_options()?;
 
         let result = match settings.uv.orchestrator {
             UVOrchestrator::LegacyDagForest => legacy_parametric_integrands(

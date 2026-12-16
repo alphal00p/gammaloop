@@ -1853,7 +1853,9 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // numerator data, and amplitude left/right symmetrization (process layout 5);
 // field-class search remains an execution policy. States through version 26
 // require regeneration.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 27;
+// Version 28 records the representation owning each localized Fermi evaluator.
+// Earlier amplitude layouts must be regenerated rather than decoded without it.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 28;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

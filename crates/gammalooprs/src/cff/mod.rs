@@ -3060,6 +3060,8 @@ mod tests {
 
     #[test]
     fn ltd_dotted_connected_threshold_residue_matches_cff() -> Result<()> {
+        use three_dimensional_reps::{MediumMode, ThermalDistributionCall};
+
         test_initialise()?;
         let graph: Graph = dot!(digraph ltd_dotted_connected_threshold {
             graph [projector=1]
@@ -3082,14 +3084,61 @@ mod tests {
         let p = crate::utils::external_energy_atom_from_index(EdgeIndex(0));
         let a = symbolica::symbol!("ltd_cut_test::threshold_surface");
         let b = symbolica::symbol!("ltd_cut_test::lu_surface");
-        for numerator in [
+        // Independent occupations g(E) = 1/(E + w), with w distinct for each
+        // edge and pole direction, certify the thermal residue without assuming
+        // a temperature or statistics. Derivative factors differentiate the same
+        // g, and raised edge 5 shares the occupation of edge 4. The threshold
+        // coordinate moves E1, so LTD's unexpanded occupations and CFF split the
+        // raised orders differently; only the differentiated sums must agree.
+        let explicit_occupations = |coefficient: Atom| {
+            coefficient
+                .replace(function!(GS.thermal_weight_wrapper, W_.a_))
+                .with(W_.a_)
+                .replace_map(|term, _context, out| {
+                    let Ok(call) = ThermalDistributionCall::try_from(term) else {
+                        return;
+                    };
+                    let edge = if call.edge == EdgeIndex(5) {
+                        EdgeIndex(4)
+                    } else {
+                        call.edge
+                    };
+                    let direction = i64::try_from(call.orientation_sign.as_view())
+                        .expect("occupations belong to directed poles");
+                    let shift = Atom::num(edge.0 as i64)
+                        + Atom::num((1, if direction > 0 { 4 } else { 2 }));
+                    let order = call.derivative_order as i64;
+                    let derivative =
+                        Atom::num((1..=order).product::<i64>() * (-1i64).pow(order as u32))
+                            * (GS.ose(edge) + shift).pow(-(order + 1));
+                    **out = if order == 0 {
+                        (Atom::one() + call.thermal_sign) / Atom::num(2) + derivative
+                    } else {
+                        derivative
+                    };
+                })
+        };
+        let numerators = [
             Atom::one(),
             q1.clone().pow(2),
             q6.clone().pow(2),
             q1 * &q6,
             &q4 * &q6,
             q4 + q6 - &p,
-        ] {
+        ];
+        // Thermal coefficients are much larger. A scalar numerator and one
+        // that moves with E1 cover the unexpanded occupations.
+        let thermal = [0, 3].map(|index| {
+            (
+                MediumMode::ThermodynamicEquilibrium,
+                numerators[index].clone(),
+            )
+        });
+        for (medium_mode, numerator) in numerators
+            .map(|numerator| (MediumMode::Vacuum, numerator))
+            .into_iter()
+            .chain(thermal)
+        {
             let mut values = Vec::new();
             for (representation, excluded_support) in [
                 (three_dimensional_reps::RepresentationMode::Cff, false),
@@ -3099,6 +3148,7 @@ mod tests {
                 let mut graph = graph.clone();
                 let mut options = graph.denominator_only_cff_3d_expression_options();
                 options.representation = representation;
+                options.medium_mode = medium_mode;
                 let canonization = graph.get_esurface_canonization(&graph.loop_momentum_basis);
                 let mut production = graph.generate_3d_expression_for_integrand(
                     &[],
@@ -3167,6 +3217,7 @@ mod tests {
                 )?;
                 assert!(!cff.terms.is_empty());
                 let mut residues = [Atom::Zero, Atom::Zero];
+                let mut carries_occupations = false;
                 for (index, term) in &cff.terms {
                     assert_eq!(index.right_threshold_order, Some(1));
                     assert_eq!(index.left_threshold_order, None);
@@ -3175,15 +3226,17 @@ mod tests {
                             * numerator
                                 .replace_multiple(term.orientation.energy_replacements_gs(&graph))
                     }) * Atom::num(cff.production_prefactor_factor());
+                    carries_occupations |= coefficient.contains_symbol(GS.thermal_distribution);
                     crate::debug_tags!(#cff, #trace;
                         stage = "dotted_connected_threshold_coefficient",
                         representation = ?representation,
+                        medium_mode = ?medium_mode,
                         log.numerator = numerator,
                         cut_index = ?index,
                         log.coefficient = coefficient,
                         "Connected raised scalar threshold coefficient"
                     );
-                    let coefficient = coefficient
+                    let coefficient = explicit_occupations(coefficient)
                         .replace(GS.ose(EdgeIndex(5)))
                         .with(GS.ose(EdgeIndex(4)))
                         .replace(p.clone())
@@ -3217,6 +3270,11 @@ mod tests {
                             .together();
                     }
                 }
+                assert_eq!(
+                    carries_occupations,
+                    medium_mode != MediumMode::Vacuum,
+                    "{representation:?} residue occupations in {medium_mode:?}"
+                );
                 values.push(residues);
             }
             for (route, residues) in values.iter().enumerate().skip(1) {
@@ -3224,7 +3282,7 @@ mod tests {
                     let difference = (cff - ltd).together();
                     assert!(
                         difference.is_zero(),
-                        "numerator {numerator}, route {route}, observable {observable}: CFF={cff}; LTD={ltd}; difference={difference}"
+                        "{medium_mode:?}, numerator {numerator}, route {route}, observable {observable}: CFF={cff}; LTD={ltd}; difference={difference}"
                     );
                 }
             }

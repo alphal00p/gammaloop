@@ -5,6 +5,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use symbolica::state::State;
+use three_dimensional_reps::MediumMode;
 
 use super::*;
 use crate::{
@@ -128,8 +129,26 @@ fn production_fermi_amplitude_preserves_orientation_sum_and_saved_state() -> Res
         .stack_size(256 * 1024 * 1024)
         .build()?;
     let mut reference = None;
-    for (explicit, compile) in itertools::iproduct!([false, true], [false, true]) {
+    for ((explicit, projected_4d, representations), compile) in itertools::iproduct!(
+        [
+            (false, false, vec![RepresentationMode::Cff]),
+            (true, false, vec![RepresentationMode::Cff]),
+            (true, true, vec![RepresentationMode::Cff]),
+            (true, true, vec![RepresentationMode::Ltd]),
+            (
+                true,
+                true,
+                vec![RepresentationMode::Cff, RepresentationMode::Ltd],
+            ),
+        ],
+        [false, true],
+    ) {
         global.generation.explicit_orientation_sum_only = explicit;
+        global
+            .generation
+            .uv
+            .local_uv_cts_from_expanded_4d_integrands = projected_4d;
+        global.generation.three_dimensional_representations = representations.clone();
         // Summed and iterative evaluators require the orientation catalogue.
         let evaluator = &mut global.generation.evaluator;
         evaluator.compile = compile;
@@ -151,6 +170,14 @@ fn production_fermi_amplitude_preserves_orientation_sum_and_saved_state() -> Res
             unreachable!()
         };
         assert!(!generated.data.graph_terms[0].fermi_surfaces.is_empty());
+        for representation in &representations {
+            assert!(
+                generated.data.graph_terms[0]
+                    .fermi_surfaces
+                    .iter()
+                    .any(|(mode, _, _)| mode == representation)
+            );
+        }
         let orientation_count = generated.data.graph_terms[0].orientations.len();
         assert_eq!(
             generated.data.graph_terms[0]
@@ -179,7 +206,9 @@ fn production_fermi_amplitude_preserves_orientation_sum_and_saved_state() -> Res
         let mut last_point = None;
         // Reversing mu moves the Fermi sea to the opposite orientation; the
         // orientation sum is unchanged. Finish at mu > 0 for the round trip.
-        for (method, mu_sign) in itertools::iproduct!(methods, [-1.0, 1.0]) {
+        for (method, mu_sign, representation) in
+            itertools::iproduct!(methods, [-1.0, 1.0], &representations)
+        {
             let mut signed_model = model.clone();
             let mut signed_card = card.clone();
             signed_card.insert(
@@ -187,6 +216,9 @@ fn production_fermi_amplitude_preserves_orientation_sum_and_saved_state() -> Res
                 Complex::new_re(F(mu_sign * 3.0 * chemical_potential)),
             );
             signed_model.apply_param_card(&signed_card)?;
+            for level in &mut runtime.get_mut_settings().stability.levels {
+                level.three_dimensional_representation = Some(*representation);
+            }
             runtime.warm_up(&signed_model)?;
             for (profile, sigma) in [
                 (HFunction::Exponential, 1.0_f64),
@@ -230,7 +262,7 @@ fn production_fermi_amplitude_preserves_orientation_sum_and_saved_state() -> Res
                     assert!(
                         value.re.0.abs() < 1e-12 * expected_imaginary.abs()
                             && (value.im.0 / expected_imaginary - 1.0).abs() < 1e-11,
-                        "explicit={explicit}, compile={compile}, method={method:?}, mu_sign={mu_sign}, profile={profile:?}, sigma={sigma}, momentum={coordinates:?}: {value:?} != i*{expected_imaginary}"
+                        "{representation:?}, projected_4d={projected_4d}, explicit={explicit}, compile={compile}, method={method:?}, mu_sign={mu_sign}, profile={profile:?}, sigma={sigma}, momentum={coordinates:?}: {value:?} != i*{expected_imaginary}"
                     );
                     if !explicit && *method == EvaluatorMethod::SingleParametric {
                         let mut selected_sum = Complex::new(F(0.0), F(0.0));
@@ -768,8 +800,6 @@ sampling_multichanneling = false
 
 #[test]
 fn thermal_amplitude_roundtrip_revalidates_runtime_and_model() -> Result<()> {
-    use three_dimensional_reps::MediumMode;
-
     test_initialise()?;
     let mut model = load_generic_model("sm");
     model.set_fixture_values([
@@ -909,5 +939,185 @@ fn thermal_amplitude_warm_up_rejects_cycle_poles_with_equal_masses() -> Result<(
             .contains("vanishes for every loop momentum"),
         "{error}"
     );
+    Ok(())
+}
+
+/// Matsubara sum of a G+/H bubble at fixed spatial loop momentum. The G+ line
+/// carries `charged_energy` and frequency w + mu, the H line `neutral_energy`
+/// and the remainder of the external frequency z = i omega + mu. Summing over
+/// w leaves Bose weights at the G+ poles; at the H poles, conservation cancels
+/// mu and the bosonic external frequency turns n_B(z - E_H - mu) into
+/// -(1 + n_B(E_H)) before z is continued to `external_energy`. Without
+/// occupations this is the vacuum energy integral.
+fn charged_bubble_matsubara_sum(
+    external_energy: f64,
+    charged_energy: f64,
+    neutral_energy: f64,
+    chemical_potential: f64,
+    inverse_temperature: Option<f64>,
+) -> f64 {
+    let bose = |energy: f64| {
+        inverse_temperature.map_or(if energy < 0.0 { -1.0 } else { 0.0 }, |beta| {
+            1.0 / (beta * energy).exp_m1()
+        })
+    };
+    [1.0, -1.0]
+        .into_iter()
+        .map(|sign: f64| {
+            let charged = sign * charged_energy;
+            let neutral = sign * neutral_energy;
+            -bose(charged - chemical_potential)
+                / (2.0 * charged * ((external_energy - charged).powi(2) - neutral_energy.powi(2)))
+                - (1.0 + bose(neutral))
+                    / (2.0
+                        * neutral
+                        * ((external_energy - neutral).powi(2) - charged_energy.powi(2)))
+        })
+        .sum()
+}
+
+#[test]
+fn charged_external_energies_are_physical_energies() -> Result<()> {
+    test_initialise()?;
+    let mut model = load_generic_model("sm");
+    let (charged_mass, neutral_mass, inverse_temperature) = (3.0_f64, 5.0_f64, 1.25_f64);
+    // p^2 = 35 lies between the Landau-damping cut below (m_H - m_G)^2 = 4 and
+    // the pair threshold above (m_H + m_G)^2 = 64.
+    let (external_energy, external_z) = (6.0_f64, 1.0_f64);
+    let graphs = Graph::unit_numerator_fixtures(
+        &format!(
+            r#"digraph charged_bubble {{
+            node [num=1]; edge [num=1];
+            ext [style=invis];
+            ext -> A [id=0 particle="G+"];
+            A -> B [id=1 particle="G+" mass={charged_mass} lmb_id=0];
+            A -> B [id=2 particle="H" mass={neutral_mass}];
+            B -> ext [id=3 particle="G+"];
+        }}"#
+        ),
+        &model,
+    )?;
+    let settings: RuntimeSettings = toml::from_str(&format!(
+        r#"
+[general]
+evaluator_method = "SingleParametric"
+inverse_temperature = {inverse_temperature}
+[kinematics]
+e_cm = {external_energy}
+[kinematics.externals]
+type = "constant"
+[kinematics.externals.data]
+momenta = [[{external_energy}, 0.0, 0.0, {external_z}], "dependent"]
+helicities = [0, 0]
+[sampling]
+graphs = "summed"
+orientations = "summed"
+sampling_multichanneling = false
+"#
+    ))?;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .stack_size(256 * 1024 * 1024)
+        .build()?;
+    let loop_momenta = [[0.3, -0.4, 0.7], [1.1, 0.5, -0.9]];
+    for representation in [RepresentationMode::Cff, RepresentationMode::Ltd] {
+        let mut values = Vec::new();
+        for medium in [MediumMode::Vacuum, MediumMode::ThermodynamicEquilibrium] {
+            let mut global: GlobalSettings = toml::from_str(
+                r#"
+[generation]
+explicit_orientation_sum_only = true
+[generation.uv]
+subtract_uv = false
+generate_integrated = false
+local_uv_cts_from_expanded_4d_integrands = true
+[generation.threshold_subtraction]
+enable_thresholds = false
+[generation.tropical_subgraph_table]
+disable_tropical_generation = true
+[generation.evaluator]
+compile = false
+summed = false
+summed_function_map = false
+iterative_orientation_optimization = false
+"#,
+            )?;
+            global.generation.three_dimensional_representations = vec![representation];
+            global.generation.medium.mode = medium;
+            let mut amplitude = Amplitude::from_graph_list("charged_bubble", graphs.clone())?;
+            amplitude.preprocess(&model, &global.generation, &(&settings).into(), &pool)?;
+            amplitude.build_integrand(
+                &model,
+                "charged_bubble",
+                &global,
+                (&settings).into(),
+                &pool,
+            )?;
+            values.push(amplitude.integrand.take().unwrap());
+        }
+        let [mut vacuum, mut thermal]: [ProcessIntegrand; 2] = values.try_into().ok().unwrap();
+        for chemical_potential in [1.5_f64, -1.5] {
+            model.set_fixture_values([
+                ("muG", Complex::new_re(F(chemical_potential))),
+                ("minus_muG", Complex::new_re(F(-chemical_potential))),
+            ])?;
+            for runtime in [&mut vacuum, &mut thermal] {
+                runtime.warm_up(&model)?;
+            }
+            for [x, y, z] in loop_momenta {
+                let input = MomentumSpaceEvaluationInput {
+                    loop_momenta: vec![ThreeMomentum::new(F(x), F(y), F(z))],
+                    integrator_weight: F(1.0),
+                    graph_id: Some(0),
+                    group_id: None,
+                    orientation: None,
+                    channel_id: None,
+                };
+                let [vacuum_value, thermal_value] = [&mut vacuum, &mut thermal].map(|runtime| {
+                    runtime
+                        .evaluate_momentum_configuration(&model, &input, false)
+                        .map(|result| result.integrand_result)
+                });
+                let (vacuum_value, thermal_value) = (vacuum_value?, thermal_value?);
+                let charged_energy = (x * x + y * y + z * z + charged_mass.powi(2)).sqrt();
+                let neutral_energy =
+                    (x * x + y * y + (external_z - z).powi(2) + neutral_mass.powi(2)).sqrt();
+                // The vacuum value fixes the normalization and phase shared by
+                // both media, leaving the occupation-dependent ratio.
+                let expected_ratio = |energy: f64| {
+                    charged_bubble_matsubara_sum(
+                        energy,
+                        charged_energy,
+                        neutral_energy,
+                        chemical_potential,
+                        Some(inverse_temperature),
+                    ) / charged_bubble_matsubara_sum(
+                        energy,
+                        charged_energy,
+                        neutral_energy,
+                        chemical_potential,
+                        None,
+                    )
+                };
+                let norm = vacuum_value.re.0.powi(2) + vacuum_value.im.0.powi(2);
+                let ratio_re = (thermal_value.re.0 * vacuum_value.re.0
+                    + thermal_value.im.0 * vacuum_value.im.0)
+                    / norm;
+                let ratio_im = (thermal_value.im.0 * vacuum_value.re.0
+                    - thermal_value.re.0 * vacuum_value.im.0)
+                    / norm;
+                let physical = expected_ratio(external_energy);
+                assert!(
+                    (ratio_re - physical).abs() < 1e-11 * physical.abs() && ratio_im.abs() < 1e-11,
+                    "{representation:?}, mu={chemical_potential}, k={:?}: ratio {ratio_re}+{ratio_im}i != {physical}",
+                    [x, y, z]
+                );
+                // Reading the supplied energy as energy minus mu times charge would
+                // continue z to p0 + mu instead; that differs well beyond tolerance.
+                let shifted = expected_ratio(external_energy + chemical_potential);
+                assert!((shifted - physical).abs() > 1e-3 * physical.abs());
+            }
+        }
+    }
     Ok(())
 }
