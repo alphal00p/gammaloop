@@ -1,10 +1,10 @@
 //! Checked raw population operations. Removing draws is not negative weighting.
 
 use crate::binning::HistogramBinPosition;
-use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment};
+use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment, Resolution};
 use crate::{
-    CovarianceMode, HistogramAccumulatorState, HistogramBinSnapshot, HistogramSnapshot,
-    HistogramSnapshotKind, HistogramStatisticsSnapshot, MomentLocation,
+    CovarianceMode, HistogramAccumulatorState, HistogramBinSnapshot, HistogramDelta,
+    HistogramSnapshot, HistogramSnapshotKind, HistogramStatisticsSnapshot, MomentLocation,
     ObservableAccumulatorBundle, ObservableBatchDelta, ObservableBinAccumulator,
     ObservableBundleDefinition, ObservableError, ObservableSnapshotBundle, Result,
 };
@@ -63,10 +63,9 @@ impl BinTotals {
         })
     }
 
+    /// Residual of removing `other`, validated by the caller; see
+    /// [`HistogramAccumulatorState::prepared_removal`].
     fn remove(self, other: Self, total_samples: usize, removed_samples: usize) -> Result<Self> {
-        let samples = total_samples
-            .checked_sub(removed_samples)
-            .ok_or(ObservableError::InvalidCount)?;
         let entries = self
             .entries
             .checked_sub(other.entries)
@@ -79,7 +78,7 @@ impl BinTotals {
         let removed = other.centered.padded(removed_samples)?;
         // Every fill counts an entry, so a bin without remaining entries holds only zero
         // draws. Restore that exact state rather than a cancelled residual.
-        let value = if entries == 0 {
+        Ok(if entries == 0 {
             Arithmetic::require_cancelled(self.sum, other.sum, total_samples)?;
             Arithmetic::require_cancelled(self.square, other.square, total_samples)?;
             Self {
@@ -97,12 +96,10 @@ impl BinTotals {
                 entries,
                 mitigated,
             }
-        };
-        value.validate(samples)?;
-        Ok(value)
+        })
     }
 
-    fn validate(self, samples: usize) -> Result<()> {
+    fn validate(self, samples: usize, resolution: Resolution) -> Result<()> {
         if !self.sum.is_finite()
             || !self.square.is_finite()
             || self.square < 0.0
@@ -117,7 +114,8 @@ impl BinTotals {
         {
             return Err(ObservableError::RebuildRequired);
         }
-        self.centered.validate_raw(self.sum, self.square, samples)?;
+        self.centered
+            .validate_raw_with(self.sum, self.square, samples, resolution)?;
         Ok(())
     }
 
@@ -185,6 +183,17 @@ impl Arithmetic {
             total.removed_scalar(removed)?,
         ))
     }
+
+    /// Remove the joint draws of a bin pair. Without remaining joint draws the pair has
+    /// no product left, so the row is restored exactly rather than as a cancelled residual.
+    fn remove_joint_moment(left: Moment, right: Moment) -> Result<Moment> {
+        let value = left.removed_joint(right)?;
+        if value.centered.count() > 0 {
+            return Ok(value);
+        }
+        Self::require_cancelled(left.total(), right.total(), left.centered.count())?;
+        Ok(Moment::default())
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -229,6 +238,14 @@ impl<'source> HistogramSource<'source> {
             Self::Accumulator(source) => source.total_sample_count(),
             Self::Snapshot(source) => source.sample_count,
         }
+    }
+    /// Validation floor of this histogram; see [`Resolution`].
+    fn resolution(self) -> Resolution {
+        let correlations = match self {
+            Self::Accumulator(source) => &source.correlations,
+            Self::Snapshot(source) => &source.correlations,
+        };
+        correlations.resolution(self.samples())
     }
     fn bin(self, index: usize) -> BinTotals {
         match self {
@@ -409,11 +426,24 @@ impl<'source> HistogramSource<'source> {
             .map_or_else(|| self.bin(index).centered, |bin| bin.centered)
     }
 
+    /// See [`crate::correlations::HistogramCorrelations::validate_rescale`].
+    fn validate_rescale(self, factor: f64) -> Result<()> {
+        let correlations = match self {
+            Self::Accumulator(source) => &source.correlations,
+            Self::Snapshot(source) => &source.correlations,
+        };
+        let ordered = self.ordered_snapshot_bins();
+        correlations.validate_rescale(factor, self.samples(), |index| {
+            self.centered_at(index, ordered.as_deref())
+        })
+    }
+
     fn validate_merged_moments(self, other: Self) -> Result<()> {
         let samples = self
             .samples()
             .checked_add(other.samples())
             .ok_or(ObservableError::InvalidCount)?;
+        let resolution = self.resolution().max(other.resolution());
         let ordered_left = self.ordered_snapshot_bins();
         let ordered_right = other.ordered_snapshot_bins();
         let merged_bin = |index| {
@@ -442,12 +472,13 @@ impl<'source> HistogramSource<'source> {
             let merged = moment.merged_joint(incoming)?;
             merged
                 .centered
-                .validate_product(merged.total(), merged.centered.count())
+                .validate_product_with(merged.total(), merged.centered.count(), resolution)
                 .and_then(|()| {
                     merged.centered.validate_marginals(
                         merged_bin(left)?,
                         merged_bin(right)?,
                         samples,
+                        resolution,
                     )
                 })
                 .map_err(|error| error.at(MomentLocation::BinPair { left, right }))?;
@@ -460,7 +491,7 @@ impl<'source> HistogramSource<'source> {
             let merged = left.merged(right, self.samples(), other.samples())?;
             merged
                 .centered
-                .validate_raw(merged.first_sum(), merged.total(), samples)
+                .validate_raw_with(merged.first_sum(), merged.total(), samples, resolution)
                 .map_err(|error| error.at(location))?;
         }
         Ok(())
@@ -468,13 +499,14 @@ impl<'source> HistogramSource<'source> {
 
     fn validate_moments(self) -> Result<()> {
         let samples = self.samples();
+        let resolution = self.resolution();
         let bin_count = match self {
             Self::Accumulator(source) => source.bins.len(),
             Self::Snapshot(source) => source.bins.len(),
         };
         for index in 0..bin_count + 2 {
             let bin = self.bin(index);
-            bin.validate(samples).map_err(|error| {
+            bin.validate(samples, resolution).map_err(|error| {
                 error
                     .at(MomentLocation::canonical_bin(index, bin_count))
                     .with_entries(bin.entries)
@@ -501,12 +533,13 @@ impl<'source> HistogramSource<'source> {
                 let right = left + offset + 1;
                 moment
                     .centered
-                    .validate_product(moment.total(), moment.centered.count())
+                    .validate_product_with(moment.total(), moment.centered.count(), resolution)
                     .and_then(|()| {
                         moment.centered.validate_marginals(
                             canonical_bin(left)?.centered,
                             canonical_bin(right)?.centered,
                             samples,
+                            resolution,
                         )
                     })
                     .map_err(|error| error.at(MomentLocation::BinPair { left, right }))?;
@@ -515,7 +548,7 @@ impl<'source> HistogramSource<'source> {
         for (moment, location) in self.scalar_moments().zip(self.scalar_locations()) {
             moment
                 .centered
-                .validate_raw(moment.first_sum(), moment.total(), samples)
+                .validate_raw_with(moment.first_sum(), moment.total(), samples, resolution)
                 .map_err(|error| error.at(location))?;
         }
         for aggregate in &correlations.aggregates {
@@ -532,6 +565,7 @@ impl<'source> HistogramSource<'source> {
                             .centered
                     }),
                     samples,
+                    resolution,
                 )
                 .map_err(|error| {
                     error.at(MomentLocation::Aggregate {
@@ -546,6 +580,7 @@ impl<'source> HistogramSource<'source> {
             .validate_sum(
                 (0..bin_count).map(|index| self.bin(index).centered),
                 samples,
+                resolution,
             )
             .map_err(|error| error.at(MomentLocation::InRangeTotal))?;
         correlations
@@ -554,6 +589,7 @@ impl<'source> HistogramSource<'source> {
             .validate_sum(
                 (0..bin_count + 2).map(|index| self.bin(index).centered),
                 samples,
+                resolution,
             )
             .map_err(|error| error.at(MomentLocation::IncludingFlowsTotal))?;
         let validate_covariance_sum = |total: Moment, end: usize| -> Result<()> {
@@ -566,7 +602,7 @@ impl<'source> HistogramSource<'source> {
                     sum.add_pair(moment.centered);
                 }
             }
-            sum.validate_total(total.centered)
+            sum.validate_total(total.centered, resolution)
         };
         if correlations.mode.records_every_in_range_pair(bin_count) {
             validate_covariance_sum(correlations.in_range_total, bin_count)
@@ -599,10 +635,14 @@ impl<'source> HistogramSource<'source> {
             .checked_add(source_samples)
             .ok_or(ObservableError::InvalidCount)?;
         let bin_count = target.bins.len();
+        let source_resolution = self.resolution();
+        let resolution = HistogramSource::Accumulator(target)
+            .resolution()
+            .max(source_resolution);
         for (index, incoming) in self.bins() {
             let location = MomentLocation::canonical_bin(index, bin_count);
             incoming
-                .validate(source_samples)
+                .validate(source_samples, source_resolution)
                 .map_err(|error| error.at(location).with_entries(incoming.entries))?;
             let merged = HistogramSource::Accumulator(target).bin(index).add(
                 incoming,
@@ -610,7 +650,7 @@ impl<'source> HistogramSource<'source> {
                 source_samples,
             )?;
             merged
-                .validate(samples)
+                .validate(samples, resolution)
                 .map_err(|error| error.at(location).with_entries(merged.entries))?;
         }
         HistogramSource::Accumulator(target).validate_merged_moments(self)?;
@@ -801,15 +841,26 @@ impl ObservableAccumulatorBundle {
                 .as_ref()
                 .ok_or(ObservableError::IncompatibleDefinition)?,
         )?;
+        let samples = delta.sample_count;
+        // See `CenteredMoment::rederived_second_moment`.
+        let scale_second = |raw: f64, centered: CenteredMoment, samples: usize| {
+            Ok::<_, ObservableError>(
+                centered
+                    .rederived_second_moment(raw, coefficient, samples)?
+                    .unwrap_or((raw * coefficient) * coefficient),
+            )
+        };
         let mut scaled = delta.clone();
         for histogram in &mut scaled.histograms {
             for bin in &mut histogram.bins {
                 bin.sum_weights *= coefficient;
-                bin.sum_weights_squared = (bin.sum_weights_squared * coefficient) * coefficient;
-                bin.centered = bin.centered.rescaled(coefficient);
+                bin.sum_weights_squared =
+                    scale_second(bin.sum_weights_squared, bin.centered, samples)?;
+                bin.centered = bin.centered.padded_rescaled(coefficient, samples)?;
             }
             for cross in &mut histogram.cross_moments {
-                cross.sum_products = (cross.sum_products * coefficient) * coefficient;
+                cross.sum_products =
+                    scale_second(cross.sum_products, cross.centered, cross.centered.count())?;
                 cross.centered = if coefficient == 0.0 {
                     CenteredMoment::default()
                 } else {
@@ -818,16 +869,25 @@ impl ObservableAccumulatorBundle {
             }
             for dyadic in &mut histogram.dyadic_moments {
                 dyadic.sum_weights_squared =
-                    (dyadic.sum_weights_squared * coefficient) * coefficient;
-                dyadic.centered = dyadic.centered.rescaled(coefficient);
+                    scale_second(dyadic.sum_weights_squared, dyadic.centered, samples)?;
+                dyadic.centered = dyadic.centered.padded_rescaled(coefficient, samples)?;
             }
-            histogram.in_range_sum_squared =
-                (histogram.in_range_sum_squared * coefficient) * coefficient;
-            histogram.including_flows_sum_squared =
-                (histogram.including_flows_sum_squared * coefficient) * coefficient;
-            histogram.in_range_centered = histogram.in_range_centered.rescaled(coefficient);
-            histogram.including_flows_centered =
-                histogram.including_flows_centered.rescaled(coefficient);
+            histogram.in_range_sum_squared = scale_second(
+                histogram.in_range_sum_squared,
+                histogram.in_range_centered,
+                samples,
+            )?;
+            histogram.including_flows_sum_squared = scale_second(
+                histogram.including_flows_sum_squared,
+                histogram.including_flows_centered,
+                samples,
+            )?;
+            histogram.in_range_centered = histogram
+                .in_range_centered
+                .padded_rescaled(coefficient, samples)?;
+            histogram.including_flows_centered = histogram
+                .including_flows_centered
+                .padded_rescaled(coefficient, samples)?;
         }
         self.merge_delta(&scaled)
     }
@@ -840,8 +900,10 @@ impl ObservableAccumulatorBundle {
     /// See [`Self::prepare_remove_delta`] to stage a removal.
     ///
     /// # Errors
-    /// Rejects incompatibility, count underflow and inconsistent residual statistics
-    /// before modifying any histogram. Rebuild from retained draws on precision loss.
+    /// Rejects incompatibility, count underflow and invalid residual statistics before
+    /// modifying any histogram. Residuals that cancellation, or removing draws that were
+    /// never merged, leaves invalid are reported as [`ObservableError::RebuildRequired`]:
+    /// rebuild from retained draws.
     pub fn remove_delta(&mut self, delta: &ObservableBatchDelta) -> Result<()> {
         self.prepare_remove_delta(delta)?.commit();
         Ok(())
@@ -880,10 +942,6 @@ impl ObservableAccumulatorBundle {
             {
                 return Err(ObservableError::IncompatibleDefinition);
             }
-            let samples = state
-                .total_sample_count()
-                .checked_sub(delta.sample_count)
-                .ok_or(ObservableError::InvalidCount)?;
             let update = if updates
                 .peek()
                 .is_some_and(|update| update.observable_index == index)
@@ -892,178 +950,7 @@ impl ObservableAccumulatorBundle {
             } else {
                 None
             };
-            let mut bins = BTreeMap::new();
-            for (index, bin) in state
-                .bins
-                .iter()
-                .chain([&state.underflow_bin, &state.overflow_bin])
-                .enumerate()
-            {
-                let incoming = update
-                    .and_then(|update| {
-                        update
-                            .bins
-                            .binary_search_by_key(&index, |bin| bin.index)
-                            .ok()
-                            .map(|position| &update.bins[position])
-                    })
-                    .map_or(
-                        BinTotals {
-                            sum: 0.0,
-                            square: 0.0,
-                            centered: CenteredMoment::default(),
-                            entries: 0,
-                            mitigated: 0,
-                        },
-                        |incoming| BinTotals {
-                            sum: incoming.sum_weights,
-                            square: incoming.sum_weights_squared,
-                            centered: incoming.centered,
-                            entries: incoming.entry_count,
-                            mitigated: incoming.mitigated_fill_count,
-                        },
-                    );
-                bins.insert(
-                    index,
-                    BinTotals::from(bin).remove(
-                        incoming,
-                        state.total_sample_count(),
-                        delta.sample_count,
-                    )?,
-                );
-            }
-            let mut cross = Vec::new();
-            for (left, row) in state.correlations.rows.iter().enumerate() {
-                for (offset, moment) in row.iter().enumerate() {
-                    let right = left + offset + 1;
-                    let incoming = update
-                        .and_then(|update| {
-                            update
-                                .cross_moments
-                                .binary_search_by_key(&(left, right), |moment| {
-                                    (moment.left, moment.right)
-                                })
-                                .ok()
-                                .map(|position| &update.cross_moments[position])
-                        })
-                        .map_or(Moment::default(), |incoming| {
-                            Moment::with_centered(incoming.sum_products, incoming.centered)
-                        });
-                    let value = moment.removed_joint(incoming)?;
-                    let left_bin = bins[&left];
-                    let right_bin = bins[&right];
-                    value
-                        .centered
-                        .validate_product(value.total(), value.centered.count())?;
-                    value
-                        .centered
-                        .validate_marginals(left_bin.centered, right_bin.centered, samples)
-                        .map_err(|_| ObservableError::RebuildRequired)?;
-                    cross.push((left, right, value));
-                }
-            }
-            let remaining_entries = |indices: Range<usize>| -> usize {
-                indices.map(|index| bins[&index].entries).sum()
-            };
-            let dyadic = state
-                .correlations
-                .aggregates
-                .iter()
-                .enumerate()
-                .map(|(index, aggregate)| {
-                    let node = index + 1;
-                    let incoming = update
-                        .and_then(|update| {
-                            update
-                                .dyadic_moments
-                                .binary_search_by_key(&node, |moment| moment.node)
-                                .ok()
-                                .map(|position| &update.dyadic_moments[position])
-                        })
-                        .map_or(Moment::default(), |incoming| {
-                            Moment::with_centered(incoming.sum_weights_squared, incoming.centered)
-                        });
-                    let value = Arithmetic::remove_scalar_moment(
-                        aggregate.moment,
-                        incoming,
-                        state.total_sample_count(),
-                        delta.sample_count,
-                        remaining_entries(aggregate.start..aggregate.end),
-                    )?;
-                    value
-                        .centered
-                        .validate_raw(value.first_sum(), value.total(), samples)?;
-                    value.centered.validate_sum(
-                        (aggregate.start..aggregate.end).map(|index| bins[&index].centered),
-                        samples,
-                    )?;
-                    Ok((node, value))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let in_range = Arithmetic::remove_scalar_moment(
-                state.correlations.in_range_total,
-                update.map_or(Moment::default(), |update| {
-                    Moment::with_centered(update.in_range_sum_squared, update.in_range_centered)
-                }),
-                state.total_sample_count(),
-                delta.sample_count,
-                remaining_entries(0..state.bins.len()),
-            )?;
-            let including_flows = Arithmetic::remove_scalar_moment(
-                state.correlations.including_flows_total,
-                update.map_or(Moment::default(), |update| {
-                    Moment::with_centered(
-                        update.including_flows_sum_squared,
-                        update.including_flows_centered,
-                    )
-                }),
-                state.total_sample_count(),
-                delta.sample_count,
-                remaining_entries(0..state.bins.len() + 2),
-            )?;
-            for moment in [in_range, including_flows] {
-                moment
-                    .centered
-                    .validate_raw(moment.first_sum(), moment.total(), samples)?;
-            }
-            in_range.centered.validate_sum(
-                (0..state.bins.len()).map(|index| bins[&index].centered),
-                samples,
-            )?;
-            including_flows.centered.validate_sum(
-                (0..state.bins.len() + 2).map(|index| bins[&index].centered),
-                samples,
-            )?;
-            let old_counts = HistogramSource::Accumulator(state).counters();
-            let new_counts = update.map_or([0; 3], |update| {
-                [
-                    update.statistics.in_range_entry_count,
-                    update.statistics.nan_value_count,
-                    update.statistics.mitigated_cluster_count,
-                ]
-            });
-            let mut counts = [0; 3];
-            for index in 0..3 {
-                counts[index] = old_counts[index]
-                    .checked_sub(new_counts[index])
-                    .ok_or(ObservableError::InvalidCount)?;
-            }
-            if samples == 0 && counts.iter().any(|&count| count != 0) {
-                return Err(ObservableError::InvalidCount);
-            }
-            prepared.push(HistogramRemoval {
-                samples,
-                bins,
-                cross,
-                dyadic,
-                in_range,
-                including_flows,
-                statistics: HistogramStatisticsSnapshot {
-                    in_range_entry_count: counts[0],
-                    nan_value_count: counts[1],
-                    mitigated_cluster_count: counts[2],
-                },
-            });
+            prepared.push(state.prepared_removal(update, delta.sample_count)?);
         }
         Ok(PreparedRawRemoval {
             receiver: self,
@@ -1073,6 +960,195 @@ impl ObservableAccumulatorBundle {
 }
 
 impl HistogramAccumulatorState {
+    /// Residual statistics after removing `update`, a delta of `removed_samples` draws;
+    /// see [`ObservableAccumulatorBundle::prepare_remove_delta`]. Residuals are checked
+    /// at the resolution of the residual histogram, as its later validation is, so an
+    /// accepted removal never leaves a state that fails validation.
+    fn prepared_removal(
+        &self,
+        update: Option<&HistogramDelta>,
+        removed_samples: usize,
+    ) -> Result<HistogramRemoval> {
+        let total_samples = self.total_sample_count();
+        let samples = total_samples
+            .checked_sub(removed_samples)
+            .ok_or(ObservableError::InvalidCount)?;
+        let bin_count = self.bins.len();
+        let mut bins = BTreeMap::new();
+        for (index, bin) in self
+            .bins
+            .iter()
+            .chain([&self.underflow_bin, &self.overflow_bin])
+            .enumerate()
+        {
+            let incoming = update
+                .and_then(|update| {
+                    update
+                        .bins
+                        .binary_search_by_key(&index, |bin| bin.index)
+                        .ok()
+                        .map(|position| &update.bins[position])
+                })
+                .map_or(
+                    BinTotals {
+                        sum: 0.0,
+                        square: 0.0,
+                        centered: CenteredMoment::default(),
+                        entries: 0,
+                        mitigated: 0,
+                    },
+                    |incoming| BinTotals {
+                        sum: incoming.sum_weights,
+                        square: incoming.sum_weights_squared,
+                        centered: incoming.centered,
+                        entries: incoming.entry_count,
+                        mitigated: incoming.mitigated_fill_count,
+                    },
+                );
+            bins.insert(
+                index,
+                BinTotals::from(bin).remove(incoming, total_samples, removed_samples)?,
+            );
+        }
+        let remaining_entries =
+            |indices: Range<usize>| -> usize { indices.map(|index| bins[&index].entries).sum() };
+        let in_range = Arithmetic::remove_scalar_moment(
+            self.correlations.in_range_total,
+            update.map_or(Moment::default(), |update| {
+                Moment::with_centered(update.in_range_sum_squared, update.in_range_centered)
+            }),
+            total_samples,
+            removed_samples,
+            remaining_entries(0..bin_count),
+        )?;
+        let including_flows = Arithmetic::remove_scalar_moment(
+            self.correlations.including_flows_total,
+            update.map_or(Moment::default(), |update| {
+                Moment::with_centered(
+                    update.including_flows_sum_squared,
+                    update.including_flows_centered,
+                )
+            }),
+            total_samples,
+            removed_samples,
+            remaining_entries(0..bin_count + 2),
+        )?;
+        let resolution = Resolution::of_total(including_flows.centered, samples);
+        // Residuals fail validation only after cancellation lost precision or after
+        // removing draws that were never merged; either way only a rebuild recovers.
+        let rebuild = |_| ObservableError::RebuildRequired;
+        for value in bins.values() {
+            value.validate(samples, resolution).map_err(rebuild)?;
+        }
+        let mut cross = Vec::new();
+        for (left, row) in self.correlations.rows.iter().enumerate() {
+            for (offset, moment) in row.iter().enumerate() {
+                let right = left + offset + 1;
+                let incoming = update
+                    .and_then(|update| {
+                        update
+                            .cross_moments
+                            .binary_search_by_key(&(left, right), |moment| {
+                                (moment.left, moment.right)
+                            })
+                            .ok()
+                            .map(|position| &update.cross_moments[position])
+                    })
+                    .map_or(Moment::default(), |incoming| {
+                        Moment::with_centered(incoming.sum_products, incoming.centered)
+                    });
+                let value = Arithmetic::remove_joint_moment(*moment, incoming)?;
+                value
+                    .centered
+                    .validate_product_with(value.total(), value.centered.count(), resolution)
+                    .and_then(|()| {
+                        value.centered.validate_marginals(
+                            bins[&left].centered,
+                            bins[&right].centered,
+                            samples,
+                            resolution,
+                        )
+                    })
+                    .map_err(rebuild)?;
+                cross.push((left, right, value));
+            }
+        }
+        let validate_scalar = |moment: Moment, parts: Range<usize>| {
+            moment
+                .centered
+                .validate_raw_with(moment.first_sum(), moment.total(), samples, resolution)
+                .and_then(|()| {
+                    moment.centered.validate_sum(
+                        parts.map(|index| bins[&index].centered),
+                        samples,
+                        resolution,
+                    )
+                })
+                .map_err(rebuild)
+        };
+        let dyadic = self
+            .correlations
+            .aggregates
+            .iter()
+            .enumerate()
+            .map(|(index, aggregate)| {
+                let node = index + 1;
+                let incoming = update
+                    .and_then(|update| {
+                        update
+                            .dyadic_moments
+                            .binary_search_by_key(&node, |moment| moment.node)
+                            .ok()
+                            .map(|position| &update.dyadic_moments[position])
+                    })
+                    .map_or(Moment::default(), |incoming| {
+                        Moment::with_centered(incoming.sum_weights_squared, incoming.centered)
+                    });
+                let value = Arithmetic::remove_scalar_moment(
+                    aggregate.moment,
+                    incoming,
+                    total_samples,
+                    removed_samples,
+                    remaining_entries(aggregate.start..aggregate.end),
+                )?;
+                validate_scalar(value, aggregate.start..aggregate.end)?;
+                Ok((node, value))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        validate_scalar(in_range, 0..bin_count)?;
+        validate_scalar(including_flows, 0..bin_count + 2)?;
+        let old_counts = HistogramSource::Accumulator(self).counters();
+        let new_counts = update.map_or([0; 3], |update| {
+            [
+                update.statistics.in_range_entry_count,
+                update.statistics.nan_value_count,
+                update.statistics.mitigated_cluster_count,
+            ]
+        });
+        let mut counts = [0; 3];
+        for index in 0..3 {
+            counts[index] = old_counts[index]
+                .checked_sub(new_counts[index])
+                .ok_or(ObservableError::InvalidCount)?;
+        }
+        if samples == 0 && counts.iter().any(|&count| count != 0) {
+            return Err(ObservableError::InvalidCount);
+        }
+        Ok(HistogramRemoval {
+            samples,
+            bins,
+            cross,
+            dyadic,
+            in_range,
+            including_flows,
+            statistics: HistogramStatisticsSnapshot {
+                in_range_entry_count: counts[0],
+                nan_value_count: counts[1],
+                mitigated_cluster_count: counts[2],
+            },
+        })
+    }
+
     pub(crate) fn validate_accumulator_merge(&self, other: &Self) -> Result<()> {
         self.validate_raw_moments()?;
         other.validate_raw_moments()?;
@@ -1121,11 +1197,19 @@ impl HistogramAccumulatorState {
         }
         HistogramSource::Accumulator(self).validate_moments()
     }
+
+    pub(crate) fn validate_accumulator_rescale(&self, factor: f64) -> Result<()> {
+        HistogramSource::Accumulator(self).validate_rescale(factor)
+    }
 }
 
 impl HistogramSnapshot {
     pub(crate) fn validate_snapshot_moments(&self) -> Result<()> {
         HistogramSource::Snapshot(self).validate_moments()
+    }
+
+    pub(crate) fn validate_snapshot_rescale(&self, factor: f64) -> Result<()> {
+        HistogramSource::Snapshot(self).validate_rescale(factor)
     }
 
     pub(crate) fn validate_raw_merge(&self, other: &Self) -> Result<()> {
@@ -1147,6 +1231,8 @@ impl HistogramSnapshot {
             right.sort_by_key(|bin| bin.bin_id);
         }
         let bin_count = self.bins.len();
+        let left_resolution = HistogramSource::Snapshot(self).resolution();
+        let right_resolution = HistogramSource::Snapshot(other).resolution();
         for (index, (left, right)) in left
             .into_iter()
             .chain([&self.underflow_bin, &self.overflow_bin])
@@ -1158,17 +1244,18 @@ impl HistogramSnapshot {
             .enumerate()
         {
             let location = MomentLocation::canonical_bin(index, bin_count);
-            let validate = |totals: BinTotals, samples| {
+            let validate = |totals: BinTotals, samples, resolution| {
                 totals
-                    .validate(samples)
+                    .validate(samples, resolution)
                     .map_err(|error| error.at(location).with_entries(totals.entries))
             };
             let (left, right) = (BinTotals::from(left), BinTotals::from(right));
-            validate(left, self.sample_count)?;
-            validate(right, other.sample_count)?;
+            validate(left, self.sample_count, left_resolution)?;
+            validate(right, other.sample_count, right_resolution)?;
             validate(
                 left.add(right, self.sample_count, other.sample_count)?,
                 samples,
+                left_resolution.max(right_resolution),
             )?;
         }
         HistogramSource::Snapshot(self)
@@ -1252,24 +1339,32 @@ mod tests {
         ObservableBundleDefinition::new(&settings).unwrap()
     }
 
-    fn draw(definition: &ObservableBundleDefinition, weight: f64) -> ObservableSample {
+    /// One draw filling each in-range bin `index` with `weight`.
+    fn sample(definition: &ObservableBundleDefinition, bins: &[(usize, f64)]) -> ObservableSample {
         ObservableSample::new(
             definition,
             vec![HistogramSample {
                 observable_index: 0,
-                bins: vec![BinContribution {
-                    index: 0,
-                    weight,
-                    entry_count: 1,
-                    mitigated_fill_count: 0,
-                }],
+                bins: bins
+                    .iter()
+                    .map(|&(index, weight)| BinContribution {
+                        index,
+                        weight,
+                        entry_count: 1,
+                        mitigated_fill_count: 0,
+                    })
+                    .collect(),
                 statistics: HistogramStatisticsSnapshot {
-                    in_range_entry_count: 1,
+                    in_range_entry_count: bins.len(),
                     ..HistogramStatisticsSnapshot::default()
                 },
             }],
         )
         .unwrap()
+    }
+
+    fn draw(definition: &ObservableBundleDefinition, weight: f64) -> ObservableSample {
+        sample(definition, &[(0, weight)])
     }
 
     fn batch(definition: &ObservableBundleDefinition, weights: &[f64]) -> ObservableBatchDelta {
@@ -1280,6 +1375,86 @@ mod tests {
                 .unwrap();
         }
         worker.take_delta()
+    }
+
+    /// A batch of `draws`, each filling its in-range bins; see [`sample`].
+    fn batch_of(
+        definition: &ObservableBundleDefinition,
+        draws: &[&[(usize, f64)]],
+    ) -> ObservableBatchDelta {
+        let mut worker = definition.worker();
+        for bins in draws {
+            worker
+                .accumulate_contribution(&sample(definition, bins))
+                .unwrap();
+        }
+        worker.take_delta()
+    }
+
+    #[test]
+    fn removing_every_joint_draw_restores_an_empty_pair_exactly() {
+        let definition = definition();
+        let first = batch_of(
+            &definition,
+            &[&[(0, 0.1), (1, 0.3)], &[(0, 0.7), (1, 0.11)]],
+        );
+        let second = batch_of(&definition, &[&[(0, 0.13), (1, 0.17)]]);
+        let product =
+            |delta: &ObservableBatchDelta| delta.histograms[0].cross_moments[0].sum_products;
+        // Removing both batches leaves a raw product residual, not zero.
+        let (left, right) = (product(&first), product(&second));
+        assert_ne!(((left + right) - left) - right, 0.0);
+        let mut receiver = definition.accumulator();
+        receiver.merge_delta(&first).unwrap();
+        receiver.merge_delta(&second).unwrap();
+        receiver.remove_delta(&first).unwrap();
+        receiver.remove_delta(&second).unwrap();
+        assert_eq!(
+            receiver.histograms["x"].correlations.rows[0][0],
+            Moment::default()
+        );
+        receiver.validate_raw_state().unwrap();
+    }
+
+    #[test]
+    fn removal_is_checked_at_the_resolution_of_its_residual() {
+        // Removing the normal draw cancels the total to zero, while bin 1 keeps its tiny
+        // draw: consistent beside the removed draw, not on its own.
+        let definition = definition();
+        let normal = batch_of(&definition, &[&[(0, 1.0)]]);
+        let mut receiver = definition.accumulator();
+        receiver.merge_delta(&normal).unwrap();
+        receiver
+            .merge_delta(&batch_of(&definition, &[&[(1, 1e-163)]]))
+            .unwrap();
+        let before = receiver.snapshot_bundle();
+        // An accepted removal leaves a valid state; a rejected one changes nothing.
+        match receiver.remove_delta(&normal) {
+            Ok(()) => receiver.validate_raw_state().unwrap(),
+            Err(error) => {
+                assert!(matches!(error, ObservableError::RebuildRequired), "{error}");
+                assert_eq!(receiver.snapshot_bundle(), before);
+            }
+        }
+    }
+
+    #[test]
+    fn removal_cancellation_requires_a_rebuild() {
+        // Removing 1e8 cancels the square of the remaining draw 1.0 to zero, checked in
+        // its bin, or in the totals when the draws fill different bins.
+        let definition = definition();
+        let large = batch_of(&definition, &[&[(0, 1e8)]]);
+        for bin in [0, 1] {
+            let mut receiver = definition.accumulator();
+            receiver.merge_delta(&large).unwrap();
+            receiver
+                .merge_delta(&batch_of(&definition, &[&[(bin, 1.0)]]))
+                .unwrap();
+            let before = receiver.snapshot_bundle();
+            let error = receiver.remove_delta(&large).unwrap_err();
+            assert!(matches!(error, ObservableError::RebuildRequired), "{error}");
+            assert_eq!(receiver.snapshot_bundle(), before);
+        }
     }
 
     #[test]

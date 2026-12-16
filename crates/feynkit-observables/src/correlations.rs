@@ -250,6 +250,84 @@ pub struct CenteredMoment {
     co_moment: f64,
 }
 
+/// Histogram-relative validation floor. Consistency checks tolerate discrepancies below
+/// [`Self::RELATIVE`] times the root sum of squares of a histogram's per-draw totals,
+/// and treat the spread of draws that small as unresolved. Such draws cannot matter next
+/// to the rest of the histogram, while their moments may have lost precision to
+/// underflow, notably spread lost before an expanding rescale, or to flush-to-zero; see
+/// [`crate::FloatEnvironment`]. Reported moments are unchanged. A histogram whose draws
+/// are all that small gets a floor that underflows to zero, so its checks rely on the
+/// subnormal allowances of [`CenteredMoment`] alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Resolution {
+    /// Floor for a sum of weights.
+    sum: f64,
+}
+
+impl Resolution {
+    /// The relative floor η. Spread lost to underflow is at most one subnormal spacing
+    /// per draw, which the floor covers whenever typical per-draw totals exceed about
+    /// 2e-62, in any units and after any rescale. A 1% discrepancy remains detectable in
+    /// every bin above 1e-98 of the totals; physical distributions span far fewer orders
+    /// of magnitude.
+    pub(crate) const RELATIVE: f64 = 1e-100;
+
+    /// No floor, for a population checked without its histogram.
+    pub(crate) const NONE: Self = Self { sum: 0.0 };
+
+    /// The floor of a histogram whose per-draw totals over `samples` draws are `total`.
+    /// An invalid total yields no floor; its own checks reject it.
+    pub(crate) fn of_total(total: CenteredMoment, samples: usize) -> Self {
+        let Ok(total) = total.padded(samples) else {
+            return Self::NONE;
+        };
+        // The root sum of squared totals, sqrt(co + N·mean²), within a factor of √2
+        // and without overflow. A negative co-moment yields NaN, which `max` skips.
+        let scale = total
+            .co_moment
+            .sqrt()
+            .max((samples as f64).sqrt() * total.mean_left.abs());
+        if scale.is_finite() {
+            Self {
+                sum: Self::RELATIVE * scale,
+            }
+        } else {
+            Self::NONE
+        }
+    }
+
+    /// The floor after scaling every draw by `factor`.
+    #[must_use]
+    pub(crate) fn rescaled(self, factor: f64) -> Self {
+        Self {
+            sum: self.sum * factor.abs(),
+        }
+    }
+
+    /// The larger floor, for populations combining two histograms.
+    #[must_use]
+    pub(crate) fn max(self, other: Self) -> Self {
+        Self {
+            sum: self.sum.max(other.sum),
+        }
+    }
+
+    /// Floor for a sum of weights, or for a root sum of squares.
+    fn sum(self) -> f64 {
+        self.sum
+    }
+
+    /// Floor for a mean over `count` draws.
+    fn mean(self, count: usize) -> f64 {
+        self.sum / count.max(1) as f64
+    }
+
+    /// Floor for a spread or a raw sum of squares or products: that of draws at the floor.
+    fn square(self) -> f64 {
+        self.sum * self.sum
+    }
+}
+
 impl CenteredMoment {
     /// One observation of a scalar. See the type example; ingestion validates finiteness.
     pub fn from_value(value: f64) -> Self {
@@ -460,11 +538,29 @@ impl CenteredMoment {
             .checked_sub(other.count)
             .ok_or(ObservableError::InvalidCount)?;
         let other = other.padded(self.count)?;
-        let spread_scale =
-            (self.co_moment.abs().max(other.co_moment.abs()) / self.count.max(1) as f64).sqrt();
-        if !Self::agrees(self.mean_left, other.mean_left, spread_scale, self.count)
-            || !Self::agrees(self.mean_right, other.mean_right, spread_scale, self.count)
-            || !Self::agrees(self.co_moment, other.co_moment, 0.0, self.count)
+        let spread =
+            Self::square_bound(self.co_moment.abs().max(other.co_moment.abs()), self.count);
+        let spread_scale = (spread / self.count.max(1) as f64).sqrt();
+        let co_moment_tolerance = Self::tolerance(
+            self.co_moment,
+            other.co_moment,
+            0.0,
+            self.count,
+            Self::subnormal_roundoff(self.count),
+        );
+        if !Self::agrees(
+            self.mean_left,
+            other.mean_left,
+            spread_scale,
+            self.count,
+            0.0,
+        ) || !Self::agrees(
+            self.mean_right,
+            other.mean_right,
+            spread_scale,
+            self.count,
+            0.0,
+        ) || !Self::agrees_within(self.co_moment, other.co_moment, co_moment_tolerance)
         {
             return Err(ObservableError::RebuildRequired);
         }
@@ -486,11 +582,48 @@ impl CenteredMoment {
         }
     }
 
-    fn agrees(actual: f64, expected: f64, scale: f64, count: usize) -> bool {
+    /// Scale the draws of this state after including the zero draws of `samples`.
+    /// Zero padding then rounds at the magnitude the moments were validated at, for every
+    /// moment of the same draws, so a spread that underflowed is lost consistently instead
+    /// of being resolved for some moments after an expanding factor. See [`Self::rescaled`].
+    ///
+    /// # Errors
+    /// Rejects a state with more draws than `samples`.
+    pub(crate) fn padded_rescaled(self, factor: f64, samples: usize) -> Result<Self> {
+        Ok(self.padded(samples)?.rescaled(factor))
+    }
+
+    /// Re-derive a raw second moment `Σ xᵢyᵢ` of this state's draws, padded to `samples`,
+    /// when scaling by `factor` cannot scale it faithfully. Products that underflowed
+    /// before scaling cannot be restored: each lost at most half a subnormal spacing,
+    /// which an expanding factor would raise above the subnormal allowance of
+    /// [`Self::validate_raw`] and [`Self::validate_product`]. A raw moment that such
+    /// losses can dominate is replaced by the value implied by the scaled centered
+    /// state. Validation before scaling bounds the replacement by `samples` subnormal
+    /// spacings times `factor²`. `None` means plain scaling by `factor²` is faithful.
+    pub(crate) fn rederived_second_moment(
+        self,
+        raw: f64,
+        factor: f64,
+        samples: usize,
+    ) -> Result<Option<f64>> {
+        // Below this magnitude half a spacing per product exceeds the 64ε relative
+        // allowance per product of the raw moment.
+        let underflow_dominated = f64::from_bits(1) / (128.0 * f64::EPSILON);
+        if factor.abs() <= 1.0 || raw.abs() >= underflow_dominated {
+            return Ok(None);
+        }
+        let centered = self.padded_rescaled(factor, samples)?;
+        Ok(Some(
+            centered.co_moment + (centered.mean_left * samples as f64) * centered.mean_right,
+        ))
+    }
+
+    fn agrees(actual: f64, expected: f64, scale: f64, count: usize, floor: f64) -> bool {
         Self::agrees_within(
             actual,
             expected,
-            Self::tolerance(actual, expected, scale, count, 0.0),
+            Self::tolerance(actual, expected, scale, count, floor),
         )
     }
 
@@ -534,9 +667,19 @@ impl CenteredMoment {
     /// subnormal spacing, and subnormal sums lie exactly on that uniform lattice. For N
     /// draws the raw path rounds up to N products; the centered path rounds up to N−1
     /// merge corrections (including zero padding) and the final mean-product term.
-    /// One spacing per product therefore covers both paths. See [`Self::validate_raw`].
+    /// One spacing per product therefore covers both paths. The same allowance bounds
+    /// what `products` squares lose to underflow; see [`Self::square_bound`].
     pub(crate) fn subnormal_roundoff(products: usize) -> f64 {
         products as f64 * f64::from_bits(1)
+    }
+
+    /// Validation-only upper bound on the exact sum of `terms` squares from their rounded
+    /// sum. Squares below half a subnormal spacing round to zero, so draws smaller than
+    /// about `sqrt(f64::from_bits(1))` ≈ 2.2e-162 leave no trace in `square`. Rounding
+    /// that scales with such draws is bounded through this allowance, never by an
+    /// underflowed zero. Reported moments are unchanged.
+    fn square_bound(square: f64, terms: usize) -> f64 {
+        square + Self::subnormal_roundoff(terms)
     }
 
     /// Check raw reporting sums against the authoritative scalar centered state.
@@ -545,11 +688,30 @@ impl CenteredMoment {
     /// so both sums must be accumulated with gradual underflow. Under flush-to-zero the
     /// dropped subnormal products are reported, not tolerated; see [`crate::FloatEnvironment`].
     ///
+    /// The sum is compared within rounding proportional to `samples · Σ|w|`, which covers
+    /// the subnormal lattice rounding of a padded mean as well. `Σ|w|` is bounded by
+    /// `sqrt(samples · Σw²)`, allowing one subnormal spacing per draw for squares lost to
+    /// underflow: when every square underflowed, the draws are unresolved below about
+    /// 2.2e-162, and the sum check cannot detect discrepancies below roughly
+    /// `3e-176 · samples²`.
+    ///
     /// # Errors
     /// Rejects malformed counters and nonfinite/negative squares as
     /// [`ObservableError::InvalidMoments`], and inconsistent reporting sums as
     /// [`ObservableError::InconsistentMoments`].
     pub fn validate_raw(self, sum: f64, square: f64, samples: usize) -> Result<()> {
+        self.validate_raw_with(sum, square, samples, Resolution::NONE)
+    }
+
+    /// [`Self::validate_raw`] for a population of a histogram with `resolution`, below
+    /// which discrepancies, including flushed subnormal products, are tolerated.
+    pub(crate) fn validate_raw_with(
+        self,
+        sum: f64,
+        square: f64,
+        samples: usize,
+        resolution: Resolution,
+    ) -> Result<()> {
         let centered = self.padded(samples)?;
         if centered.mean_left != centered.mean_right || centered.co_moment < 0.0 || square < 0.0 {
             return Err(ObservableError::InvalidMoments);
@@ -562,8 +724,18 @@ impl CenteredMoment {
         {
             return Err(ObservableError::InvalidMoments);
         }
-        let cancellation_scale = square.sqrt() * (samples as f64).sqrt();
-        let sum_tolerance = Self::tolerance(sum, expected_sum, cancellation_scale, samples, 0.0);
+        // Merging rounds each mean by at most half its spacing plus ε times its operands,
+        // so both paths differ by at most about ε·samples·Σ|w| plus samples² subnormal
+        // spacings, which the 64ε slack absorbs.
+        let cancellation_scale =
+            Self::square_bound(square, samples).sqrt() * (samples as f64).sqrt();
+        let sum_tolerance = Self::tolerance(
+            sum,
+            expected_sum,
+            cancellation_scale,
+            samples,
+            resolution.sum(),
+        );
         if !Self::agrees_within(sum, expected_sum, sum_tolerance) {
             return Err(centered.mismatch(
                 samples,
@@ -578,7 +750,7 @@ impl CenteredMoment {
             expected_square,
             0.0,
             samples,
-            Self::subnormal_roundoff(samples),
+            Self::subnormal_roundoff(samples).max(resolution.square()),
         );
         if !Self::agrees_within(square, expected_square, square_tolerance) {
             return Err(centered.mismatch(
@@ -598,18 +770,34 @@ impl CenteredMoment {
     /// Rejects malformed counts and nonfinite products as [`ObservableError::InvalidMoments`],
     /// and inconsistent raw reporting state as [`ObservableError::InconsistentMoments`].
     pub fn validate_product(self, product: f64, samples: usize) -> Result<()> {
+        self.validate_product_with(product, samples, Resolution::NONE)
+    }
+
+    /// [`Self::validate_product`] for a joint population of a histogram with `resolution`,
+    /// below which discrepancies are tolerated.
+    pub(crate) fn validate_product_with(
+        self,
+        product: f64,
+        samples: usize,
+        resolution: Resolution,
+    ) -> Result<()> {
         let centered = self.padded(samples)?;
         let centering = (centered.mean_left * samples as f64) * centered.mean_right;
         let expected = centered.co_moment + centering;
         if !product.is_finite() || !expected.is_finite() {
             return Err(ObservableError::InvalidMoments);
         }
+        // A subnormal mean is exact only to the lattice, within a spacing per merge, and
+        // the centering multiplies that error by `samples` times the other mean.
+        let largest_mean = centered.mean_left.abs().max(centered.mean_right.abs());
+        let lattice =
+            Self::subnormal_roundoff(samples) * (samples as f64).mul_add(largest_mean, 1.0);
         let tolerance = Self::tolerance(
             product,
             expected,
             centered.co_moment.abs().max(centering.abs()),
             samples,
-            Self::subnormal_roundoff(samples),
+            lattice.max(resolution.square()),
         );
         if !Self::agrees_within(product, expected, tolerance) {
             return Err(centered.mismatch(
@@ -623,8 +811,14 @@ impl CenteredMoment {
         Ok(())
     }
 
-    pub(crate) fn validate_marginals(self, left: Self, right: Self, samples: usize) -> Result<()> {
-        let pair = self.population(left, right, samples)?;
+    pub(crate) fn validate_marginals(
+        self,
+        left: Self,
+        right: Self,
+        samples: usize,
+        resolution: Resolution,
+    ) -> Result<()> {
+        let pair = self.population(left, right, samples, resolution)?;
         let left = left.padded(samples)?;
         let right = right.padded(samples)?;
         if left.co_moment < 0.0 || right.co_moment < 0.0 {
@@ -632,13 +826,15 @@ impl CenteredMoment {
         }
         let scale_left = (left.co_moment / samples.max(1) as f64).sqrt();
         let scale_right = (right.co_moment / samples.max(1) as f64).sqrt();
-        let bound = left.spread_upper_bound().sqrt() * right.spread_upper_bound().sqrt();
+        let bound = left.spread_upper_bound(resolution).sqrt()
+            * right.spread_upper_bound(resolution).sqrt();
         let tolerance = 128.0 * f64::EPSILON * samples.max(1) as f64 * bound;
         for (actual, expected, scale) in [
             (pair.mean_left, left.mean_left, scale_left),
             (pair.mean_right, right.mean_left, scale_right),
         ] {
-            let mean_tolerance = Self::tolerance(actual, expected, scale, samples, 0.0);
+            let mean_tolerance =
+                Self::tolerance(actual, expected, scale, samples, resolution.mean(samples));
             if !Self::agrees_within(actual, expected, mean_tolerance) {
                 return Err(pair.mismatch(
                     samples,
@@ -661,16 +857,19 @@ impl CenteredMoment {
         Ok(())
     }
 
-    /// Validation-only upper bound when a spread can have rounded to zero through
-    /// underflow. The reported scalar variance remains unchanged. A mean whose
-    /// representable spacing has a nonzero square distinguishes a resolved
-    /// constant from a potentially underflowed fluctuating population.
-    pub(crate) fn spread_upper_bound(self) -> f64 {
-        if self.co_moment == 0.0 && !self.is_resolved_constant() {
-            f64::from_bits(1)
-        } else {
+    /// Validation-only upper bound on the spread of this padded population, whose
+    /// squared deviations can have underflowed whether or not some spread remains; see
+    /// [`Self::square_bound`]. The spread of draws below `resolution` is unresolved.
+    /// The reported scalar variance remains unchanged. A mean whose representable
+    /// spacing has a nonzero square distinguishes a resolved constant, which loses
+    /// nothing, from a potentially underflowed fluctuating population.
+    pub(crate) fn spread_upper_bound(self, resolution: Resolution) -> f64 {
+        let spread = if self.is_resolved_constant() {
             self.co_moment
-        }
+        } else {
+            Self::square_bound(self.co_moment, self.count)
+        };
+        spread + resolution.square()
     }
 
     fn is_resolved_constant(self) -> bool {
@@ -686,6 +885,7 @@ impl CenteredMoment {
         self,
         parts: impl Iterator<Item = Self>,
         samples: usize,
+        resolution: Resolution,
     ) -> Result<()> {
         let total = self.padded(samples)?;
         let mut expected = 0.0;
@@ -699,7 +899,7 @@ impl CenteredMoment {
             if part.co_moment < 0.0 {
                 return Err(ObservableError::InvalidMoments);
             }
-            let spread = part.spread_upper_bound().sqrt();
+            let spread = part.spread_upper_bound(resolution).sqrt();
             expected += part.mean_left;
             scale += part.mean_left.abs() + spread / (samples.max(1) as f64).sqrt();
             sum_spreads += spread;
@@ -707,7 +907,8 @@ impl CenteredMoment {
             varying |= part.co_moment > 0.0;
             components += 1;
         }
-        let tolerance = 64.0 * f64::EPSILON * (samples as f64 + components as f64) * scale;
+        let tolerance = (64.0 * f64::EPSILON * (samples as f64 + components as f64))
+            .mul_add(scale, resolution.mean(samples));
         if !expected.is_finite() || !scale.is_finite() {
             return Err(ObservableError::InvalidMoments);
         }
@@ -731,7 +932,8 @@ impl CenteredMoment {
         };
         let spread_tolerance =
             64.0 * f64::EPSILON * (samples as f64 + components as f64) * arithmetic_scale
-                + f64::from_bits(1).sqrt() * (components as f64 + 1.0);
+                + f64::from_bits(1).sqrt() * (components as f64 + 1.0)
+                + resolution.sum();
         let minimum_spread = (largest_spread - (sum_spreads - largest_spread)).max(0.0);
         for (violated, bound) in [
             (total_spread > sum_spreads + spread_tolerance, sum_spreads),
@@ -759,32 +961,34 @@ impl CenteredMoment {
     /// determined by its two inverse-weighted means, without subtracting large
     /// raw moments. Between-group and within-group variance budgets validate
     /// this decomposition. Ambiguous cancellation is reported, not set to zero.
-    pub(crate) fn population(self, left: Self, right: Self, samples: usize) -> Result<Self> {
+    pub(crate) fn population(
+        self,
+        left: Self,
+        right: Self,
+        samples: usize,
+        resolution: Resolution,
+    ) -> Result<Self> {
         self.validate()?;
         let left = left.padded(samples)?;
         let right = right.padded(samples)?;
         let remaining = samples
             .checked_sub(self.count)
             .ok_or(ObservableError::InvalidCount)?;
-        let left_available = self.subset_spread(left, self.mean_left, samples)?;
-        let right_available = self.subset_spread(right, self.mean_right, samples)?;
+        let left_available = self.subset_spread(left, self.mean_left, samples, resolution)?;
+        let right_available = self.subset_spread(right, self.mean_right, samples, resolution)?;
         let bound = left_available.sqrt() * right_available.sqrt();
         let tolerance = 128.0 * f64::EPSILON * samples.max(1) as f64 * bound;
         if self.co_moment.abs() > bound + tolerance {
             return Err(ObservableError::InvalidMoments);
         }
         if remaining == 0 {
-            if !Self::agrees(
-                self.mean_left,
-                left.mean_left,
-                (left.co_moment / samples.max(1) as f64).sqrt(),
-                samples,
-            ) || !Self::agrees(
-                self.mean_right,
-                right.mean_left,
-                (right.co_moment / samples.max(1) as f64).sqrt(),
-                samples,
-            ) {
+            let floor = resolution.mean(samples);
+            let agrees_with = |joint_mean: f64, marginal: Self| {
+                let spread = marginal.spread_upper_bound(resolution);
+                let scale = (spread / samples.max(1) as f64).sqrt();
+                Self::agrees(joint_mean, marginal.mean_left, scale, samples, floor)
+            };
+            if !agrees_with(self.mean_left, left) || !agrees_with(self.mean_right, right) {
                 return Err(ObservableError::InvalidMoments);
             }
             return Ok(Self {
@@ -796,18 +1000,16 @@ impl CenteredMoment {
         let ratio = self.count as f64 / remaining as f64;
         let mut mean_left = (left.mean_left - self.mean_left).mul_add(ratio, left.mean_left);
         let mut mean_right = (right.mean_left - self.mean_right).mul_add(ratio, right.mean_left);
-        let error_left = 64.0
-            * f64::EPSILON
-            * (1.0 + ratio)
-            * (left.mean_left.abs()
-                + self.mean_left.abs()
-                + left.spread_upper_bound().sqrt() / (samples.max(1) as f64).sqrt());
-        let error_right = 64.0
-            * f64::EPSILON
-            * (1.0 + ratio)
-            * (right.mean_left.abs()
-                + self.mean_right.abs()
-                + right.spread_upper_bound().sqrt() / (samples.max(1) as f64).sqrt());
+        // Reconstruction error of a complement mean, given an upper bound on its spread.
+        let mean_error = |marginal: Self, joint_mean: f64, spread: f64| {
+            64.0 * f64::EPSILON
+                * (1.0 + ratio)
+                * (marginal.mean_left.abs()
+                    + joint_mean.abs()
+                    + spread.sqrt() / (samples.max(1) as f64).sqrt())
+        };
+        let error_left = mean_error(left, self.mean_left, left.spread_upper_bound(resolution));
+        let error_right = mean_error(right, self.mean_right, right.spread_upper_bound(resolution));
         if left.is_resolved_constant() || right.is_resolved_constant() {
             if (left.is_resolved_constant()
                 && left.mean_left != 0.0
@@ -837,6 +1039,11 @@ impl CenteredMoment {
             * ((mean_right - self.mean_right) * self.count as f64);
         let co_moment = self.co_moment + remainder_cross + correction;
         if ambiguous_singleton {
+            // Only the represented spreads enter: the allowances of `spread_upper_bound`
+            // mark draws below about 2.2e-162 or below the histogram resolution, whose
+            // effect on the covariance is underflow rather than resolvable ambiguity.
+            let error_left = mean_error(left, self.mean_left, left.co_moment);
+            let error_right = mean_error(right, self.mean_right, right.co_moment);
             let uncertainty = remaining as f64
                 * (mean_left.abs() * error_right
                     + mean_right.abs() * error_left
@@ -845,7 +1052,12 @@ impl CenteredMoment {
                     * ((mean_left - self.mean_left).abs() * error_right
                         + (mean_right - self.mean_right).abs() * error_left
                         + error_left * error_right);
-            if co_moment.abs() <= uncertainty {
+            // An ambiguity within the subnormal lattice, including one whose products
+            // underflowed to zero, or below the histogram resolution, cannot move the
+            // covariance beyond the floor of the product check, so it does not require
+            // a rebuild.
+            let irrelevant = Self::subnormal_roundoff(samples).max(resolution.square());
+            if co_moment.abs() <= uncertainty && uncertainty > irrelevant {
                 return Err(ObservableError::RebuildRequired);
             }
         }
@@ -855,15 +1067,22 @@ impl CenteredMoment {
     /// Upper bound on the spread available within the joint/complement partition
     /// after removing its between-group spread. Mean-reconstruction roundoff is
     /// propagated into this validation bound, never into stored moments.
-    fn subset_spread(self, marginal: Self, joint_mean: f64, samples: usize) -> Result<f64> {
+    fn subset_spread(
+        self,
+        marginal: Self,
+        joint_mean: f64,
+        samples: usize,
+        resolution: Resolution,
+    ) -> Result<f64> {
         if marginal.co_moment < 0.0 {
             return Err(ObservableError::InvalidMoments);
         }
         let remaining = samples
             .checked_sub(self.count)
             .ok_or(ObservableError::InvalidCount)?;
+        let spread = marginal.spread_upper_bound(resolution);
         if remaining == 0 || self.count == 0 {
-            return Ok(marginal.spread_upper_bound());
+            return Ok(spread);
         }
         let difference = joint_mean - marginal.mean_left;
         let between =
@@ -873,10 +1092,12 @@ impl CenteredMoment {
             128.0 * f64::EPSILON * samples.max(1) as f64 * marginal.co_moment.max(between)
                 + (self.count as f64 * (samples as f64 / remaining as f64))
                     * (2.0 * difference.abs() * mean_error + mean_error * mean_error);
-        if !between.is_finite() || between > marginal.co_moment + tolerance {
+        // The between-group spread is computed from means, which survive where the
+        // squared deviations of the marginal underflowed: compare it with the bound.
+        if !between.is_finite() || between > spread + tolerance {
             return Err(ObservableError::InvalidMoments);
         }
-        Ok((marginal.spread_upper_bound() - between).max(0.0) + tolerance)
+        Ok((spread - between).max(0.0) + tolerance)
     }
 
     /// Variance of the estimated scalar mean, including implicit zero draws.
@@ -955,11 +1176,16 @@ impl CovarianceMatrixSum {
     }
 
     /// Compare the recorded total with the matrix sum, allowing accumulated rounding
-    /// of every term, of the per-draw totals, and of subnormal products.
+    /// of every term, of the per-draw totals, and of subnormal products, and the
+    /// unresolved spread below `resolution` of every term and of the total.
     ///
     /// # Errors
     /// Rejects a malformed total or one contradicting the recorded covariance matrix.
-    pub(crate) fn validate_total(self, total: CenteredMoment) -> Result<()> {
+    pub(crate) fn validate_total(
+        self,
+        total: CenteredMoment,
+        resolution: Resolution,
+    ) -> Result<()> {
         let total = total.padded(self.samples)?;
         let samples = self.samples as f64;
         let expected = 2.0f64.mul_add(
@@ -970,7 +1196,8 @@ impl CovarianceMatrixSum {
             + total.co_moment.abs()
             + (samples * self.absolute_mean_sum) * self.absolute_mean_sum;
         let tolerance = 64.0 * f64::EPSILON * (samples + self.terms as f64) * scale
-            + CenteredMoment::subnormal_roundoff(self.samples.saturating_mul(self.terms + 1));
+            + CenteredMoment::subnormal_roundoff(self.samples.saturating_mul(self.terms + 1))
+            + (self.terms as f64 + 1.0) * resolution.square();
         if !expected.is_finite() {
             return Err(ObservableError::InvalidMoments);
         }
@@ -1056,17 +1283,27 @@ impl Moment {
         self.pending = 0.0;
     }
 
-    fn rescale(&mut self, factor: f64) {
-        self.sum = (self.sum * factor) * factor;
-        self.pending = (self.pending * factor) * factor;
-        self.centered = self.centered.rescaled(factor);
+    /// Scale this moment of `samples` draws; see [`CenteredMoment::rederived_second_moment`].
+    fn rescale(&mut self, factor: f64, samples: usize) -> Result<()> {
+        if let Some(total) = self
+            .centered
+            .rederived_second_moment(self.total(), factor, samples)?
+        {
+            self.sum = total;
+            self.pending = 0.0;
+        } else {
+            self.sum = (self.sum * factor) * factor;
+            self.pending = (self.pending * factor) * factor;
+        }
+        self.centered = self.centered.padded_rescaled(factor, samples)?;
+        Ok(())
     }
 
-    fn try_rescaled(mut self, factor: f64) -> Result<Self> {
+    fn try_rescaled(mut self, factor: f64, samples: usize) -> Result<Self> {
         if !factor.is_finite() {
             return Err(ObservableError::InvalidMoments);
         }
-        self.rescale(factor);
+        self.rescale(factor, samples)?;
         if !self.sum.is_finite() || !self.pending.is_finite() || !self.total().is_finite() {
             return Err(ObservableError::InvalidMoments);
         }
@@ -1203,6 +1440,11 @@ impl HistogramCorrelations {
         }
     }
 
+    /// Validation floor of this histogram over `samples` draws, from its per-draw totals.
+    pub(crate) fn resolution(&self, samples: usize) -> Resolution {
+        Resolution::of_total(self.including_flows_total.centered, samples)
+    }
+
     pub(crate) fn cross_product(&self, left: usize, right: usize) -> Option<f64> {
         let (left, right) = (left.min(right), left.max(right));
         self.rows
@@ -1230,7 +1472,12 @@ impl HistogramCorrelations {
             .map(|moment| {
                 Ok(moment
                     .centered
-                    .population(left_centered, right_centered, samples)?
+                    .population(
+                        left_centered,
+                        right_centered,
+                        samples,
+                        self.resolution(samples),
+                    )?
                     .co_moment())
             })
     }
@@ -1467,24 +1714,61 @@ impl HistogramCorrelations {
         Ok(())
     }
 
-    pub(crate) fn rescale(&mut self, factor: f64) {
-        self.moments_mut().for_each(|moment| moment.rescale(factor));
-        if factor == 0.0 {
-            for moment in self.rows.iter_mut().flatten() {
+    /// Scale all moments of `samples` draws after [`Self::validate_rescale`] accepted them.
+    pub(crate) fn rescale(&mut self, factor: f64, samples: usize) {
+        for moment in self.rows.iter_mut().flatten() {
+            let count = moment.centered.count();
+            moment
+                .rescale(factor, count)
+                .expect("rescale preflight validates joint counts");
+            if factor == 0.0 {
                 moment.centered = CenteredMoment::default();
             }
         }
+        for moment in self
+            .aggregates
+            .iter_mut()
+            .map(|node| &mut node.moment)
+            .chain([&mut self.in_range_total, &mut self.including_flows_total])
+        {
+            moment
+                .rescale(factor, samples)
+                .expect("rescale preflight validates scalar population counts");
+        }
     }
 
-    pub(crate) fn validate_rescale(&self, factor: f64, samples: usize) -> Result<()> {
+    /// Check that scaling all moments of `samples` draws by `factor` keeps them valid, with
+    /// each joint row checked against its scaled bins, whose moments `marginal` returns by
+    /// canonical index. Spread that underflowed before an expanding factor can leave a row
+    /// that its scaled bins no longer support; see [`Resolution`] for when that matters.
+    pub(crate) fn validate_rescale(
+        &self,
+        factor: f64,
+        samples: usize,
+        marginal: impl Fn(usize) -> CenteredMoment,
+    ) -> Result<()> {
         if !factor.is_finite() {
             return Err(ObservableError::InvalidMoments);
         }
-        for moment in self.rows.iter().flatten() {
-            let scaled = moment.try_rescaled(factor)?;
-            scaled
-                .centered
-                .validate_product(scaled.total(), scaled.centered.count())?;
+        let resolution = self.resolution(samples).rescaled(factor);
+        let scaled_marginal = |index| marginal(index).padded_rescaled(factor, samples);
+        for (left, row) in self.rows.iter().enumerate() {
+            for (offset, moment) in row.iter().enumerate() {
+                let right = left + offset + 1;
+                let scaled = moment.try_rescaled(factor, moment.centered.count())?;
+                scaled
+                    .centered
+                    .validate_product_with(scaled.total(), scaled.centered.count(), resolution)
+                    .and_then(|()| {
+                        scaled.centered.validate_marginals(
+                            scaled_marginal(left)?,
+                            scaled_marginal(right)?,
+                            samples,
+                            resolution,
+                        )
+                    })
+                    .map_err(|error| error.at(MomentLocation::BinPair { left, right }))?;
+            }
         }
         for moment in self
             .aggregates
@@ -1492,10 +1776,13 @@ impl HistogramCorrelations {
             .map(|node| node.moment)
             .chain([self.in_range_total, self.including_flows_total])
         {
-            let scaled = moment.try_rescaled(factor)?;
-            scaled
-                .centered
-                .validate_raw(scaled.first_sum(), scaled.total(), samples)?;
+            let scaled = moment.try_rescaled(factor, samples)?;
+            scaled.centered.validate_raw_with(
+                scaled.first_sum(),
+                scaled.total(),
+                samples,
+                resolution,
+            )?;
         }
         Ok(())
     }
@@ -1503,7 +1790,7 @@ impl HistogramCorrelations {
 
 #[cfg(test)]
 mod tests {
-    use super::{CenteredMoment, HistogramEstimator};
+    use super::{CenteredMoment, HistogramEstimator, Resolution};
     use crate::{FloatEnvironment, MomentCheck, MomentLocation, ObservableError};
     use bincode::{config, serde as bincode_serde};
     use serde::{Deserialize, Serialize};
@@ -1536,6 +1823,159 @@ mod tests {
     }
 
     #[test]
+    fn subnormal_bin_sum_survives_zero_padding() {
+        // GammaBoard instance 5, run 8 batch 7538249847565722626: one entry of a subnormal
+        // weight in 2824 samples. Its padded mean holds about 31 bits, so mean * samples
+        // misses the raw sum by 442 subnormal spacings.
+        let weight = -3.0348152704287e-311_f64;
+        assert!(weight.is_subnormal() && weight * weight == 0.0);
+        let moments = CenteredMoment::from_value(weight);
+        moments.validate_raw(weight, 0.0, 2824).unwrap();
+        // Draws whose squares underflowed are unresolved below about 2.2e-162, so the sum
+        // allowance is about 3e-176 · 2824² ≈ 2.5e-169. A larger discrepancy is reported.
+        let Err(ObservableError::InconsistentMoments(mismatch)) =
+            moments.validate_raw(weight + 1e-168, 0.0, 2824)
+        else {
+            panic!("a discrepancy above the unresolved allowance must be reported");
+        };
+        assert_eq!(mismatch.check, MomentCheck::Sum);
+        assert!(mismatch.tolerance > 2e-169 && mismatch.tolerance < 3e-169);
+        // A resolved square restores relative resolution: a 1% discrepancy is reported.
+        let resolved = 1e-150;
+        assert!(matches!(
+            CenteredMoment::from_value(resolved).validate_raw(
+                resolved * 1.01,
+                resolved * resolved,
+                2824
+            ),
+            Err(ObservableError::InconsistentMoments(_))
+        ));
+        // Every lone subnormal weight validates, whatever its padding rounds to.
+        for bits in (1_u64..(1 << 52)).step_by((1 << 52) / 4099) {
+            let weight = f64::from_bits(bits);
+            for samples in [1, 2, 3, 2824, 65_536, 400_000_000] {
+                CenteredMoment::from_value(weight)
+                    .validate_raw(weight, weight * weight, samples)
+                    .unwrap_or_else(|error| panic!("{weight:e} in {samples}: {error}"));
+            }
+        }
+    }
+
+    #[test]
+    fn cancelling_draws_with_underflowed_squares_validate() {
+        // Normal weights below about 1.5e-162 have squares that underflow to zero. When
+        // they nearly cancel, the merge rounds at the scale of the weights, not of their
+        // sum, so the cancellation scale must not vanish with the squares.
+        for step in 1..=64 {
+            let first = 1e-170 * (1.0 + step as f64 / 7.0);
+            let second = -first * (1.0 - 1e-12 * step as f64);
+            assert_eq!(first * first + second * second, 0.0);
+            CenteredMoment::from_value(first)
+                .merged(CenteredMoment::from_value(second))
+                .unwrap()
+                .validate_raw(first + second, 0.0, 2)
+                .unwrap_or_else(|error| panic!("{first:e} and {second:e}: {error}"));
+        }
+    }
+
+    #[test]
+    fn removing_every_subnormal_draw_accepts_lattice_roundoff() {
+        // The receiver padded the draw in two merges, the removed batch pads it once; for
+        // some intermediate counts the padded means differ on the subnormal lattice.
+        let weight = -3.0348152704287e-311_f64;
+        let samples = 2824;
+        let removed = CenteredMoment::from_value(weight).padded(samples).unwrap();
+        let mut differing = 0;
+        for intermediate in 2..samples {
+            let total = CenteredMoment::from_value(weight)
+                .padded(intermediate)
+                .unwrap()
+                .padded(samples)
+                .unwrap();
+            if total.mean_left() != removed.mean_left() {
+                differing += 1;
+            }
+            assert_eq!(
+                total.removed_leaving_zeros(removed).unwrap(),
+                CenteredMoment::default(),
+                "padded through {intermediate}"
+            );
+        }
+        assert!(differing > 0);
+        assert!(matches!(
+            removed
+                .removed_leaving_zeros(CenteredMoment::from_value(1e-150).padded(samples).unwrap()),
+            Err(ObservableError::RebuildRequired)
+        ));
+    }
+
+    #[test]
+    fn subnormal_joint_populations_validate_against_their_marginals() {
+        let values = [
+            f64::from_bits(0x0000_0123_4567_89ab),
+            -f64::from_bits(0x0000_0fed_cba9_8765),
+            f64::from_bits(0x0000_0000_0000_0007),
+        ];
+        // Every draw fills both bins: the joint mean and the marginal means round in a
+        // different order, and both are subnormal.
+        let joint = values
+            .iter()
+            .map(|&value| CenteredMoment::from_pair(value, -value))
+            .reduce(|left, right| left.merged(right).unwrap())
+            .unwrap();
+        let marginal = |sign: f64| {
+            CenteredMoment::from_value(sign * values[0])
+                .merged(
+                    CenteredMoment::from_value(sign * values[1])
+                        .merged(CenteredMoment::from_value(sign * values[2]))
+                        .unwrap(),
+                )
+                .unwrap()
+        };
+        joint
+            .validate_marginals(marginal(1.0), marginal(-1.0), 3, Resolution::NONE)
+            .unwrap();
+        // One draw fills both bins, the other neither: the empty draw's reconstructed
+        // values sit on the subnormal lattice, and the covariance underflows to zero.
+        let odd = f64::from_bits(0x0000_0000_0123_4567);
+        for (left, right) in [(odd, odd), (1.0, odd)] {
+            CenteredMoment::from_pair(left, right)
+                .validate_marginals(
+                    CenteredMoment::from_value(left),
+                    CenteredMoment::from_value(right),
+                    2,
+                    Resolution::NONE,
+                )
+                .unwrap_or_else(|error| panic!("{left:e} and {right:e}: {error}"));
+        }
+    }
+
+    #[test]
+    fn expanding_rescale_rederives_underflowed_second_moments() {
+        // A single draw whose square underflowed, scaled until its square is representable.
+        let weight = 1e-163;
+        let moments = CenteredMoment::from_value(weight);
+        assert_eq!(weight * weight, 0.0);
+        let square = moments
+            .rederived_second_moment(0.0, 1e3, 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(square, (weight * 1e3) * (weight * 1e3));
+        let scaled = moments.rescaled(1e3);
+        scaled.validate_raw(weight * 1e3, square, 1).unwrap();
+        // Plain scaling would have kept the underflowed zero.
+        assert!(scaled.validate_raw(weight * 1e3, 0.0, 1).is_err());
+        // Contracting factors and resolved moments are scaled as before.
+        assert_eq!(moments.rederived_second_moment(0.0, 0.5, 1).unwrap(), None);
+        assert_eq!(
+            CenteredMoment::from_value(1.0)
+                .rederived_second_moment(1.0, 1e3, 1)
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn subnormal_cross_products_validate_within_lattice_roundoff() {
         let weight = 2.6e-162;
         let pair = CenteredMoment::from_pair(weight, weight);
@@ -1543,6 +1983,79 @@ mod tests {
         merged.validate_product(2.0 * (weight * weight), 2).unwrap();
         assert!(merged.validate_product(6.0 * (weight * weight), 2).is_err());
     }
+
+    /// Deterministic draws in `[scale, 2 scale)`.
+    fn draws(count: usize, scale: f64) -> impl Iterator<Item = f64> {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        (0..count).map(move |_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            scale * (1.0 + (state >> 11) as f64 / (1_u64 << 53) as f64)
+        })
+    }
+
+    #[test]
+    fn products_of_normal_and_subnormal_means_allow_the_lattice_error() {
+        // Every joint draw pairs 1 with a subnormal: the raw product is their exact sum,
+        // while the centering multiplies the lattice-rounded mean by the draw count.
+        let count = 1000;
+        let mut product = 0.0;
+        let mut joint = CenteredMoment::default();
+        for value in draws(count, 1e-312) {
+            product += value;
+            joint = joint.merged(CenteredMoment::from_pair(1.0, value)).unwrap();
+        }
+        let expected = joint.co_moment() + (joint.mean_left() * count as f64) * joint.mean_right();
+        assert!((product - expected).abs() > CenteredMoment::subnormal_roundoff(count));
+        joint.validate_product(product, count).unwrap();
+        assert!(joint.validate_product(1.5 * product, count).is_err());
+    }
+
+    #[test]
+    fn subnormal_spreads_bound_their_lattice_losses() {
+        // Squared deviations near the subnormal spacing leave a nonzero co-moment that has
+        // lost a few spacings, while the between-group spread from the means has not.
+        let right = CenteredMoment::from_value(1.0)
+            .merged(CenteredMoment::from_value(1.0))
+            .unwrap();
+        let mut values = draws(4096, 1e-162);
+        while let (Some(first), Some(second)) = (values.next(), values.next()) {
+            let joint = CenteredMoment::from_pair(first, 1.0)
+                .merged(CenteredMoment::from_pair(second, 1.0))
+                .unwrap();
+            let left = CenteredMoment::from_value(first)
+                .merged(CenteredMoment::from_value(second))
+                .unwrap();
+            joint
+                .validate_marginals(left, right, 3, Resolution::NONE)
+                .unwrap_or_else(|error| panic!("{first:e} and {second:e}: {error}"));
+        }
+    }
+
+    #[test]
+    fn histogram_resolution_scales_with_its_totals() {
+        let total = CenteredMoment::from_value(3.0)
+            .merged(CenteredMoment::from_value(-4.0))
+            .unwrap();
+        let resolution = Resolution::of_total(total, 2);
+        // sqrt(9 + 16) = 5, within the documented factor of √2.
+        assert!(resolution.sum() >= 5.0 * Resolution::RELATIVE / 2.0_f64.sqrt());
+        assert!(resolution.sum() <= 5.0 * Resolution::RELATIVE);
+        assert_eq!(resolution.rescaled(-1e3).sum(), resolution.sum() * 1e3);
+        assert_eq!(resolution.mean(2), resolution.sum() / 2.0);
+        assert_eq!(resolution.square(), resolution.sum() * resolution.sum());
+        // Invalid or empty totals yield no floor.
+        assert_eq!(Resolution::of_total(total, 1), Resolution::NONE);
+        assert_eq!(
+            Resolution::of_total(CenteredMoment::default(), 0),
+            Resolution::NONE
+        );
+        // A histogram of draws near 1e-163 has a floor that underflows to zero.
+        let tiny = Resolution::of_total(CenteredMoment::from_value(1e-163), 1);
+        assert_eq!(tiny.square(), 0.0);
+    }
+
     #[test]
     fn square_roundoff_preserves_scalar_validation_guards() {
         let moments = CenteredMoment::from_value(1.0).padded(16).unwrap();
@@ -1711,20 +2224,27 @@ mod tests {
         let right = left.rescaled(-1.0);
         assert_eq!(
             joint
-                .population(left, right, 2)
+                .population(left, right, 2, Resolution::NONE)
                 .unwrap()
                 .covariance(2)
                 .unwrap(),
             -0.25
         );
-        joint.validate_marginals(left, right, 3).unwrap();
-        let population = joint.population(left, right, 3).unwrap();
+        joint
+            .validate_marginals(left, right, 3, Resolution::NONE)
+            .unwrap();
+        let population = joint.population(left, right, 3, Resolution::NONE).unwrap();
         assert!(
             (population.covariance(3).unwrap() / -left.variance(3).unwrap() - 1.0).abs() < 1e-14
         );
         assert!(
             CenteredMoment::from_pair(100.0, 0.0)
-                .validate_marginals(CenteredMoment::default(), CenteredMoment::default(), 2)
+                .validate_marginals(
+                    CenteredMoment::default(),
+                    CenteredMoment::default(),
+                    2,
+                    Resolution::NONE
+                )
                 .is_err()
         );
     }
@@ -1734,10 +2254,12 @@ mod tests {
         let left = CenteredMoment::from_value(1.0).padded(2).unwrap();
         let right = left;
         let conditional = CenteredMoment::default();
-        conditional.validate_marginals(left, right, 2).unwrap();
+        conditional
+            .validate_marginals(left, right, 2, Resolution::NONE)
+            .unwrap();
         assert_eq!(
             conditional
-                .population(left, right, 2)
+                .population(left, right, 2, Resolution::NONE)
                 .unwrap()
                 .covariance(2)
                 .unwrap(),
@@ -1763,7 +2285,11 @@ mod tests {
         let joint = CenteredMoment::from_pair(-1.0, -1.0)
             .merged(CenteredMoment::from_pair(1.0, 1.0))
             .unwrap();
-        assert!(joint.validate_marginals(marginal, marginal, 3).is_err());
+        assert!(
+            joint
+                .validate_marginals(marginal, marginal, 3, Resolution::NONE)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1781,10 +2307,12 @@ mod tests {
             .unwrap()
             .padded(3)
             .unwrap();
-        joint.validate_marginals(left, right, 3).unwrap();
+        joint
+            .validate_marginals(left, right, 3, Resolution::NONE)
+            .unwrap();
         assert_eq!(
             joint
-                .population(left, right, 3)
+                .population(left, right, 3, Resolution::NONE)
                 .unwrap()
                 .covariance(3)
                 .unwrap(),
@@ -1831,10 +2359,12 @@ mod tests {
                 .unwrap()
                 .padded(count)
                 .unwrap();
-            joint.validate_marginals(left, right, count).unwrap();
+            joint
+                .validate_marginals(left, right, count, Resolution::NONE)
+                .unwrap();
             assert!(
                 joint
-                    .population(left, right, count)
+                    .population(left, right, count, Resolution::NONE)
                     .unwrap()
                     .covariance(count)
                     .unwrap()
@@ -1859,10 +2389,12 @@ mod tests {
                     .unwrap();
             }
         }
-        joint.validate_marginals(left, right, 4).unwrap();
+        joint
+            .validate_marginals(left, right, 4, Resolution::NONE)
+            .unwrap();
         assert!(
             (joint
-                .population(left, right, 4)
+                .population(left, right, 4, Resolution::NONE)
                 .unwrap()
                 .covariance(4)
                 .unwrap()
@@ -1909,7 +2441,7 @@ mod tests {
             .unwrap();
         assert!(total.co_moment() > varying.co_moment());
         total
-            .validate_sum([constant, varying].into_iter(), 2)
+            .validate_sum([constant, varying].into_iter(), 2, Resolution::NONE)
             .unwrap();
     }
 }

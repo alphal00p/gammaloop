@@ -14,8 +14,10 @@ use thiserror::Error;
 ///
 /// Moments that are finite but disagree with their centered state are reported as
 /// [`Self::InconsistentMoments`], which names the histogram entry and the numbers.
-/// Moments must be accumulated and validated with gradual underflow: flush-to-zero
-/// or denormals-are-zero drops subnormal products and is reported, not tolerated.
+/// Histogram checks tolerate discrepancies below 1e-100 times the root sum of squares of
+/// the histogram's per-draw totals, which cannot matter next to them. Moments must be
+/// accumulated and validated with gradual underflow: flush-to-zero or denormals-are-zero
+/// drops subnormal products, which is reported unless it lies below that floor.
 ///
 /// [`EventClassifier::classify`]: crate::EventClassifier::classify
 #[derive(Debug, Error)]
@@ -73,9 +75,8 @@ impl ObservableError {
         self
     }
 
-    /// Record the histogram of an [`Self::InconsistentMoments`] failure, keeping an
-    /// already recorded name. Other variants pass through unchanged.
-    /// Record the histogram entries of an [`Self::InconsistentMoments`] failure.
+    /// Record the histogram entries of an [`Self::InconsistentMoments`] failure, keeping
+    /// already recorded entries. Other variants pass through unchanged.
     pub(crate) fn with_entries(mut self, entries: usize) -> Self {
         if let Self::InconsistentMoments(mismatch) = &mut self {
             mismatch.entries.get_or_insert(entries);
@@ -83,6 +84,8 @@ impl ObservableError {
         self
     }
 
+    /// Record the histogram of an [`Self::InconsistentMoments`] failure, keeping an
+    /// already recorded name. Other variants pass through unchanged.
     pub(crate) fn in_histogram(mut self, name: &str) -> Self {
         if let Self::InconsistentMoments(mismatch) = &mut self
             && mismatch.histogram.is_none()

@@ -1,6 +1,6 @@
 //! Sparse sample contributions and addable batch sufficient statistics.
 
-use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment};
+use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment, Resolution};
 use crate::definition::PROTOCOL_VERSION;
 use crate::pending::PendingMoments;
 use crate::processing::GroupBinContribution;
@@ -348,9 +348,15 @@ impl HistogramDelta {
             return Err(invalid());
         }
         let mut in_range_entries = 0usize;
+        let resolution = Resolution::of_total(self.including_flows_centered, samples);
         for bin in &self.bins {
             bin.centered
-                .validate_raw(bin.sum_weights, bin.sum_weights_squared, samples)
+                .validate_raw_with(
+                    bin.sum_weights,
+                    bin.sum_weights_squared,
+                    samples,
+                    resolution,
+                )
                 .map_err(|error| {
                     error
                         .at(MomentLocation::canonical_bin(bin.index, bins))
@@ -366,10 +372,11 @@ impl HistogramDelta {
             return Err(invalid());
         }
         self.in_range_centered
-            .validate_raw(
+            .validate_raw_with(
                 self.in_range_centered.mean_left() * self.in_range_centered.count() as f64,
                 self.in_range_sum_squared,
                 samples,
+                resolution,
             )
             .and_then(|()| {
                 self.in_range_centered.validate_sum(
@@ -378,19 +385,24 @@ impl HistogramDelta {
                         .filter(|bin| bin.index < bins)
                         .map(|bin| bin.centered),
                     samples,
+                    resolution,
                 )
             })
             .map_err(|error| error.at(MomentLocation::InRangeTotal))?;
         self.including_flows_centered
-            .validate_raw(
+            .validate_raw_with(
                 self.including_flows_centered.mean_left()
                     * self.including_flows_centered.count() as f64,
                 self.including_flows_sum_squared,
                 samples,
+                resolution,
             )
             .and_then(|()| {
-                self.including_flows_centered
-                    .validate_sum(self.bins.iter().map(|bin| bin.centered), samples)
+                self.including_flows_centered.validate_sum(
+                    self.bins.iter().map(|bin| bin.centered),
+                    samples,
+                    resolution,
+                )
             })
             .map_err(|error| error.at(MomentLocation::IncludingFlowsTotal))?;
         if self
@@ -423,12 +435,13 @@ impl HistogramDelta {
             };
             moment
                 .centered
-                .validate_product(moment.sum_products, moment.centered.count())
+                .validate_product_with(moment.sum_products, moment.centered.count(), resolution)
                 .and_then(|()| {
                     moment.centered.validate_marginals(
                         marginal(moment.left)?,
                         marginal(moment.right)?,
                         samples,
+                        resolution,
                     )
                 })
                 .map_err(|error| {
@@ -438,14 +451,19 @@ impl HistogramDelta {
                     })
                 })?;
         }
-        self.validate_missing_pairs(covariance, bins, samples)?;
+        self.validate_missing_pairs(covariance, bins, samples, resolution)?;
         if covariance.records_every_in_range_pair(bins) {
-            self.validate_covariance_sum(self.in_range_centered, bins, samples)
+            self.validate_covariance_sum(self.in_range_centered, bins, samples, resolution)
                 .map_err(|error| error.at(MomentLocation::InRangeTotal))?;
         }
         if covariance == CovarianceMode::Full {
-            self.validate_covariance_sum(self.including_flows_centered, bins + 2, samples)
-                .map_err(|error| error.at(MomentLocation::IncludingFlowsTotal))?;
+            self.validate_covariance_sum(
+                self.including_flows_centered,
+                bins + 2,
+                samples,
+                resolution,
+            )
+            .map_err(|error| error.at(MomentLocation::IncludingFlowsTotal))?;
         }
         if self
             .dyadic_moments
@@ -464,10 +482,11 @@ impl HistogramDelta {
         for moment in &self.dyadic_moments {
             moment
                 .centered
-                .validate_raw(
+                .validate_raw_with(
                     moment.centered.mean_left() * moment.centered.count() as f64,
                     moment.sum_weights_squared,
                     samples,
+                    resolution,
                 )
                 .map_err(|error| error.at(MomentLocation::DyadicNode(moment.node)))?;
         }
@@ -493,7 +512,11 @@ impl HistogramDelta {
                         self.dyadic_moments[index].centered
                     });
                 centered
-                    .validate_sum(parts.into_iter().map(|bin| bin.centered), samples)
+                    .validate_sum(
+                        parts.into_iter().map(|bin| bin.centered),
+                        samples,
+                        resolution,
+                    )
                     .map_err(|error| error.at(MomentLocation::DyadicNode(node)))?;
             }
         }
@@ -507,6 +530,7 @@ impl HistogramDelta {
         total: CenteredMoment,
         end: usize,
         samples: usize,
+        resolution: Resolution,
     ) -> Result<()> {
         let mut sum = CovarianceMatrixSum::new(samples);
         for bin in self.bins.iter().take_while(|bin| bin.index < end) {
@@ -519,7 +543,7 @@ impl HistogramDelta {
         {
             sum.add_pair(moment.centered);
         }
-        sum.validate_total(total)
+        sum.validate_total(total, resolution)
     }
 
     fn validate_missing_pairs(
@@ -527,6 +551,7 @@ impl HistogramDelta {
         covariance: CovarianceMode,
         bins: usize,
         samples: usize,
+        resolution: Resolution,
     ) -> Result<()> {
         let band = match covariance {
             CovarianceMode::Full => None,
@@ -541,7 +566,7 @@ impl HistogramDelta {
             let centered = bin.centered.padded(samples)?;
             if centered.mean_left() != 0.0 {
                 let deviation =
-                    centered.spread_upper_bound().sqrt() / (samples.max(1) as f64).sqrt();
+                    centered.spread_upper_bound(resolution).sqrt() / (samples.max(1) as f64).sqrt();
                 candidates.push((bin.index, centered.mean_left().abs() / deviation));
             }
         }

@@ -237,6 +237,62 @@ mod tests {
     }
 
     #[test]
+    fn subnormal_weights_fill_and_snapshot_with_gradual_underflow() {
+        // One subnormal weight among empty samples, as in GammaBoard instance 5 run 8.
+        let mut lone = histogram();
+        lone.fill_continuous_sample(&[(0.25, -3.0348152704287e-311)])
+            .unwrap();
+        for _ in 1..2824 {
+            lone.fill_continuous_sample(&[]).unwrap();
+        }
+        lone.snapshot().validate().unwrap();
+        // Stratified estimates rescale by p and 1/p, which scales the mean's lattice
+        // rounding; contracting first adds rounding that expanding then amplifies.
+        for factor in [1e-6, 0.5, 2.0, 1e3, 1e6] {
+            let mut rescaled = lone.snapshot();
+            rescaled.rescale(factor).unwrap();
+            rescaled.validate().unwrap();
+            rescaled.rescale(1.0 / factor).unwrap();
+            rescaled.validate().unwrap();
+            let mut accumulator = lone.clone();
+            accumulator.rescale(factor).unwrap();
+            accumulator.rescale(1.0 / factor).unwrap();
+            accumulator.snapshot().validate().unwrap();
+        }
+        // A per-sample weight whose square underflowed, scaled by a sampling weight until
+        // its square is representable, as GammaBoard scales each evaluated sample.
+        let mut draw = histogram();
+        draw.fill_continuous_sample(&[(0.25, 1e-163), (0.75, -2e-164)])
+            .unwrap();
+        draw.fill_continuous_sample(&[]).unwrap();
+        for factor in [1e3, 1e6] {
+            let snapshot = draw.snapshot().rescaled(factor).unwrap();
+            snapshot.validate().unwrap();
+            assert!(snapshot.bins[0].sum_weights_squared > 0.0);
+            draw.rescaled(factor)
+                .unwrap()
+                .snapshot()
+                .validate()
+                .unwrap();
+        }
+        // Many subnormal weights of both signs, interleaved with empty samples.
+        let mut many = histogram();
+        let mut bits = 0x0000_1234_5678_9abc_u64;
+        for sample in 0..20_000 {
+            bits = bits
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let weight = f64::from_bits(bits >> 12) * if sample % 2 == 0 { 1.0 } else { -1.0 };
+            if sample % 3 == 0 {
+                many.fill_continuous_sample(&[(0.25, weight)]).unwrap();
+            } else {
+                many.fill_continuous_sample(&[]).unwrap();
+            }
+        }
+        many.snapshot().validate().unwrap();
+    }
+
+    #[test]
     fn independent_strata_sum_estimates_instead_of_pooling_sample_counts() {
         let mut positive = histogram();
         positive.fill_continuous_sample(&[(0.25, 2.0)]).unwrap();

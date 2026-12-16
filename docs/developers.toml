@@ -22,6 +22,9 @@ id = "gammaloop-architecture"
 # metadata schema 5, workspace 8 and layout 3) are recorded in architecture-current.typ.
 # Reviewed 2026-12-11: located InconsistentMoments errors, the FloatEnvironment probe and the
 # gradual-underflow assumption of moment validation are recorded in architecture-current.typ.
+# Reviewed 2026-12-16: the histogram-relative validation floor, subnormal underflow allowances,
+# up-front rescale rejection and RebuildRequired removal residuals are recorded in
+# architecture-current.typ.
 title = "GammaLoop architecture"
 summary = "Application shell, domain core, state lifecycle, integration and event pipelines, persistence, concurrency, and tests."
 source = "docs/architecture/architecture-current.typ"
@@ -297,7 +300,8 @@ symbol = "feynkit_observables::ObservableBatchDelta"
 anchor = "pub struct ObservableBatchDelta {"
 # Reviewed 2026-12-09: ingress rejects zero-entry bins with content and checks complete covariance totals; banded validation stops at the band edge.
 # Reviewed 2026-12-11: finite moment mismatches return InconsistentMoments located by histogram, entry and check, with the validating thread's subnormal mode; structural failures stay InvalidMoments.
-digest = "97895aed5cee172fc9cf1bd21d4f05be2474ffd3"
+# Reviewed 2026-12-16: delta validation applies the histogram-relative floor and the subnormal product and spread allowances; transported fields and layout are unchanged.
+digest = "01a748eecc8eb43760c04fd1603e267688648c9a"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/pending.rs"
@@ -358,7 +362,8 @@ symbol = "feynkit_observables::PreparedRawMerge"
 anchor = "pub struct PreparedRawMerge<'merge> {"
 # Reviewed 2026-12-09: removal reports RebuildRequired near cancellation, complete covariance totals are validated, and zero-entry bins with content are rejected.
 # Reviewed 2026-12-11: finite moment mismatches return InconsistentMoments located by histogram, entry and check, with the validating thread's subnormal mode; structural failures stay InvalidMoments.
-digest = "afefbd80248db8ade59e25600e796fe454c31f4e"
+# Reviewed 2026-12-16: raw merges validate at the histogram-relative floor; removal checks residuals at their own floor, reports failures as RebuildRequired and restores emptied joint rows exactly; prepare-then-commit atomicity is unchanged.
+digest = "9f9f59fee884427848cea8fe2789149355909026"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/views.rs"
@@ -407,7 +412,8 @@ anchor = "pub struct HistogramAccumulatorState {"
 # Reviewed 2026-12-08: explicit drains, preflighted borrowed merges, and shared geometry/projection are documented in the architecture note.
 # Reviewed 2026-12-09: accumulator state and snapshots record include_upper_edge, discrete histograms reject it, and lookup uses the published edges.
 # Reviewed 2026-12-11: finite moment mismatches return InconsistentMoments located by histogram, entry and check, with the validating thread's subnormal mode; structural failures stay InvalidMoments.
-digest = "f900a10563bb6e75b733221d8321ca441792c4ea"
+# Reviewed 2026-12-16: rescales pad before scaling, re-derive underflowed second moments and reject unsupported joint rows before mutating; serialized fields are unchanged.
+digest = "edf18b29e305513cf9cb643fcc97c91c247ce158"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/correlations.rs"
@@ -418,14 +424,16 @@ anchor = "pub enum CovarianceMode {"
 # Reviewed 2026-12-09: centered-moment removal bounds subnormal roundoff, and full-covariance totals are validated against the recorded matrix.
 # Reviewed 2026-12-09: CenteredMoment::validate_raw states the subnormal allowance instead of linking the crate-private helper; covariance semantics are unchanged.
 # Reviewed 2026-12-11: finite moment mismatches return InconsistentMoments located by histogram, entry and check, with the validating thread's subnormal mode; structural failures stay InvalidMoments.
-digest = "b78193a1dbf71e9010579f72ec0ac7758690dc9b"
+# Reviewed 2026-12-16: moment checks gain the histogram-relative floor and subnormal lattice allowances; covariance modes, storage layout and serialized moments are unchanged.
+digest = "2022f0c7b6cdbeda2a8b186ed9427899404c67c2"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning.rs"
 symbol = "feynkit_observables::HistogramSnapshot"
 anchor = "impl HistogramSnapshot {"
 # Reviewed 2026-12-09: rebinned snapshots keep include_upper_edge; the covariance example derives Var(F - B) from a two-bin CosTheta histogram.
-digest = "747f8318609a79036bfef631a4768e2e8a7caa39"
+# Reviewed 2026-12-16: rebinning validates merged moments at the source histogram's floor; derived-snapshot semantics are unchanged.
+digest = "5bfcf590e5add35c49b850df99341580f7ac1df0"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/memory.rs"
@@ -438,7 +446,8 @@ path = "crates/feynkit-observables/src/sample.rs"
 symbol = "feynkit_observables::HistogramAccumulatorState"
 anchor = "impl HistogramAccumulatorState {"
 # Reviewed 2026-12-09: sample filling uses the shared continuous lookup and the upper-edge flag.
-digest = "7a755dabc248dae7c697f1bb93c0f5f6d1aafd13"
+# Reviewed 2026-12-16: only tests of subnormal weights under gradual underflow were added.
+digest = "e18f103eb99e576b6c4c24b78930d088b7648318"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/python.rs"

@@ -74,12 +74,35 @@ impl ObservableBinAccumulator {
         self.new_mitigated_fill_count = 0;
     }
 
-    pub(crate) fn rescale(&mut self, factor: f64) {
+    /// Committed and pending second moments of `samples` draws after scaling weights by
+    /// `factor`; see [`CenteredMoment::rederived_second_moment`].
+    pub(crate) fn rescaled_squares(&self, factor: f64, samples: usize) -> Result<(f64, f64)> {
+        let total = self.total_sum_weights_squared();
+        Ok(
+            match self
+                .centered
+                .rederived_second_moment(total, factor, samples)?
+            {
+                Some(square) => (square, 0.0),
+                None => (
+                    (self.sum_weights_squared * factor) * factor,
+                    (self.new_sum_weights_squared * factor) * factor,
+                ),
+            },
+        )
+    }
+
+    /// Scale weights of `samples` draws after [`Self::rescaled_squares`] was validated.
+    pub(crate) fn rescale(&mut self, factor: f64, samples: usize) {
+        (self.sum_weights_squared, self.new_sum_weights_squared) = self
+            .rescaled_squares(factor, samples)
+            .expect("rescale preflight validates bin population counts");
         self.sum_weights *= factor;
         self.new_sum_weights *= factor;
-        self.sum_weights_squared = (self.sum_weights_squared * factor) * factor;
-        self.new_sum_weights_squared = (self.new_sum_weights_squared * factor) * factor;
-        self.centered = self.centered.rescaled(factor);
+        self.centered = self
+            .centered
+            .padded_rescaled(factor, samples)
+            .expect("rescale preflight validates bin population counts");
     }
 
     pub(crate) fn from_snapshot(snapshot: &HistogramBinSnapshot) -> Self {
@@ -228,10 +251,25 @@ impl HistogramBinSnapshot {
         self.mitigated_fill_count += other.mitigated_fill_count;
     }
 
-    pub(crate) fn rescale_in_place(&mut self, factor: f64) {
+    /// Second moment of `samples` draws after scaling weights by `factor`; see
+    /// [`CenteredMoment::rederived_second_moment`].
+    pub(crate) fn rescaled_square(&self, factor: f64, samples: usize) -> Result<f64> {
+        Ok(self
+            .centered
+            .rederived_second_moment(self.sum_weights_squared, factor, samples)?
+            .unwrap_or((self.sum_weights_squared * factor) * factor))
+    }
+
+    /// Scale weights of `samples` draws after [`Self::rescaled_square`] was validated.
+    pub(crate) fn rescale_in_place(&mut self, factor: f64, samples: usize) {
+        self.sum_weights_squared = self
+            .rescaled_square(factor, samples)
+            .expect("rescale preflight validates bin population counts");
         self.sum_weights *= factor;
-        self.sum_weights_squared = (self.sum_weights_squared * factor) * factor;
-        self.centered = self.centered.rescaled(factor);
+        self.centered = self
+            .centered
+            .padded_rescaled(factor, samples)
+            .expect("rescale preflight validates bin population counts");
     }
 }
 
@@ -638,31 +676,41 @@ impl HistogramSnapshot {
     /// See [`Self::rescaled`]. Failure leaves the complete snapshot unchanged.
     ///
     /// # Errors
-    /// Rejects malformed input, non-finite factors and non-finite scaled moments.
+    /// Rejects malformed input, non-finite factors, non-finite scaled moments and joint
+    /// moments that the scaled bins cannot support. An expanding factor can cause the last
+    /// when spread lost to underflow matters, which needs the root mean square of the
+    /// histogram's per-draw totals to be below about 2e-62.
     pub fn rescale(&mut self, factor: f64) -> Result<()> {
         self.validate()?;
         if !factor.is_finite() {
             return Err(ObservableError::InvalidMoments);
         }
-        self.correlations
-            .validate_rescale(factor, self.sample_count)?;
+        self.validate_snapshot_rescale(factor)?;
+        let resolution = self
+            .correlations
+            .resolution(self.sample_count)
+            .rescaled(factor);
         for bin in self
             .bins
             .iter()
             .chain([&self.underflow_bin, &self.overflow_bin])
         {
-            bin.centered.rescaled(factor).validate_raw(
-                bin.sum_weights * factor,
-                (bin.sum_weights_squared * factor) * factor,
-                self.sample_count,
-            )?;
+            bin.centered
+                .padded_rescaled(factor, self.sample_count)?
+                .validate_raw_with(
+                    bin.sum_weights * factor,
+                    bin.rescaled_square(factor, self.sample_count)?,
+                    self.sample_count,
+                    resolution,
+                )?;
         }
-        self.correlations.rescale(factor);
+        let samples = self.sample_count;
+        self.correlations.rescale(factor, samples);
         for bin in &mut self.bins {
-            bin.rescale_in_place(factor);
+            bin.rescale_in_place(factor, samples);
         }
-        self.underflow_bin.rescale_in_place(factor);
-        self.overflow_bin.rescale_in_place(factor);
+        self.underflow_bin.rescale_in_place(factor, samples);
+        self.overflow_bin.rescale_in_place(factor, samples);
         Ok(())
     }
 
@@ -1555,14 +1603,16 @@ impl HistogramAccumulatorState {
     /// Scale committed and pending weights atomically; see [`HistogramSnapshot::rescale`].
     ///
     /// # Errors
-    /// Rejects non-finite factors and non-finite scaled moments without mutation.
+    /// Rejects, without mutation, non-finite factors, non-finite scaled moments and joint
+    /// moments that the scaled bins cannot support; see [`HistogramSnapshot::rescale`].
     pub fn rescale(&mut self, factor: f64) -> Result<()> {
         self.validate_raw_moments()?;
         if !factor.is_finite() {
             return Err(ObservableError::InvalidMoments);
         }
         let sample_count = self.total_sample_count();
-        self.correlations.validate_rescale(factor, sample_count)?;
+        self.validate_accumulator_rescale(factor)?;
+        let resolution = self.correlations.resolution(sample_count).rescaled(factor);
         for bin in self
             .bins
             .iter()
@@ -1570,8 +1620,7 @@ impl HistogramAccumulatorState {
         {
             let committed_sum = bin.sum_weights * factor;
             let pending_sum = bin.new_sum_weights * factor;
-            let committed_square = (bin.sum_weights_squared * factor) * factor;
-            let pending_square = (bin.new_sum_weights_squared * factor) * factor;
+            let (committed_square, pending_square) = bin.rescaled_squares(factor, sample_count)?;
             if !committed_sum.is_finite()
                 || !pending_sum.is_finite()
                 || !committed_square.is_finite()
@@ -1579,18 +1628,21 @@ impl HistogramAccumulatorState {
             {
                 return Err(ObservableError::InvalidMoments);
             }
-            bin.centered.rescaled(factor).validate_raw(
-                committed_sum + pending_sum,
-                committed_square + pending_square,
-                sample_count,
-            )?;
+            bin.centered
+                .padded_rescaled(factor, sample_count)?
+                .validate_raw_with(
+                    committed_sum + pending_sum,
+                    committed_square + pending_square,
+                    sample_count,
+                    resolution,
+                )?;
         }
-        self.correlations.rescale(factor);
+        self.correlations.rescale(factor, sample_count);
         for bin in &mut self.bins {
-            bin.rescale(factor);
+            bin.rescale(factor, sample_count);
         }
-        self.underflow_bin.rescale(factor);
-        self.overflow_bin.rescale(factor);
+        self.underflow_bin.rescale(factor, sample_count);
+        self.overflow_bin.rescale(factor, sample_count);
         Ok(())
     }
 

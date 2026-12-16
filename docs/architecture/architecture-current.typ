@@ -1940,7 +1940,8 @@ population independence, retry deduplication, revision fencing and database tran
 the application. Rebinning produces a fresh normalized analysis histogram; it is not raw data.
 
 Raw receiver-to-receiver and snapshot-to-receiver merges separately pool draws. Checked delta
-scaling preserves counts; checked removal subtracts moments and additive diagnostics, including
+scaling preserves counts, and expanding rescales reject joint moments that the scaled bins cannot
+support before mutating; checked removal subtracts moments and additive diagnostics, including
 pending and empty draws. It does not subtract extrema. Material numerical inconsistency and count
 underflow fail before mutation; raw cancellation can require rebuilding. These operations are not
 substitutes for normalized campaign accumulation. Rust drops the old presentation-only independent
@@ -2011,12 +2012,19 @@ removal; raw sums are retained for reporting and validated for consistency. Inte
 statistics retain their own first moments to preserve their original signed summation order.
 For raw squared-sum validation, the rounding budget is at least one subnormal binary64
 spacing per draw. This accounts for independently rounded squares and centered corrections
-when the relative tolerance underflows. The check preserves both recorded moments.
+when the relative tolerance underflows. The same budget bounds products and spreads lost to
+underflow, including before an expanding rescale. Histogram checks also accept discrepancies
+below 1e-100 times the root sum of squares of the histogram's per-draw totals, which cannot
+matter next to them. The checks preserve all recorded moments.
 This budget assumes gradual underflow. Under flush-to-zero or denormals-are-zero, dropped
-subnormal squares are reported, not tolerated. A failed consistency check returns
-`ObservableError::InconsistentMoments`. It names the histogram, entry, check and compared
-numbers, and the subnormal mode of the validating thread (`FloatEnvironment`).
-Structurally invalid moments remain `ObservableError::InvalidMoments`.
+subnormal products are reported unless they lie below that floor, so only histograms without
+normal-scale content still detect them. Applications should check
+`FloatEnvironment::has_gradual_underflow` on accumulating threads. A failed consistency check
+returns `ObservableError::InconsistentMoments`. It names the histogram, entry, check and
+compared numbers, and the subnormal mode of the validating thread (`FloatEnvironment`).
+Checked removal instead reports residuals that fail validation as
+`ObservableError::RebuildRequired`. Structurally invalid moments remain
+`ObservableError::InvalidMoments`.
 
 For fresh runs, a positive finite `misbinning_max_normalized_distance` selects connected
 clusters. This changes the interpretation of distance-only cards from the pairing era.

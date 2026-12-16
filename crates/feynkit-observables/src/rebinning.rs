@@ -93,8 +93,12 @@ impl HistogramSnapshot {
     /// Rejects invalid bin indices, inconsistent raw moments, and invalid sample counts.
     pub fn bin_moment(&self, index: usize) -> Result<CenteredMoment> {
         let (bin, _) = self.bin_with_moment_index(DisplayBinIndex::new(index))?;
-        bin.centered
-            .validate_raw(bin.sum_weights, bin.sum_weights_squared, self.sample_count)?;
+        bin.centered.validate_raw_with(
+            bin.sum_weights,
+            bin.sum_weights_squared,
+            self.sample_count,
+            self.correlations.resolution(self.sample_count),
+        )?;
         bin.centered.padded(self.sample_count)
     }
 
@@ -303,6 +307,7 @@ impl HistogramSnapshot {
     pub fn rebin_at(&self, boundaries: &[usize]) -> Result<Self> {
         self.validate()?;
         let coverage = self.rebinning_descriptor();
+        let resolution = self.correlations.resolution(self.sample_count);
         coverage.check_boundaries(boundaries)?;
         if boundaries.len() == self.bins.len() + 1 {
             return Ok(self.clone());
@@ -357,10 +362,11 @@ impl HistogramSnapshot {
                 bin.sum_weights = bin.centered.mean_left() * self.sample_count as f64;
                 bin.sum_weights_squared =
                     bin.centered.co_moment() + bin.sum_weights * bin.centered.mean_left();
-                bin.centered.validate_raw(
+                bin.centered.validate_raw_with(
                     bin.sum_weights,
                     bin.sum_weights_squared,
                     self.sample_count,
+                    resolution,
                 )?;
                 Ok(bin)
             })

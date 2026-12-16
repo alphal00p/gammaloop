@@ -266,6 +266,120 @@ fn sample(definition: &ObservableBundleDefinition, weight: f64) -> ObservableSam
 }
 
 #[test]
+fn scaled_merges_and_rescales_keep_underflowed_draws_consistent() {
+    // Weights whose squares underflow, scaled until the squares are representable, and a
+    // subnormal weight padded by empty draws, as in GammaBoard's sample weighting and
+    // stratified p and 1/p rescaling.
+    let definition = definition(CovarianceMode::None);
+    let mut worker = definition.worker();
+    for weight in [1e-163, -3.0348152704287e-311] {
+        worker
+            .accumulate_contribution(&sample(&definition, weight))
+            .unwrap();
+    }
+    let empty = ObservableSample::new(&definition, Vec::new()).unwrap();
+    for _ in 2..2824 {
+        worker.accumulate_contribution(&empty).unwrap();
+    }
+    let delta = worker.take_delta();
+    delta.validate(&definition).unwrap();
+    let mut receiver = definition.accumulator();
+    for factor in [1e3, 1e-3, 1e6] {
+        receiver.merge_scaled_delta(&delta, factor).unwrap();
+    }
+    let mut snapshot = receiver.snapshot_bundle();
+    snapshot.validate().unwrap();
+    for histogram in snapshot.histograms.values_mut() {
+        histogram.rescale(1e-4).unwrap();
+        histogram.rescale(1e4).unwrap();
+    }
+    snapshot.validate().unwrap();
+}
+
+/// One draw of histogram `a`, filling each in-range bin `index` with `weight`.
+fn draw(definition: &ObservableBundleDefinition, bins: &[(usize, f64)]) -> ObservableSample {
+    ObservableSample::new(
+        definition,
+        vec![HistogramSample {
+            observable_index: 0,
+            bins: bins
+                .iter()
+                .map(|&(index, weight)| BinContribution {
+                    index,
+                    weight,
+                    entry_count: 1,
+                    mitigated_fill_count: 0,
+                })
+                .collect(),
+            statistics: HistogramStatisticsSnapshot {
+                in_range_entry_count: bins.len(),
+                ..HistogramStatisticsSnapshot::default()
+            },
+        }],
+    )
+    .unwrap()
+}
+
+#[test]
+fn expanding_rescales_keep_spread_lost_beside_normal_draws_valid() {
+    // The square of bin 2's only draw underflows, so its spread is lost, while its joint
+    // row with bin 0 keeps the means. Scaling makes the between-group spread from those
+    // means representable; next to bin 0 it is far below the histogram resolution.
+    for mode in [
+        CovarianceMode::Full,
+        CovarianceMode::Banded {
+            max_bin_distance: 2,
+        },
+    ] {
+        let definition = definition(mode);
+        let mut worker = definition.worker();
+        for bins in [&[(0, 1.0), (2, 1.2e-163)][..], &[(0, 1.5)]] {
+            worker
+                .accumulate_contribution(&draw(&definition, bins))
+                .unwrap();
+        }
+        let delta = worker.take_delta();
+        let mut receiver = definition.accumulator();
+        receiver.merge_delta(&delta).unwrap();
+        for factor in [1e3, 1e6] {
+            let mut snapshot = receiver.snapshot_bundle();
+            for histogram in snapshot.histograms.values_mut() {
+                histogram.rescale(factor).unwrap();
+            }
+            snapshot.validate().unwrap();
+            snapshot.histograms["a"].covariance(0, 2).unwrap();
+            let mut scaled = definition.accumulator();
+            scaled.merge_scaled_delta(&delta, factor).unwrap();
+            scaled.snapshot_bundle().validate().unwrap();
+        }
+    }
+}
+
+#[test]
+fn expanding_rescales_reject_spread_lost_in_tiny_histograms_up_front() {
+    // Without normal-scale draws the resolution floor underflows, so the spread between
+    // the joint draw and the empty draw that scaling resolves exceeds what the scaled
+    // bins, whose squares underflowed, can support.
+    let definition = definition(CovarianceMode::Full);
+    let mut worker = definition.worker();
+    for bins in [&[(0, 1e-170), (2, 1.2e-163)][..], &[]] {
+        worker
+            .accumulate_contribution(&draw(&definition, bins))
+            .unwrap();
+    }
+    let mut receiver = definition.accumulator();
+    receiver.merge_delta(&worker.take_delta()).unwrap();
+    let mut snapshot = receiver.snapshot_bundle().histograms.remove("a").unwrap();
+    let before = snapshot.clone();
+    assert!(snapshot.rescale(1e3).is_err());
+    assert_eq!(snapshot, before);
+    let histogram = receiver.histograms.get_mut("a").unwrap();
+    let before = serde_json::to_value(&*histogram).unwrap();
+    assert!(histogram.rescale(1e3).is_err());
+    assert_eq!(serde_json::to_value(&*histogram).unwrap(), before);
+}
+
+#[test]
 fn typed_samples_reject_invalid_inputs_without_squaring() {
     let definition = definition(CovarianceMode::Full);
     let prepared = sample(&definition, 1e200);
