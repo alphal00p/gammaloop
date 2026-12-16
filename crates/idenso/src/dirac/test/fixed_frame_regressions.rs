@@ -1156,3 +1156,211 @@ fn fixed_minkowski_basis_products_contract_through_typed_pipeline() {
         }
     }
 }
+
+/// Gamma0 is the slash of the time basis vector, so the free Clifford algebra
+/// map `gamma0 -> gamma(nu)`, `e0(x) -> g(nu, x)` preserves every relation of a
+/// word with one gamma0. The pure-gamma image then has a canonical normal form,
+/// expanded so that equal scalar coefficients compare equal.
+fn temporal_image(expression: &Atom, nu: &Atom) -> Atom {
+    use spenso::{network::library::symbolic::ETS, structure::abstract_index::AIND_SYMBOLS};
+    use symbolica::{function, symbol};
+
+    let [row, column, slot] = ["row_", "column_", "slot_"].map(|name| Atom::var(symbol!(name)));
+    let image = expression
+        .replace(function!(AGS.gamma0, &row, &column).to_pattern())
+        .with(function!(AGS.gamma, &row, &column, nu).to_pattern())
+        .replace(function!(ETS.delta, function!(AIND_SYMBOLS.cind, 0), &slot).to_pattern())
+        .with(ETS.metric(nu, &slot).to_pattern());
+    simplify(&image, GammaSimplifySettings::canonical()).expand()
+}
+
+#[test]
+fn summed_gamma_pairs_contract_across_gamma_zero_in_symbolic_dimension() {
+    use spenso::shadowing::IntoAtom;
+    use symbolica::symbol;
+
+    let r = test_initialize();
+    let d = Atom::var(symbol!("temporal_bubble::d"));
+    let start = slot!(r.bis4, a).into_atom();
+    let end = slot!(r.bis4, b).into_atom();
+    let spectator = (Atom::var(symbol!("temporal_bubble::x"))
+        + Atom::var(symbol!("temporal_bubble::y")))
+    .pow(7);
+    for dimension in [d.clone(), Atom::num(4)] {
+        let mink = |name: &str| Minkowski {}.to_symbolic([&dimension, &Atom::var(symbol!(name))]);
+        let mu = mink("temporal_bubble::mu");
+        let nu = mink("temporal_bubble::nu");
+        let [a, b, c] = ["alpha", "beta", "gamma"]
+            .map(|name| gamma!(mink(&format!("temporal_bubble::{name}"))));
+        let around = |middle: &[Atom]| {
+            let mut factors = vec![gamma!(&mu)];
+            factors.extend_from_slice(middle);
+            factors.push(gamma!(&mu));
+            chain!(&start, &end; factors)
+        };
+        let word = |middle: &[Atom]| chain!(&start, &end; middle);
+        let t = gamma0!();
+        // Textbook d-dimensional sandwiches, with gamma0 as one interior slash.
+        let identities = [
+            (
+                around(&[t.clone(), a.clone()]),
+                (&dimension - Atom::num(4)) * word(&[t.clone(), a.clone()])
+                    + Atom::num(4) * temporal_image_metric(&a),
+            ),
+            (
+                around(&[a.clone(), t.clone()]),
+                (&dimension - Atom::num(4)) * word(&[a.clone(), t.clone()])
+                    + Atom::num(4) * temporal_image_metric(&a),
+            ),
+            (
+                around(&[a.clone(), t.clone(), b.clone()]),
+                Atom::num(-2) * word(&[b.clone(), t.clone(), a.clone()])
+                    + (Atom::num(4) - &dimension) * word(&[a.clone(), t.clone(), b.clone()]),
+            ),
+            (
+                around(&[a.clone(), t.clone(), b.clone(), c.clone()]),
+                Atom::num(2) * word(&[c.clone(), a.clone(), t.clone(), b.clone()])
+                    + Atom::num(2) * word(&[b.clone(), t.clone(), a.clone(), c.clone()])
+                    + (&dimension - Atom::num(4))
+                        * word(&[a.clone(), t.clone(), b.clone(), c.clone()]),
+            ),
+        ];
+        for settings in [
+            GammaSimplifySettings::canonical(),
+            GammaSimplifySettings::repeated_pairs(),
+        ] {
+            for (input, expected) in &identities {
+                let reduced = simplify(&(&spectator * input), settings);
+                assert!(
+                    !reduced.contains(mu.as_view()),
+                    "{input} kept its summed index: {reduced}"
+                );
+                assert!(reduced.contains(spectator.as_view()));
+                assert_eq!(simplify(&reduced, settings), reduced);
+                let image = temporal_image(&reduced, &nu);
+                assert_eq!(image, temporal_image(&(&spectator * input), &nu));
+                assert_eq!(image, temporal_image(&(&spectator * expected), &nu));
+            }
+        }
+    }
+
+    /// `4 g(gamma0, a)` of the two-slash sandwich: the time component of `a`.
+    fn temporal_image_metric(slash: &Atom) -> Atom {
+        use spenso::{network::library::symbolic::ETS, structure::abstract_index::AIND_SYMBOLS};
+        use symbolica::{atom::AtomView, function};
+
+        let AtomView::Fun(gamma) = slash.as_view() else {
+            unreachable!("the interior slash is a gamma factor")
+        };
+        let r = test_initialize();
+        function!(ETS.delta, function!(AIND_SYMBOLS.cind, 0), gamma.get(2))
+            * g!(slot!(r.bis4, a), slot!(r.bis4, b))
+    }
+}
+
+#[test]
+fn uniformly_reversed_temporal_chains_transpose_to_contract_summed_pairs() {
+    use spenso::shadowing::IntoAtom;
+    use symbolica::{function, symbol};
+
+    let r = test_initialize();
+    let tags = &spenso::network::tags::SPENSO_TAG;
+    let d = Atom::var(symbol!("reversed_temporal_bubble::d"));
+    let start = slot!(r.bis4, a).into_atom();
+    let end = slot!(r.bis4, b).into_atom();
+    for dimension in [d.clone(), Atom::num(4)] {
+        let mink = |name: &str| {
+            Minkowski {}.to_symbolic([
+                &dimension,
+                &Atom::var(symbol!(format!("reversed_temporal_bubble::{name}"))),
+            ])
+        };
+        let [mu, nu, alpha, beta] = ["mu", "nu", "alpha", "beta"].map(mink);
+        let reversed = |index: &Atom| function!(AGS.gamma, tags.chain_out, tags.chain_in, index);
+        let reversed_gamma0 = function!(AGS.gamma0, tags.chain_out, tags.chain_in);
+        for settings in [
+            GammaSimplifySettings::canonical(),
+            GammaSimplifySettings::repeated_pairs(),
+        ] {
+            for temporal in [gamma0!(), reversed_gamma0.clone()] {
+                // chain(a, b, F1^T ... Fk^T) = chain(b, a, Fk ... F1), with the
+                // physical gamma0 symmetric.
+                for (transposed, forward) in [
+                    (
+                        chain!(
+                            &start,
+                            &end,
+                            reversed(&mu),
+                            &temporal,
+                            reversed(&alpha),
+                            reversed(&mu)
+                        ),
+                        chain!(
+                            &end,
+                            &start,
+                            gamma!(&mu),
+                            gamma!(&alpha),
+                            gamma0!(),
+                            gamma!(&mu)
+                        ),
+                    ),
+                    (
+                        chain!(
+                            &start,
+                            &end,
+                            reversed(&mu),
+                            reversed(&beta),
+                            &temporal,
+                            reversed(&alpha),
+                            reversed(&mu)
+                        ),
+                        chain!(
+                            &end,
+                            &start,
+                            gamma!(&mu),
+                            gamma!(&alpha),
+                            gamma0!(),
+                            gamma!(&beta),
+                            gamma!(&mu)
+                        ),
+                    ),
+                ] {
+                    let reduced = simplify(&transposed, settings);
+                    assert!(!reduced.contains(mu.as_view()), "{reduced}");
+                    assert_eq!(reduced, simplify(&forward, settings));
+                    assert_eq!(temporal_image(&reduced, &nu), temporal_image(&forward, &nu));
+                }
+            }
+            // Mixed orientations, distinct arguments and formal spin keep the
+            // exact reversed word.
+            for word in [
+                chain!(
+                    &start,
+                    &end,
+                    reversed(&mu),
+                    gamma0!(),
+                    reversed(&alpha),
+                    gamma!(&mu)
+                ),
+                chain!(
+                    &start,
+                    &end,
+                    reversed(&mu),
+                    gamma0!(),
+                    reversed(&alpha),
+                    reversed(&beta)
+                ),
+                chain!(
+                    slot!(r.bis_d, a),
+                    slot!(r.bis_d, b),
+                    reversed(&mu),
+                    gamma0!(),
+                    reversed(&alpha),
+                    reversed(&mu)
+                ),
+            ] {
+                assert_eq!(simplify(&word, settings), word);
+            }
+        }
+    }
+}
