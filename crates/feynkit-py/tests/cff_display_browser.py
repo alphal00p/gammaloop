@@ -8,7 +8,11 @@ import json
 import sys
 from pathlib import Path
 
-from generalized_energy_display_browser import assert_baselines, offline_fonts
+from generalized_energy_display_browser import (
+    assert_baselines,
+    mount_widget_csp,
+    offline_fonts,
+)
 from playwright.sync_api import sync_playwright
 
 
@@ -380,6 +384,29 @@ def main(directory, executable=None, engine="chromium"):
         page.set_viewport_size({"width": 800, "height": 1100})
         page.locator("body").evaluate("body=>body.dataset.theme='light'")
         root.screenshot(path=str(Path(directory) / "cff-desktop.png"))
+
+        # Exercise the real PyDiagramView CSP iframe (script-src 'none'), where
+        # lazy <script> tags require synchronous activation before linnetShade().
+        csp_errors = []
+        page.on(
+            "console",
+            lambda message: (
+                csp_errors.append(message.text)
+                if message.type == "error"
+                and "content security policy" in message.text.lower()
+                else None
+            ),
+        )
+        csp_frame = mount_widget_csp(
+            page, (Path(directory) / "cff-3.html").read_text(encoding="utf-8")
+        )
+        csp_root = csp_frame.locator(".feynkit-cff-result").first
+        assert csp_root.get_attribute("data-ready") == "true"
+        csp_root.locator("[data-explorer] > summary").click()
+        csp_root.locator("[data-graph] .linnet-viewport").wait_for(state="visible")
+        assert csp_root.locator("[data-graph] [data-shading-surface]").count() > 0
+        assert csp_root.locator("[data-graph] [data-linnet-shade-halfedge]").count() > 0
+        assert not csp_errors, csp_errors
         assert not errors, errors
         browser.close()
         print(

@@ -78,6 +78,41 @@ class CellTimingTests(unittest.TestCase):
             @app.cell
             def _():
                 import marimo as mo
+                batch_size = mo.ui.dropdown([1, 4], value=4)
+                batches = mo.ui.slider(1, 4, value=2)
+                map_scale = mo.ui.slider(0.5, 2.0, value=1.0)
+                channel_alpha = mo.ui.slider(0.0, 4.0, value=2.0)
+                random_seed = mo.ui.number(0, 10, value=7)
+                run_integration = mo.ui.run_button()
+                return (
+                    batch_size,
+                    batches,
+                    channel_alpha,
+                    map_scale,
+                    random_seed,
+                    run_integration,
+                )
+
+            @app.cell
+            def _(batch_size, run_integration):
+                assert run_integration.value is True
+                assert batch_size.value == 4
+                return
+            """,
+            "examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py",
+        )
+        self.assertEqual(
+            receipt["settings"],
+            {"batch_size": 4, "batches": 2, "scale": 1.0, "alpha": 2.0, "seed": 7},
+        )
+        self.assertEqual(receipt["scenario"], "submit-integration-defaults")
+        self.assertEqual(len(receipt["cells"]), 2)
+
+        baseline_receipt = self.collect(
+            """
+            @app.cell
+            def _():
+                import marimo as mo
                 integration_settings = mo.ui.dictionary({
                     "size": mo.ui.dropdown([1, 4], value=4)
                 }).form()
@@ -90,9 +125,9 @@ class CellTimingTests(unittest.TestCase):
             """,
             "examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py",
         )
-        self.assertEqual(receipt["settings"], {"size": 4})
-        self.assertEqual(receipt["scenario"], "submit-integration-defaults")
-        self.assertEqual(len(receipt["cells"]), 2)
+        self.assertEqual(baseline_receipt["settings"], {"size": 4})
+        self.assertEqual(baseline_receipt["scenario"], "submit-integration-defaults")
+        self.assertEqual(len(baseline_receipt["cells"]), 2)
 
     def test_native_reference_timing_rejects_browser_fallback(self):
         error = self.collect(

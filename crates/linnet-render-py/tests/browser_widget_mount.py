@@ -193,6 +193,29 @@ CHECK = r"""async ({javascript, controls, css, font, mode, theme}) => {
     assertExactHeight('reset');
     doc.activeElement.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', {key:'+', bubbles:true}));
     assert(viewport.getAttribute('viewBox') === camera, 'zoom did not restore the same camera');
+    // Lazy displays (LTD, CFF) append a cloned interactive SVG and its trusted
+    // script inside the CSP frame, then immediately query .linnet-viewport and
+    // linnetShade() in the same turn. Verify synchronous linnet:activate while
+    // keeping untrusted dynamically inserted scripts blocked.
+    {
+      const lazyHost = doc.createElement('div');
+      lazyHost.innerHTML = `<svg data-linnet-interactive="true" viewBox="0 0 120 80" width="120pt" height="80pt"><rect width="120" height="80" fill="#ffffff"/><a data-linnet-kind="node" data-linnet-id="0" data-linnet-detail='{"edges":[]}'><circle cx="60" cy="40" r="8" fill="#000000"/></a><style>${css}</style></svg>`;
+      const lazySvg = lazyHost.querySelector('svg');
+      const lazyScript = doc.createElement('script');
+      lazyScript.type = 'application/x-linnet-inert';
+      lazyScript.textContent = controls;
+      const untrustedLazy = doc.createElement('script');
+      untrustedLazy.type = 'application/x-linnet-inert';
+      untrustedLazy.textContent = 'window.untrustedLazyExecuted = true';
+      lazyHost.append(lazyScript, untrustedLazy);
+      doc.body.append(lazyHost);
+      assert(!lazySvg.querySelector('.linnet-viewport'), 'inert script executed before linnet:activate');
+      doc.dispatchEvent(new doc.defaultView.Event('linnet:activate'));
+      assert(lazySvg.querySelector('.linnet-viewport'), 'linnet:activate did not initialize viewport synchronously');
+      assert(typeof lazySvg.linnetShade === 'function', 'linnet:activate did not attach linnetShade synchronously');
+      assert(!doc.defaultView.untrustedLazyExecuted, 'linnet:activate executed an untrusted script');
+      lazyHost.remove();
+    }
     if (mode === 'delayed') {
       let completedFontFits;
       doc.fonts.addEventListener('loadingdone', () => {
