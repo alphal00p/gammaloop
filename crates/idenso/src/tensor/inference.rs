@@ -3,7 +3,9 @@
 //! Cached interfaces retain raw logical ports. Only enclosing algebra contracts
 //! explicit pairs; unresolved port identities are canonicalized per occurrence.
 //! See the [admission example](SymbolicTensor).
-use super::composition::{ExplicitIndexOccurrences, FreshDummies, TensorCompositionError};
+use super::composition::{
+    ExplicitIndexOccurrences, FreshDummies, OccurrenceMerge, TensorCompositionError,
+};
 use super::network::RenamedLeafPorts;
 use super::raw_leaves::RawLeafInterfaces;
 use super::regions::AdmittedInterfaces;
@@ -1257,6 +1259,47 @@ impl SymbolicTensor<PartialStructure> {
         self.borrowed_parts().normalization_is_intrinsic()
     }
 
+    /// A sum closes the pairs of its summands, so its history need not report
+    /// them. Cancellation can leave a single product whose pairs then meet any
+    /// surrounding factor. Return proofs with those pairs when the retained
+    /// history lacks them. A result that is still a sum needs no inspection.
+    pub(crate) fn proofs_exposing(
+        &self,
+        expression: &Atom,
+    ) -> InferenceResult<Option<TensorProofs>> {
+        let retained = self.explicit_index_occurrences()?;
+        let Some(root) = ExplicitIndexOccurrences::root_product(expression.as_view())
+            .filter(|root| !root.is_bounded_by(retained))
+        else {
+            return Ok(None);
+        };
+        let mut occurrences = retained.clone();
+        occurrences.branch_max(&root);
+        occurrences.validate()?;
+        let mut proofs = self.proofs.clone();
+        proofs.occurrences = OnceLock::from(Arc::new(occurrences));
+        Ok(Some(proofs))
+    }
+
+    /// Represent several merged operands by this payload. The merged operation
+    /// supplies their joint index history; their regional proofs are inherited,
+    /// so the operation's result can be published from this carrier alone.
+    pub(super) fn with_merged_operands<'a>(
+        &self,
+        occurrences: ExplicitIndexOccurrences,
+        operands: impl IntoIterator<Item = &'a Self>,
+    ) -> InferenceResult<Self> {
+        occurrences.validate()?;
+        let mut carrier = self.clone();
+        // The cached key inventory describes the representative's own history.
+        carrier.work.factor_keys = OnceLock::new();
+        carrier.proofs.occurrences = OnceLock::from(Arc::new(occurrences));
+        carrier
+            .proofs
+            .inherit_interfaces(operands.into_iter().map(|operand| &operand.proofs));
+        Ok(carrier)
+    }
+
     /// Publish an identity implemented by our algebra, preserving its proven
     /// logical interface. Normalization callbacks obey the same free-index
     /// preservation contract; debug checks never supply production metadata.
@@ -1284,9 +1327,16 @@ impl SymbolicTensor<PartialStructure> {
                     .as_ref()
                     .is_some_and(DomainObservations::is_terminal_polynomial))
         {
-            // Terminal certificates exclude internal connections. Every visible
-            // index is already part of the retained interface/history.
-            self.with_produced_expression(expression)?
+            // Terminal certificates exclude internal connections between open
+            // ports, but a certified scalar may still close explicit pairs.
+            let exposed = self.proofs_exposing(&expression)?;
+            exposed
+                .as_ref()
+                .map_or_else(
+                    || self.borrowed_parts(),
+                    |proofs| self.borrowed_with_proofs(proofs),
+                )
+                .with_produced_expression(expression)?
         } else {
             // General color/gamma identities can introduce internal contractions.
             // Account for those occurrences using the producer's regional facts.
@@ -2153,16 +2203,7 @@ impl SymbolicTensor<PartialStructure> {
         // Cancellation can leave one term whose formerly closed pairs now
         // belong to the outermost product. Report them in the source history
         // before the producer contract compares the result against it.
-        let widened = ExplicitIndexOccurrences::root_product(expression.as_view())
-            .map(|root| {
-                let mut proofs = self.proofs.clone();
-                let mut occurrences = self.explicit_index_occurrences()?.clone();
-                occurrences.branch_max(&root);
-                occurrences.validate()?;
-                proofs.occurrences = OnceLock::from(Arc::new(occurrences));
-                Ok::<_, TensorInferenceError>(proofs)
-            })
-            .transpose()?;
+        let widened = self.proofs_exposing(&expression)?;
         let parts = widened.as_ref().map_or_else(
             || self.borrowed_parts(),
             |proofs| self.borrowed_with_proofs(proofs),
@@ -5438,17 +5479,34 @@ impl SymbolicTensor<PartialStructure> {
         self.additive_result(right, &self.expression + &right.expression)
     }
 
-    /// Publish a normalized sum of operands with matching interfaces.
-    fn additive_result(&self, right: &Self, expression: Atom) -> InferenceResult<Self> {
+    /// Index history of the normalized sum of operands with matching interfaces.
+    pub(super) fn additive_occurrences<'a>(
+        summands: impl IntoIterator<Item = &'a Self>,
+        expression: &Atom,
+    ) -> InferenceResult<ExplicitIndexOccurrences> {
         // Each summand binds its internal pairs. Only the shared public ports
         // remain visible to subsequent products, including a ranked zero,
         // unless normalization collapsed the sum into one product.
-        let mut occurrences = self.explicit_index_occurrences()?.scoped(&self.structure);
-        occurrences.branch_max(&right.explicit_index_occurrences()?.scoped(&right.structure));
+        let branches = summands
+            .into_iter()
+            .map(|summand| {
+                Ok(summand
+                    .explicit_index_occurrences()?
+                    .scoped(&summand.structure))
+            })
+            .collect::<InferenceResult<Vec<_>>>()?;
+        let mut occurrences =
+            ExplicitIndexOccurrences::merge_many(branches, OccurrenceMerge::Alternatives);
         if let Some(root) = ExplicitIndexOccurrences::root_product(expression.as_view()) {
             occurrences.branch_max(&root);
             occurrences.validate()?;
         }
+        Ok(occurrences)
+    }
+
+    /// Publish a normalized sum of operands with matching interfaces.
+    fn additive_result(&self, right: &Self, expression: Atom) -> InferenceResult<Self> {
+        let occurrences = Self::additive_occurrences([self, right], &expression)?;
         let merged_owners = Self::merge_private_owners_additive(self, right)?;
         let mut result = Self::from_validated_parts(
             expression,

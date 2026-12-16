@@ -572,8 +572,11 @@ impl SymbolicTensor<PartialStructure> {
                     // This certificate is local to the enabled color policy.
                     // Restore ordinary observations before returning to the planner.
                     let status = root.work.frontier();
+                    let exposed = root.proofs_exposing(&expression)?;
                     let history = Arc::clone(
-                        root.proofs
+                        exposed
+                            .as_ref()
+                            .unwrap_or(&root.proofs)
                             .occurrences
                             .get()
                             .expect("published index history"),

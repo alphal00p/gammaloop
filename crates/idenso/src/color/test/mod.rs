@@ -20,11 +20,11 @@ static _CF: LazyLock<Canonicalized<IndexlessNamedStructure<Symbol, ()>>> = LazyL
     )
 });
 
-use spenso::{antisym, chain, network::parsing::ShadowedStructure, s, slot, sym, trace};
+use spenso::{antisym, chain, mink, network::parsing::ShadowedStructure, s, slot, sym, trace};
 use symbolica::{function, parse, parse_lit};
 
 use crate::shorthands::schoonschip::Schoonschip;
-use crate::tensor::{SymbolicNetExt, SymbolicNetParse, SymbolicTensor};
+use crate::tensor::{AlgebraSettings, SymbolicNetExt, SymbolicNetParse, SymbolicTensor};
 use crate::{Cookable, IndexTooling};
 use crate::{color_cas, color_f, color_gram, color_idx, color_str_t, color_t, f};
 
@@ -754,6 +754,46 @@ fn color_collection_preserves_wrappers_and_mixed_tensor_slots() {
             default_namespace = "spenso"
         )
     );
+}
+
+/// Multi-term ghost vertices attach several momenta to one structure constant.
+#[test]
+fn color_collection_merges_contracted_momentum_branches() {
+    test_initialize();
+    let vector = |head: &str, index: &Atom| {
+        function!(
+            SPENSO_TAG.rank_one_tensor_symbol(&format!("ghost_branch_{head}")),
+            index
+        )
+    };
+    let (mu, nu) = (mink!(4, 98601), mink!(4, 98602));
+    let vertex =
+        |colour: Atom, index: &Atom| &colour * vector("p", index) + &colour * vector("q", index);
+    let f_abc = color_f!([8, 98611], [8, 98612], [8, 98613]);
+    let f_abd = color_f!([8, 98611], [8, 98612], [8, 98614]);
+    let x = parse!("ghost_branch_x");
+    for contracted in [&f_abc, &f_abd] {
+        let product = |index: &Atom| {
+            vertex(f_abc.clone(), index) * contracted * (vector("k", index) + vector("l", index))
+        };
+        for expression in [
+            product(&mu),
+            vertex(f_abc.clone(), &mu) * vertex(contracted.clone(), &mu),
+            product(&mu) + &x * product(&nu),
+            &f_abc * contracted * vector("p", &mu) * vector("k", &mu)
+                + &x * &f_abc * contracted * vector("q", &nu) * vector("l", &nu),
+        ] {
+            let source = SymbolicTensor::infer(expression).unwrap();
+            let result = source
+                .simplify_algebra(&AlgebraSettings {
+                    color: Some(ColorSimplifySettings::default()),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert!(!result.expression().contains_symbol(CS.f));
+            assert_eq!(result.structure, source.structure);
+        }
+    }
 }
 
 #[test]

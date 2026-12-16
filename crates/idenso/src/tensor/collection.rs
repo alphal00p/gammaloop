@@ -1807,6 +1807,9 @@ impl SymbolicTensor<PartialStructure> {
                 .into_iter()
                 .map(|(selected, coefficients)| {
                     let first = &coefficients[0];
+                    if coefficients.len() == 1 {
+                        return Ok((selected, first.clone()));
+                    }
                     if coefficients.iter().any(|value| {
                         !InterfaceInference::additive_interfaces_match(
                             &first.structure,
@@ -1817,10 +1820,15 @@ impl SymbolicTensor<PartialStructure> {
                             "collected coefficients have different interfaces",
                         ));
                     }
-                    let body = first.with_identity_result(
-                        Atom::add_many(coefficients.iter().map(|value| &value.expression)),
-                        Self::collection_observations(&coefficients, &first.structure, true),
-                    )?;
+                    let expression =
+                        Atom::add_many(coefficients.iter().map(|value| &value.expression));
+                    let history = Self::additive_occurrences(&coefficients, &expression)?;
+                    let body = first
+                        .with_merged_operands(history, &coefficients[1..])?
+                        .with_identity_result(
+                            expression,
+                            Self::collection_observations(&coefficients, &first.structure, true),
+                        )?;
                     Ok((selected, body))
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -1990,6 +1998,7 @@ impl SymbolicTensor<PartialStructure> {
             proofs.admitted_interfaces,
             proofs.leaf_interfaces,
         );
+        root.proofs.private_owners = proofs.private_owners;
         if let Some(facts) = facts {
             root.work.set_observations(facts);
         }
@@ -2848,6 +2857,108 @@ mod tests {
             canonical_payload(&expression),
             canonical_payload(&spectators.expression)
         );
+    }
+
+    #[test]
+    fn merged_coefficient_rows_report_the_pairs_their_sum_exposes() {
+        let c = Components::new("merged_coefficient_history");
+        let heads =
+            ["a", "b", "c"].map(|head| SPENSO_TAG.tensor_symbol(&format!("merged_row_{head}")));
+        let [a, b, d] = heads.map(|head| tensor(head, &[]));
+        let select = |value: AtomView<'_>| value.get_symbol().is_some_and(|s| heads.contains(&s));
+        let slot = |index: usize| {
+            SlotMatcher::default()
+                .parse::<LibraryRep, AbstractIndex>(c.indices[index].as_view())
+                .unwrap()
+        };
+        let certified = |value: &SymbolicTensor<PartialStructure>, expression: Atom| {
+            let facts = DomainObservations::terminal_polynomial(&value.structure, true);
+            value.with_identity_result(expression, Some(facts))
+        };
+        let (at_first, at_second) = (c.dot(0, 1, 0), c.dot(2, 3, 1));
+        for (expression, survivor, index) in [
+            (
+                &a * &at_first + &b * &at_second - &d * &at_first,
+                &at_second,
+                1,
+            ),
+            (
+                &a * &at_second + &b * &at_first - &d * &at_second,
+                &at_first,
+                0,
+            ),
+        ] {
+            let source = SymbolicTensor::infer(expression)
+                .unwrap()
+                .claim_private_indices(symbol!("merged_coefficient_left"))
+                .unwrap();
+            let mut coefficient = None;
+            let result = source
+                .collect_rows_with_map(
+                    CollectionMode::Monomials,
+                    &mut |states| {
+                        assert_eq!(states.len(), 1);
+                        coefficient = Some(states[0].1.clone());
+                        Ok(())
+                    },
+                    select,
+                    // Every selected row maps to one, so all coefficients merge.
+                    |selected, _, coefficient| {
+                        *coefficient = certified(coefficient, coefficient.expression.clone())?;
+                        certified(&selected, Atom::one())
+                    },
+                )
+                .unwrap();
+            let coefficient = coefficient.unwrap();
+            let other = SymbolicTensor::infer(c.dot(0, 4, index)).unwrap();
+            for mut value in [coefficient, result] {
+                assert_eq!(&value.expression, survivor);
+                let history = value.explicit_index_occurrences().unwrap();
+                assert_eq!(history.count(slot(index)), 2);
+
+                // Both retain the source's owner, which keeps the pairs apart.
+                let product = SymbolicTensor::multiply_many([&value, &other]).unwrap();
+                let written = ExplicitIndexOccurrences::written_slots(
+                    product.expression.as_view(),
+                    &mut SlotMatcher::default(),
+                );
+                assert_eq!(written.len(), 2);
+
+                // Without an owner the third use is an error, never a silent join.
+                value.proofs.private_owners = None;
+                assert!(matches!(
+                    SymbolicTensor::multiply_many([&value, &other]),
+                    Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
+                        if found == slot(index).aind()
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn merged_coefficient_rows_keep_other_rows_pairs_in_their_summands() {
+        let c = Components::new("merged_coefficient_scope");
+        let loop_head = SPENSO_TAG.tensor_symbol("merged_coefficient_scope_loop");
+        let self_loop = tensor(loop_head, &[c.indices[0].clone(), c.indices[0].clone()]);
+        let plain = SPENSO_TAG.tensor_symbol("merged_coefficient_scope_plain");
+        let y = Atom::var(symbol!("merged_coefficient_scope_y"));
+        // One row consumes the name in its selected factor, another row writes
+        // it in its coefficient. Neither row uses it more than twice.
+        let source =
+            SymbolicTensor::infer(self_loop * &y + tensor(plain, &[]) * c.dot(0, 1, 0)).unwrap();
+        let result = source
+            .collect_with_map(
+                CollectionMode::Monomials,
+                None,
+                |value| {
+                    value
+                        .get_symbol()
+                        .is_some_and(|head| head == loop_head || head == plain)
+                },
+                |selected, _, _| selected.with_identity_result(Atom::one(), None),
+            )
+            .unwrap();
+        assert_eq!(result.expression, y + c.dot(0, 1, 0));
     }
 
     #[test]

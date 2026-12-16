@@ -23,6 +23,7 @@ use crate::color::simplify::ColorAlgebraSimplifier;
 use crate::reference_cases::timing;
 #[cfg(feature = "reference-cases")]
 use crate::reference_cases::timing::Phase;
+use crate::tensor::composition::{ExplicitIndexOccurrences, OccurrenceMerge};
 use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
 use crate::tensor::simplification::observation::DomainObservations;
 use crate::tensor::{SymbolicTensor, TensorProofs};
@@ -55,6 +56,9 @@ pub(crate) struct CollectedOutput<'a> {
 
 struct CollectedSector {
     selected: SymbolicTensor<PartialStructure>,
+    /// Every merged factor, in state order. Together they own the index history
+    /// and regional proofs of the polynomial.
+    operands: Vec<SymbolicTensor<PartialStructure>>,
     polynomial: CollectedPolynomial,
 }
 
@@ -712,16 +716,20 @@ impl<'a> CollectedOutput<'a> {
                     &interface,
                 )
             }) {
-                let previous = &mut generated[position].polynomial;
+                let sector = &mut generated[position];
+                let previous = &mut sector.polynomial;
                 *previous = mem::replace(previous, CollectedPolynomial::new_zero(&Q)) + polynomial;
+                sector.operands.extend([selected, coefficient]);
             } else {
-                let selected = if coefficient.is_scalar() {
-                    selected
+                let operands = vec![selected, coefficient];
+                let selected = if operands[1].is_scalar() {
+                    operands[0].clone()
                 } else {
-                    SymbolicTensor::collection_product(&[selected, coefficient])?
+                    SymbolicTensor::collection_product(&operands)?
                 };
                 generated.push(CollectedSector {
                     selected,
+                    operands,
                     polynomial,
                 });
             }
@@ -729,9 +737,21 @@ impl<'a> CollectedOutput<'a> {
         self.refused = false;
         for CollectedSector {
             selected,
+            operands,
             polynomial,
         } in generated
         {
+            // The factors of one state share no port, and a name which both
+            // close belongs to two separate pairs. The maximum over all factors
+            // therefore reports every index without inventing a third use.
+            let history = ExplicitIndexOccurrences::merge_many(
+                iter::once(&selected)
+                    .chain(&operands)
+                    .map(|operand| operand.explicit_index_occurrences().cloned())
+                    .collect::<Result<Vec<_>, _>>()?,
+                OccurrenceMerge::Alternatives,
+            );
+            let selected = selected.with_merged_operands(history, &operands)?;
             let expression = self
                 .finish(polynomial)
                 .expect("certified polynomial variables retain their interfaces");
@@ -751,8 +771,15 @@ impl<'a> CollectedOutput<'a> {
 
 #[cfg(test)]
 mod tests {
+    use crate::tensor::composition::TensorCompositionError;
     use crate::test_support::test_initialize;
+    use spenso::network::tags::SPENSO_TAG;
+    use spenso::structure::abstract_index::AbstractIndex;
+    use spenso::structure::representation::LibraryRep;
+    use spenso::structure::slot::{IsAbstractSlot, SlotMatcher};
     use spenso::{g, mink};
+    use symbolica::atom::FunctionBuilder;
+    use symbolica::symbol;
 
     use super::*;
 
@@ -869,6 +896,142 @@ mod tests {
         let mut states = vec![original.clone()];
         output.collect(&mut states).unwrap();
         assert_eq!(states, [original]);
+    }
+
+    /// Two vectors contracted through an explicit index pair.
+    fn contracted_pair(heads: [&str; 2], index: &Atom) -> Atom {
+        Atom::mul_many(heads.map(|head| {
+            FunctionBuilder::new(
+                SPENSO_TAG.rank_one_tensor_symbol(&format!("merged_history_{head}")),
+            )
+            .add_arg(index)
+            .finish()
+        }))
+    }
+
+    fn written_names(expression: &Atom) -> usize {
+        ExplicitIndexOccurrences::written_slots(expression.as_view(), &mut SlotMatcher::default())
+            .len()
+    }
+
+    #[test]
+    fn merged_sectors_report_every_contracted_coefficient_index() {
+        test_initialize();
+        let (mu, nu) = (mink!(4, 9201), mink!(4, 9202));
+        let slot = |index: &Atom| {
+            SlotMatcher::default()
+                .parse::<LibraryRep, AbstractIndex>(index.as_view())
+                .unwrap()
+        };
+        let metric = SymbolicTensor::infer(g!(mink!(4, 9203), mink!(4, 9204))).unwrap();
+        // Colour kernels certify rows whose Lorentz factors stay contracted.
+        let certified = |expression: Atom| {
+            let value = SymbolicTensor::infer(expression.clone()).unwrap();
+            let facts = DomainObservations::terminal_polynomial(&value.structure, true);
+            value.with_identity_result(expression, Some(facts)).unwrap()
+        };
+        let one = Atom::one();
+        let at_mu = contracted_pair(["p", "q"], &mu);
+        let at_nu = contracted_pair(["k", "l"], &nu);
+        let x = parse!("merged_history_x");
+        let cases = [
+            (vec![(&one, at_mu.clone())], vec![&mu]),
+            (
+                vec![(&one, at_mu.clone()), (&one, at_nu.clone())],
+                vec![&mu, &nu],
+            ),
+            // Only a later branch's pair survives, in the outermost product.
+            (
+                vec![(&one, x.clone()), (&one, at_nu.clone()), (&one, -&x)],
+                vec![&nu],
+            ),
+            (
+                vec![(&one, x.clone()), (&at_nu, one.clone()), (&one, -&x)],
+                vec![&nu],
+            ),
+            (vec![(&one, &x + &at_nu), (&one, -&x)], vec![&nu]),
+        ];
+        for (rows, expected) in cases {
+            let mut output = CollectedOutput::new(&metric);
+            let mut states = rows
+                .iter()
+                .map(|(weight, coefficient)| {
+                    let selected = certified(&metric.expression * *weight);
+                    output.retain_product(&selected.expression);
+                    (selected, certified(coefficient.clone()))
+                })
+                .collect::<Vec<_>>();
+            output.collect(&mut states).unwrap();
+            let [(collected, unit)] = states.as_slice() else {
+                panic!("matching interfaces form one sector");
+            };
+            assert_eq!(unit.expression, Atom::one());
+            assert_eq!(
+                collected.expression.expand(),
+                (&metric.expression
+                    * Atom::add_many(
+                        rows.iter()
+                            .map(|(weight, coefficient)| *weight * coefficient)
+                    ))
+                .expand()
+            );
+            for index in expected {
+                let history = collected.explicit_index_occurrences().unwrap();
+                assert_eq!(history.count(slot(index)), 2);
+
+                // A later factor reusing the name must not join this pair.
+                let other = SymbolicTensor::infer(contracted_pair(["r", "s"], index)).unwrap();
+                assert!(matches!(
+                    SymbolicTensor::multiply_many([collected, &other]),
+                    Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
+                        if found == slot(index).aind()
+                ));
+                let owned = collected
+                    .claim_private_indices(symbol!("merged_history_left"))
+                    .unwrap();
+                let other = other
+                    .claim_private_indices(symbol!("merged_history_right"))
+                    .unwrap();
+                let product = SymbolicTensor::multiply_many([&owned, &other]).unwrap();
+                assert_eq!(product.structure, metric.structure);
+                assert_eq!(
+                    written_names(&product.expression),
+                    written_names(&collected.expression) + 1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn distributed_coefficient_reports_a_pair_exposed_by_cancellation() {
+        test_initialize();
+        let mu = mink!(4, 9211);
+        let pair = contracted_pair(["p", "q"], &mu);
+        let x = parse!("exposed_pair_x");
+        let y = parse!("exposed_pair_y");
+        let cancelling = Atom::num(2) * (&x + &pair) - Atom::num(2) * &x;
+        let coefficient = SymbolicTensor::infer(&y * &cancelling).unwrap();
+        assert_ne!(coefficient.expression, coefficient.expression.expand_num());
+        let slot = SlotMatcher::default()
+            .parse::<LibraryRep, AbstractIndex>(mu.as_view())
+            .unwrap();
+        assert_eq!(
+            coefficient
+                .explicit_index_occurrences()
+                .unwrap()
+                .count(slot),
+            0
+        );
+        let one = SymbolicTensor::infer(Atom::one()).unwrap();
+        let certified = DomainObservations::terminal_polynomial(&coefficient.structure, true);
+        let coefficient = coefficient
+            .with_identity_result(coefficient.expression.clone(), Some(certified))
+            .unwrap();
+        let mut states = vec![(one.clone(), coefficient)];
+        CollectedOutput::new(&one).collect(&mut states).unwrap();
+        assert_eq!(states[0].1.expression, Atom::num(2) * &y * &pair);
+        let history = states[0].1.explicit_index_occurrences().unwrap();
+        assert_eq!(history.count(slot), 2);
     }
 
     #[test]
