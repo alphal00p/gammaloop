@@ -55,8 +55,9 @@ use crate::settings::runtime::{IntegralUnit, ParameterizationSettings};
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::subtraction::generate_rstar_t_dependence_evaluator;
 use crate::subtraction::lu_counterterm::{
-    LUCTKinematicPoint, LUCounterTerm, LUCounterTermEvaluators, LUCountertermEvaluation,
-    LUSharedOverlaps, LUThresholdHelperEvaluators, LUVariantSubspaces,
+    CanonicalOverlaps, CanonicalPrecision, LUCTKinematicPoint, LUCounterTerm,
+    LUCounterTermEvaluators, LUCountertermEvaluation, LUThresholdHelperEvaluators,
+    LUVariantSubspaces,
 };
 use crate::utils::hyperdual_utils::{
     DualOrNot, extract_t_derivatives, extract_t_derivatives_complex, shape_from_cut_cff_index,
@@ -100,6 +101,7 @@ use super::{
 };
 
 pub mod export;
+mod guarded_geometry;
 pub mod load;
 #[cfg(test)]
 mod sampling_state_tests;
@@ -444,6 +446,7 @@ impl CrossSectionIntegrand {
         self.event_processing_runtime.invalidate();
         for term in &mut self.data.graph_terms {
             term.multi_channeling_setup.invalidate_sampling();
+            term.counterterm.threshold_plan.invalidate();
         }
     }
 }
@@ -1459,6 +1462,7 @@ impl CrossSectionGraphTerm {
             active_left_thresholds,
             active_right_thresholds,
             active_iterated_thresholds,
+            threshold_plan: RuntimeCache::default(),
         };
 
         Ok((
@@ -2628,6 +2632,7 @@ impl GraphTerm for CrossSectionGraphTerm {
         );
         self.multi_channeling_setup.master_edge_masses.invalidate();
         self.multi_channeling_setup.invalidate_sampling();
+        self.counterterm.threshold_plan.invalidate();
         self.graph.validate_real_masses(model)?;
         self.estimated_scale = Some(
             self.graph
@@ -2764,70 +2769,32 @@ impl GraphTerm for CrossSectionGraphTerm {
     fn prepare_physical_overlaps(
         &mut self,
         sample: &MomentumSample<ArbPrec>,
+        precision: CanonicalPrecision,
         mut context: GraphTermEvaluationContext<'_, '_, ArbPrec>,
-    ) -> Result<Option<TiVec<CutGroupId, Option<LUSharedOverlaps<ArbPrec>>>>> {
-        let masses = self.graph.get_real_mass_vector(context.model);
-        let e_cm = F::from_f64(context.settings.kinematics.e_cm);
-        let mut representatives = Vec::new();
-        for (cut_group_id, group) in self.cut_group_data.cut_groups.iter_enumerated() {
-            if !self.counterterm.cut_group_is_active(cut_group_id) {
-                continue;
-            }
-            let cut_id = group.cuts[0];
-            // The center prescription uses the complete physical equation in
-            // the generation parent for every channel, including bare raw input.
-            // Native evaluation keeps its existing host adoption and root owner.
-            let identity = RadialRootIdentity::new(format!(
-                "canonical physical overlap graph '{}' cut group {}",
-                self.graph.name, cut_group_id.0,
-            ));
-            let (_, solution) = self.cut_esurface[cut_id]
-                .solve_lu_cut(
-                    sample.loop_moms(),
-                    sample.external_moms(),
-                    &masses,
-                    &self.graph.loop_momentum_basis,
-                    &e_cm,
-                    &mut context.evaluation_metadata.radial_root_diagnostics,
-                    &identity,
-                )
-                .map_err(|error| SamplingEvaluationError::UncertifiedRoot {
-                    detail: format!("{identity}: {error:?}"),
-                })?;
-            if let Some(runtime) = context.event_processing_runtime.as_deref_mut()
-                && runtime.has_selectors()
-            {
-                let mut event = self.generate_event_for_cut(
-                    CutEventGenerationContext {
-                        model: context.model,
-                        channel_id: context.sampling_channel,
-                    },
-                    &solution,
-                    sample,
-                    cut_id,
-                    &self.cuts[cut_id],
-                )?;
-                if !runtime.process_event_for_selectors(&mut event) {
-                    continue;
-                }
-            }
-            representatives.push((
-                cut_group_id,
-                sample.rescaled_loop_momenta(&solution.solution, Subspace::None),
-            ));
-        }
+    ) -> Result<Option<CanonicalOverlaps>> {
+        // Selectors read the complete canonical event, which only the full pass provides.
+        let has_selectors = context
+            .event_processing_runtime
+            .as_deref()
+            .is_some_and(|runtime| runtime.has_selectors());
+        let guarded = (precision == CanonicalPrecision::Guarded && !has_selectors)
+            .then(|| self.guarded_canonical_geometry(sample, context.model, context.settings))
+            .flatten();
+        let (geometry, precision) = match guarded {
+            Some(geometry) => (geometry, CanonicalPrecision::Guarded),
+            None => (
+                self.full_canonical_geometry(sample, &mut context)?,
+                CanonicalPrecision::Full,
+            ),
+        };
         self.counterterm
-            .prepare_shared_overlaps(
-                &representatives
-                    .iter()
-                    .map(|(cut, sample)| (*cut, sample))
-                    .collect_vec(),
+            .solve_canonical_overlaps(
+                geometry,
+                precision,
                 &self.graph,
-                &masses,
                 &self.lmbs,
                 context.settings,
                 context.rotation,
-                None,
             )
             .map(Some)
     }
@@ -3454,11 +3421,16 @@ impl GraphTerm for CrossSectionGraphTerm {
                 &self.graph.get_real_mass_vector(context.model),
                 &self.lmbs,
                 context.settings,
-                context.rotation,
-                Some(context.canonical_sample
+                context
+                    .canonical_sample
                     .filter(|row| row.graph_id == context.graph_id)
                     .and_then(|row| row.physical_overlaps.as_deref())
-                    .ok_or_else(|| eyre!("physical graph '{}' requires its original-source overlap authority", self.graph.name))?),
+                    .ok_or_else(|| {
+                        eyre!(
+                            "physical graph '{}' requires its original-source overlap authority",
+                            self.graph.name
+                        )
+                    })?,
             )?
         };
 
