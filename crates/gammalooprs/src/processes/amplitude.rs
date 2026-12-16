@@ -1306,7 +1306,7 @@ impl AmplitudeGraph {
         let complex_params_vakint =
             if config.evaluate_numerically || pysec_dec_enabled_in_vakint.is_some() {
                 let mut param_builder = self.graph.param_builder.clone(); //ParamBuilder::<f64>::new(&self.graph, model);
-                param_builder.update_model_values(config.model)?;
+                param_builder.initialize_model_values(config.model)?;
                 param_builder.m_uv_value(Complex::new_re(F(config.run_time_settings.general.m_uv)));
                 param_builder.renormalization_localization_scale_value(Complex::new_re(F(config
                     .run_time_settings
