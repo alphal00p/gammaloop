@@ -47,7 +47,18 @@ pub(crate) use selection::{GraphCutSelectionSubject, GraphSelectionSubject};
 
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[derive(
-    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    Serialize,
+    Deserialize,
+    Encode,
+    Decode,
+    PartialEq,
+    Eq,
+    Hash,
+    JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum TensorNetworkContractionOrder {
@@ -59,8 +70,32 @@ pub enum TensorNetworkContractionOrder {
     IntermediateCost,
 }
 
+/// How evaluator generation splits a shared numerator family into smaller families
+/// before contracting it.
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum NumeratorFamilySplit {
+    /// Split only large open families: index-disjoint blocks above 16 interface
+    /// components, or blocks joined by internal Lorentz bridges above 64.
+    #[default]
+    InterfaceSize,
+    /// Additionally split any family, closed ones included, into classes of tensor
+    /// factors that share sign formals, joined by internal Lorentz bridges. A split
+    /// is kept only when the distinct calls projected on the classes sum to fewer
+    /// than the distinct calls of the whole family. Class components are inlined
+    /// so that one call of a class shares its intermediates across components.
+    /// Joint preparation fuses a product of class calls into one body only when
+    /// every class body in that product is smaller than 512 bytes.
+    FormalSupport,
+}
+
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, Hash, JsonSchema,
+)]
 pub enum ExecutionMode {
     Sequential,
     Parallel,
@@ -69,7 +104,9 @@ pub enum ExecutionMode {
 }
 
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, Encode, Decode, PartialEq, Eq, Hash, JsonSchema,
+)]
 pub enum ContractionMode {
     SmallestDegree,
     MinResultRank,
@@ -156,6 +193,9 @@ pub struct EvaluatorSettings {
     /// Heuristic used to order tensor-network contractions.
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     pub tensor_network_contraction_order: TensorNetworkContractionOrder,
+    /// Rule for splitting shared numerator families before contraction.
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    pub numerator_family_split: NumeratorFamilySplit,
     /// Emit detailed evaluator-construction diagnostics.
     #[serde(default, skip_serializing_if = "is_false")]
     pub verbose: bool,
@@ -229,6 +269,7 @@ impl Default for EvaluatorSettings {
             max_common_pair_cache_entries: evaluator_default_max_common_pair_cache_entries(),
             max_common_pair_distance: evaluator_default_max_common_pair_distance(),
             tensor_network_contraction_order: TensorNetworkContractionOrder::default(),
+            numerator_family_split: NumeratorFamilySplit::default(),
             verbose: false,
             spenso_execution_mode: evaluator_default_spenso_execution_mode(),
         }
