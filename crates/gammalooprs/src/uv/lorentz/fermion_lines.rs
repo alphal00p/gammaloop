@@ -40,11 +40,13 @@ const MAX_LARIN_LOOPS: usize = 3;
 /// admits. Its counterterms are then polynomials of degree at most one in the
 /// loop mass, in which the odd Larin trace keeps no mass term, so they cancel
 /// in an anomaly-free doublet sum. A power-divergent three-loop two-point
-/// component, the `Z Z` exchange of two gluons between two axial triangles,
-/// would leave a counterterm quadratic in the loop mass. The power-divergent
-/// one- and two-loop components, the `Z` mixing with a photon or a gluon
-/// through one closed loop, vanish by Furry's theorem, the trace of a single
-/// color generator or a Levi-Civita tensor of one momentum.
+/// component could leave a counterterm quadratic in the loop mass; the `Z Z`
+/// double triangle is refused earlier for its two closed chiral loops, and the
+/// bound keeps refusing the others, such as the `Z gamma` double triangle,
+/// whatever their symmetry. The power-divergent one- and two-loop components,
+/// the `Z` mixing with a photon or a gluon through one closed loop, vanish by
+/// Furry's theorem, the trace of a single color generator or a Levi-Civita
+/// tensor of one momentum.
 const MAX_LARIN_DEGREE: i32 = 1;
 
 /// The loop order from which [`MAX_LARIN_DEGREE`] bounds a closed component.
@@ -89,9 +91,11 @@ pub(super) fn admit_ndr(
 /// A subgraph whose chiral factors all sit on open lines follows
 /// [`admit_ndr`]. Otherwise every chiral component closes its chiral factors
 /// into fermion loops: at most [`MAX_LARIN_LOOPS`] loops per component, one
-/// chiral factor per closed loop and monomial, each an axial-vector current of
-/// a vector boson leaving the subgraph, no boson exchanged between two
-/// vertices of the same closed chiral loop, whose correction to the current
+/// closed chiral loop per component, whose several Levi-Civita tensors would
+/// need a pairing prescription, one chiral factor per closed loop and
+/// monomial, each an axial-vector current of a vector boson leaving the
+/// subgraph, no boson or part of the component that does not leave it joining
+/// two vertices of the closed chiral loop, whose correction to the current
 /// would need Larin's finite non-singlet renormalization, and a degree of
 /// divergence of at most [`MAX_LARIN_DEGREE`] per three-loop component. Open
 /// and closed chiral factors in one subgraph are refused: one Dirac scheme
@@ -119,6 +123,9 @@ pub(super) fn admit_ndr_larin(
         }
         if !insertions.open.is_empty() {
             return Err(LarinRefusal::OpenAndClosedChiral);
+        }
+        if insertions.closed.len() > 1 {
+            return Err(LarinRefusal::SeveralChiralLoops(insertions.closed.len()));
         }
         for (&line, (count, members)) in &insertions.closed {
             if *count > 1 {
@@ -225,20 +232,101 @@ impl ChiralInsertions {
         }
     }
 
-    /// Whether a boson of `component` joins two vertices of the closed `line`.
+    /// Whether `component` corrects the current of the closed `line`.
+    ///
+    /// The current is corrected by a boson edge of `component` that joins two
+    /// vertices of `line`, and by a connected part of `component` off `line`
+    /// that has no edge leaving `component` and attaches to at least two
+    /// vertices of `line`, such as a self-energy-dressed gluon or a
+    /// three-gluon vertex across the loop: every momentum such a part takes
+    /// from the loop returns to it. A part that reaches an open fermion line
+    /// or an external boson of `component` carries its momentum out of the
+    /// closed current instead.
     fn corrects_loop(&self, graph: &Graph, component: &SuBitGraph, line: Hedge) -> bool {
         let model = &graph.model;
-        graph
+        let on_line = |vertex: NodeIndex| self.lines.line_through(vertex) == Some(line);
+        let bridged = graph
             .underlying
             .iter_edges_of(component)
             .filter(|(_, _, data)| !data.data.particle.is_fermion(model))
             .any(|(pair, _, _)| match pair {
-                HedgePair::Paired { source, sink } => [source, sink].into_iter().all(|hedge| {
-                    self.lines.line_through(graph.underlying.node_id(hedge)) == Some(line)
-                }),
+                HedgePair::Paired { source, sink } => [source, sink]
+                    .into_iter()
+                    .all(|hedge| on_line(graph.underlying.node_id(hedge))),
                 _ => false,
-            })
+            });
+        bridged
+            || off_line_parts(graph, component, on_line)
+                .into_iter()
+                .any(|part| !part.leaves && part.attachments.len() > 1)
     }
+}
+
+/// A connected part of a component off the vertices of one closed fermion
+/// loop.
+#[derive(Default)]
+struct OffLinePart {
+    /// The loop vertices that edges of the part attach to.
+    attachments: BTreeSet<NodeIndex>,
+    /// Whether an edge of the part leaves the component.
+    leaves: bool,
+}
+
+/// The connected parts of `component` after removing the vertices for which
+/// `on_line` holds, together with the edges at those vertices.
+fn off_line_parts(
+    graph: &Graph,
+    component: &SuBitGraph,
+    on_line: impl Fn(NodeIndex) -> bool,
+) -> Vec<OffLinePart> {
+    // The far end of each half-edge at an off-line vertex, `None` when the
+    // half-edge leaves the component.
+    let mut ends = Vec::new();
+    for (vertex, hedges, _) in graph.underlying.iter_nodes_of(component) {
+        if on_line(vertex) {
+            continue;
+        }
+        for hedge in hedges {
+            let partner = graph.underlying.inv(hedge);
+            let internal =
+                partner != hedge && component.includes(&hedge) && component.includes(&partner);
+            ends.push((vertex, internal.then(|| graph.underlying.node_id(partner))));
+        }
+    }
+    let mut parent = ends
+        .iter()
+        .map(|&(vertex, _)| (vertex, vertex))
+        .collect::<BTreeMap<_, _>>();
+    let find = |parent: &BTreeMap<NodeIndex, NodeIndex>, mut vertex: NodeIndex| {
+        while let Some(&next) = parent.get(&vertex)
+            && next != vertex
+        {
+            vertex = next;
+        }
+        vertex
+    };
+    for &(vertex, end) in &ends {
+        if let Some(other) = end
+            && !on_line(other)
+        {
+            let (first, second) = (find(&parent, vertex), find(&parent, other));
+            if first != second {
+                parent.insert(first, second);
+            }
+        }
+    }
+    let mut parts = BTreeMap::<NodeIndex, OffLinePart>::new();
+    for (vertex, end) in ends {
+        let part = parts.entry(find(&parent, vertex)).or_default();
+        match end {
+            None => part.leaves = true,
+            Some(other) if on_line(other) => {
+                part.attachments.insert(other);
+            }
+            Some(_) => {}
+        }
+    }
+    parts.into_values().collect()
 }
 
 /// The largest number of chiral factors in one monomial of a vertex

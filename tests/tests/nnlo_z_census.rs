@@ -5,17 +5,21 @@
 //!
 //! Symbol registration serializes threads on Symbolica's global state, so the
 //! masters are split over separate test processes, one shard each. Each master
-//! is preprocessed alone, so one failure does not hide another. Rows are
-//! appended to `nnlo_z_census_report/<kind>.jsonl` in the test artifacts,
-//! next to the DOT form of each master.
+//! is preprocessed alone, so one failure does not hide another. Each shard
+//! writes its rows to its own `nnlo_z_census_report/<kind>.shard_<shard>.jsonl`
+//! in the test artifacts, next to the DOT form of each master. After its
+//! workers join, a shard merges the shard files present into
+//! `<kind>.jsonl`, replaced atomically, so the last shard to finish leaves the
+//! full census there.
 //!
 //! `GL_CENSUS_GRAPHS=GL253,...` restricts a shard to the named masters, and
 //! `GL_CENSUS_LOG=<directive>` sets the display directive before generation.
 //! The masters in [`UNFINISHED`] are only preprocessed when named there.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File};
 use std::io::Write;
+use std::path::Path;
 use std::time::Instant;
 
 use color_eyre::Result;
@@ -25,6 +29,7 @@ use gammalooprs::processes::{CrossSection, DotExportSettings, ProcessCollection}
 use parking_lot::Mutex;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use serde_json::json;
+use tempfile::NamedTempFile;
 
 const SHARDS: usize = 6;
 const THREADS: usize = 4;
@@ -143,7 +148,7 @@ fn census(kind: &str, shard: usize) -> Result<()> {
     let state = get_tests_workspace_path().join(format!("nnlo_z_census_{kind}_{shard}"));
     let output = get_tests_workspace_path().join("nnlo_z_census_report");
     fs::create_dir_all(&output)?;
-    let rows_path = output.join(format!("{kind}.jsonl"));
+    let rows_path = output.join(format!("{kind}.shard_{shard}.jsonl"));
 
     let mut cli = get_test_cli(
         Some("epem_ttx_nnlo_z_census.toml".into()),
@@ -215,12 +220,8 @@ fn census(kind: &str, shard: usize) -> Result<()> {
     let definition = &process.definition;
     let generation = &cli.cli_settings.global.generation;
     let runtime = &cli.default_runtime_settings;
-    let rows_file = Mutex::new(
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&rows_path)?,
-    );
+    // Only this shard writes its file, one whole row per locked write.
+    let rows_file = Mutex::new(File::create(&rows_path)?);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(THREADS)
         .stack_size(256 * 1024 * 1024)
@@ -258,6 +259,21 @@ fn census(kind: &str, shard: usize) -> Result<()> {
             Ok(())
         })
     })?;
+    rows_file.into_inner().sync_all()?;
+    merge_shards(&output, kind)
+}
+
+/// Concatenates the shard files of `kind` in shard order into
+/// `<kind>.jsonl`, replacing it atomically.
+fn merge_shards(output: &Path, kind: &str) -> Result<()> {
+    let mut merged = NamedTempFile::new_in(output)?;
+    for shard in 0..SHARDS {
+        let path = output.join(format!("{kind}.shard_{shard}.jsonl"));
+        if path.exists() {
+            merged.write_all(&fs::read(path)?)?;
+        }
+    }
+    merged.persist(output.join(format!("{kind}.jsonl")))?;
     Ok(())
 }
 

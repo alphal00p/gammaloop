@@ -145,20 +145,26 @@ cograph or an external-state projector is outside this check.
   (hep-ph/0504190, Eqs. 11-15; arXiv:1611.07942, section 3.2). A subgraph
   whose chiral factors all sit on open lines is admitted and reduced exactly
   as under `ndr`. A subgraph whose chiral factors all sit on closed fermion
-  loops is admitted when each such connected component has one to three loops,
-  each closed loop carries one chiral factor per monomial, that factor belongs
-  to an axial-vector current `gamma^mu gamma5` of a vector boson leaving the
-  subgraph, and no boson joins two vertices of the same closed chiral loop.
-  This covers the one-loop `Z g g` triangle, the two-loop singlet `Z q q~`
-  vertex that encloses it and their three-loop QCD corrections outside the
-  closed current, such as a gluon exchanged along the open line or a third
-  gluon between the loop and the line. A subgraph with chiral factors on both
+  loops is admitted when each such connected component has one to three loops
+  and one closed chiral loop, that loop carries one chiral factor per
+  monomial, that factor belongs to an axial-vector current `gamma^mu gamma5`
+  of a vector boson leaving the subgraph, and nothing closes between two
+  vertices of that loop: neither a boson joining two of its vertices nor a
+  part of the component off the loop, such as a dressed gluon or a three-gluon
+  vertex, that attaches to two or more of its vertices without leaving the
+  component. This covers the one-loop `Z g g` triangle, the two-loop singlet
+  `Z q q~` vertex that encloses it and their three-loop QCD corrections
+  outside the closed current, such as a gluon exchanged along the open line, a
+  third gluon between the loop and the line, or a bubble or three-gluon vertex
+  on the gluons that reach the line. A subgraph with chiral factors on both
   open lines and closed loops, four or more loops around a closed chiral loop,
-  several axial currents on one loop (whose Levi-Civita tensors would need a
-  pairing prescription), a pseudoscalar closed-loop vertex, a correction
-  across the closed current (which needs Larin's finite non-singlet `Z_5`) or
-  a three-loop component around the closed loop with a degree of divergence
-  above one, such as the `Z Z` double triangle, is refused with a typed error. `ndr` keeps refusing every closed chiral loop.
+  several closed chiral loops in one component, such as the `Z Z` or `Z Z g`
+  double triangle, or several axial currents on one loop (whose Levi-Civita
+  tensors would need a pairing prescription), a pseudoscalar closed-loop
+  vertex, a correction across the closed current (which needs Larin's finite
+  non-singlet `Z_5`) or a three-loop component around the closed loop with a
+  degree of divergence above one, such as the `Z gamma` double triangle, is
+  refused with a typed error. `ndr` keeps refusing every closed chiral loop.
 - `bmhv` admits one recognized insertion: a one-loop subgraph whose only
   chiral factor is a single vertex with a current leaving the subgraph, on a
   fermion line with a vector-boson exchange, such as the QCD vertex correction

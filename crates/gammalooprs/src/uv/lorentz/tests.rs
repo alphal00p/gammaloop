@@ -552,17 +552,18 @@ fn ndr_larin_admits_three_loop_singlets_outside_the_closed_current() {
     );
 }
 
-/// Two closed axial top triangles exchanging two gluons form a three-loop
-/// `Z Z` two-point component of degree two, whose counterterm is quadratic in
-/// the top mass and would survive the doublet sum.
-#[test]
-fn ndr_larin_refuses_power_divergent_closed_components() {
-    test_initialise().unwrap();
-    let graph = import(
-        "digraph larin_double_triangle {
+/// A closed axial top triangle `za -> a1 -> a2 -> za` exchanging two gluons
+/// with a closed top triangle `zb -> b1 -> b2 -> zb` that couples to a
+/// `boson`: a three-loop two-point component of degree two.
+///
+/// Internal edges: `2..=4` (axial triangle), `5..=7` (`boson` triangle), `8`,
+/// `9` (gluons).
+fn double_triangle(boson: &str) -> Graph {
+    import(&format!(
+        "digraph larin_double_triangle_{boson} {{
             ext [style=invis]
             ext -> za [id=0 particle=Z]
-            zb -> ext [id=1 particle=Z]
+            zb -> ext [id=1 particle={boson}]
             za -> a1 [id=2 particle=t]
             a1 -> a2 [id=3 particle=t]
             a2 -> za [id=4 particle=t]
@@ -571,8 +572,17 @@ fn ndr_larin_refuses_power_divergent_closed_components() {
             b2 -> zb [id=7 particle=t]
             a1 -> b1 [id=8 particle=g]
             a2 -> b2 [id=9 particle=g]
-        }",
-    );
+        }}"
+    ))
+}
+
+/// A three-loop component of degree two around one closed axial loop, the
+/// `Z gamma` double triangle, has a counterterm quadratic in the top mass that
+/// would survive the doublet sum.
+#[test]
+fn ndr_larin_refuses_power_divergent_closed_components() {
+    test_initialise().unwrap();
+    let graph = double_triangle("a");
     let internal = (2..=9).collect::<Vec<_>>();
     assert_eq!(graph.n_loops(&subgraph(&graph, &internal)), 3);
     assert_eq!(graph.compute_dod(&subgraph(&graph, &internal)), 2);
@@ -580,9 +590,206 @@ fn ndr_larin_refuses_power_divergent_closed_components() {
         larin_refusal(&graph, &internal),
         Err(LarinRefusal::PowerDivergent(2))
     );
-    // Each triangle alone is a qualified one-loop current of degree one.
+    // The axial triangle alone is a qualified one-loop current of degree one.
     assert_eq!(
         larin_refusal(&graph, &[2, 3, 4]),
         Ok(LorentzCtx::ClosedLarin)
     );
+}
+
+/// Two closed axial loops in one component contract two Levi-Civita tensors,
+/// whatever its degree of divergence: the `Z Z` double triangle of degree two
+/// and the `Z Z g` double triangle of degree one, whose gluon makes the first
+/// triangle a box.
+#[test]
+fn ndr_larin_refuses_several_closed_chiral_loops_per_component() {
+    test_initialise().unwrap();
+    let graph = double_triangle("Z");
+    let internal = (2..=9).collect::<Vec<_>>();
+    assert_eq!(graph.compute_dod(&subgraph(&graph, &internal)), 2);
+    assert_eq!(
+        larin_refusal(&graph, &internal),
+        Err(LarinRefusal::SeveralChiralLoops(2))
+    );
+    // Each triangle alone is a qualified one-loop current.
+    for triangle in [[2, 3, 4], [5, 6, 7]] {
+        assert_eq!(
+            larin_refusal(&graph, &triangle),
+            Ok(LorentzCtx::ClosedLarin)
+        );
+    }
+    // Separate components keep one closed chiral loop each.
+    assert_eq!(
+        larin_refusal(&graph, &[2, 3, 4, 5, 6, 7]),
+        Ok(LorentzCtx::ClosedLarin)
+    );
+
+    let graph = import(
+        "digraph larin_double_triangle_gluon {
+            ext [style=invis]
+            ext -> za [id=0 particle=Z]
+            zb -> ext [id=1 particle=Z]
+            ext -> a3 [id=2 particle=g]
+            za -> a1 [id=3 particle=t]
+            a1 -> a2 [id=4 particle=t]
+            a2 -> a3 [id=5 particle=t]
+            a3 -> za [id=6 particle=t]
+            zb -> b1 [id=7 particle=t]
+            b1 -> b2 [id=8 particle=t]
+            b2 -> zb [id=9 particle=t]
+            a1 -> b1 [id=10 particle=g]
+            a2 -> b2 [id=11 particle=g]
+        }",
+    );
+    let internal = (3..=11).collect::<Vec<_>>();
+    assert_eq!(graph.n_loops(&subgraph(&graph, &internal)), 3);
+    assert_eq!(graph.compute_dod(&subgraph(&graph, &internal)), 1);
+    assert_eq!(
+        larin_refusal(&graph, &internal),
+        Err(LarinRefusal::SeveralChiralLoops(2))
+    );
+}
+
+/// A three-loop `Z g g` component: the closed axial top loop
+/// `ta -> tb -> tc -> tz -> td -> ta`, with external gluons at `ta` and `tb`,
+/// whose current is corrected across `tz` by a gluon `tc -> g1`, `g2 -> td`
+/// dressed with a top bubble `g1 -> g2 -> g1`.
+///
+/// Internal edges: `3..=7` (closed loop), `8`, `11` (gluons), `9`, `10`
+/// (bubble).
+fn dressed_current_correction() -> Graph {
+    import(
+        "digraph larin_dressed_correction {
+            ext [style=invis]
+            ext -> tz [id=0 particle=Z]
+            ext -> ta [id=1 particle=g]
+            ext -> tb [id=2 particle=g]
+            ta -> tb [id=3 particle=t]
+            tb -> tc [id=4 particle=t]
+            tc -> tz [id=5 particle=t]
+            tz -> td [id=6 particle=t]
+            td -> ta [id=7 particle=t]
+            tc -> g1 [id=8 particle=g]
+            g1 -> g2 [id=9 particle=t]
+            g2 -> g1 [id=10 particle=t]
+            g2 -> td [id=11 particle=g]
+        }",
+    )
+}
+
+/// A three-loop `Z g g` component: the closed axial top loop
+/// `ta -> tb -> tc -> tz -> td -> te -> ta`, with external gluons at `ta` and
+/// `tb`, whose current is corrected by a three-gluon vertex `s` joined to
+/// `tc`, `td` and `te`.
+///
+/// Internal edges: `3..=8` (closed loop), `9..=11` (gluons).
+fn three_gluon_current_correction() -> Graph {
+    import(
+        "digraph larin_three_gluon_correction {
+            ext [style=invis]
+            ext -> tz [id=0 particle=Z]
+            ext -> ta [id=1 particle=g]
+            ext -> tb [id=2 particle=g]
+            ta -> tb [id=3 particle=t]
+            tb -> tc [id=4 particle=t]
+            tc -> tz [id=5 particle=t]
+            tz -> td [id=6 particle=t]
+            td -> te [id=7 particle=t]
+            te -> ta [id=8 particle=t]
+            tc -> s [id=9 particle=g]
+            td -> s [id=10 particle=g]
+            te -> s [id=11 particle=g]
+        }",
+    )
+}
+
+#[test]
+fn ndr_larin_refuses_closed_subgraphs_across_the_closed_current() {
+    test_initialise().unwrap();
+    for (graph, internal) in [
+        (dressed_current_correction(), (3..=11).collect::<Vec<_>>()),
+        (three_gluon_current_correction(), (3..=11).collect()),
+    ] {
+        let component = subgraph(&graph, &internal);
+        assert_eq!(graph.n_loops(&component), 3);
+        assert_eq!(graph.compute_dod(&component), 1);
+        assert_eq!(
+            larin_refusal(&graph, &internal),
+            Err(LarinRefusal::CurrentCorrection),
+            "{}",
+            graph.name
+        );
+    }
+    // Without the gluon to `td`, the bubble on a gluon leaving the subgraph
+    // stays outside the closed current.
+    let graph = dressed_current_correction();
+    let internal = [3, 4, 5, 6, 7, 8, 9, 10];
+    assert_eq!(graph.n_loops(&subgraph(&graph, &internal)), 2);
+    assert_eq!(
+        larin_refusal(&graph, &internal),
+        Ok(LorentzCtx::ClosedLarin)
+    );
+    // Without the gluon to `te`, the three-gluon vertex sends the momentum of
+    // the other two gluons out of the subgraph.
+    let graph = three_gluon_current_correction();
+    let internal = [3, 4, 5, 6, 7, 8, 9, 10];
+    assert_eq!(graph.n_loops(&subgraph(&graph, &internal)), 2);
+    assert_eq!(
+        larin_refusal(&graph, &internal),
+        Ok(LorentzCtx::ClosedLarin)
+    );
+}
+
+/// Three-loop singlet `Z d d~` vertices of a closed top triangle
+/// `z -> ta -> tb -> z` whose gluons reach the open `d` line through a top
+/// bubble or a three-gluon vertex: their corrections leave the closed current.
+#[test]
+fn ndr_larin_admits_three_loop_singlets_with_dressed_bridges() {
+    test_initialise().unwrap();
+    let bubble = import(
+        "digraph larin_bridge_bubble {
+            ext [style=invis]
+            ext -> z [id=0 particle=Z]
+            ext -> q1 [id=1 particle=d]
+            q2 -> ext [id=2 particle=d]
+            z -> ta [id=3 particle=t]
+            ta -> tb [id=4 particle=t]
+            tb -> z [id=5 particle=t]
+            ta -> g1 [id=6 particle=g]
+            g1 -> g2 [id=7 particle=t]
+            g2 -> g1 [id=8 particle=t]
+            g2 -> q1 [id=9 particle=g]
+            tb -> q2 [id=10 particle=g]
+            q1 -> q2 [id=11 particle=d]
+        }",
+    );
+    let three_gluon = import(
+        "digraph larin_bridge_three_gluon {
+            ext [style=invis]
+            ext -> z [id=0 particle=Z]
+            ext -> q1 [id=1 particle=d]
+            q3 -> ext [id=2 particle=d]
+            z -> ta [id=3 particle=t]
+            ta -> tb [id=4 particle=t]
+            tb -> z [id=5 particle=t]
+            ta -> s [id=6 particle=g]
+            s -> q1 [id=7 particle=g]
+            s -> q2 [id=8 particle=g]
+            tb -> q3 [id=9 particle=g]
+            q1 -> q2 [id=10 particle=d]
+            q2 -> q3 [id=11 particle=d]
+        }",
+    );
+    let internal = (3..=11).collect::<Vec<_>>();
+    for graph in [bubble, three_gluon] {
+        let component = subgraph(&graph, &internal);
+        assert_eq!(graph.n_loops(&component), 3);
+        assert!(graph.compute_dod(&component) <= 1);
+        assert_eq!(
+            larin_refusal(&graph, &internal),
+            Ok(LorentzCtx::ClosedLarin),
+            "{}",
+            graph.name
+        );
+    }
 }

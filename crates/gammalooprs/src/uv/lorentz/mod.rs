@@ -282,8 +282,12 @@ pub enum LarinRefusal {
     /// A closed-loop chiral vertex is not an axial-vector current
     /// `gamma^mu gamma5` of a vector boson leaving the subgraph.
     NonAxialCurrent,
-    /// A boson joins two vertices of the closed chiral loop: a correction to
-    /// the closed current that needs Larin's finite non-singlet `Z_5`.
+    /// One connected component has this many closed chiral loops, whose
+    /// contracted Levi-Civita tensors would need a pairing prescription.
+    SeveralChiralLoops(usize),
+    /// A boson, or a part of the component that does not leave it, joins two
+    /// vertices of the closed chiral loop: a correction to the closed current
+    /// that needs Larin's finite non-singlet `Z_5`.
     CurrentCorrection,
     /// The three-loop connected component around the closed chiral loop has
     /// this superficial degree of divergence, above one: its counterterm may
@@ -311,9 +315,13 @@ impl fmt::Display for LarinRefusal {
                 f,
                 "a closed-loop chiral vertex is not an axial-vector current gamma^mu gamma5 of a vector boson leaving the subgraph"
             ),
+            Self::SeveralChiralLoops(count) => write!(
+                f,
+                "one connected component has {count} closed chiral fermion loops, whose contracted Levi-Civita tensors would need a pairing prescription; one is qualified"
+            ),
             Self::CurrentCorrection => write!(
                 f,
-                "a boson joins two vertices of a closed chiral fermion loop, whose current correction needs the finite non-singlet Z_5"
+                "a boson, or a part of the component that does not leave it, joins two vertices of a closed chiral fermion loop, whose current correction needs the finite non-singlet Z_5"
             ),
             Self::PowerDivergent(degree) => write!(
                 f,
