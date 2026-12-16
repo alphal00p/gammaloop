@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 use symbolica::coefficient::CoefficientView;
+use symbolica::id::{Pattern, Replacement};
 
 use crate::utils::vakint_macros::vk_symbol;
 use crate::{
@@ -16,6 +17,16 @@ use crate::{
 
 type Degrees = BTreeMap<i64, u32>;
 type TensorTerms = BTreeMap<Degrees, Atom>;
+
+/// Whether a sum occurs anywhere inside `view`, function arguments included.
+fn contains_factored_sum(view: AtomView<'_>) -> bool {
+    let mut found = false;
+    view.visitor(&mut |part| {
+        found |= matches!(part, AtomView::Add(_));
+        !found
+    });
+    found
+}
 
 /// A coefficient ring over scalar-product monomials. This same owning
 /// representation is used for projected vacuum outputs and for scalar
@@ -88,7 +99,13 @@ impl ScalarTerms {
         // collection on scratch candidates so surviving factors stay intact.
         // Collection can cycle between equivalent forms; never expand them.
         *coefficient = coefficient.replace_map_bottom_up(|term, _, out| {
-            if !matches!(term, AtomView::Add(_)) {
+            let AtomView::Add(sum) = term else {
+                return;
+            };
+            // A normalized sum of monomials (no sum below it outside opaque
+            // function arguments) has already merged its like terms, so no
+            // collection can prove it zero. Only factored sums need the loop.
+            if !sum.iter().any(contains_factored_sum) {
                 return;
             }
             let mut candidate = term.to_owned();
@@ -239,12 +256,17 @@ impl ScalarTerms {
         // boundary as FORM, retaining each complete external AST literally.
         let (protected, aliases) =
             Self::protect_coefficients(view, |term| Ok(!term.contains_symbol(S.k)))?;
-        for (monomial, mut coefficient) in protected.coefficient_list::<i32>(&dots) {
-            for (original, alias) in &aliases {
-                coefficient = coefficient
-                    .replace(alias.to_pattern())
-                    .with(original.to_pattern());
-            }
+        // Aliases are fresh symbols absent from every original, so restoring
+        // them simultaneously equals the sequential restoration. Originals are
+        // literal ASTs, never patterns.
+        let restore = aliases
+            .iter()
+            .map(|(original, alias)| {
+                Replacement::new(alias.to_pattern(), Pattern::Literal(original.clone()))
+            })
+            .collect::<Vec<_>>();
+        for (monomial, coefficient) in protected.coefficient_list::<i32>(&dots) {
+            let coefficient = coefficient.replace_multiple(&restore);
             if coefficient.get_all_symbols(true).contains(&S.k) {
                 return Err(VakintError::InvalidNumerator(
                     "loop dependence remains outside a polynomial scalar-product monomial".into(),

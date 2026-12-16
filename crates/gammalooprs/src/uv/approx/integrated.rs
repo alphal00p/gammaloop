@@ -48,10 +48,161 @@ use crate::uv::settings::VakintSettings;
 use crate::uv::uv_graph::UVE;
 use crate::uv::{ApproximationType, PrivateIndexOwner, UltravioletGraph};
 
+/// Laurent coefficients of an expression in [`GS.dim_epsilon`], keyed by power.
+///
+/// Every coefficient is independent of epsilon. Retained coefficients stay
+/// factored: products of additive Laurent factors are combined through a
+/// coefficient convolution, never by distributing the coefficients themselves.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Laurent(BTreeMap<i64, Atom>);
+
+impl Laurent {
+    /// Expand `expression` around epsilon zero through `epsilon^depth`.
+    ///
+    /// A Laurent polynomial is split structurally in one bottom-up pass. Any
+    /// non-polynomial epsilon dependence, such as epsilon inside a function or
+    /// a negative power of an epsilon-dependent sum, uses Symbolica's series.
+    pub(crate) fn expand(expression: &Atom, depth: usize) -> Result<Self> {
+        let depth = i64::try_from(depth).wrap_err("Laurent depth exceeds i64")?;
+        let mut laurent = match Self::split_polynomial(expression.as_view()) {
+            Some(laurent) => laurent,
+            None => Self::try_from(&expression.series(GS.dim_epsilon, 0, depth)?)?,
+        };
+        laurent
+            .0
+            .retain(|power, coefficient| *power <= depth && !coefficient.is_zero());
+        Ok(laurent)
+    }
+
+    fn constant(coefficient: Atom) -> Self {
+        Self(BTreeMap::from([(0, coefficient)]))
+    }
+
+    /// Split a Laurent polynomial in epsilon, or return `None` when epsilon
+    /// occurs anywhere other than in sums, products and integer powers.
+    fn split_polynomial(view: AtomView<'_>) -> Option<Self> {
+        let epsilon = GS.dim_epsilon;
+        if !view.contains_symbol(epsilon) {
+            return Some(Self::constant(view.to_owned()));
+        }
+        match view {
+            AtomView::Var(_) => Some(Self(BTreeMap::from([(1, Atom::one())]))),
+            AtomView::Add(sum) => {
+                let mut buckets = BTreeMap::<i64, Vec<Atom>>::new();
+                for term in sum.iter() {
+                    for (power, coefficient) in Self::split_polynomial(term)?.0 {
+                        buckets.entry(power).or_default().push(coefficient);
+                    }
+                }
+                Some(Self(
+                    buckets
+                        .into_iter()
+                        .map(|(power, terms)| (power, Atom::add_many(&terms)))
+                        .collect(),
+                ))
+            }
+            AtomView::Mul(product) => {
+                let mut scalar = Vec::new();
+                let mut laurent = Self::constant(Atom::one());
+                for factor in product.iter() {
+                    if factor.contains_symbol(epsilon) {
+                        laurent = laurent.convolve(&Self::split_polynomial(factor)?);
+                    } else {
+                        scalar.push(factor);
+                    }
+                }
+                let scalar = Atom::mul_many(scalar);
+                Some(laurent.map(|coefficient| &scalar * coefficient))
+            }
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let exponent = i64::try_from(exponent).ok()?;
+                if base == Atom::var(epsilon).as_view() {
+                    return Some(Self(BTreeMap::from([(exponent, Atom::one())])));
+                }
+                let base = Self::split_polynomial(base)?;
+                (exponent >= 0).then(|| {
+                    (0..exponent).fold(Self::constant(Atom::one()), |power, _| {
+                        power.convolve(&base)
+                    })
+                })
+            }
+            AtomView::Fun(_) | AtomView::Num(_) => None,
+        }
+    }
+
+    /// The Cauchy product, keeping each coefficient pair as an unexpanded product.
+    fn convolve(&self, other: &Self) -> Self {
+        let mut buckets = BTreeMap::<i64, Vec<Atom>>::new();
+        for (left_power, left) in &self.0 {
+            for (right_power, right) in &other.0 {
+                buckets
+                    .entry(left_power + right_power)
+                    .or_default()
+                    .push(left * right);
+            }
+        }
+        Self(
+            buckets
+                .into_iter()
+                .map(|(power, terms)| (power, Atom::add_many(&terms)))
+                .collect(),
+        )
+    }
+
+    fn map(mut self, mut f: impl FnMut(&Atom) -> Atom) -> Self {
+        for coefficient in self.0.values_mut() {
+            *coefficient = f(coefficient);
+        }
+        self
+    }
+
+    /// The epsilon-independent coefficient of `epsilon^power`.
+    fn coefficient(&self, power: i64) -> Atom {
+        self.0.get(&power).cloned().unwrap_or_default()
+    }
+
+    fn add_coefficient(&mut self, power: i64, coefficient: Atom) {
+        let entry = self.0.entry(power).or_default();
+        *entry = &*entry + coefficient;
+    }
+
+    /// Resum the selected powers: the pole part for `finite == false`, else
+    /// the regular part.
+    fn part(&self, finite: bool) -> Atom {
+        Atom::add_many(
+            self.0
+                .iter()
+                .filter(|(power, _)| (**power >= 0) == finite)
+                .map(|(power, coefficient)| coefficient * Atom::var(GS.dim_epsilon).pow(*power))
+                .collect::<Vec<_>>(),
+        )
+    }
+}
+
+impl TryFrom<&Series<AtomField>> for Laurent {
+    type Error = color_eyre::Report;
+
+    fn try_from(series: &Series<AtomField>) -> Result<Self> {
+        series
+            .terms()
+            .map(|(power, coefficient)| {
+                let power = power
+                    .is_integer()
+                    .then(|| power.numerator().to_i64())
+                    .flatten()
+                    .ok_or_else(|| eyre!("integrated counterterms need integer epsilon powers"))?;
+                Ok((power, coefficient.clone()))
+            })
+            .collect::<Result<_>>()
+            .map(Self)
+    }
+}
+
 /// Laurent projections of an integrated counterterm.
 ///
-/// The native series engine computes the Laurent projections transiently. Both
-/// retained projections keep the completed tensor's logical interface, including zero.
+/// The Laurent projections are computed transiently. Both retained
+/// projections keep the completed tensor's logical interface, including zero.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct IntegratedCts {
     pole: SymbolicTensor<IndexedStructure>,
@@ -70,23 +221,19 @@ impl IntegratedCts {
         })
     }
 
-    fn from_series(
+    fn from_laurent(
         source: &SymbolicTensor<IndexedStructure>,
-        expansion: &Series<AtomField>,
+        expansion: &Laurent,
         scale_power: i64,
     ) -> Result<Self> {
         // A selected Laurent coefficient can expose a dummy pair that was
         // local to one additive branch. Account for those written occurrences
         // while preserving the source interface, including a vanishing part.
         Ok(Self {
-            pole: source.with_materialized_expression(
-                "Laurent pole projection",
-                truncate(expansion, false),
-            )?,
-            finite_counterterm: source.with_materialized_expression(
-                "Laurent finite projection",
-                -truncate(expansion, true),
-            )?,
+            pole: source
+                .with_materialized_expression("Laurent pole projection", expansion.part(false))?,
+            finite_counterterm: source
+                .with_materialized_expression("Laurent finite projection", -expansion.part(true))?,
             scale_power,
         })
     }
@@ -109,11 +256,18 @@ impl IntegratedCts {
             scale_power += factor.scale_power;
         }
 
-        // Native Laurent truncation owns precision and powers. Its retained
-        // projections inherit the complete product interface, even if both vanish.
-        let combined = pole.try_sub(&finite_counterterm)?;
-        let expansion = series(combined.expression(), depth)?;
-        Self::from_series(&combined, &expansion, scale_power)
+        // Every factor's pole projection has only negative epsilon powers and
+        // its finite projection only nonnegative ones, so the product of poles
+        // is already the complete pole projection. Only the finite product
+        // needs truncation: convolve its factored Laurent coefficients without
+        // distributing them. Both projections keep the product interface.
+        let finite = Laurent::expand(finite_counterterm.expression(), depth)?;
+        Ok(Self {
+            finite_counterterm: finite_counterterm
+                .with_materialized_expression("Laurent finite projection", finite.part(true))?,
+            pole,
+            scale_power,
+        })
     }
 
     fn projected(&self, finite: bool) -> Result<SymbolicTensor<IndexedStructure>> {
@@ -156,22 +310,6 @@ impl IntegratedCts {
                 .with(Atom::one()),
         )?)
     }
-}
-
-fn series(expr: &Atom, depth: usize) -> Result<Series<AtomField>> {
-    Ok(expr.series(GS.dim_epsilon, 0, depth)?)
-}
-
-fn truncate(series: &Series<AtomField>, finite: bool) -> Atom {
-    let mut truncated = Atom::Zero;
-
-    for (power, p) in series.terms() {
-        if (power >= 0) == finite {
-            truncated += p * Atom::var(GS.dim_epsilon).pow(power);
-        }
-    }
-
-    truncated
 }
 
 impl Rooted for IntegratedCts {
@@ -465,6 +603,10 @@ pub(super) fn simplify(
         input_bytes = integrand.expression().as_view().get_byte_size(),
         "Start retained analytic tensor simplification"
     );
+    debug_tags!(#uv, #integrated, #vakint, #profile, #trace, #gamma;
+        log.expr = integrand.expression(),
+        "Retained analytic UV tensor before Dirac simplification"
+    );
     if integrand.expression().contains_symbol(AGS.sigma) {
         return Err(eyre!(
             "Sigma tensors are not supported by d-dimensional analytic UV numerator algebra"
@@ -678,34 +820,52 @@ impl Integrated<'_> {
                     usize::try_from(self.vakint_settings.number_of_terms_in_epsilon_expansion)
                         .wrap_err("Vakint epsilon expansion depth must be nonnegative")?;
                 let depth = expansion_depth.max(n_loops + 1);
-                let residue = series(integrated.expression(), depth)?
-                    .terms()
-                    .filter(|(power, _)| *power == -1)
-                    .fold(Atom::Zero, |sum, (_, coefficient)| sum + coefficient);
-                let integrated = integrated
-                    .try_add(&integrated.with_checked_expression(
-                        lorentz.restore_axial_ward_identity(&residue),
-                    )?)?;
-                let expanded = series(integrated.expression(), depth)?.map_coeff(|coefficient| {
-                    marker.apply(
-                        UvOperation::Series,
-                        marker_current.subgraph(),
-                        marker_given.subgraph(),
-                        coefficient,
-                    )
-                });
-                let expansion = expanded.map_coeff(|coefficient| {
-                    marker.apply(
-                        UvOperation::Truncate,
-                        marker_current.subgraph(),
-                        marker_given.subgraph(),
-                        coefficient,
-                    )
-                });
+                let started = std::time::Instant::now();
+                debug_tags!(#uv, #integrated, #diagnostic_stage;
+                    stage = 9u8, finished = false,
+                    input_bytes = integrated.expression().as_view().get_byte_size(),
+                    "Start integrated Laurent projection"
+                );
+                // Split the integrated coefficient into its Laurent orders once.
+                let mut expansion = Laurent::expand(integrated.expression(), depth)?;
+                debug_tags!(#uv, #integrated, #diagnostic_stage;
+                    stage = 9u8, finished = true,
+                    elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+                    orders = expansion.0.len(),
+                    "Completed integrated Laurent projection"
+                );
+                let integrated = if matches!(lorentz, LorentzCtx::BmhvAxial(_)) {
+                    // The epsilon-independent Ward restoration belongs to the
+                    // finite order; the other schemes need none.
+                    let ward = lorentz.restore_axial_ward_identity(&expansion.coefficient(-1));
+                    let integrated =
+                        integrated.try_add(&integrated.with_checked_expression(ward.clone())?)?;
+                    expansion.add_coefficient(0, ward);
+                    integrated
+                } else {
+                    integrated
+                };
+                let expansion = expansion
+                    .map(|coefficient| {
+                        marker.apply(
+                            UvOperation::Series,
+                            marker_current.subgraph(),
+                            marker_given.subgraph(),
+                            coefficient,
+                        )
+                    })
+                    .map(|coefficient| {
+                        marker.apply(
+                            UvOperation::Truncate,
+                            marker_current.subgraph(),
+                            marker_given.subgraph(),
+                            coefficient,
+                        )
+                    });
 
                 // Retain the consumed loop measures for subsequent UV rescalings. Keep this
                 // marker independent of mUV so enclosing limits still rescale the vacuum mass.
-                IntegratedCts::from_series(&integrated, &expansion, 4 * n_loops as i64)
+                IntegratedCts::from_laurent(&integrated, &expansion, 4 * n_loops as i64)
             }
             ApproximationType::Unsubtracted => {
                 panic!("should have been kept out of the wood");
@@ -742,6 +902,12 @@ impl Integrated<'_> {
         // signs are folded into the expression at the integrated CT composition
         // sites.
         let embedded = self.lorentz.embed_loop_momenta(integrand)?;
+        let started = std::time::Instant::now();
+        debug_tags!(#uv, #integrated, #diagnostic_stage;
+            stage = 6u8, finished = false,
+            input_bytes = embedded.expression().as_view().get_byte_size(),
+            "Start Vakint integrand preparation"
+        );
         let integrand_vakint = to_vakint_integrand(
             &embedded,
             graph,
@@ -751,6 +917,12 @@ impl Integrated<'_> {
             &settings.vakint,
             false,
         )?;
+        debug_tags!(#uv, #integrated, #diagnostic_stage;
+            stage = 6u8, finished = true,
+            elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+            term_count = integrand_vakint.0.len(),
+            "Completed Vakint integrand preparation"
+        );
 
         let propagator = function!(
             vakint::symbols::S.prop,
@@ -1126,11 +1298,22 @@ impl Integrated<'_> {
                     }
                     term.integral = term.integral.replace_multiple(&replacements);
                 }
+                let started = std::time::Instant::now();
+                debug_tags!(#uv, #integrated, #diagnostic_stage;
+                    stage = 7u8, finished = false,
+                    term_count = integrand_vakint.0.len(),
+                    "Start Vakint canonicalization"
+                );
                 integrand_vakint.canonicalize(
                     self.vakint_settings,
                     &self.vakint.topologies,
                     false,
                 )?;
+                debug_tags!(#uv, #integrated, #diagnostic_stage;
+                    stage = 7u8, finished = true,
+                    elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+                    "Completed Vakint canonicalization"
+                );
                 for (term_index, t) in integrand_vakint.0.iter().enumerate() {
                     debug_tags!(#uv,#integrated,#vakint,#trace,#canonicalize;
                         term_index = %term_index,
@@ -1139,7 +1322,19 @@ impl Integrated<'_> {
                         "Vakint term after canonicalization"
                     );
                 }
+                let started = std::time::Instant::now();
+                debug_tags!(#uv, #integrated, #diagnostic_stage;
+                    stage = 8u8, finished = false,
+                    term_count = integrand_vakint.0.len(),
+                    "Start Vakint tensor reduction"
+                );
                 integrand_vakint.tensor_reduce(self.vakint, self.vakint_settings)?;
+                debug_tags!(#uv, #integrated, #diagnostic_stage;
+                    stage = 8u8, finished = true,
+                    elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+                    term_count = integrand_vakint.0.len(),
+                    "Completed Vakint tensor reduction"
+                );
                 for (term_index, t) in integrand_vakint.0.iter().enumerate() {
                     debug_tags!(#uv,#integrated,#vakint,#trace,#tensor_reduce;
                         term_index = %term_index,
@@ -2679,6 +2874,35 @@ impl VakintMomentumSolution {
     }
 }
 
+/// The native epsilon series of `expr` through `epsilon^depth`.
+#[cfg(test)]
+fn series(expr: &Atom, depth: usize) -> Result<Series<AtomField>> {
+    Ok(expr.series(GS.dim_epsilon, 0, depth)?)
+}
+
+/// The pole (`finite == false`) or finite part of a native epsilon series.
+#[cfg(test)]
+fn truncate(series: &Series<AtomField>, finite: bool) -> Atom {
+    let mut truncated = Atom::Zero;
+    for (power, p) in series.terms() {
+        if (power >= 0) == finite {
+            truncated += p * Atom::var(GS.dim_epsilon).pow(power);
+        }
+    }
+    truncated
+}
+
+#[cfg(test)]
+impl IntegratedCts {
+    fn from_series(
+        source: &SymbolicTensor<IndexedStructure>,
+        expansion: &Series<AtomField>,
+        scale_power: i64,
+    ) -> Result<Self> {
+        Self::from_laurent(source, &Laurent::try_from(expansion)?, scale_power)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use spenso::chain;
@@ -2694,6 +2918,40 @@ mod tests {
     use idenso::dirac::BMHV;
     use vakint::VakintSettings as BackendSettings;
     use vakint::{VakintTerm, vakint_parse};
+
+    #[test]
+    fn laurent_split_matches_native_series_without_distributing() -> Result<()> {
+        test_initialise()?;
+        let epsilon = Atom::var(GS.dim_epsilon);
+        let (a, b, c) = (parse_lit!(a), parse_lit!(b), parse_lit!(c));
+        let first = &a * epsilon.pow(-2) + &b * &epsilon + &c;
+        let second = (&a + &b) * epsilon.pow(-1) - &c * epsilon.pow(2);
+        let expression = &first * &second * (Atom::num(4) - Atom::num(2) * &epsilon).pow(2)
+            + &c * epsilon.pow(-1);
+        for depth in [0, 1, 3] {
+            let fast = Laurent::expand(&expression, depth)?;
+            let native = Laurent::try_from(&series(&expression, depth)?)?;
+            for power in -4..=i64::try_from(depth)? {
+                assert!(
+                    (fast.coefficient(power) - native.coefficient(power))
+                        .expand()
+                        .is_zero(),
+                    "Laurent order {power} at depth {depth}"
+                );
+            }
+            assert!(
+                fast.0
+                    .keys()
+                    .all(|power| *power <= i64::try_from(depth).unwrap())
+            );
+        }
+        // A non-polynomial epsilon dependence falls back to the native series.
+        let transcendental = (epsilon.clone() * &a).exp() / &epsilon;
+        let fast = Laurent::expand(&transcendental, 1)?;
+        assert_eq!(fast.coefficient(-1), Atom::one());
+        assert_eq!(fast.coefficient(0), a);
+        Ok(())
+    }
 
     #[test]
     fn integrated_projections_preserve_open_ports_when_a_laurent_part_vanishes() -> Result<()> {
