@@ -2,7 +2,7 @@ use color_eyre::Result;
 use eyre::{WrapErr, eyre};
 use gammaloop_tracing_filter::debug_instrument;
 use idenso::color::ColorSimplifySettings;
-use idenso::dirac::AGS;
+use idenso::dirac::{AGS, GammaChainOrdering, GammaSimplifySettings};
 use idenso::representations::Bispinor;
 use idenso::tensor::inference::InterfaceInference;
 use idenso::tensor::{ContractSettings, SymbolicNetExt, SymbolicNetParse, SymbolicTensor};
@@ -601,6 +601,17 @@ pub(super) fn simplify(
     integrand: &SymbolicTensor<IndexedStructure>,
     lorentz: &LorentzCtx,
 ) -> Result<SymbolicTensor<IndexedStructure>> {
+    simplify_with_ordering(integrand, lorentz, GammaChainOrdering::Canonical)
+}
+
+/// Close the spin algebra of a retained analytic UV tensor. Repeated-pair
+/// ordering only contracts repeated indices; canonical ordering also sorts the
+/// remaining open-chain gammas, which the projected numerator needs to cancel.
+fn simplify_with_ordering(
+    integrand: &SymbolicTensor<IndexedStructure>,
+    lorentz: &LorentzCtx,
+    chain_ordering: GammaChainOrdering,
+) -> Result<SymbolicTensor<IndexedStructure>> {
     let started = std::time::Instant::now();
     debug_tags!(#uv, #integrated, #diagnostic_stage;
         stage = 1u8, finished = false,
@@ -623,7 +634,10 @@ pub(super) fn simplify(
     // expression only after this carrier has completed native tensor algebra.
     let simplified = integrand
         .simplify_algebra(&idenso::tensor::AlgebraSettings {
-            gamma: Some(lorentz.gamma_settings()),
+            gamma: Some(GammaSimplifySettings {
+                chain_ordering,
+                ..lorentz.gamma_settings()
+            }),
             epsilon: true,
             ..Default::default()
         })?
@@ -1137,7 +1151,13 @@ impl Integrated<'_> {
                     let physical = physical.with_checked_expression(
                         aliases.regroup(physical.expression().as_view()),
                     )?;
-                    let simplified = simplify(&physical, &lorentz)?;
+                    // The Vakint bridge materializes every chain; sorting the open
+                    // gammas here would only multiply terms before projection.
+                    let simplified = simplify_with_ordering(
+                        &physical,
+                        &lorentz,
+                        GammaChainOrdering::RepeatedPairs,
+                    )?;
                     if !simplified.is_zero() {
                         let integrate = |source: &SymbolicTensor<IndexedStructure>| {
                             integrator
@@ -1877,6 +1897,12 @@ impl Integrated<'_> {
             "Vakint projected numerator",
             cooking.try_cook(numerator.as_view())?,
         )?;
+        // Close every repeated index first: sandwiches contract in one step
+        // without sorting the gammas around them. The canonical pass then
+        // only orders the remaining open gammas, so the projected numerator
+        // keeps the normal form its cancellations rely on.
+        let numerator =
+            simplify_with_ordering(&numerator, &self.lorentz, GammaChainOrdering::RepeatedPairs)?;
         let numerator = simplify(&numerator, &self.lorentz)?;
         // The BMHV algebra has closed every embedding of the loop momenta;
         // the barred current ports are now identified with their full ports.

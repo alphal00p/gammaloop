@@ -9,7 +9,7 @@
 //! [arXiv:1701.04493](https://arxiv.org/abs/1701.04493).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::{Mutex, OnceLock},
 };
 
@@ -209,7 +209,7 @@ impl CosetType {
 pub struct OrthogonalWeingarten {
     pair_count: usize,
     dimension: Atom,
-    coefficients: BTreeMap<CosetType, Atom>,
+    coefficients: Coefficients,
 }
 
 impl OrthogonalWeingarten {
@@ -244,6 +244,24 @@ impl OrthogonalWeingarten {
             });
         }
         Self::validate_inverse_dimension(pair_count, &dimension)?;
+        // Tensor reduction requests the same few tables, at one physical
+        // dimension, once per numerator monomial. Keep the substituted
+        // tables next to the canonical ones instead of rebuilding them.
+        static SUBSTITUTED: OnceLock<Mutex<HashMap<(usize, Atom), Coefficients>>> = OnceLock::new();
+        let cache = SUBSTITUTED.get_or_init(Mutex::default);
+        let key = (pair_count, dimension);
+        if let Some(coefficients) = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+        {
+            return Ok(Self {
+                pair_count,
+                dimension: key.1,
+                coefficients: coefficients.clone(),
+            });
+        }
+        let (pair_count, dimension) = key;
         let canonical_dimension = canonical_dimension();
         let canonical_coefficients = canonical_coefficients(pair_count, &canonical_dimension)?;
 
@@ -260,6 +278,10 @@ impl OrthogonalWeingarten {
                 })
                 .collect()
         };
+        cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert((pair_count, dimension.clone()), coefficients.clone());
 
         Ok(Self {
             pair_count,
@@ -399,6 +421,9 @@ fn canonical_coefficients(
     }
     Ok(tables[pair_count].clone())
 }
+
+/// Orthogonal-Weingarten coefficients of one table, by coset type.
+type Coefficients = BTreeMap<CosetType, Atom>;
 
 /// Failures in coset-type validation or coefficient generation.
 ///

@@ -1731,12 +1731,17 @@ impl<'settings> DiracSimplifier<'settings> {
                     .flatten()
             })
             .or_else(|| match self.settings.chain_ordering {
-                GammaChainOrdering::RepeatedPairs => {
-                    Self::bubble_repeated_gamma_towards_contraction(
-                        DiracWord::Chain(*start, *end),
-                        &factors,
-                    )
-                }
+                // Contract repeated indices without ordering the remaining
+                // gammas: a sandwich closes in one step, other pairs bubble
+                // towards each other, and every contraction shortens the word.
+                GammaChainOrdering::RepeatedPairs => self
+                    .contract_gamma_sandwich(DiracWord::Chain(*start, *end), &factors)
+                    .or_else(|| {
+                        Self::bubble_repeated_gamma_towards_contraction(
+                            DiracWord::Chain(*start, *end),
+                            &factors,
+                        )
+                    }),
                 GammaChainOrdering::Canonical => {
                     Self::canonicalize_gamma_chain_order(DiracWord::Chain(*start, *end), &factors)
                 }
@@ -2008,6 +2013,77 @@ impl DiracSimplifier<'_> {
         }
 
         Self::anticommute_adjacent_gamma_pair(word, factors, j - 1)
+    }
+
+    /// Contracts the shortest repeated gamma pair around one to three ordinary
+    /// gammas with the `d`-dimensional sandwich identities:
+    /// `gamma^mu a gamma_mu = (2-d) a`,
+    /// `gamma^mu a b gamma_mu = 4 g(a,b) + (d-4) a b` and
+    /// `gamma^mu a b c gamma_mu = -2 c b a + (4-d) a b c`,
+    /// with `d = g(mu,mu)` the dimension of the summed index.
+    ///
+    /// A fixed component does not define a sum, and BMHV splits its full
+    /// space; both keep the stepwise Clifford rules.
+    fn contract_gamma_sandwich(
+        self,
+        word: DiracWord<'_>,
+        factors: &[DiracFactor<'_>],
+    ) -> Option<Atom> {
+        if matches!(self.settings.scheme, GammaScheme::Bmhv(_)) {
+            return None;
+        }
+        let (left, right) = Self::shortest_repeated_gamma_pair(factors)?;
+        let interior = &factors[left + 1..right];
+        if !(1..=3).contains(&interior.len()) {
+            return None;
+        }
+        let indices = Self::gamma_mink_index_sequence_for(
+            ADJACENT_GAMMA_CONTRACTION,
+            &factors[left..=right],
+        )?;
+        let mu = indices[0];
+        if !is_minkowski_slot(mu) {
+            return None;
+        }
+        let mut slots = SlotMatcher::default();
+        let SlotMatch::Explicit(slot) = slots.classify(mu) else {
+            return None;
+        };
+        if slot.is_concrete_index() {
+            return None;
+        }
+        let dimension = ETS.metric_literal(mu, mu);
+        let views = interior
+            .iter()
+            .copied()
+            .map(DiracFactor::as_view)
+            .collect::<Vec<_>>();
+        let around = |middle: &[AtomView<'_>]| {
+            word.build(Self::chain_factors(
+                factors,
+                left,
+                right,
+                middle.iter().copied(),
+            ))
+        };
+        Some(match views.as_slice() {
+            [a] => (Atom::num(2) - dimension) * around(&[*a]),
+            [a, b] => {
+                Atom::num(4)
+                    * Self::generated_metric_word_term(
+                        word,
+                        indices[1],
+                        indices[2],
+                        Self::chain_factors(factors, left, right, std::iter::empty::<Atom>()),
+                    )
+                    + (dimension - Atom::num(4)) * around(&[*a, *b])
+            }
+            [a, b, c] => {
+                Atom::num(-2) * around(&[*c, *b, *a])
+                    + (Atom::num(4) - dimension) * around(&[*a, *b, *c])
+            }
+            _ => unreachable!("the interior length was checked to be one to three"),
+        })
     }
 
     /// Applies the 4D Chisholm contractions around repeated endpoint gammas:
@@ -5696,6 +5772,68 @@ mod tests {
                     .unwrap()
                     .into_expression(),
                 expected
+            );
+        }
+    }
+
+    #[test]
+    fn d_dimensional_sandwiches_match_textbook_identities_in_both_orderings() {
+        let r = test_initialize();
+        let (start, end) = (slot!(r.bis_d, i).into_atom(), slot!(r.bis_d, j).into_atom());
+        let [mu, a, b, c] = [
+            slot!(r.mink_d, mu).into_atom(),
+            slot!(r.mink_d, a).into_atom(),
+            slot!(r.mink_d, b).into_atom(),
+            slot!(r.mink_d, c).into_atom(),
+        ];
+        let d = ETS.metric_literal(mu.as_view(), mu.as_view());
+        let word =
+            |indices: &[&Atom]| chain!(&start, &end; indices.iter().map(|index| gamma!(*index)));
+        let simplify = |expression: Atom, chain_ordering: GammaChainOrdering| {
+            crate::tensor::SymbolicTensor::infer(expression)
+                .unwrap()
+                .simplify_algebra(&crate::tensor::AlgebraSettings {
+                    gamma: Some(GammaSimplifySettings {
+                        chain_ordering,
+                        ..GammaSimplifySettings::default()
+                    }),
+                    epsilon: true,
+                    ..Default::default()
+                })
+                .unwrap()
+                .contract(crate::tensor::ContractSettings {
+                    collect_chains: false,
+                    collect_traces: false,
+                    ..Default::default()
+                })
+                .unwrap()
+                .into_expression()
+        };
+        let cases = [
+            (word(&[&mu, &a, &mu]), (Atom::num(2) - &d) * word(&[&a])),
+            (
+                word(&[&mu, &a, &b, &mu]),
+                Atom::num(4) * ETS.metric_literal(a.as_view(), b.as_view()) * word(&[])
+                    + (&d - Atom::num(4)) * word(&[&a, &b]),
+            ),
+            (
+                word(&[&mu, &a, &b, &c, &mu]),
+                Atom::num(-2) * word(&[&c, &b, &a]) + (Atom::num(4) - &d) * word(&[&a, &b, &c]),
+            ),
+        ];
+        for (input, expected) in cases {
+            // Canonical order is unique: the sandwich must agree with the
+            // stepwise Clifford expansion of the textbook right-hand side.
+            assert_eq!(
+                simplify(input.clone(), GammaChainOrdering::Canonical),
+                simplify(expected, GammaChainOrdering::Canonical),
+                "{input}"
+            );
+            assert!(
+                !simplify(input, GammaChainOrdering::RepeatedPairs)
+                    .to_canonical_string()
+                    .contains(&mu.to_canonical_string()),
+                "repeated-pair ordering must also close the sandwich"
             );
         }
     }

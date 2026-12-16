@@ -653,20 +653,21 @@ impl QcdMassReference {
                 }
             }
             if reversed_non_temporal > 0 {
-                reversed_chains.insert(transposed.clone());
+                reversed_chains.insert((view.to_owned(), transposed.clone()));
                 **output = transposed;
             }
         });
-        if !reversed_chains.is_empty() {
-            let round_trip = oriented.replace_map(|view, _, output| {
-                if let AtomView::Fun(chain) = view
-                    && reversed_chains.contains(view.get_data())
-                    && let Some(original_chain) = transpose_open_bispinor_chain(chain)
-                {
-                    **output = original_chain;
-                }
-            });
-            assert_eq!(round_trip, ordinary);
+        // Every reoriented chain transposes back to itself. The check is per
+        // replacement: the canonical form may also hold the same matrix
+        // element in its other orientation, which reorientation then merges.
+        for (original, transposed) in &reversed_chains {
+            let AtomView::Fun(chain) = transposed.as_view() else {
+                panic!("a transposed open chain is a chain function");
+            };
+            assert_eq!(
+                transpose_open_bispinor_chain(chain).as_ref(),
+                Some(original)
+            );
         }
         // Chain traversal may transpose the embedded temporal matrix. Only
         // E0 inherits the native gamma0 endpoint symmetry; no generic gamma
