@@ -1,6 +1,6 @@
 use crate::model::ModelGammaLoopExt;
 use feynkit_generator::GenerationType;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{Display, Formatter};
 use std::fs;
 use std::fs::File;
@@ -207,6 +207,152 @@ pub(crate) enum LUThresholdHelperOutputs {
     Legacy,
     Pieces,
     LegacyAndPieces,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SingleThresholdHelperKey {
+    order: u8,
+    loop_count: usize,
+    is_on_right: bool,
+    dual_shape: Option<Vec<Vec<usize>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct IteratedThresholdHelperKey {
+    left_order: u8,
+    right_order: u8,
+    left_loop_count: usize,
+    right_loop_count: usize,
+    dual_shape: Option<Vec<Vec<usize>>>,
+}
+
+/// Graph-scoped memo of the small eager LU threshold-counterterm programs: the
+/// single and iterated helpers and the pass-two residue programs.
+///
+/// Once a graph fixes the integrated-counterterm switch, the helper output layout
+/// and the evaluator settings, a helper program depends only on its threshold
+/// order(s), subspace loop count(s), side and derivative shape, and a pass-two
+/// program only on its residue order. Each requested occurrence receives its own
+/// clone of the immutable program, so evaluation scratch, precision dispatch and
+/// occurrence identities stay distinct.
+pub(crate) struct ThresholdCountertermPrograms<'a> {
+    graph: &'a CrossSectionGraph,
+    include_integrated: bool,
+    outputs: LUThresholdHelperOutputs,
+    evaluator_settings: &'a EvaluatorSettings,
+    single: HashMap<SingleThresholdHelperKey, GenericEvaluator>,
+    iterated: HashMap<IteratedThresholdHelperKey, GenericEvaluator>,
+    /// Pass-two residue programs, indexed by residue order minus one.
+    pass_two: Vec<GenericEvaluator>,
+    hits: usize,
+}
+
+impl<'a> ThresholdCountertermPrograms<'a> {
+    pub(crate) fn new(
+        graph: &'a CrossSectionGraph,
+        include_integrated: bool,
+        outputs: LUThresholdHelperOutputs,
+        evaluator_settings: &'a EvaluatorSettings,
+    ) -> Self {
+        Self {
+            graph,
+            include_integrated,
+            outputs,
+            evaluator_settings,
+            single: HashMap::new(),
+            iterated: HashMap::new(),
+            pass_two: Vec::new(),
+            hits: 0,
+        }
+    }
+
+    pub(crate) fn single(
+        &mut self,
+        order: u8,
+        loop_count: usize,
+        is_on_right: bool,
+        dual_shape: Option<Vec<Vec<usize>>>,
+    ) -> Result<GenericEvaluator> {
+        let key = SingleThresholdHelperKey {
+            order,
+            loop_count,
+            is_on_right,
+            dual_shape,
+        };
+        if let Some(program) = self.single.get(&key) {
+            self.hits += 1;
+            return Ok(program.clone());
+        }
+        let program = self.graph.single_th_helper(
+            order,
+            loop_count,
+            is_on_right,
+            self.include_integrated,
+            self.outputs,
+            key.dual_shape.clone(),
+            self.evaluator_settings.optimization_settings(),
+            self.evaluator_settings,
+        )?;
+        self.single.insert(key, program.clone());
+        Ok(program)
+    }
+
+    pub(crate) fn iterated(
+        &mut self,
+        left_order: u8,
+        right_order: u8,
+        left_loop_count: usize,
+        right_loop_count: usize,
+        dual_shape: Option<Vec<Vec<usize>>>,
+    ) -> Result<GenericEvaluator> {
+        let key = IteratedThresholdHelperKey {
+            left_order,
+            right_order,
+            left_loop_count,
+            right_loop_count,
+            dual_shape,
+        };
+        if let Some(program) = self.iterated.get(&key) {
+            self.hits += 1;
+            return Ok(program.clone());
+        }
+        let program = self.graph.iterated_th_helper(
+            left_order,
+            right_order,
+            left_loop_count,
+            right_loop_count,
+            self.include_integrated,
+            self.outputs,
+            key.dual_shape.clone(),
+            self.evaluator_settings.optimization_settings(),
+            self.evaluator_settings,
+        )?;
+        self.iterated.insert(key, program.clone());
+        Ok(program)
+    }
+
+    /// Pass-two residue programs for residue orders `1..=max_order`.
+    pub(crate) fn pass_two(&mut self, max_order: usize) -> Vec<GenericEvaluator> {
+        self.hits += max_order.min(self.pass_two.len());
+        for order in self.pass_two.len() + 1..=max_order {
+            self.pass_two.push(build_derivative_structure(
+                order as u8,
+                -1,
+                self.evaluator_settings,
+            ));
+        }
+        self.pass_two[..max_order].to_vec()
+    }
+
+    /// Number of distinct programs built.
+    pub(crate) fn built(&self) -> usize {
+        self.single.len() + self.iterated.len() + self.pass_two.len()
+    }
+
+    /// Number of requests served by an already built program.
+    pub(crate) fn hits(&self) -> usize {
+        self.hits
+    }
 }
 
 fn max_dual_size_for_cut_cff_indices<'a>(
