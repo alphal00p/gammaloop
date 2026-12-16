@@ -693,6 +693,13 @@ fn requested_orientations<I: ProcessIntegrandImpl>(
     }
 }
 
+/// Smallest fitted scaling, soft measure included, that counts as infrared finite.
+///
+/// A logarithmic divergence has scaling exactly zero, but its fit over a finite
+/// range drifts by about a hundredth to either side. Finite limits have scaling
+/// one or more, and their poorly conditioned fits stay above one half.
+const MINIMUM_IR_SCALING: f64 = 0.25;
+
 fn build_single_limit_report(
     ir_limit: &IrLimit,
     orientation_label: Option<String>,
@@ -705,7 +712,7 @@ fn build_single_limit_report(
         limit_name: format!("{}", ir_limit),
         orientation_label,
         ray_fingerprint: None,
-        passed: scaling > 0.0,
+        passed: scaling > MINIMUM_IR_SCALING,
         power_law_fit: slope,
         scaling,
         per_cut_reports,
@@ -3313,6 +3320,28 @@ mod tests {
         let fit = fit_power_law(x, y);
 
         assert!(fit.is_err());
+    }
+
+    #[test]
+    fn logarithmic_soft_scaling_fails_limit() {
+        let ir_limit = IrLimit::new_pure_soft(vec![EdgeIndex::from(1)]);
+        let soft_measure = 3.0 * ir_limit.num_soft() as f64;
+        for (scaling, passes) in [
+            (-0.01, false),
+            (0.0003, false),
+            (0.01, false),
+            (0.015, false),
+            (0.99, true),
+            (2.0, true),
+        ] {
+            let fit = PowerLawFit {
+                exponent: scaling - soft_measure,
+                r_squared: 0.999,
+            };
+            let report = build_single_limit_report(&ir_limit, None, fit, Vec::new());
+            assert!((report.scaling - scaling).abs() < 1.0e-12);
+            assert_eq!(report.passed, passes, "scaling {scaling}");
+        }
     }
 
     #[test]

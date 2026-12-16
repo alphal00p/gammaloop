@@ -1079,6 +1079,27 @@ pub(crate) fn disjoint_quark_fixture()
     Ok((oracle.graph, left, right, root))
 }
 
+/// Two on-shell components in series inside a closed quark line, in the routing
+/// of the NNLO graph GL001. Returns the completed sibling before the component
+/// whose crown coordinate is the live line between them.
+pub(crate) fn serial_quark_fixture()
+-> Result<(Graph, OwnedForestNode, OwnedForestNode, OwnedForestNode)> {
+    let oracle = ForestOracle::new(include_str!(
+        "../../../../../tests/resources/graphs/serial_os_top_self_energies.dot"
+    ))?;
+    let [sibling, active] = [&[3, 4], &[5, 6]].map(|edges| {
+        Component {
+            edges,
+            degree: 1,
+            scheme: ApproximationType::OS,
+            on_shell: None,
+        }
+        .node(&oracle.graph)
+    });
+    let root = oracle.root();
+    Ok((oracle.graph, sibling?, active?, root))
+}
+
 pub(crate) fn nested_gluon_fixture()
 -> Result<(Graph, OwnedForestNode, OwnedForestNode, OwnedForestNode)> {
     let oracle = ForestOracle::new(include_str!(

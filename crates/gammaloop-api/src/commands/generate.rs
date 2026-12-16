@@ -2,7 +2,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use color_eyre::owo_colors::OwoColorize;
-use tracing::info;
+use tracing::{info, warn};
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -681,6 +681,11 @@ impl Generate {
         let shared_model = state.shared_graph_model();
         let generation_info = if let Some((gen_mode, args)) = generation_mode {
             let mut spec = parse_spec_with_model(args, gen_mode, &state.model)?;
+            if args.select_graphs.is_some() && spec.process_definition.grouping != Grouping::None {
+                warn!(
+                    "--select-graphs runs before numerator grouping: grouped partners of the selected graphs may be dropped, which alters their overall_factor. To keep complete groups, generate without it and then run 'select --with-only-graph-names <NAME>...'."
+                );
+            }
             separate_species_in_medium(
                 &mut spec.process_definition.grouping,
                 global_settings.generation.medium.mode,
