@@ -1,6 +1,8 @@
 //! The OS-branch fixed-frame algebra inputs, using Feynkit's typed entry points.
 //! Scalar spectators deliberately remain factored in inputs and certificates.
 use super::*;
+use spenso::shadowing::IntoAtom;
+use spenso::structure::abstract_index::AIND_SYMBOLS;
 
 #[track_caller]
 fn simplify(expression: &Atom, settings: GammaSimplifySettings) -> Atom {
@@ -1162,9 +1164,6 @@ fn fixed_minkowski_basis_products_contract_through_typed_pipeline() {
 /// word with one gamma0. The pure-gamma image then has a canonical normal form,
 /// expanded so that equal scalar coefficients compare equal.
 fn temporal_image(expression: &Atom, nu: &Atom) -> Atom {
-    use spenso::{network::library::symbolic::ETS, structure::abstract_index::AIND_SYMBOLS};
-    use symbolica::{function, symbol};
-
     let [row, column, slot] = ["row_", "column_", "slot_"].map(|name| Atom::var(symbol!(name)));
     let image = expression
         .replace(function!(AGS.gamma0, &row, &column).to_pattern())
@@ -1174,11 +1173,19 @@ fn temporal_image(expression: &Atom, nu: &Atom) -> Atom {
     simplify(&image, GammaSimplifySettings::canonical()).expand()
 }
 
+/// The metric term `g(gamma0, a)` of the two-slash sandwich: the time component
+/// of `a` times the identity chain.
+fn temporal_image_metric(slash: &Atom) -> Atom {
+    let AtomView::Fun(gamma) = slash.as_view() else {
+        unreachable!("the interior slash is a gamma factor")
+    };
+    let r = test_initialize();
+    function!(ETS.delta, function!(AIND_SYMBOLS.cind, 0), gamma.get(2))
+        * g!(slot!(r.bis4, a), slot!(r.bis4, b))
+}
+
 #[test]
 fn summed_gamma_pairs_contract_across_gamma_zero_in_symbolic_dimension() {
-    use spenso::shadowing::IntoAtom;
-    use symbolica::symbol;
-
     let r = test_initialize();
     let d = Atom::var(symbol!("temporal_bubble::d"));
     let start = slot!(r.bis4, a).into_atom();
@@ -1243,28 +1250,12 @@ fn summed_gamma_pairs_contract_across_gamma_zero_in_symbolic_dimension() {
             }
         }
     }
-
-    /// `4 g(gamma0, a)` of the two-slash sandwich: the time component of `a`.
-    fn temporal_image_metric(slash: &Atom) -> Atom {
-        use spenso::{network::library::symbolic::ETS, structure::abstract_index::AIND_SYMBOLS};
-        use symbolica::{atom::AtomView, function};
-
-        let AtomView::Fun(gamma) = slash.as_view() else {
-            unreachable!("the interior slash is a gamma factor")
-        };
-        let r = test_initialize();
-        function!(ETS.delta, function!(AIND_SYMBOLS.cind, 0), gamma.get(2))
-            * g!(slot!(r.bis4, a), slot!(r.bis4, b))
-    }
 }
 
 #[test]
 fn uniformly_reversed_temporal_chains_transpose_to_contract_summed_pairs() {
-    use spenso::shadowing::IntoAtom;
-    use symbolica::{function, symbol};
-
     let r = test_initialize();
-    let tags = &spenso::network::tags::SPENSO_TAG;
+    let tags = &*SPENSO_TAG;
     let d = Atom::var(symbol!("reversed_temporal_bubble::d"));
     let start = slot!(r.bis4, a).into_atom();
     let end = slot!(r.bis4, b).into_atom();
@@ -1360,6 +1351,220 @@ fn uniformly_reversed_temporal_chains_transpose_to_contract_summed_pairs() {
                 ),
             ] {
                 assert_eq!(simplify(&word, settings), word);
+            }
+        }
+    }
+}
+
+#[test]
+fn blocked_pairs_around_gamma_zero_do_not_undo_canonical_order() {
+    let r = test_initialize();
+    let d = Atom::var(symbol!("blocked_temporal_pair::d"));
+    let start = slot!(r.bis4, a).into_atom();
+    let end = slot!(r.bis4, b).into_atom();
+    let slot = |dimension: &Atom, name: &str| {
+        Minkowski {}.to_symbolic([
+            dimension,
+            &Atom::var(symbol!(format!("blocked_temporal_pair::{name}"))),
+        ])
+    };
+    let [mu, nu] = ["mu", "nu"].map(|name| slot(&d, name));
+    let [alpha, beta] = ["alpha", "beta"].map(|name| gamma!(slot(&Atom::num(4), name)));
+    for barrier in [[alpha, gamma0!(), beta], [gamma5!(), gamma0!(), gamma5!()]] {
+        let word = |prefix: &[&Atom], suffix: &Atom| {
+            let factors = prefix
+                .iter()
+                .map(|index| gamma!(*index))
+                .chain(barrier.iter().cloned())
+                .chain([gamma!(suffix)])
+                .collect::<Vec<_>>();
+            chain!(&start, &end; factors)
+        };
+        let mut reordered = 0;
+        for (free, summed) in [(&nu, &mu), (&mu, &nu)] {
+            let input = word(&[free, summed], summed);
+            // The summed gamma cannot cross the barrier, so only the leading
+            // pair is sorted: {gamma(free), gamma(summed)} = 2 g(free, summed).
+            let swapped = Atom::num(2) * word(&[], free) - word(&[summed, free], summed);
+            let canonical = simplify(&input, GammaSimplifySettings::canonical());
+            if canonical == swapped {
+                reordered += 1;
+            } else {
+                assert_eq!(canonical, input);
+            }
+            assert_eq!(
+                simplify(&canonical, GammaSimplifySettings::canonical()),
+                canonical
+            );
+            assert_eq!(
+                simplify(&input, GammaSimplifySettings::repeated_pairs()),
+                input
+            );
+        }
+        assert_eq!(reordered, 1, "exactly one index order is canonical");
+    }
+}
+
+#[test]
+fn summed_pair_contracts_around_blocked_momentum_pair() {
+    let r = test_initialize();
+    let d = Atom::var(symbol!("nested_temporal_pair::d"));
+    let start = slot!(r.bis4, a).into_atom();
+    let end = slot!(r.bis4, b).into_atom();
+    for dimension in [d, Atom::num(4)] {
+        let [mu, nu, alpha, beta] = ["mu", "nu", "alpha", "beta"].map(|name| {
+            Minkowski {}.to_symbolic([
+                &dimension,
+                &Atom::var(symbol!(format!("nested_temporal_pair::{name}"))),
+            ])
+        });
+        let slash = gamma!(function!(
+            SPENSO_TAG.rank_one_tensor_symbol("nested_temporal_pair::p"),
+            Minkowski {}.to_symbolic([&dimension])
+        ));
+        // The inner momentum pair is shorter but cannot cross gamma0. It must
+        // not pull its gamma back over the summed one.
+        let word = chain!(
+            &start,
+            &end,
+            gamma!(&mu),
+            gamma!(&alpha),
+            gamma!(&beta),
+            &slash,
+            gamma0!(),
+            &slash,
+            gamma!(&mu)
+        );
+        for settings in [
+            GammaSimplifySettings::canonical(),
+            GammaSimplifySettings::repeated_pairs(),
+        ] {
+            let reduced = simplify(&word, settings);
+            assert!(!reduced.contains(mu.as_view()), "{reduced}");
+            assert_eq!(simplify(&reduced, settings), reduced);
+            assert_eq!(temporal_image(&reduced, &nu), temporal_image(&word, &nu));
+        }
+    }
+}
+
+#[test]
+fn summed_pairs_contract_around_momentum_slashes_and_two_gamma_zeros() {
+    let r = test_initialize();
+    let d = Atom::var(symbol!("temporal_interiors::d"));
+    let start = slot!(r.bis4, a).into_atom();
+    let end = slot!(r.bis4, b).into_atom();
+    let t = gamma0!();
+    for dimension in [d, Atom::num(4)] {
+        let [mu, alpha, beta] = ["mu", "alpha", "beta"].map(|name| {
+            gamma!(Minkowski {}.to_symbolic([
+                &dimension,
+                &Atom::var(symbol!(format!("temporal_interiors::{name}"))),
+            ]))
+        });
+        let compact = Minkowski {}.to_symbolic([&dimension]);
+        let momentum = function!(
+            SPENSO_TAG.rank_one_tensor_symbol("temporal_interiors::p"),
+            &compact
+        );
+        let slash = gamma!(&momentum);
+        let energy = ETS.metric_literal(
+            function!(ETS.delta, function!(AIND_SYMBOLS.cind, 0), &compact),
+            &momentum,
+        );
+        let evanescent = &dimension - Atom::num(4);
+        let identities = [
+            // gamma^mu t pslash gamma_mu = 4 t.p + (d-4) t pslash.
+            (
+                chain!(&start, &end, &mu, &t, &slash, &mu),
+                Atom::num(4) * energy * g!(&start, &end)
+                    + &evanescent * chain!(&start, &end, &t, &slash),
+            ),
+            // gamma^mu a b a gamma_mu = (2-d) a b a.
+            (
+                chain!(&start, &end, &mu, &t, &alpha, &t, &mu),
+                (Atom::num(2) - &dimension) * chain!(&start, &end, &t, &alpha, &t),
+            ),
+            // gamma^mu a b a c gamma_mu = 2 c a b a + (d-2) a b a c.
+            (
+                chain!(&start, &end, &mu, &t, &alpha, &t, &beta, &mu),
+                Atom::num(2) * chain!(&start, &end, &beta, &t, &alpha, &t)
+                    + (&dimension - Atom::num(2)) * chain!(&start, &end, &t, &alpha, &t, &beta),
+            ),
+        ];
+        for settings in [
+            GammaSimplifySettings::canonical(),
+            GammaSimplifySettings::repeated_pairs(),
+        ] {
+            for (input, expected) in &identities {
+                let reduced = simplify(input, settings);
+                assert_eq!(reduced.expand(), expected.expand());
+                assert_eq!(simplify(&reduced, settings), reduced);
+            }
+        }
+    }
+}
+
+#[test]
+fn bmhv_hatted_gammas_cross_gamma_zero_without_time_component() {
+    let r = test_initialize();
+    let spaces = BmhvSpaces::new(
+        symbol!("bmhv_temporal_pair::d"),
+        symbol!("bmhv_temporal_pair::dh"),
+    )
+    .unwrap();
+    let dh = Atom::var(spaces.hat());
+    let start = slot!(r.bis4, a).into_atom();
+    let end = slot!(r.bis4, b).into_atom();
+    let gamma = |dimension: &Atom, name: &str| {
+        gamma!(Minkowski {}.to_symbolic([
+            dimension,
+            &Atom::var(symbol!(format!("bmhv_temporal_pair::{name}"))),
+        ]))
+    };
+    let hat = gamma(&dh, "mu");
+    let other = gamma(&dh, "nu");
+    let bar = gamma(&Atom::num(4), "mu");
+    let full = gamma(&Atom::var(spaces.full()), "mu");
+    let t = gamma0!();
+    let [chain_in, chain_out] = [SPENSO_TAG.chain_in, SPENSO_TAG.chain_out];
+    let reversed_slot =
+        Minkowski {}.to_symbolic([&dh, &Atom::var(symbol!("bmhv_temporal_pair::reversed"))]);
+    // Neither factor has a canonical BMHV letter, so the word reaches the
+    // generic Clifford rules unsplit.
+    for opaque in [
+        function!(AGS.charge_conjugation, chain_in, chain_out),
+        function!(AGS.gamma, chain_out, chain_in, reversed_slot),
+    ] {
+        let word =
+            |factors: &[&Atom]| chain!(&start, &end; factors.iter().copied().chain([&opaque]));
+        let identities = [
+            (word(&[&hat, &t, &hat]), -&dh * word(&[&t])),
+            (
+                word(&[&hat, &t, &other, &hat]),
+                Atom::num(2) * word(&[&other, &t]) + &dh * word(&[&t, &other]),
+            ),
+            (
+                word(&[&hat, &other, &t, &hat]),
+                (&dh - Atom::num(2)) * word(&[&other, &t]),
+            ),
+            // The barred pair keeps the four-dimensional sandwich, and an
+            // unsplit full pair stays in place.
+            (word(&[&bar, &t, &bar]), Atom::num(-2) * word(&[&t])),
+            (word(&[&full, &t, &full]), word(&[&full, &t, &full])),
+        ];
+        for settings in [
+            GammaSimplifySettings::canonical(),
+            GammaSimplifySettings::repeated_pairs(),
+        ] {
+            let settings = settings.with_scheme(GammaScheme::Bmhv(spaces));
+            for (input, expected) in &identities {
+                let reduced = simplify(input, settings);
+                assert!(
+                    !reduced.contains_symbol(ETS.delta),
+                    "hatted slots have no time component: {reduced}"
+                );
+                assert_eq!(reduced.expand(), expected.expand());
+                assert_eq!(simplify(&reduced, settings), reduced);
             }
         }
     }

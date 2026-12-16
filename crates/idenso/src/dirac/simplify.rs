@@ -48,7 +48,7 @@ use crate::{
 
 #[cfg(test)]
 use super::id_atom;
-use super::{AGS, BmhvSpaces};
+use super::{AGS, BmhvSpaces, LorentzSpace};
 
 mod bmhv_words;
 mod kks;
@@ -64,6 +64,15 @@ use chirality::Chirality;
 // The remaining term is -epsilon(a,b,c,d) gamma(d) gamma5.
 const THREE_GAMMA_METRIC_TERMS: [(i32, [usize; 2], usize); 3] =
     [(1, [0, 1], 2), (-1, [0, 2], 1), (1, [1, 2], 0)];
+
+/// How the space of a summed Lorentz slot meets the time basis vector `e0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TemporalOverlap {
+    /// The space contains `e0`: `{gamma(mu), gamma0} = 2 e0(mu)`.
+    Contained,
+    /// The space is orthogonal to `e0`: `{gamma(mu), gamma0} = 0`.
+    Orthogonal,
+}
 
 #[derive(Clone, Copy)]
 enum DiracWord<'a> {
@@ -1737,13 +1746,7 @@ impl<'settings> DiracSimplifier<'settings> {
                 GammaChainOrdering::RepeatedPairs => self
                     .contract_gamma_sandwich(DiracWord::Chain(*start, *end), &factors)
                     .or_else(|| {
-                        Self::bubble_repeated_gamma_towards_contraction(
-                            DiracWord::Chain(*start, *end),
-                            &factors,
-                        )
-                    })
-                    .or_else(|| {
-                        Self::bubble_repeated_gamma_across_gamma0(
+                        self.bubble_repeated_gamma_towards_contraction(
                             DiracWord::Chain(*start, *end),
                             &factors,
                         )
@@ -1753,13 +1756,13 @@ impl<'settings> DiracSimplifier<'settings> {
                 GammaChainOrdering::Canonical => self
                     .contract_gamma_sandwich_around_gamma0(DiracWord::Chain(*start, *end), &factors)
                     .or_else(|| {
-                        Self::bubble_repeated_gamma_across_gamma0(
+                        self.bubble_repeated_gamma_across_gamma0(
                             DiracWord::Chain(*start, *end),
                             &factors,
                         )
                     })
                     .or_else(|| {
-                        Self::canonicalize_gamma_chain_order(
+                        self.canonicalize_gamma_chain_order(
                             DiracWord::Chain(*start, *end),
                             &factors,
                         )
@@ -1823,7 +1826,8 @@ impl<'settings> DiracSimplifier<'settings> {
 
 impl DiracSimplifier<'_> {
     /// Contract equal-index gamma pairs, adjacent or around physical gamma0.
-    /// The temporal sandwich uses its summed Lorentz dimension, not four.
+    /// The temporal sandwich uses its summed Lorentz dimension, not four, and
+    /// loses its metric term when that space is orthogonal to the time axis.
     /// Both ordinary gammas may be transposed, without transposing other factors.
     fn contract_gamma_pair(self, word: DiracWord<'_>, factors: &[DiracFactor<'_>]) -> Option<Atom> {
         let is_bmhv_full_slot = |index: AtomView<'_>| {
@@ -1831,7 +1835,7 @@ impl DiracSimplifier<'_> {
                 self.settings.scheme,
                 GammaScheme::Bmhv(spaces)
                     if mink_slot_dimension(index).and_then(|dim| spaces.space(dim))
-                        == Some(super::LorentzSpace::Full)
+                        == Some(LorentzSpace::Full)
             )
         };
         let common_orientation_indices = |left: usize, right: usize| {
@@ -1888,15 +1892,21 @@ impl DiracSimplifier<'_> {
                 let Some((mu, nu)) = common_orientation_indices(i, i + 2) else {
                     continue;
                 };
-                if mu != nu || !is_summed_minkowski_slot(mu) || is_bmhv_full_slot(mu) {
+                if mu != nu {
                     continue;
                 }
-                // gamma_mu gamma0 gamma^mu = (2-d) gamma0. The physical
+                let metric_coefficient = match self.summed_temporal_overlap(mu) {
+                    Some(TemporalOverlap::Contained) => 2,
+                    Some(TemporalOverlap::Orthogonal) => 0,
+                    None => continue,
+                };
+                // gamma_mu gamma0 gamma^mu = (2-d) gamma0, or -d gamma0 for a
+                // space orthogonal to the time axis. The physical
                 // gamma0 is symmetric, so transposing both outer gammas gives
                 // the same sandwich. A fixed component or supplied vector
                 // does not define this sum.
                 return Some(
-                    (Atom::num(2) - ETS.metric_literal(mu, mu))
+                    (Atom::num(metric_coefficient) - ETS.metric_literal(mu, mu))
                         * word.build(Self::chain_factors(
                             factors,
                             i,
@@ -2064,67 +2074,58 @@ impl DiracSimplifier<'_> {
     }
 
     /// Moves repeated gammas toward each other with
-    /// `gamma(mu) gamma(nu) -> 2 g(mu,nu) - gamma(nu) gamma(mu)`.
+    /// `gamma(mu) gamma(nu) -> 2 g(mu,nu) - gamma(nu) gamma(mu)`, and across
+    /// physical gamma0 in 4D chains.
     ///
-    /// Repeated-pair mode only pays the anticommutation cost when it exposes a
-    /// contraction in the next fixed-point step.
+    /// Repeated-pair mode only pays the anticommutation cost for a pair that
+    /// can close: a pair separated by a factor its gamma cannot cross stays in
+    /// place. Each step shortens the shortest such pair, so two overlapping
+    /// pairs never undo each other's moves.
     fn bubble_repeated_gamma_towards_contraction(
+        self,
         word: DiracWord<'_>,
         factors: &[DiracFactor<'_>],
     ) -> Option<Atom> {
-        let (_i, j) = Self::shortest_repeated_gamma_pair(factors)?;
-        if j == 0 {
-            return None;
-        }
-
-        Self::anticommute_adjacent_gamma_pair(word, factors, j - 1)
+        let (_, right) = Self::shortest_repeated_gamma_pair_where(factors, |left, right| {
+            self.crosses_every_factor(word, factors[left], &factors[left + 1..right])
+        })?;
+        self.anticommute_adjacent_gamma_pair(word, factors, right.checked_sub(1)?)
     }
 
     /// Moves the right gamma of the shortest summed pair around a physical
-    /// gamma0 one step towards its partner, or the left gamma when the right
-    /// one is blocked. Gamma0 is the slash of the time basis vector `e0`, so
-    /// crossing it uses `{gamma(mu), gamma0} = 2 e0(mu)`.
+    /// gamma0 one step towards its partner, when it can cross the whole
+    /// interior.
     ///
-    /// The ordinary ordering helpers treat gamma0 as a barrier, which would
-    /// leave the summed Lorentz index uncontracted.
+    /// Canonical ordering treats gamma0 as a barrier, which would leave the
+    /// summed Lorentz index uncontracted. A pair that another barrier keeps
+    /// apart must stay in place: moving it could undo a canonical swap.
     fn bubble_repeated_gamma_across_gamma0(
+        self,
         word: DiracWord<'_>,
         factors: &[DiracFactor<'_>],
     ) -> Option<Atom> {
-        if !matches!(word, DiracWord::Chain(..)) || !word.is_four_dimensional() {
-            return None;
-        }
-        let mut best: Option<(usize, usize)> = None;
-        for (i, left) in factors.iter().enumerate() {
-            let Some(mu) = left
-                .gamma_mink_index(GAMMA_ANTICOMMUTATION)
-                .filter(|&mu| is_summed_minkowski_slot(mu))
-            else {
-                continue;
-            };
-            let partner = factors
-                .iter()
-                .enumerate()
-                .skip(i + 1)
-                .find_map(|(j, right)| {
-                    Self::mink_index_pair(GAMMA_ANTICOMMUTATION, left, right)
-                        .is_some_and(|(_, nu)| nu == mu)
-                        .then_some(j)
-                });
-            let Some(j) = partner else {
-                continue;
-            };
-            if factors[i + 1..j]
+        let (_, right) = Self::shortest_repeated_gamma_pair_where(factors, |left, right| {
+            let interior = &factors[left + 1..right];
+            interior
                 .iter()
                 .any(|factor| matches!(factor, DiracFactor::Gamma0(_)))
-                && best.is_none_or(|(a, b)| j - i < b - a)
-            {
-                best = Some((i, j));
-            }
-        }
-        let (left, right) = best?;
-        Self::anticommute_adjacent_gamma_pair(word, factors, right - 1)
-            .or_else(|| Self::anticommute_adjacent_gamma_pair(word, factors, left))
+                && self.crosses_every_factor(word, factors[left], interior)
+        })?;
+        self.anticommute_adjacent_gamma_pair(word, factors, right - 1)
+    }
+
+    /// Checks that a gamma anticommutes, up to a metric term, with every factor
+    /// of an interior, as [`Self::anticommute_adjacent_gamma_pair`] requires.
+    fn crosses_every_factor(
+        self,
+        word: DiracWord<'_>,
+        gamma: DiracFactor<'_>,
+        interior: &[DiracFactor<'_>],
+    ) -> bool {
+        interior.iter().all(|&factor| {
+            Self::mink_index_pair(GAMMA_ANTICOMMUTATION, &gamma, &factor).is_some()
+                || self.gamma0_anticommutation(word, gamma, factor).is_some()
+        })
     }
 
     /// Applies [`Self::contract_gamma_sandwich`] only when the shortest pair
@@ -2354,6 +2355,7 @@ impl DiracSimplifier<'_> {
     /// Canonicalizes adjacent gamma order using the Clifford anticommutator:
     /// `gamma(mu) gamma(nu) -> 2 g(mu,nu) - gamma(nu) gamma(mu)`.
     fn canonicalize_gamma_chain_order(
+        self,
         word: DiracWord<'_>,
         factors: &[DiracFactor<'_>],
     ) -> Option<Atom> {
@@ -2366,7 +2368,7 @@ impl DiracSimplifier<'_> {
             };
 
             if mu > nu {
-                return Self::anticommute_adjacent_gamma_pair(word, factors, i);
+                return self.anticommute_adjacent_gamma_pair(word, factors, i);
             }
         }
 
@@ -2447,21 +2449,29 @@ impl DiracSimplifier<'_> {
     /// `gamma(mu) gamma(nu) -> 2 g(mu,nu) - gamma(nu) gamma(mu)`.
     ///
     /// In 4D chains a summed gamma also crosses physical gamma0, the slash of
-    /// the time basis vector `e0`: `gamma(mu) gamma0 -> 2 e0(mu) - gamma0 gamma(mu)`.
+    /// the time basis vector `e0`: `gamma(mu) gamma0 -> 2 e0(mu) - gamma0 gamma(mu)`,
+    /// without the metric term when the space of `mu` is orthogonal to `e0`.
     fn anticommute_adjacent_gamma_pair(
+        self,
         word: DiracWord<'_>,
         factors: &[DiracFactor<'_>],
         swap_at: usize,
     ) -> Option<Atom> {
         let (left, right) = (factors[swap_at], factors[swap_at + 1]);
+        let mut swapped = Self::owned_factors(factors);
+        swapped.swap(swap_at, swap_at + 1);
+        let swapped = word.build(swapped);
+
         let temporal;
         let (mu, nu) = match Self::mink_index_pair(GAMMA_ANTICOMMUTATION, &left, &right) {
             Some(pair) => pair,
-            None => {
-                let mu = Self::gamma0_anticommutation_index(word, left, right)?;
-                temporal = temporal_basis_vector(mink_slot_dimension(mu)?);
-                (temporal.as_view(), mu)
-            }
+            None => match self.gamma0_anticommutation(word, left, right)? {
+                (mu, TemporalOverlap::Contained) => {
+                    temporal = temporal_basis_vector(mink_slot_dimension(mu)?);
+                    (temporal.as_view(), mu)
+                }
+                (_, TemporalOverlap::Orthogonal) => return Some(-swapped),
+            },
         };
 
         let mut metric_rest = Vec::with_capacity(factors.len() - 2);
@@ -2473,20 +2483,18 @@ impl DiracSimplifier<'_> {
         let metric_term =
             Atom::num(2) * Self::generated_metric_word_term(word, mu, nu, metric_rest);
 
-        let mut swapped = Self::owned_factors(factors);
-        swapped.swap(swap_at, swap_at + 1);
-
-        Some(metric_term - word.build(swapped))
+        Some(metric_term - swapped)
     }
 
-    /// Returns the summed Minkowski slot of a gamma adjacent to physical
-    /// gamma0 in a 4D chain. Fixed components and supplied vectors keep their
-    /// existing special-matrix rules.
-    fn gamma0_anticommutation_index<'a>(
+    /// Returns the summed Minkowski slot of a gamma paired with physical
+    /// gamma0 in a 4D chain, and how its space overlaps the time axis. Fixed
+    /// components and supplied vectors keep their existing special-matrix rules.
+    fn gamma0_anticommutation<'a>(
+        self,
         word: DiracWord<'_>,
         left: DiracFactor<'a>,
         right: DiracFactor<'a>,
-    ) -> Option<AtomView<'a>> {
+    ) -> Option<(AtomView<'a>, TemporalOverlap)> {
         if !matches!(word, DiracWord::Chain(..)) || !word.is_four_dimensional() {
             return None;
         }
@@ -2494,9 +2502,28 @@ impl DiracSimplifier<'_> {
             (DiracFactor::Gamma0(_), gamma) | (gamma, DiracFactor::Gamma0(_)) => gamma,
             _ => return None,
         };
-        gamma
-            .gamma_mink_index(GAMMA_ANTICOMMUTATION)
-            .filter(|&mu| is_summed_minkowski_slot(mu))
+        let mu = gamma.gamma_mink_index(GAMMA_ANTICOMMUTATION)?;
+        Some((mu, self.summed_temporal_overlap(mu)?))
+    }
+
+    /// Returns how the space of a summed Minkowski slot overlaps the time basis
+    /// vector `e0`, whose slash is physical gamma0.
+    ///
+    /// Every space contains `e0` outside BMHV. There gamma0 is a barred matrix:
+    /// hatted slots are orthogonal to it, full slots must be split first, and
+    /// the scheme does not place a dimension it does not name.
+    fn summed_temporal_overlap(self, mu: AtomView<'_>) -> Option<TemporalOverlap> {
+        if !is_summed_minkowski_slot(mu) {
+            return None;
+        }
+        let GammaScheme::Bmhv(spaces) = self.settings.scheme else {
+            return Some(TemporalOverlap::Contained);
+        };
+        match spaces.space(mink_slot_dimension(mu)?)? {
+            LorentzSpace::Bar => Some(TemporalOverlap::Contained),
+            LorentzSpace::Hat => Some(TemporalOverlap::Orthogonal),
+            LorentzSpace::Full => None,
+        }
     }
 
     fn generated_metric_word_term(
@@ -2513,6 +2540,15 @@ impl DiracSimplifier<'_> {
     }
 
     fn shortest_repeated_gamma_pair(factors: &[DiracFactor<'_>]) -> Option<(usize, usize)> {
+        Self::shortest_repeated_gamma_pair_where(factors, |_, _| true)
+    }
+
+    /// Finds the shortest repeated gamma pair whose positions are admitted; the
+    /// leftmost pair wins ties.
+    fn shortest_repeated_gamma_pair_where(
+        factors: &[DiracFactor<'_>],
+        admits: impl Fn(usize, usize) -> bool,
+    ) -> Option<(usize, usize)> {
         let mut best = None;
 
         for i in 0..factors.len() {
@@ -2527,7 +2563,7 @@ impl DiracSimplifier<'_> {
                     continue;
                 };
 
-                if mu == nu && best.is_none_or(|(a, b)| j - i < b - a) {
+                if mu == nu && best.is_none_or(|(a, b)| j - i < b - a) && admits(i, j) {
                     best = Some((i, j));
                 }
             }
@@ -2550,7 +2586,7 @@ impl DiracSimplifier<'_> {
             let Some(mu) = factors[i].gamma_mink_index(FOUR_DIM_CHISHOLM) else {
                 continue;
             };
-            if !is_minkowski_slot(mu) {
+            if !is_summed_minkowski_slot(mu) {
                 continue;
             }
 
@@ -2708,9 +2744,7 @@ fn factor_mentions_bmhv_full_gamma(spaces: BmhvSpaces, factor: AtomView<'_>) -> 
     }
     let mut found = false;
     function.iter().nth(2).unwrap().visitor(&mut |node| {
-        if minkowski_dimension(node).and_then(|dim| spaces.space(dim))
-            == Some(super::LorentzSpace::Full)
-        {
+        if minkowski_dimension(node).and_then(|dim| spaces.space(dim)) == Some(LorentzSpace::Full) {
             found = true;
             return false;
         }
@@ -3058,7 +3092,7 @@ impl DiracSimplifier<'_> {
         if let Some(reduced) = self
             .contract_gamma_pair(word, &rotated)
             .or_else(|| Self::four_dim_chisholm_contraction(word, &rotated))
-            .or_else(|| Self::bubble_repeated_gamma_towards_contraction(word, &rotated))
+            .or_else(|| self.bubble_repeated_gamma_towards_contraction(word, &rotated))
         {
             return Some(reduced);
         }
@@ -3126,7 +3160,7 @@ impl DiracSimplifier<'_> {
             0
         } else if factors[start]
             .gamma_mink_index(FOUR_DIM_CHISHOLM)
-            .is_some_and(is_minkowski_slot)
+            .is_some_and(is_summed_minkowski_slot)
             && factors
                 .iter()
                 .cycle()
@@ -3280,7 +3314,7 @@ impl DiracSimplifier<'_> {
         if let Some(reduced) = self
             .contract_gamma_pair(word, &rotated)
             .or_else(|| Self::four_dim_chisholm_contraction(word, &rotated))
-            .or_else(|| Self::bubble_repeated_gamma_towards_contraction(word, &rotated))
+            .or_else(|| self.bubble_repeated_gamma_towards_contraction(word, &rotated))
         {
             return Some(reduced);
         }
@@ -5488,6 +5522,32 @@ mod tests {
                 .add_arg(rep)
                 .finish()
         })
+    }
+
+    /// Typed inference rejects a concrete gamma port, so drive the word kernel
+    /// directly: `gamma^1 gamma0 gamma^1 = -(gamma^1)^2 gamma0`, not the summed
+    /// four-dimensional sandwich `-2 gamma0`.
+    #[test]
+    fn concrete_components_around_gamma0_do_not_contract_as_a_sum() {
+        let r = test_initialize();
+        let (start, end) = (slot!(r.bis4, i).into_atom(), slot!(r.bis4, j).into_atom());
+        let gamma0 = endpoint_factor(AGS.gamma0);
+        let word = |outer: Atom| chain!(&start, &end, gamma!(&outer), &gamma0, gamma!(&outer));
+        let concrete = word(r.mink4.to_symbolic([function!(AIND_SYMBOLS.cind, 1)]));
+        let summed = word(slot!(r.mink4, mu).into_atom());
+        for settings in [
+            GammaSimplifySettings::canonical(),
+            GammaSimplifySettings::repeated_pairs(),
+        ] {
+            let rewrite = |input: &Atom| {
+                settings.rewrite_expression(input.clone(), trace_kernel::TraceOutput::Factored)
+            };
+            assert_eq!(rewrite(&concrete), concrete);
+            assert_eq!(
+                rewrite(&summed),
+                Atom::num(-2) * chain!(&start, &end, &gamma0)
+            );
+        }
     }
 
     #[test]

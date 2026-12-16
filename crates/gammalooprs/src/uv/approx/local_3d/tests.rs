@@ -1,3 +1,4 @@
+use super::residue_localizer::{is_unlocalized_energy_contact, select_fewest_source_maps};
 use super::{OrientationIntegrandBranch, OrientationIntegrands};
 use crate::cff::CutCFFIndex;
 use crate::cff::expression::{
@@ -17,7 +18,7 @@ use crate::uv::approx::direct_3d::{Direct3dCts, DirectResidueBranches};
 use crate::uv::approx::local_3d::Localizer;
 use crate::uv::hedge_poset::OwnedForestNode;
 use crate::uv::{ApproximationType, Spinney, UltravioletGraph};
-use color_eyre::Result;
+use color_eyre::{Report, Result};
 use eyre::eyre;
 use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
 use linnet::half_edge::subgraph::{InternalSubGraph, SubSetOps};
@@ -26,7 +27,7 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use symbolica::atom::{Atom, AtomCore, FunctionBuilder};
 use symbolica::function;
-use three_dimensional_reps::CffGenerationContext;
+use three_dimensional_reps::{CffGenerationContext, GenerationError};
 use typed_index_collections::TiVec;
 
 static TWO_EDGE_GRAPH: OnceLock<Graph> = OnceLock::new();
@@ -2346,22 +2347,16 @@ fn contracted_uv_source_directions_use_late_residue_key_selectors() -> Result<()
 
 #[test]
 fn soft_routing_selection_skips_unlocalized_energy_contacts() -> Result<()> {
-    use super::residue_localizer::{is_unlocalized_energy_contact, select_fewest_source_maps};
-    use color_eyre::Report;
-    use three_dimensional_reps::GenerationError;
-
     // The production report wraps the native error in graph context.
-    let unlocalized = || {
-        Report::new(GenerationError::UnlocalizedEnergyContact {
-            variable: 2,
-            power: 1,
-        })
-        .wrap_err("cff expression generation failed for a soft routing proposal")
+    let unlocalized = |variable| {
+        Report::new(GenerationError::UnlocalizedEnergyContact { variable, power: 1 })
+            .wrap_err("cff expression generation failed for a soft routing proposal")
     };
-    assert!(is_unlocalized_energy_contact(&unlocalized()));
+    assert!(is_unlocalized_energy_contact(&unlocalized(0)));
     assert!(!is_unlocalized_energy_contact(&eyre!("unrelated failure")));
     // `None` marks a routing that leaves an unlocalized contact.
-    let generate = |_: usize, proposal: &Option<usize>| proposal.ok_or_else(unlocalized);
+    let generate =
+        |index: usize, proposal: &Option<usize>| proposal.ok_or_else(|| unlocalized(index));
 
     let selected =
         select_fewest_source_maps([None, Some(5), None, Some(3), Some(3)], generate, |maps| {
@@ -2370,11 +2365,16 @@ fn soft_routing_selection_skips_unlocalized_energy_contacts() -> Result<()> {
         .expect("a later proposal localizes");
     assert_eq!((selected.index, selected.source_maps), (3, 3));
     assert_eq!(selected.proposal, Some(3));
+    assert_eq!(selected.unlocalized, 2);
 
+    // The highest-ranked proposal comes first, and its error is the one reported.
     let error = select_fewest_source_maps([None, None], generate, |maps| *maps)
         .err()
         .expect("no proposal localizes");
-    assert!(is_unlocalized_energy_contact(&error));
+    assert!(matches!(
+        error.downcast_ref::<GenerationError>(),
+        Some(GenerationError::UnlocalizedEnergyContact { variable: 0, .. })
+    ));
     assert!(
         select_fewest_source_maps(Vec::<Option<usize>>::new(), generate, |maps| *maps)?.is_none()
     );

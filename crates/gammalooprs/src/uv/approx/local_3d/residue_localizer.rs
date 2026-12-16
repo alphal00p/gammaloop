@@ -568,6 +568,7 @@ impl<'a> Localizer<'a> {
             index: selected_proposal,
             proposal: numerator,
             generated,
+            unlocalized: unlocalized_candidates,
         } = select_fewest_source_maps(
             proposals,
             |proposal, numerator: &Vec<Atom>| {
@@ -610,7 +611,8 @@ impl<'a> Localizer<'a> {
             graph = %graph.name,
             root_reuse = false,
             prepared_candidates,
-            admitted_candidates = prepared_candidates,
+            admitted_candidates = prepared_candidates - unlocalized_candidates,
+            unlocalized_candidates,
             selected_proposal,
             native_source_maps,
             proposal_preparation_ms = proposal_preparation_time.as_secs_f64() * 1000.0,
@@ -844,6 +846,8 @@ pub(super) struct SelectedProposal<P, G> {
     pub(super) index: usize,
     pub(super) proposal: P,
     pub(super) generated: G,
+    /// The number of proposals skipped because a contact stayed unlocalized.
+    pub(super) unlocalized: usize,
 }
 
 /// Generates every proposal and keeps the one with the fewest native source
@@ -851,20 +855,22 @@ pub(super) struct SelectedProposal<P, G> {
 ///
 /// A routing can leave a loop energy whose last denominator carries more than
 /// two powers, which no contact term localizes. Such a proposal is skipped, and
-/// its error is returned only when no proposal localizes. Every other
-/// generation error aborts the selection.
+/// the error of the first one, the highest ranked, is returned only when no
+/// proposal localizes. Every other generation error aborts the selection.
 pub(super) fn select_fewest_source_maps<P, G>(
     proposals: impl IntoIterator<Item = P>,
     mut generate: impl FnMut(usize, &P) -> Result<G>,
     source_maps: impl Fn(&G) -> usize,
 ) -> Result<Option<SelectedProposal<P, G>>> {
     let mut selected: Option<SelectedProposal<P, G>> = None;
-    let mut unlocalized = None;
+    let mut unlocalized = 0;
+    let mut first_unlocalized_error = None;
     for (index, proposal) in proposals.into_iter().enumerate() {
         let generated = match generate(index, &proposal) {
             Ok(generated) => generated,
             Err(error) if is_unlocalized_energy_contact(&error) => {
-                unlocalized = Some(error);
+                unlocalized += 1;
+                first_unlocalized_error.get_or_insert(error);
                 continue;
             }
             Err(error) => return Err(error),
@@ -879,12 +885,16 @@ pub(super) fn select_fewest_source_maps<P, G>(
                 index,
                 proposal,
                 generated,
+                unlocalized: 0,
             });
         }
     }
-    match (selected, unlocalized) {
+    match (selected, first_unlocalized_error) {
         (None, Some(error)) => Err(error),
-        (selected, _) => Ok(selected),
+        (selected, _) => Ok(selected.map(|selected| SelectedProposal {
+            unlocalized,
+            ..selected
+        })),
     }
 }
 
