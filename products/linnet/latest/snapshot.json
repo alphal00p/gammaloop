@@ -4,8 +4,8 @@
   "title": "Linnet",
   "channel": "latest",
   "snapshot_tag": null,
-  "git_commit": "406b0cb42b75a3a04f9f7652703b38faa020815e",
-  "git_timestamp": 1797403705,
+  "git_commit": "0ddd29ffaed64c67a780cac67a3ee38387592dbf",
+  "git_timestamp": 1797435654,
   "route": "/products/linnet/latest/",
   "components": [
     {
