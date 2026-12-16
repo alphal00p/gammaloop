@@ -206,6 +206,12 @@ pub struct GammaloopSymbols {
     pub rescale: Symbol,
     /// Bookkeeping scale that restores consumed loop measures in integrated projections.
     pub integrated_loop_scale: Symbol,
+    /// Opaque alias `uvCouplingAlias(n)` of a scalar coupling combination while an
+    /// analytic UV integration runs.
+    pub uv_coupling_alias: Symbol,
+    /// Scalar marker of the trailing NDR `gamma5` split off an open spin line
+    /// while an analytic UV integration runs.
+    pub uv_axial_marker: Symbol,
     pub rescale_mass: Symbol,
     pub rescale_star: Symbol,
     pub pi: Symbol,
@@ -677,6 +683,8 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     nc2_1: symbol!("NC2_1"),
     rescale: symbol!("t";Scalar,Real,Positive),
     integrated_loop_scale: symbol!("uvIntegratedLoopScale";Scalar,Real,Positive),
+    uv_coupling_alias: symbol!("uvCouplingAlias"),
+    uv_axial_marker: symbol!("uvAxialMarker";Scalar),
     rescale_mass: symbol!("t_m";Scalar,Real,Positive),
     _linear: symbol!("_linear";Linear),
     linearize: symbol!(

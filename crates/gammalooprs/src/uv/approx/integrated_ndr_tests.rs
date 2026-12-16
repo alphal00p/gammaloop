@@ -8,6 +8,8 @@
 //! reinserted into its parent: the child's Laurent coefficient multiplies the
 //! tree structure that the enclosing level integrates.
 
+use std::cell::Cell;
+
 use idenso::representations::Bispinor;
 use linnet::half_edge::NodeIndex;
 use linnet::half_edge::subgraph::InternalSubGraph;
@@ -728,4 +730,178 @@ fn ndr_nested_forest_matches_the_anticommuted_reference() -> Result<()> {
         "the nested parent has a double pole"
     );
     Ok(())
+}
+
+/// `depth` nested top-quark vertex corrections around the complete (vector
+/// and axial) `Z` vertex: the fermion line `a1 -> .. -> a_depth -> z ->
+/// b_depth -> .. -> b1` with a gluon from every `a_i` to `b_i`. Edge `0` is the
+/// `Z`, edges `1` and `2` the external quarks; at `depth == 2` the edges agree
+/// with [`nested_axial_vertex`].
+fn nested_vertex_ladder(depth: usize) -> Result<Graph> {
+    let mut ports = 0..;
+    let mut edge = |from: &str, to: &str, id: usize, particle: &str, lmb: Option<usize>| {
+        // Port labels are the hedge ids; the invisible external node has none.
+        let mut port = |node: &str| {
+            if node == "ext" {
+                node.to_owned()
+            } else {
+                format!("{node}:{}", ports.next().unwrap_or_default())
+            }
+        };
+        let (from, to) = (port(from), port(to));
+        let lmb = lmb.map(|lmb| format!(" lmb_id={lmb}")).unwrap_or_default();
+        format!("{from} -> {to} [id={id} particle={particle}{lmb}]\n")
+    };
+    let mut edges = String::new();
+    edges += &edge("ext", "z", 0, "Z", None);
+    edges += &edge("ext", "a1", 1, "t", None);
+    edges += &edge("b1", "ext", 2, "t", None);
+    for i in 1..depth {
+        edges += &edge(
+            &format!("a{i}"),
+            &format!("a{}", i + 1),
+            2 + i,
+            "t",
+            Some(i - 1),
+        );
+    }
+    edges += &edge(&format!("a{depth}"), "z", depth + 2, "t", Some(depth - 1));
+    edges += &edge("z", &format!("b{depth}"), depth + 3, "t", None);
+    for i in (1..depth).rev() {
+        edges += &edge(
+            &format!("b{}", i + 1),
+            &format!("b{i}"),
+            depth + 4 + (depth - 1 - i),
+            "t",
+            None,
+        );
+    }
+    for i in 1..=depth {
+        edges += &edge(
+            &format!("a{i}"),
+            &format!("b{i}"),
+            2 * depth + 2 + i,
+            "g",
+            None,
+        );
+    }
+    let dot = format!(
+        r#"digraph ndr_vertex_ladder_{depth} {{
+            num = "1/3*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(1))),spenso::cof(3,gammalooprs::hedge(2)))"
+            ext [style=invis]
+            {edges}
+        }}"#
+    );
+    let mut graphs = Graph::from_dot(&dot, &utils::load_generic_model("sm"))?;
+    Ok(graphs.remove(0))
+}
+
+/// The edges of the innermost `level` rungs of [`nested_vertex_ladder`].
+fn ladder_level(depth: usize, level: usize) -> Vec<usize> {
+    let rungs = depth + 1 - level..=depth;
+    let mut edges = vec![depth + 2, depth + 3];
+    for i in rungs.clone().filter(|&i| i < depth) {
+        edges.extend([2 + i, depth + 4 + (depth - 1 - i)]);
+    }
+    edges.extend(rungs.map(|i| 2 * depth + 2 + i));
+    edges
+}
+
+/// The integrated counterterms of every level of the nested ladder forest,
+/// each given the previous one, through `uv_limit`, `Integrated::run` and the
+/// recursion boundary.
+fn ladder_forest(graph: &Graph, depth: usize, split: bool) -> Result<Vec<IntegratedCts>> {
+    let settings = UVgenerationSettings {
+        generate_integrated: true,
+        add_marker: false,
+        lorentz_scheme: UvLorentzScheme::Ndr,
+        ..Default::default()
+    };
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
+    let vakint_settings = BackendSettings {
+        number_of_terms_in_epsilon_expansion: depth as i64 + 2,
+        ..settings.vakint.true_settings()
+    };
+    let integrator = Integrated::new(utils::vakint()?, &vakint_settings);
+    let integrator = if split {
+        integrator
+    } else {
+        integrator.without_axial_line_split()
+    };
+    let mut given = OwnedForestNode {
+        spinney: Spinney::empty(graph),
+        topo_order: 0,
+    };
+    let mut completed = Full4dCts::from_factorized_local(&Local4dCts::root());
+    let mut levels = Vec::with_capacity(depth);
+    for level in 1..=depth {
+        let current = forest_node(graph, &ladder_level(depth, level), level)?;
+        let local = uv_limit(&completed, &ctx, &current, &given, &current, &given)?;
+        let integrated = integrator.run(&local, &ctx, &current, &given, &current, &given)?;
+        completed = Full4dCts::recursion_input(
+            &local,
+            &integrated,
+            ApproximationType::MUV,
+            false,
+            current.lmb(),
+        )?;
+        levels.push(integrated);
+        given = current;
+    }
+    Ok(levels)
+}
+
+/// Splitting the trailing `gamma5` of the single open NDR line off its
+/// integration, as production does, reproduces the unsplit integration of the
+/// complete vector and axial `Z` vertex in every Laurent order of the pole and
+/// finite counterterms of every level of a `depth`-loop nested ladder.
+fn assert_axial_line_split_matches_unsplit(depth: usize) -> Result<()> {
+    let graph = nested_vertex_ladder(depth)?;
+    let splits = AXIAL_SPLITS.with(Cell::get);
+    let split = ladder_forest(&graph, depth, true)?;
+    assert!(
+        AXIAL_SPLITS.with(Cell::get) >= splits + depth,
+        "depth {depth}: every level integrates its axial line split"
+    );
+    let unsplit = ladder_forest(&graph, depth, false)?;
+    for (level, (split, unsplit)) in (1..).zip(split.iter().zip(&unsplit)) {
+        for (part, split, unsplit) in [
+            ("pole", split.physical_pole()?, unsplit.physical_pole()?),
+            (
+                "finite",
+                split.physical_finite_counterterm()?,
+                unsplit.physical_finite_counterterm()?,
+            ),
+        ] {
+            assert!(
+                split.expression().contains_symbol(AGS.gamma5),
+                "depth {depth} level {level} {part}: gamma5 stays on the open line"
+            );
+            let difference = split.expression() - unsplit.expression();
+            assert!(
+                vanishes(&difference),
+                "depth {depth} level {level} {part}: the split differs: {}",
+                difference.expand()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// [`assert_axial_line_split_matches_unsplit`] at one and two nested loops.
+#[test]
+fn ndr_axial_line_split_matches_the_unsplit_integration() -> Result<()> {
+    test_initialise()?;
+    for depth in 1..=2 {
+        assert_axial_line_split_matches_unsplit(depth)?;
+    }
+    Ok(())
+}
+
+/// [`assert_axial_line_split_matches_unsplit`] at three nested loops.
+#[test]
+#[ignore = "expensive three-loop nested NDR vertex integration"]
+fn ndr_axial_line_split_matches_the_unsplit_three_loop_integration() -> Result<()> {
+    test_initialise()?;
+    assert_axial_line_split_matches_unsplit(3)
 }

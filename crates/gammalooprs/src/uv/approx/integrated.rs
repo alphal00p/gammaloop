@@ -22,21 +22,25 @@ use spenso::structure::IndexedStructure;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::representation::{Minkowski, RepName};
 use spenso::structure::slot::{ParseableAind, SlotMatch, SlotMatcher};
+#[cfg(test)]
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
-use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::atom::{Atom, AtomCore, AtomView, Indeterminate, Symbol};
 use symbolica::domains::atom::AtomField;
 use symbolica::domains::integer::Z;
 use symbolica::domains::rational::Q;
-use symbolica::id::Replacement;
+use symbolica::id::{Pattern, Replacement};
 use symbolica::poly::PolyVariable;
 use symbolica::poly::series::Series;
-use symbolica::{function, parse, parse_lit};
+use symbolica::{function, get_symbol, parse, parse_lit};
 use symbolica_utils::ReplaceBuilderExt;
+use tracing::debug;
 use vakint::symbols::S as VS;
 use vakint::{Vakint, VakintExpression, vakint_symbol};
 
 use crate::debug_tags;
 use crate::graph::{Graph, LMBext, LoopMomentumBasis};
+use crate::model::Model;
 use crate::numerator::aind::Aind;
 use crate::numerator::ufo::UFO;
 use crate::utils::{GS, W_};
@@ -669,6 +673,320 @@ pub(super) fn simplify(
     Ok(dotted)
 }
 
+/// Scalar coupling combinations of one integration, hidden behind opaque
+/// symbols while its spin algebra and vacuum integration run.
+///
+/// A chiral vertex reaches the integrator as, for instance,
+/// `GC_50*(a*X + b*Y) + GC_58*(c*X + d*Y)` (and once more per colour copy),
+/// with `X` and `Y` its spin-colour structures. Regrouped by structure it is
+/// `A*X + B*Y`, so the Dirac algebra and the integration handle one term per
+/// structure. Both are linear in the scalar aliases `A` and `B`; restoring
+/// their definitions afterwards is exact. Masses and other model parameters
+/// are never aliased: only symbols of model couplings, earlier aliases and
+/// numbers form an aliased coefficient.
+struct CouplingAliases {
+    couplings: BTreeSet<Symbol>,
+    /// The definition of alias `uvCouplingAlias(n)`, in model couplings only.
+    definitions: Vec<Atom>,
+}
+
+impl CouplingAliases {
+    /// Only local sums, such as vertex factors, are regrouped.
+    const MAX_BYTES: usize = 1 << 14;
+    /// A local expansion beyond this many terms is left untouched.
+    const MAX_TERMS: usize = 512;
+
+    fn new(model: &Model) -> Self {
+        let couplings = model
+            .couplings()
+            .iter()
+            .filter_map(|coupling| get_symbol!(&format!("UFO::{}", coupling.name)))
+            .collect();
+        Self {
+            couplings,
+            definitions: Vec::new(),
+        }
+    }
+
+    /// Whether `view` is a product of numbers, couplings and aliases only.
+    fn is_coupling_factor(&self, view: AtomView<'_>) -> bool {
+        match view {
+            AtomView::Num(_) => true,
+            AtomView::Var(variable) => self.couplings.contains(&variable.get_symbol()),
+            AtomView::Fun(function) => function.get_symbol() == GS.uv_coupling_alias,
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                matches!(exponent, AtomView::Num(_)) && self.is_coupling_factor(base)
+            }
+            AtomView::Mul(product) => product.iter().all(|factor| self.is_coupling_factor(factor)),
+            AtomView::Add(_) => false,
+        }
+    }
+
+    /// Whether a sum sits inside a function argument, which a local expansion
+    /// must not rewrite (denominators, momenta and similar payloads).
+    fn has_sum_in_function(view: AtomView<'_>) -> bool {
+        let mut found = false;
+        view.visitor(&mut |part| {
+            if let AtomView::Fun(function) = part {
+                found |= function.iter().any(Self::contains_sum);
+                return false;
+            }
+            !found
+        });
+        found
+    }
+
+    fn contains_sum(view: AtomView<'_>) -> bool {
+        let mut found = false;
+        view.visitor(&mut |part| {
+            found |= matches!(part, AtomView::Add(_));
+            !found
+        });
+        found
+    }
+
+    /// Whether `view` holds a coupling or an alias outside function arguments.
+    fn mentions_coupling(&self, view: AtomView<'_>) -> bool {
+        let mut found = false;
+        view.visitor(&mut |part| {
+            match part {
+                AtomView::Fun(_) => {
+                    found |= self.is_coupling_factor(part);
+                    return false;
+                }
+                AtomView::Var(_) => found |= self.is_coupling_factor(part),
+                _ => {}
+            }
+            !found
+        });
+        found
+    }
+
+    /// Regroup every small coupling-carrying sum by its non-coupling structure.
+    fn regroup(&mut self, view: AtomView<'_>) -> Atom {
+        match view {
+            AtomView::Add(sum) => {
+                let rebuilt = Atom::add_many(
+                    sum.iter()
+                        .map(|term| self.regroup(term))
+                        .collect::<Vec<_>>(),
+                );
+                self.regroup_sum(rebuilt)
+            }
+            AtomView::Mul(product) => Atom::mul_many(
+                product
+                    .iter()
+                    .map(|factor| self.regroup(factor))
+                    .collect::<Vec<_>>(),
+            ),
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                self.regroup(base).pow(exponent.to_owned())
+            }
+            AtomView::Num(_) | AtomView::Var(_) | AtomView::Fun(_) => view.to_owned(),
+        }
+    }
+
+    fn regroup_sum(&mut self, sum: Atom) -> Atom {
+        if !matches!(sum.as_view(), AtomView::Add(_))
+            || sum.as_view().get_byte_size() > Self::MAX_BYTES
+            || !self.mentions_coupling(sum.as_view())
+            || Self::has_sum_in_function(sum.as_view())
+        {
+            return sum;
+        }
+        let expanded = sum.expand();
+        let terms = match expanded.as_view() {
+            AtomView::Add(terms) if terms.get_nargs() <= Self::MAX_TERMS => {
+                terms.iter().collect::<Vec<_>>()
+            }
+            _ => return sum,
+        };
+        let mut groups = BTreeMap::<Atom, Vec<Atom>>::new();
+        for term in terms {
+            let factors = match term {
+                AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                _ => vec![term],
+            };
+            let (coupling, structure): (Vec<_>, Vec<_>) = factors
+                .into_iter()
+                .partition(|factor| self.is_coupling_factor(*factor));
+            let coupling = coupling.iter().map(AtomView::to_owned).collect::<Vec<_>>();
+            let structure = structure.iter().map(AtomView::to_owned).collect::<Vec<_>>();
+            groups
+                .entry(Atom::mul_many(&structure))
+                .or_default()
+                .push(Atom::mul_many(&coupling));
+        }
+        // A sum whose structures are all distinct gains nothing from the
+        // expansion; it keeps its original, usually more factored, form.
+        if groups.values().all(|couplings| couplings.len() < 2) {
+            return sum;
+        }
+        let regrouped = groups
+            .into_iter()
+            .map(|(structure, couplings)| {
+                let coefficient = Atom::add_many(&couplings);
+                if matches!(coefficient.as_view(), AtomView::Add(_)) {
+                    self.alias(coefficient) * structure
+                } else {
+                    coefficient * structure
+                }
+            })
+            .collect::<Vec<_>>();
+        Atom::add_many(&regrouped)
+    }
+
+    fn alias(&mut self, coefficient: Atom) -> Atom {
+        let definition = self.restore(&coefficient);
+        let alias = Self::alias_atom(self.definitions.len());
+        self.definitions.push(definition);
+        alias
+    }
+
+    /// The alias with index `index`; the symbol is registered at start-up, so
+    /// aliasing never changes the order of later symbols.
+    fn alias_atom(index: usize) -> Atom {
+        function!(
+            GS.uv_coupling_alias,
+            Atom::num(i64::try_from(index).expect("alias indices fit in i64"))
+        )
+    }
+
+    /// Substitute every alias by its definition in model couplings.
+    fn restore(&self, expression: &Atom) -> Atom {
+        if self.definitions.is_empty() {
+            return expression.clone();
+        }
+        expression.replace_multiple(
+            self.definitions
+                .iter()
+                .enumerate()
+                .map(|(index, definition)| {
+                    Replacement::new(
+                        Self::alias_atom(index).to_pattern(),
+                        Pattern::Literal(definition.clone()),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
+}
+
+/// The axial part of the single open spin line of an NDR integrand.
+///
+/// After the d-dimensional algebra, anticommuting `gamma5` sits at the right
+/// end of every open chain: `chain(a, b, X, gamma5) = (X gamma5)_{ab}`. When
+/// all chains run along one line `(a, b)` and no other `gamma5` remains, that
+/// trailing factor is a spectator of the loop integration: no contraction can
+/// reach past it. It is then replaced by a scalar marker `M`, so `V + M A`
+/// integrates as `I(V) + M I(A)` with the vector and axial parts sharing every
+/// tensor structure and backend kernel; the marker coefficient regains its
+/// `gamma5` on the same line afterwards. Conventional and BMHV algebra, closed
+/// traces and several chiral lines are never split.
+struct AxialLine {
+    start: Atom,
+    end: Atom,
+}
+
+impl AxialLine {
+    fn marker() -> Symbol {
+        GS.uv_axial_marker
+    }
+
+    fn gamma5() -> Atom {
+        function!(
+            AGS.gamma5,
+            Atom::var(SPENSO_TAG.chain_in),
+            Atom::var(SPENSO_TAG.chain_out)
+        )
+    }
+
+    /// Replace the trailing `gamma5` of the one open line by the marker.
+    fn strip(expression: &Atom, lorentz: &LorentzCtx) -> Option<(Atom, Self)> {
+        if !matches!(lorentz, LorentzCtx::Ndr) || !expression.contains_symbol(AGS.gamma5) {
+            return None;
+        }
+        let chain = function!(SPENSO_TAG.chain, W_.a_, W_.b_, W_.x___).to_pattern();
+        let lines = expression
+            .pattern_match(&chain, None, None)
+            .map(|matched| (matched[&W_.a_].clone(), matched[&W_.b_].clone()))
+            .collect::<BTreeSet<_>>();
+        let [(start, end)]: [(Atom, Atom); 1] =
+            lines.into_iter().collect::<Vec<_>>().try_into().ok()?;
+        let stripped = expression
+            .replace(function!(
+                SPENSO_TAG.chain,
+                W_.a_,
+                W_.b_,
+                W_.x__,
+                Self::gamma5()
+            ))
+            .with(function!(SPENSO_TAG.chain, W_.a_, W_.b_, W_.x__) * Atom::var(Self::marker()));
+        (!stripped.contains_symbol(AGS.gamma5)).then_some((stripped, Self { start, end }))
+    }
+
+    /// Append `gamma5` to the line in the marker coefficient of an integrated
+    /// result. `None` when the line no longer has a recognised form; the
+    /// caller then integrates the unsplit integrand.
+    fn restore(&self, expression: &Atom) -> Option<Atom> {
+        let marker = Atom::var(Self::marker());
+        let vector = expression.replace(marker.to_pattern()).with(Atom::Zero);
+        let axial = expression.derivative(Indeterminate::from(Self::marker()));
+        if axial.contains_symbol(Self::marker()) {
+            return None;
+        }
+        if axial.is_zero() {
+            return Some(vector);
+        }
+        let (start, end) = (&self.start, &self.end);
+        let appended = axial
+            .replace(function!(SPENSO_TAG.chain, start, end, W_.x__))
+            .with(function!(
+                SPENSO_TAG.chain,
+                start,
+                end,
+                W_.x__,
+                Self::gamma5()
+            ))
+            .replace(function!(AGS.gamma, start, end, W_.v_))
+            .with(function!(
+                SPENSO_TAG.chain,
+                start,
+                end,
+                function!(
+                    AGS.gamma,
+                    Atom::var(SPENSO_TAG.chain_in),
+                    Atom::var(SPENSO_TAG.chain_out),
+                    W_.v_
+                ),
+                Self::gamma5()
+            ));
+        // Every occurrence of the line's end must now close a chain ending in
+        // gamma5; any other spin structure on the line is left to the caller.
+        let probe = appended
+            .replace(function!(
+                SPENSO_TAG.chain,
+                start,
+                end,
+                W_.x__,
+                Self::gamma5()
+            ))
+            .with(Atom::one());
+        if probe.replace(end.to_pattern()).matches() || !appended.contains_symbol(AGS.gamma5) {
+            return None;
+        }
+        Some(vector + appended)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Integrations whose NDR axial line was split and restored, per thread.
+    pub(in crate::uv) static AXIAL_SPLITS: Cell<usize> = const { Cell::new(0) };
+}
+
 #[cfg(test)]
 type AngularObserver<'a> = dyn Fn(&Atom, &SymbolicTensor<IndexedStructure>) -> Result<()> + 'a;
 
@@ -679,6 +997,9 @@ pub(crate) struct Integrated<'a> {
     lorentz: LorentzCtx,
     #[cfg(test)]
     angular_observer: Option<&'a AngularObserver<'a>>,
+    /// Integrate an NDR axial line unsplit, as the reference of the split.
+    #[cfg(test)]
+    unsplit_axial_line: bool,
 }
 
 #[cfg(test)]
@@ -689,6 +1010,14 @@ impl<'a> Integrated<'a> {
     ) -> Self {
         self.angular_observer = Some(observer);
         self
+    }
+
+    /// Integrate every NDR axial line unsplit, see [`AxialLine`].
+    pub(in crate::uv) fn without_axial_line_split(self) -> Self {
+        Self {
+            unsplit_axial_line: true,
+            ..self
+        }
     }
 
     /// Integrate with the Dirac algebra `lorentz`; production resolves it per subgraph in `run`.
@@ -738,7 +1067,17 @@ impl Integrated<'_> {
             lorentz: LorentzCtx::Conventional,
             #[cfg(test)]
             angular_observer: None,
+            #[cfg(test)]
+            unsplit_axial_line: false,
         }
+    }
+
+    /// Whether an NDR axial line may be split off its integration.
+    fn splits_axial_line(&self) -> bool {
+        #[cfg(test)]
+        return !self.unsplit_axial_line;
+        #[cfg(not(test))]
+        true
     }
 
     pub(crate) fn run<S: super::ForestNodeLike, M: super::ForestNodeLike>(
@@ -781,6 +1120,7 @@ impl Integrated<'_> {
                 // it is owned as well: every sector may simplify to zero.
                 let mut integrated =
                     owner.own(&integrand.atom().with_produced_expression(Atom::Zero)?)?;
+                let mut aliases = CouplingAliases::new(ctx.model);
                 for sector in integrand.active_sectors() {
                     let physical = sector
                         .integration_atom()
@@ -794,17 +1134,48 @@ impl Integrated<'_> {
                             GS.resolve_os_momentum(node)
                         })?;
                     let physical = lorentz.bar_open_ports(&physical)?;
+                    let physical = physical.with_checked_expression(
+                        aliases.regroup(physical.expression().as_view()),
+                    )?;
                     let simplified = simplify(&physical, &lorentz)?;
                     if !simplified.is_zero() {
-                        let coefficient = integrator
-                            .integrate(&simplified, sector, ctx, current, given)
-                            .wrap_err_with(|| {
-                                format!(
-                                    "while integrating {scheme} counterterm {} with retained component frames {:?}",
-                                    current.subgraph().string_label(),
-                                    sector.active_components,
-                                )
-                            })?;
+                        let integrate = |source: &SymbolicTensor<IndexedStructure>| {
+                            integrator
+                                .integrate(source, sector, ctx, current, given)
+                                .wrap_err_with(|| {
+                                    format!(
+                                        "while integrating {scheme} counterterm {} with retained component frames {:?}",
+                                        current.subgraph().string_label(),
+                                        sector.active_components,
+                                    )
+                                })
+                        };
+                        let coefficient = match integrator
+                            .splits_axial_line()
+                            .then(|| AxialLine::strip(simplified.expression(), &lorentz))
+                            .flatten()
+                        {
+                            Some((stripped, line)) => {
+                                let split =
+                                    integrate(&simplified.with_checked_expression(stripped)?)?;
+                                match line.restore(split.expression()) {
+                                    Some(restored) => {
+                                        #[cfg(test)]
+                                        AXIAL_SPLITS.with(|splits| splits.set(splits.get() + 1));
+                                        split.with_checked_expression(restored)?
+                                    }
+                                    None => {
+                                        debug!(
+                                            "NDR axial line changed form; integrating it unsplit"
+                                        );
+                                        integrate(&simplified)?
+                                    }
+                                }
+                            }
+                            None => integrate(&simplified)?,
+                        };
+                        let coefficient = coefficient
+                            .with_algebra_result(aliases.restore(coefficient.expression()))?;
                         integrated = integrated.try_add(&owner.own(&coefficient)?)?;
                     }
                 }
