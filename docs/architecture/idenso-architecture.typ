@@ -573,7 +573,10 @@ Each family retains its internal kernel:
 - `ColorSimplifier` collects fundamental color lines, closes traces, applies generator,
   structure-constant, Fierz, and Casimir rules, prunes antisymmetric zero terms, and iterates to a
   fixed point;
-- the epsilon kernel owns epsilon contractions and reductions;
+- the epsilon kernel owns epsilon contractions and reductions; `AlgebraSettings::epsilon_convention`
+  (`EpsilonConvention`) selects the four-dimensional Minkowski Levi-Civita normalization
+  (`ImaginaryMinus` default, `ImaginaryPlus`, `RealPlus`, `RealMinus`) consistently across
+  Dirac, Larin, BMHV, and epsilon passes while keeping Euclidean and colour epsilons at `+det g`;
 - `Cookable` replaces selected functions or representation-index payloads with compact symbols,
   either as readable flattened names or reversible Symbolica `UserData::Atom` encodings.
   Repeated representation-index payloads share one cooked symbol within an expression,

@@ -22,7 +22,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 use thiserror::Error;
 
 use crate::{
-    epsilon::{EPSILON_SYMBOL, EpsilonSimplifierPass},
+    epsilon::{EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifierPass},
     tensor::{AlgebraSettings, ContractSettings, SymbolicTensor, inference::TensorInferenceError},
 };
 
@@ -32,7 +32,8 @@ use super::{AGS, GammaOutput, GammaScheme};
 struct TensorRules {
     reduce_gammas: bool,
     evaluate_traces: bool,
-    epsilon: bool,
+    epsilon_project: bool,
+    epsilon_norm: Option<EpsilonConvention>,
 }
 
 /// The two embedding tensors of the BMHV scheme; see [`BmhvSpaces`] and the
@@ -420,7 +421,8 @@ impl BmhvSpaces {
         let rules = TensorRules {
             reduce_gammas,
             evaluate_traces: reduce_gammas && gamma.evaluate_traces,
-            epsilon: settings.epsilon,
+            epsilon_project: settings.epsilon,
+            epsilon_norm: settings.epsilon.then_some(settings.epsilon_convention),
         };
         let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
         let next = self.tensor_rule_pass(tensor.expression.as_view(), &dummies, rules);
@@ -462,9 +464,9 @@ impl BmhvSpaces {
                 {
                     // An embedding contracted with itself over both ports.
                     **out = ETS.metric_literal(sub, sub).pow(multiplicity / 2);
-                } else if rules.epsilon
+                } else if let Some(convention) = rules.epsilon_norm
                     && let Some(inverse) =
-                        EpsilonSimplifierPass::inverse_squared_norm(base, exponent)
+                        EpsilonSimplifierPass::inverse_squared_norm(base, exponent, convention)
                 {
                     **out = inverse;
                 } else {
@@ -539,7 +541,9 @@ impl BmhvSpaces {
                 if partner == position {
                     continue;
                 }
-                if let Some(rewritten) = self.absorb(space, full, sub, *other, rules.epsilon) {
+                if let Some(rewritten) =
+                    self.absorb(space, full, sub, *other, rules.epsilon_project)
+                {
                     return Some(Self::replace_factors(
                         factors,
                         &[position, partner],
@@ -652,7 +656,7 @@ impl BmhvSpaces {
         {
             return self.compact_scalar_product(function.get_symbol(), factor);
         }
-        if !rules.epsilon || function.get_symbol() != *EPSILON_SYMBOL {
+        if !rules.epsilon_project || function.get_symbol() != *EPSILON_SYMBOL {
             return None;
         }
         let mut changed = false;
@@ -1058,7 +1062,8 @@ impl BmhvSpaces {
             TensorRules {
                 reduce_gammas: false,
                 evaluate_traces: false,
-                epsilon: true,
+                epsilon_project: true,
+                epsilon_norm: None,
             },
         )?;
         // Per expanded term (a product of sums repeats a free index once per

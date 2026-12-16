@@ -2,6 +2,7 @@
 
 use super::trace_kernel::{self, TraceOutput};
 use super::{self as simplify, DiracFactor};
+use crate::epsilon::EpsilonConvention;
 use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AIND_SYMBOLS;
@@ -73,6 +74,29 @@ impl KksTrace {
         spin: AtomView<'_>,
         factors: &[Atom],
         reading_point: usize,
+    ) -> Result<Atom, KksTraceError> {
+        Self::evaluate_with_epsilon_convention(
+            spin,
+            factors,
+            reading_point,
+            EpsilonConvention::default(),
+        )
+    }
+
+    /// Evaluate an ordered closed fermion line at `reading_point` using an
+    /// explicit Minkowski [`EpsilonConvention`] for four-dimensional axial
+    /// traces. Dimensionally continued axial traces project directly onto the
+    /// four physical basis axes and are independent of the epsilon convention.
+    ///
+    /// # Errors
+    ///
+    /// Reports an invalid reading point, spin space, matrix, Lorentz dimension
+    /// or repeated index.
+    pub fn evaluate_with_epsilon_convention(
+        spin: AtomView<'_>,
+        factors: &[Atom],
+        reading_point: usize,
+        epsilon_convention: EpsilonConvention,
     ) -> Result<Atom, KksTraceError> {
         if !matches!(spin, AtomView::Fun(f) if f.get_nargs() == 1)
             || !simplify::has_four_dimensional_trace_rep(spin)
@@ -162,7 +186,8 @@ impl KksTrace {
             && arguments
                 .iter()
                 .all(|&arg| slots.fixed_basis_vector(arg).is_none())
-            && let Some(result) = trace_kernel::evaluate(&arguments, true, TraceOutput::Factored)
+            && let Some(result) =
+                trace_kernel::evaluate(&arguments, true, TraceOutput::Factored, epsilon_convention)
         {
             // Keep ordinary four-dimensional epsilon tensors compact.
             result

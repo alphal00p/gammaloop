@@ -447,9 +447,45 @@ class FactorizedContractionTests(unittest.TestCase):
                     tensor.simplify_algebra(**{family: False, option: value})
             config = {family: True, **options}
             self.assertEqual(tensor.simplify_algebra(**config), tensor)
-        for option in ("gamma_ordering", "gamma_output", "gamma_scheme"):
+        for option in (
+            "gamma_ordering",
+            "gamma_output",
+            "gamma_scheme",
+            "epsilon_convention",
+        ):
             with self.assertRaisesRegex(ValueError, option):
                 tensor.simplify_algebra(gamma=True, **{option: "invalid"})
+        with self.assertRaisesRegex(ValueError, "epsilon_convention"):
+            tensor.simplify_algebra(
+                gamma=False,
+                color=False,
+                epsilon=False,
+                epsilon_convention="real_plus",
+            )
+        with self.assertRaises(ValueError) as error:
+            tensor.simplify_algebra(gamma=True, epsilon_convention="unknown")
+        for accepted in (
+            "imaginary_minus",
+            "imaginary_plus",
+            "real_plus",
+            "real_minus",
+        ):
+            self.assertIn(f"'{accepted}'", str(error.exception))
+        for accepted in (
+            "imaginary_minus",
+            "imaginary_plus",
+            "real_plus",
+            "real_minus",
+        ):
+            self.assertEqual(
+                tensor.simplify_algebra(
+                    gamma=False,
+                    color=False,
+                    epsilon=True,
+                    epsilon_convention=accepted,
+                ),
+                tensor,
+            )
         with self.assertRaises(ValueError) as error:
             tensor.simplify_algebra(gamma=True, gamma_scheme="unknown")
         for accepted in (

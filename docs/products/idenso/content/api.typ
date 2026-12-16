@@ -242,6 +242,7 @@ when supplying a value equal to its default.
   [`gamma_scheme`], [`"four_dimensional"` is the default. `"anticommuting_gamma5_pairs"` extends even trace-pair cancellation. `"ndr"` also anticommutes gamma five on open dimensional words. `"larin"` uses bare epsilon-based insertions. `"kks"` uses an explicit reading point for a dimensionally ambiguous axial loop. `"bmhv"` selects the Breitenlohner--Maison--'t Hooft--Veltman scheme with `bmhv_dimension`, `bmhv_hat_dimension`, and optional `bmhv_four_dimensional`.],
   [`bmhv_dimension`, `bmhv_hat_dimension`], [Single symbols `d` and `dh` required with `gamma_scheme="bmhv"` and rejected otherwise.],
   [`bmhv_four_dimensional`], [Optional sequence of rank-one vector symbols whose hatted components vanish under `gamma_scheme="bmhv"`.],
+  [`epsilon_convention`], [Default `"imaginary_minus"` (FORM: $epsilon^(0123) = -i$, Minkowski $epsilon epsilon = +det g$). Also accepts `"imaginary_plus"` ($+i$, $+det g$), `"real_plus"` ($+1$, $-det g$, Peskin--Schroeder / FeynCalc), and `"real_minus"` ($-1$, $-det g$, Bjorken--Drell / UFO). Euclidean and colour epsilons keep $+det g$. Requires `gamma=True` or `epsilon=True`.],
 )
 
 `gamma0` and `gamma_conjugate` preparation can run with chain output. Ordering and

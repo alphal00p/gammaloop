@@ -3,6 +3,7 @@ use crate::{metadata::SpensoRepresentationName, structure::SpensoRepresentation}
 use idenso::{
     color::ColorSimplifySettings,
     dirac::{BmhvSpaces, GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings},
+    epsilon::EpsilonConvention,
     tensor::simplification::{AlgebraContraction, AlgebraSettings},
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
@@ -78,6 +79,21 @@ fn gamma_scheme_settings(
     }
 }
 
+pub(crate) fn epsilon_convention_from_str(
+    value: Option<&str>,
+) -> PyResult<Option<EpsilonConvention>> {
+    match value {
+        None => Ok(None),
+        Some("imaginary_minus") => Ok(Some(EpsilonConvention::ImaginaryMinus)),
+        Some("imaginary_plus") => Ok(Some(EpsilonConvention::ImaginaryPlus)),
+        Some("real_plus") => Ok(Some(EpsilonConvention::RealPlus)),
+        Some("real_minus") => Ok(Some(EpsilonConvention::RealMinus)),
+        Some(_) => Err(PyValueError::new_err(
+            "epsilon_convention must be 'imaginary_minus', 'imaginary_plus', 'real_plus', or 'real_minus'",
+        )),
+    }
+}
+
 pub(crate) fn contraction_representations(
     values: Option<Vec<Bound<'_, PyAny>>>,
 ) -> PyResult<Option<Vec<LibraryRep>>> {
@@ -120,6 +136,7 @@ pub(crate) fn algebra_settings(
     color_evaluate_traces: Option<bool>,
     color_expand_fierz: Option<bool>,
     color_substitute_cof_dimension_invariants: Option<bool>,
+    epsilon_convention: Option<&str>,
     max_steps_per_domain: Option<usize>,
 ) -> PyResult<AlgebraSettings> {
     let representations = contraction_representations(representations)?;
@@ -191,6 +208,12 @@ pub(crate) fn algebra_settings(
             }
         }
     }
+    if epsilon_convention.is_some() && !gamma && !epsilon {
+        return Err(PyValueError::new_err(
+            "epsilon_convention requires gamma=True or epsilon=True",
+        ));
+    }
+    let epsilon_convention = epsilon_convention_from_str(epsilon_convention)?.unwrap_or_default();
     let mut gamma_settings = GammaSimplifySettings::default();
     if let Some(output) = gamma_output {
         gamma_settings.output = match output {
@@ -248,6 +271,7 @@ pub(crate) fn algebra_settings(
         gamma: gamma.then_some(gamma_settings),
         color: color.then_some(color_settings),
         epsilon,
+        epsilon_convention,
         contract,
         collect_coefficients,
         expand_scalar_spectators: false,

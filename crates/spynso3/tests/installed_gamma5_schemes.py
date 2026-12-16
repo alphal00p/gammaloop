@@ -2,7 +2,7 @@
 
 import unittest
 
-from symbolica import S
+from symbolica import E, S
 from symbolica.community import tensor as sp
 
 
@@ -103,6 +103,85 @@ class GammaFiveSchemeTests(unittest.TestCase):
                         ),
                         trace,
                     )
+
+    def test_epsilon_convention_scales_minkowski_identities_and_preserves_invariants(
+        self,
+    ):
+        mink4 = sp.Representation.mink(4)
+        g4 = sp.TensorExpression.dirac_gamma(4)
+        eps4 = sp.TensorExpression.levi_civita(mink4, rank=4)("a", "b", "c", "e")
+        euc3 = sp.TensorExpression.levi_civita(sp.Representation.euc(3), rank=3)(
+            "i", "j", "k"
+        )
+        word4 = [self.g5, *(g4(sp.AUTO, sp.AUTO, mink4(s)) for s in "abce")]
+        trace4 = sp.trace(self.spin, *word4)
+        trace4_sq = trace4 * trace4
+        larin_pseudo = sp.TensorExpression.larin_pseudoscalar(self.d)
+        d = self.d
+        expected_larin = d * (d - 1) * (d - 2) * (d - 3) / 6
+
+        conventions = [
+            ("imaginary_minus", E("1"), 1),
+            ("imaginary_plus", E("-1"), 1),
+            ("real_plus", E("-1i"), -1),
+            ("real_minus", E("1i"), -1),
+        ]
+        for name, linear, pair_sign in conventions:
+            with self.subTest(epsilon_convention=name):
+                self.assertEqual(
+                    trace4.simplify_algebra(color=False, epsilon_convention=name),
+                    4 * linear * eps4,
+                )
+                self.assertEqual(
+                    (eps4 * eps4)
+                    .simplify_algebra(
+                        gamma=False,
+                        color=False,
+                        epsilon=True,
+                        epsilon_convention=name,
+                    )
+                    .to_expression(),
+                    24 * pair_sign,
+                )
+                self.assertEqual(
+                    (euc3 * euc3)
+                    .simplify_algebra(
+                        gamma=False,
+                        color=False,
+                        epsilon=True,
+                        epsilon_convention=name,
+                    )
+                    .to_expression(),
+                    6,
+                )
+                self.assertEqual(
+                    trace4_sq.simplify_algebra(
+                        color=False, epsilon=True, epsilon_convention=name
+                    ).to_expression(),
+                    384,
+                )
+                larin_res = sp.trace(
+                    self.spin, larin_pseudo, larin_pseudo
+                ).simplify_algebra(
+                    color=False,
+                    gamma_scheme="larin",
+                    epsilon=True,
+                    epsilon_convention=name,
+                )
+                self.assertEqual(
+                    (larin_res.to_expression() - expected_larin).expand(), 0
+                )
+                self.assertEqual(
+                    sp.kks_trace(
+                        self.spin, *word4, reading_point=0, epsilon_convention=name
+                    ),
+                    4 * linear * eps4,
+                )
+
+        with self.assertRaisesRegex(ValueError, "epsilon_convention"):
+            sp.kks_trace(
+                self.spin, *word4, reading_point=0, epsilon_convention="invalid"
+            )
 
 
 if __name__ == "__main__":

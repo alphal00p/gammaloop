@@ -3,7 +3,7 @@
 use super::{DiracFactor, DiracWord};
 use crate::dirac::simplify;
 use crate::dirac::{self, AGS};
-use crate::epsilon;
+use crate::epsilon::{self, EpsilonConvention};
 use crate::representations::Bispinor;
 use crate::tensor::SymbolicTensor;
 use crate::tensor::inference::TensorInferenceError;
@@ -141,12 +141,13 @@ impl Larin {
     pub(super) fn lower_leaf(
         matrix: FunView<'_>,
         dummies: &ParseState<AbstractIndex>,
+        epsilon_convention: EpsilonConvention,
     ) -> Option<Atom> {
         let (word, dimension, external) = Self::marker(matrix)?;
         if !word.is_four_dimensional() {
             return None;
         }
-        let (weight, factors) = Self::insertion(dimension, external, dummies);
+        let (weight, factors) = Self::insertion(dimension, external, dummies, epsilon_convention);
         Some(weight * word.build(factors))
     }
 
@@ -154,6 +155,7 @@ impl Larin {
         dimension: Dimension,
         axial_index: Option<AtomView<'_>>,
         dummies: &ParseState<AbstractIndex>,
+        epsilon_convention: EpsilonConvention,
     ) -> (Atom, Vec<Atom>) {
         let (rank, factorial) = if axial_index.is_some() {
             (3, 6)
@@ -164,11 +166,13 @@ impl Larin {
         let slots: Vec<_> = (0..rank)
             .map(|_| representation.to_symbolic([dummies.fresh_index().to_atom()]))
             .collect();
-        let weight = epsilon::epsilon(
-            axial_index
-                .into_iter()
-                .chain(slots.iter().map(Atom::as_view)),
-        ) / factorial;
+        let weight = epsilon_convention.minkowski_linear_factor()
+            * epsilon::epsilon(
+                axial_index
+                    .into_iter()
+                    .chain(slots.iter().map(Atom::as_view)),
+            )
+            / factorial;
         (
             weight,
             slots.into_iter().map(simplify::gamma_factor).collect(),
@@ -196,6 +200,7 @@ impl Larin {
         word: DiracWord<'_>,
         factors: &[AtomView<'_>],
         dummies: &ParseState<AbstractIndex>,
+        epsilon_convention: EpsilonConvention,
     ) -> Option<Atom> {
         if !word.is_four_dimensional() {
             return None;
@@ -264,7 +269,7 @@ impl Larin {
             }
         }
         let (position, projector_sign, external) = insertion?;
-        let (weight, grades) = Self::insertion(dimension?, external, dummies);
+        let (weight, grades) = Self::insertion(dimension?, external, dummies, epsilon_convention);
         let before = &factors[..position];
         let after = &factors[position + 1..];
         let axial = weight

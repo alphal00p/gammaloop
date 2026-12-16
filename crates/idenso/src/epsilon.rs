@@ -9,7 +9,7 @@ use spenso::{
     structure::{
         abstract_index::AbstractIndex,
         dimension::Dimension,
-        representation::{LibraryRep, RepName, Representation},
+        representation::{LibraryRep, Minkowski, RepName, Representation},
         slot::Slot,
     },
     tensor_symbol,
@@ -85,21 +85,116 @@ pub fn epsilon4<'a, 'b, 'c, 'd>(
         .finish()
 }
 
+/// Normalization convention for the four-dimensional Minkowski Levi-Civita
+/// tensor `spenso::epsilon`.
+///
+/// In metric signature `(+,−,−,−)` with `γ5 = i γ^0 γ^1 γ^2 γ^3` (`γ5² = 1`),
+/// the four standard conventions are fixed by the contravariant component
+/// `ε^{0123}`:
+///
+/// - [`ImaginaryMinus`](Self::ImaginaryMinus) (default, FORM): `ε^{0123} = −i`,
+///   `Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = +4 ε^{μνρσ}`, Minkowski `ε ε = +det g`.
+/// - [`ImaginaryPlus`](Self::ImaginaryPlus): `ε^{0123} = +i`,
+///   `Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = −4 ε^{μνρσ}`, Minkowski `ε ε = +det g`.
+/// - [`RealPlus`](Self::RealPlus) (Peskin–Schroeder / FeynCalc):
+///   `ε^{0123} = +1`, `Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = −4i ε^{μνρσ}`,
+///   Minkowski `ε ε = −det g`.
+/// - [`RealMinus`](Self::RealMinus) (Bjorken–Drell / Itzykson–Zuber / UFO):
+///   `ε^{0123} = −1` (`ε_{0123} = +1`),
+///   `Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = +4i ε^{μνρσ}`, Minkowski `ε ε = −det g`.
+///
+/// Euclidean and color Levi-Civita tensors always contract with `+det g`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum EpsilonConvention {
+    /// FORM convention: `ε^{0123} = −i`, `Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = +4 ε^{μνρσ}`,
+    /// Minkowski `ε ε = +det g`.
+    #[default]
+    ImaginaryMinus,
+    /// Sign-flipped FORM convention: `ε^{0123} = +i`,
+    /// `Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = −4 ε^{μνρσ}`, Minkowski `ε ε = +det g`.
+    ImaginaryPlus,
+    /// Real Peskin–Schroeder / FeynCalc convention: `ε^{0123} = +1`,
+    /// `Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = −4i ε^{μνρσ}`, Minkowski `ε ε = −det g`.
+    RealPlus,
+    /// Real Bjorken–Drell / Itzykson–Zuber / UFO convention: `ε^{0123} = −1`,
+    /// `Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = +4i ε^{μνρσ}`, Minkowski `ε ε = −det g`.
+    RealMinus,
+}
+
+impl EpsilonConvention {
+    /// The contravariant component `ε^{0123}` in this convention.
+    pub fn component_0123(self) -> Atom {
+        match self {
+            Self::ImaginaryMinus => -Atom::i(),
+            Self::ImaginaryPlus => Atom::i(),
+            Self::RealPlus => Atom::one(),
+            Self::RealMinus => Atom::num(-1),
+        }
+    }
+
+    /// Factor `−i / ε^{0123}` relating Idenso's default FORM epsilon to this
+    /// convention (`ε_default = factor * ε_convention`) in identities linear
+    /// in `ε` (axial traces, three-gamma expansion, Larin insertions).
+    pub fn minkowski_linear_factor(self) -> Atom {
+        match self {
+            Self::ImaginaryMinus => Atom::one(),
+            Self::ImaginaryPlus => Atom::num(-1),
+            Self::RealPlus => -Atom::i(),
+            Self::RealMinus => Atom::i(),
+        }
+    }
+
+    /// Sign multiplying `det g(a_i, b_j)` for a Minkowski epsilon pair:
+    /// `+1` for imaginary conventions (`ε^{0123} = ±i`) and `−1` for real
+    /// conventions (`ε^{0123} = ±1`).
+    pub fn minkowski_pair_sign(self) -> i64 {
+        match self {
+            Self::ImaginaryMinus | Self::ImaginaryPlus => 1,
+            Self::RealPlus | Self::RealMinus => -1,
+        }
+    }
+
+    /// Pair-contraction sign for `rep`: Minkowski uses [`Self::minkowski_pair_sign`],
+    /// while Euclidean and color representations always use `+1`.
+    pub(crate) fn pair_sign_for(self, rep: LibraryRep) -> i64 {
+        if rep == LibraryRep::from(Minkowski {}) {
+            self.minkowski_pair_sign()
+        } else {
+            1
+        }
+    }
+}
+
 /// Contracts the four-dimensional Minkowski epsilon with four covectors given
 /// by components, `ε^{ν1ν2ν3ν4} r1[ν1] r2[ν2] r3[ν3] r4[ν4] = ε^{0123} det(r)`
-/// with `ε^{0123} = −i` (see [`EPSILON_SYMBOL`]).
+/// using the supplied [`EpsilonConvention`].
+///
+/// A row holds the covariant components `a_ν = g_νμ a^μ` of a contracted
+/// vector, or a unit row `δ_ν^μ` that keeps the contravariant index `μ`.
+pub fn contract_epsilon4_with_convention(
+    rows: &[[Atom; 4]; 4],
+    convention: EpsilonConvention,
+) -> Atom {
+    convention.component_0123() * EpsilonSimplifierPass::determinant(4, |i, j| rows[i][j].clone())
+}
+
+/// Contracts the four-dimensional Minkowski epsilon with four covectors given
+/// by components, `ε^{ν1ν2ν3ν4} r1[ν1] r2[ν2] r3[ν3] r4[ν4] = ε^{0123} det(r)`
+/// with Idenso's default `ε^{0123} = −i` (see [`EPSILON_SYMBOL`] and
+/// [`contract_epsilon4_with_convention`]).
 ///
 /// A row holds the covariant components `a_ν = g_νμ a^μ` of a contracted
 /// vector, or a unit row `δ_ν^μ` that keeps the contravariant index `μ`. For
 /// four vectors with contravariant components, `ε(a,b,c,d) = i det[a;b;c;d]`.
 pub fn contract_epsilon4(rows: &[[Atom; 4]; 4]) -> Atom {
-    -Atom::i() * EpsilonSimplifierPass::determinant(4, |i, j| rows[i][j].clone())
+    contract_epsilon4_with_convention(rows, EpsilonConvention::default())
 }
 
 /// Simplifies epsilon-metric contractions and epsilon-pair contractions.
 #[cfg(test)]
 pub(crate) trait EpsilonSimplifier {
     fn simplify_epsilon(&self) -> Atom;
+    fn simplify_epsilon_with_convention(&self, convention: EpsilonConvention) -> Atom;
 }
 
 #[cfg(test)]
@@ -107,12 +202,20 @@ impl EpsilonSimplifier for Atom {
     fn simplify_epsilon(&self) -> Atom {
         self.as_view().simplify_epsilon()
     }
+
+    fn simplify_epsilon_with_convention(&self, convention: EpsilonConvention) -> Atom {
+        self.as_view().simplify_epsilon_with_convention(convention)
+    }
 }
 
 #[cfg(test)]
 impl EpsilonSimplifier for AtomView<'_> {
     fn simplify_epsilon(&self) -> Atom {
-        EpsilonSimplifierPass::run(*self)
+        self.simplify_epsilon_with_convention(EpsilonConvention::default())
+    }
+
+    fn simplify_epsilon_with_convention(&self, convention: EpsilonConvention) -> Atom {
+        EpsilonSimplifierPass::run(*self, convention)
     }
 }
 
@@ -121,9 +224,13 @@ pub(crate) struct EpsilonSimplifierPass;
 impl EpsilonSimplifierPass {
     /// An inverse square has a defined value when its norm is known to be
     /// nonzero. For an antisymmetric rank-r symbol with r distinct summed
-    /// labels in a self-dual space of dimension D ≥ r, the norm in Idenso's
-    /// determinant convention is D(D−1)⋯(D−r+1).
-    pub(crate) fn inverse_squared_norm(base: AtomView<'_>, exponent: AtomView<'_>) -> Option<Atom> {
+    /// labels in a self-dual space of dimension D ≥ r, the norm is
+    /// `sign * D(D−1)⋯(D−r+1)`, where `sign` is [`EpsilonConvention::pair_sign_for`].
+    pub(crate) fn inverse_squared_norm(
+        base: AtomView<'_>,
+        exponent: AtomView<'_>,
+        convention: EpsilonConvention,
+    ) -> Option<Atom> {
         let epsilon = match i64::try_from(exponent).ok()? {
             -2 => base,
             // Typed inversion represents the scalar denominator as bracket(ε²).
@@ -159,14 +266,15 @@ impl EpsilonSimplifierPass {
                 return None;
             }
         }
+        let sign = convention.pair_sign_for(representation.rep);
         let norm =
-            (0..arguments.len()).fold(Atom::one(), |norm, n| norm * Atom::num(dimension - n));
+            (0..arguments.len()).fold(Atom::num(sign), |norm, n| norm * Atom::num(dimension - n));
         Some(norm.pow(-1))
     }
 
     /// Apply epsilon identities once. The shared tensor scheduler contracts
     /// emitted metrics at the replacement boundary.
-    pub(crate) fn step(expr: AtomView<'_>) -> Atom {
+    pub(crate) fn step(expr: AtomView<'_>, convention: EpsilonConvention) -> Atom {
         #[cfg(feature = "reference-cases")]
         let _phase = crate::reference_cases::timing::scope(
             crate::reference_cases::timing::Phase::EpsilonKernel,
@@ -174,8 +282,8 @@ impl EpsilonSimplifierPass {
         let _ = *EPSILON_SYMBOL;
         expr.replace_map(|term, _context, out| {
             let rewritten = match term {
-                AtomView::Pow(_) => Self::simplify_power(term),
-                AtomView::Mul(_) => Self::simplify_pair_product(term),
+                AtomView::Pow(_) => Self::simplify_power(term, convention),
+                AtomView::Mul(_) => Self::simplify_pair_product(term, convention),
                 _ => None,
             };
             if let Some(rewritten) = rewritten {
@@ -187,7 +295,7 @@ impl EpsilonSimplifierPass {
     /// Runs the epsilon identities to a fixed point, then lets metric
     /// simplification consume any determinants that collapsed to traces.
     #[cfg(test)]
-    fn run(expr: AtomView<'_>) -> Atom {
+    fn run(expr: AtomView<'_>, convention: EpsilonConvention) -> Atom {
         // Force Symbolica to register epsilon as antisymmetric before any
         // builders below create new epsilon nodes.
         let _ = *EPSILON_SYMBOL;
@@ -202,7 +310,7 @@ impl EpsilonSimplifierPass {
         let mut current = reducer.run(expr);
 
         loop {
-            let next = Self::step(current.as_view());
+            let next = Self::step(current.as_view(), convention);
             if next == current {
                 return next;
             }
@@ -232,16 +340,16 @@ impl EpsilonSimplifierPass {
     }
 
     /// Applies the repeated-epsilon identity to powers:
-    /// `epsilon(a_1,...,a_n)^k -> det(g(a_i,a_j)) epsilon(a_1,...,a_n)^(k-2)`.
+    /// `epsilon(a_1,...,a_n)^k -> sign * det(g(a_i,a_j)) epsilon(a_1,...,a_n)^(k-2)`.
     ///
     /// This handles the common canonical form where Symbolica has already
     /// merged an epsilon product into a positive integer power.
-    fn simplify_power(expr: AtomView<'_>) -> Option<Atom> {
+    fn simplify_power(expr: AtomView<'_>, convention: EpsilonConvention) -> Option<Atom> {
         let AtomView::Pow(pow) = expr else {
             return None;
         };
         let (base, exponent) = pow.get_base_exp();
-        if let Some(value) = Self::inverse_squared_norm(base, exponent) {
+        if let Some(value) = Self::inverse_squared_norm(base, exponent, convention) {
             return Some(value);
         }
         let exponent = Self::positive_integer(exponent)?;
@@ -252,18 +360,20 @@ impl EpsilonSimplifierPass {
         if !representation.rep.is_self_dual() {
             return None;
         }
+        let sign = convention.pair_sign_for(representation.rep);
 
         Some(
-            Self::metric_determinant(&epsilon_args, &epsilon_args)
+            Atom::num(sign)
+                * Self::metric_determinant(&epsilon_args, &epsilon_args)
                 * Self::power(base, exponent - 2),
         )
     }
 
     /// Applies the epsilon-pair contraction:
-    /// `epsilon(a_1,...,a_n) epsilon(b_1,...,b_n) -> det(g(a_i,b_j))`.
+    /// `epsilon(a_1,...,a_n) epsilon(b_1,...,b_n) -> sign * det(g(a_i,b_j))`.
     ///
     /// Extra multiplicative factors are preserved around the determinant.
-    fn simplify_pair_product(expr: AtomView<'_>) -> Option<Atom> {
+    fn simplify_pair_product(expr: AtomView<'_>, convention: EpsilonConvention) -> Option<Atom> {
         let AtomView::Mul(product) = expr else {
             return None;
         };
@@ -292,7 +402,9 @@ impl EpsilonSimplifierPass {
                     continue;
                 }
 
-                let determinant = Self::metric_determinant(&left_args, &right_args);
+                let sign = convention.pair_sign_for(left_rep.rep);
+                let determinant =
+                    Atom::num(sign) * Self::metric_determinant(&left_args, &right_args);
                 let spectators =
                     Atom::mul_many(product.iter().enumerate().filter_map(|(index, factor)| {
                         (index != left_index && index != right_index).then_some(factor)
@@ -432,12 +544,16 @@ mod test {
     use symbolica_utils::AtomPrintExt;
 
     use crate::{
+        dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings, KksTrace, Larin},
         epsilon as eps, gamma, gamma5,
         tensor::{AlgebraSettings, SymbolicTensor},
         test_support::test_initialize,
     };
 
-    use super::{EPSILON_SYMBOL, EpsilonSimplifier, contract_epsilon4, epsilon4};
+    use super::{
+        EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifier, contract_epsilon4,
+        contract_epsilon4_with_convention, epsilon4,
+    };
 
     #[test]
     fn color_epsilon_dual_pair_contracts_to_positive_norm() {
@@ -717,5 +833,312 @@ mod test {
         let expected = (scalar + determinant).pow(Atom::num(2));
         assert_eq!(input.simplify_epsilon(), expected);
         assert_eq!(expected.simplify_epsilon(), expected);
+    }
+
+    #[test]
+    fn epsilon_conventions_scale_minkowski_identities_consistently() {
+        let r = test_initialize();
+        let spin = r.bis4.to_symbolic([]);
+        let all = [
+            EpsilonConvention::ImaginaryMinus,
+            EpsilonConvention::ImaginaryPlus,
+            EpsilonConvention::RealPlus,
+            EpsilonConvention::RealMinus,
+        ];
+
+        // 1. Minkowski epsilon^2 and epsilon^(-2) flip sign between imaginary and real,
+        // while Euclidean and color epsilons always contract with +det g.
+        let mink_eps = eps!(mink!(4, a), mink!(4, b), mink!(4, c), mink!(4, d));
+        let euc_eps = parse!(
+            "epsilon(euc(3,i),euc(3,j),euc(3,k))",
+            default_namespace = "spenso"
+        );
+        let color_pair = parse!(
+            "epsilon(cof(3,i),cof(3,j),cof(3,k))*epsilon(dind(cof(3,i)),dind(cof(3,j)),dind(cof(3,k)))",
+            default_namespace = "spenso"
+        );
+        for convention in all {
+            let sign = convention.minkowski_pair_sign();
+            assert_eq!(
+                mink_eps
+                    .clone()
+                    .pow(Atom::num(2))
+                    .simplify_epsilon_with_convention(convention),
+                Atom::num(24 * sign)
+            );
+            assert_eq!(
+                mink_eps
+                    .clone()
+                    .pow(Atom::num(-2))
+                    .simplify_epsilon_with_convention(convention),
+                Atom::num(24 * sign).pow(-1)
+            );
+            assert_eq!(
+                euc_eps
+                    .clone()
+                    .pow(Atom::num(2))
+                    .simplify_epsilon_with_convention(convention),
+                Atom::num(6)
+            );
+            assert_eq!(
+                color_pair.simplify_epsilon_with_convention(convention),
+                Atom::num(6)
+            );
+        }
+
+        // 2. Axial traces (short 4-gamma, factored 10-gamma, and 3-gamma chain expansion)
+        // scale by minkowski_linear_factor(), while contracted trace products are invariant.
+        let slots4 = [mink!(4, mu), mink!(4, nu), mink!(4, rho), mink!(4, sigma)];
+        let trace4 =
+            trace!(&spin; std::iter::once(gamma5!()).chain(slots4.iter().map(|s| gamma!(s))));
+        let trace4_base = epsilon4(&slots4[0], &slots4[1], &slots4[2], &slots4[3]);
+
+        let trace4_sq = trace4.clone()
+            * trace!(&spin; std::iter::once(gamma5!()).chain(slots4.iter().map(|s| gamma!(s))));
+        let slots10: Vec<_> = (0..10)
+            .map(|i| {
+                r.mink4
+                    .to_symbolic([Atom::var(symbolica::symbol!(&format!("eps_conv_10_{i}")))])
+            })
+            .collect();
+        let trace10 =
+            trace!(&spin; std::iter::once(gamma5!()).chain(slots10.iter().map(|s| gamma!(s))));
+        let default_trace10 = SymbolicTensor::<PartialStructure>::infer(trace10.clone())
+            .unwrap()
+            .simplify_algebra(&AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default()),
+                ..Default::default()
+            })
+            .unwrap()
+            .into_expression();
+
+        let chain3 = spenso::chain!(
+            crate::bis!(4, i),
+            crate::bis!(4, j);
+            [gamma!(&slots4[0]), gamma!(&slots4[1]), gamma!(&slots4[2])]
+        );
+        let default_chain3 = SymbolicTensor::<PartialStructure>::infer(chain3.clone())
+            .unwrap()
+            .simplify_algebra(&AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default().with_gamma5_epsilon_expansion()),
+                ..Default::default()
+            })
+            .unwrap()
+            .into_expression();
+
+        // 3. Component evaluation of Tr[gamma5 v4 v5 v6 v7] is invariant across conventions.
+        let components: [[i64; 4]; 4] =
+            [[3, 1, -2, 5], [2, -1, 4, 1], [7, 3, 1, -2], [1, 5, -3, 2]];
+        let vectors: Vec<_> = (0..4)
+            .map(|i| {
+                let name = format!("idenso::eps_conv_comp::v{i}");
+                FunctionBuilder::new(SPENSO_TAG.rank_one_tensor_symbol(&name))
+                    .add_arg(r.mink4.to_symbolic([]))
+                    .finish()
+            })
+            .collect();
+        let lowered = |argument: AtomView| -> [Atom; 4] {
+            let idx = vectors
+                .iter()
+                .position(|v| v.as_view() == argument)
+                .unwrap();
+            std::array::from_fn(|mu| {
+                let sign = if mu == 0 { 1 } else { -1 };
+                Atom::num(sign * components[idx][mu])
+            })
+        };
+        let trace_vec =
+            trace!(&spin; std::iter::once(gamma5!()).chain(vectors.iter().map(|v| gamma!(v))));
+        let mut numerical_values = Vec::new();
+
+        // 4. Larin quadratic norms and BMHV inverse-square / axial traces.
+        let d_sym = symbolica::symbol!("eps_conv::D");
+        let d = Atom::var(d_sym);
+        let falling = &d * (&d - 1) * (&d - 2) * (&d - 3);
+        let larin_pseudo = Larin::pseudoscalar(d_sym.into()).unwrap();
+        let pseudo_left = larin_pseudo
+            .materialize_interface_ports(&std::collections::HashMap::from([
+                (
+                    0,
+                    spenso::structure::abstract_index::AbstractIndex::from(symbolica::symbol!(
+                        "eps_conv::i"
+                    )),
+                ),
+                (
+                    1,
+                    spenso::structure::abstract_index::AbstractIndex::from(symbolica::symbol!(
+                        "eps_conv::j"
+                    )),
+                ),
+            ]))
+            .unwrap();
+        let pseudo_right = larin_pseudo
+            .materialize_interface_ports(&std::collections::HashMap::from([
+                (
+                    0,
+                    spenso::structure::abstract_index::AbstractIndex::from(symbolica::symbol!(
+                        "eps_conv::j"
+                    )),
+                ),
+                (
+                    1,
+                    spenso::structure::abstract_index::AbstractIndex::from(symbolica::symbol!(
+                        "eps_conv::i"
+                    )),
+                ),
+            ]))
+            .unwrap();
+        let larin_pair = pseudo_left * pseudo_right;
+        let bmhv_spaces = BmhvSpaces::new(
+            symbolica::symbol!("eps_conv::bmhv_d"),
+            symbolica::symbol!("eps_conv::bmhv_dh"),
+        )
+        .unwrap();
+
+        let kks_word: Vec<_> = std::iter::once(gamma5!())
+            .chain(slots4.iter().map(|s| gamma!(s)))
+            .collect();
+
+        for convention in all {
+            let linear = convention.minkowski_linear_factor();
+            let gamma_settings = AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default()),
+                epsilon: true,
+                epsilon_convention: convention,
+                ..Default::default()
+            };
+
+            let reduced4 = SymbolicTensor::<PartialStructure>::infer(trace4.clone())
+                .unwrap()
+                .simplify_algebra(&gamma_settings)
+                .unwrap()
+                .into_expression();
+            assert_eq!(reduced4, Atom::num(4) * &linear * &trace4_base);
+
+            let reduced4_sq = SymbolicTensor::<PartialStructure>::infer(trace4_sq.clone())
+                .unwrap()
+                .simplify_algebra(&gamma_settings)
+                .unwrap()
+                .into_expression();
+            assert_eq!(reduced4_sq, Atom::num(384));
+
+            let reduced10 = SymbolicTensor::<PartialStructure>::infer(trace10.clone())
+                .unwrap()
+                .simplify_algebra(&AlgebraSettings {
+                    gamma: Some(GammaSimplifySettings::default()),
+                    epsilon_convention: convention,
+                    ..Default::default()
+                })
+                .unwrap()
+                .into_expression();
+            assert_eq!(
+                (reduced10 - &linear * &default_trace10).expand(),
+                Atom::Zero
+            );
+
+            let expanded3 = SymbolicTensor::<PartialStructure>::infer(chain3.clone())
+                .unwrap()
+                .simplify_algebra(&AlgebraSettings {
+                    gamma: Some(GammaSimplifySettings::default().with_gamma5_epsilon_expansion()),
+                    epsilon_convention: convention,
+                    ..Default::default()
+                })
+                .unwrap();
+            if convention == EpsilonConvention::ImaginaryMinus {
+                let default_canon =
+                    SymbolicTensor::<PartialStructure>::infer(default_chain3.clone())
+                        .unwrap()
+                        .canonize()
+                        .unwrap()
+                        .into_expression();
+                assert_eq!(
+                    expanded3.canonize().unwrap().into_expression(),
+                    default_canon
+                );
+            }
+            // Closing the expanded three-gamma chain with gamma(sigma) gamma5 tests
+            // the three-gamma epsilon term directly (not the trace kernel shortcut).
+            let closed3 = SymbolicTensor::<PartialStructure>::infer(
+                expanded3.into_expression()
+                    * gamma!(crate::bis!(4, j), crate::bis!(4, k), &slots4[3])
+                    * gamma5!(crate::bis!(4, k), crate::bis!(4, i)),
+            )
+            .unwrap()
+            .simplify_algebra(&AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default()),
+                epsilon_convention: convention,
+                ..Default::default()
+            })
+            .unwrap()
+            .into_expression();
+            assert_eq!(closed3, Atom::num(4) * &linear * &trace4_base);
+
+            // Component evaluation invariance.
+            let num_val = SymbolicTensor::<PartialStructure>::infer(trace_vec.clone())
+                .unwrap()
+                .simplify_algebra(&gamma_settings)
+                .unwrap()
+                .into_expression()
+                .replace_map(|part, _, out| {
+                    if let AtomView::Fun(f) = part
+                        && f.get_symbol() == *EPSILON_SYMBOL
+                    {
+                        let args: Vec<_> = f.iter().collect();
+                        **out = contract_epsilon4_with_convention(
+                            &std::array::from_fn(|i| lowered(args[i])),
+                            convention,
+                        );
+                    }
+                })
+                .expand();
+            assert!(!num_val.is_zero());
+            numerical_values.push(num_val);
+
+            // Larin pseudoscalar quadratic norm is convention-invariant.
+            let larin_val = SymbolicTensor::<PartialStructure>::infer(larin_pair.clone())
+                .unwrap()
+                .simplify_algebra(&AlgebraSettings {
+                    gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Larin)),
+                    epsilon: true,
+                    epsilon_convention: convention,
+                    ..Default::default()
+                })
+                .unwrap()
+                .into_expression();
+            assert_eq!((larin_val - &falling / 6).expand(), Atom::Zero);
+
+            // KKS 4D axial trace follows the requested convention.
+            let kks_val = KksTrace::evaluate_with_epsilon_convention(
+                spin.as_view(),
+                &kks_word,
+                0,
+                convention,
+            )
+            .unwrap();
+            assert_eq!(kks_val, Atom::num(4) * &linear * &trace4_base);
+
+            // BMHV respects epsilon_convention for inverse-squared epsilon norms.
+            let bmhv_inv = SymbolicTensor::<PartialStructure>::infer(mink_eps.clone().pow(-2))
+                .unwrap()
+                .simplify_algebra(&AlgebraSettings {
+                    gamma: Some(
+                        GammaSimplifySettings::default()
+                            .with_scheme(GammaScheme::Bmhv(bmhv_spaces)),
+                    ),
+                    epsilon: true,
+                    epsilon_convention: convention,
+                    ..Default::default()
+                })
+                .unwrap()
+                .into_expression();
+            assert_eq!(
+                bmhv_inv,
+                Atom::num(24 * convention.minkowski_pair_sign()).pow(-1)
+            );
+        }
+
+        for value in &numerical_values[1..] {
+            assert_eq!(value, &numerical_values[0]);
+        }
     }
 }

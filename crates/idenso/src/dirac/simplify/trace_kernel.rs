@@ -19,7 +19,7 @@ use symbolica::atom::{Atom, AtomView};
 #[cfg(test)]
 use super::is_four_dimension;
 use super::{THREE_GAMMA_METRIC_TERMS, is_minkowski_slot};
-use crate::epsilon::epsilon4;
+use crate::epsilon::{EpsilonConvention, epsilon4};
 use crate::tensor::CollectedOutput;
 
 mod collected;
@@ -144,12 +144,23 @@ impl<const N: usize> TraceKernel<N> {
         })
     }
 
-    fn evaluate(&self, indices: &[AtomView<'_>], axial: bool, output: TraceOutput) -> Atom {
+    fn evaluate(
+        &self,
+        indices: &[AtomView<'_>],
+        axial: bool,
+        output: TraceOutput,
+        epsilon_convention: EpsilonConvention,
+    ) -> Atom {
         debug_assert_eq!(indices.len(), N);
         // Each scalar product is built once and shared by all template terms.
         let mut metrics: Vec<_> = (0..N)
             .flat_map(|a| (0..N).map(move |b| ETS.metric_literal(indices[a], indices[b])))
             .collect();
+        let unit = if axial {
+            Atom::num(4) * epsilon_convention.minkowski_linear_factor()
+        } else {
+            Atom::num(4)
+        };
         if output.factored() && N >= 10 {
             let factored = self.factored(axial);
             metrics.extend(factored.epsilons.iter().map(|&[a, b, c, d]| {
@@ -163,12 +174,12 @@ impl<const N: usize> TraceKernel<N> {
             return factored.polynomial.evaluate(
                 factored.polynomial.root,
                 &metrics,
-                Atom::num(4).as_view(),
+                unit.as_view(),
             );
         }
         let max_coefficient = self.terms.iter().map(|(_, c)| c.abs()).max().unwrap_or(0);
         let coefficients: Vec<_> = (-max_coefficient..=max_coefficient)
-            .map(|coefficient| Atom::num(4 * i64::from(coefficient)))
+            .map(|coefficient| Atom::num(i64::from(coefficient)) * &unit)
             .collect();
         let mut last_epsilon_key = [u8::MAX; 4];
         let mut last_epsilon = Atom::Zero;
@@ -840,13 +851,22 @@ impl Monomial {
 // before constructing a kernel. Tables are initialized only when needed.
 macro_rules! short_trace_dispatch {
     ($($length:literal),* $(,)?) => {
-        pub(super) fn evaluate(indices: &[AtomView<'_>], axial: bool, output: TraceOutput) -> Option<Atom> {
+        pub(super) fn evaluate(
+            indices: &[AtomView<'_>],
+            axial: bool,
+            output: TraceOutput,
+            epsilon_convention: EpsilonConvention,
+        ) -> Option<Atom> {
             match indices.len() {
                 1 | 3 | 5 | 7 | 9 | 11 | 13 => Some(Atom::Zero),
                 $($length => {
                     static ORDINARY: LazyLock<TraceKernel<$length>> = LazyLock::new(|| TraceKernel::generate(false));
                     static AXIAL: LazyLock<TraceKernel<$length>> = LazyLock::new(|| TraceKernel::generate(true));
-                    Some(if axial { AXIAL.evaluate(indices, true, output) } else { ORDINARY.evaluate(indices, false, output) })
+                    Some(if axial {
+                        AXIAL.evaluate(indices, true, output, epsilon_convention)
+                    } else {
+                        ORDINARY.evaluate(indices, false, output, epsilon_convention)
+                    })
                 },)*
                 _ => None,
             }

@@ -28,6 +28,10 @@ the naive anticommuting pair behaviour can opt in with `GammaScheme::Anticommuti
 Rust and Python also expose NDR, Larin and KKS. NDR extends anticommutation to open
 lines. Larin supplies bare epsilon-based insertions, and KKS accepts a reading point
 on an ordered loop. See “Choosing a gamma-five prescription” on the algebra page.
+Minkowski Levi-Civita normalization is configurable via `EpsilonConvention` on
+`AlgebraSettings` (Python: `epsilon_convention` on `simplify_algebra` and `kks_trace`),
+supporting `"imaginary_minus"` (default), `"imaginary_plus"`, `"real_plus"`, and
+`"real_minus"`.
 
 The opt-in BMHV scheme of the gamma algebra (`GammaScheme::Bmhv`; Python:
 `gamma_scheme="bmhv"`) splits Lorentz slots into barred (`mink(4)`), hatted (`mink(dh)`) and

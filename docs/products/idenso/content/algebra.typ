@@ -85,7 +85,13 @@ This normalization preserves unrelated scalar sums and their factorization.
 Metric contraction raises, lowers, or identifies compatible Lorentz indices according to the
 registered representation. Epsilon identities depend on dimension, ordering, and sign
 conventions; expand them only when the next pass benefits from the larger expression. Keep
-Minkowski expansion selective to avoid distributing unrelated scalar factors.
+Minkowski expansion selective to avoid distributing unrelated scalar factors. By default,
+four-dimensional Minkowski `spenso::epsilon` uses FORM's imaginary normalization
+($epsilon^(0123) = -i$, $op("Tr")[gamma_5 gamma^mu gamma^nu gamma^rho gamma^sigma] = +4 epsilon^(mu nu rho sigma)$,
+$epsilon epsilon = +det g$). Select `EpsilonConvention` on `AlgebraSettings` (Python:
+`epsilon_convention="imaginary_minus" | "imaginary_plus" | "real_plus" | "real_minus"`) to switch
+consistently between imaginary ($plus.minus i$, $+det g$) and real ($plus.minus 1$, $-det g$)
+Minkowski conventions while keeping Euclidean and colour epsilons at $+det g$.
 
 == Dirac and color algebra
 

@@ -1436,7 +1436,9 @@ anchor = "pub struct AlgebraSettings {"
 # A complete epsilon round that rewrites no row preserves the planner input.
 # Larin reduction of a closed, bracketed power base uses the same planner and
 # spends at most one change from a bounded outer pass.
-digest = "1f5ce38ad588ee19590aebf627187a836d827f3c"
+# Reviewed 2026-12-16: AlgebraSettings carries EpsilonConvention and threads it
+# into Dirac, BMHV, and epsilon passes under one shared ReductionPolicy.
+digest = "c29cc08e5d6f864a2e0245ad5f5ddc47f682480d"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1479,7 +1481,9 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # Larin dispatch lowers chiral insertions in the oriented word before the
 # ordinary trace kernel evaluates the resulting gamma products. KKS preserves
 # cyclic words whose nonzero odd readings need an explicit reading point.
-digest = "02437dcd8e2b00f2cfcdf1a534b7d5868436d00f"
+# Reviewed 2026-12-16: simplify_trace_node threads EpsilonConvention into Larin
+# lowering and trace_kernel::evaluate.
+digest = "844925306af6bdbfd242edbc05c9026e709b3dd8"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"
