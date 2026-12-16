@@ -9,6 +9,9 @@ mod epem_a_ddx;
 #[path = "test_nlo_acceptance/epem_a_ttx.rs"]
 mod epem_a_ttx;
 
+#[path = "test_nlo_acceptance/epem_az_ttx_axial_scheme.rs"]
+mod epem_az_ttx_axial_scheme;
+
 #[path = "test_nlo_acceptance/gamma_star_ddx.rs"]
 mod gamma_star_ddx;
 
@@ -17,3 +20,6 @@ mod gamma_star_ttx;
 
 #[path = "test_nlo_acceptance/roles.rs"]
 mod roles;
+
+#[path = "test_nlo_acceptance/z_bbx_singlet_larin.rs"]
+mod z_bbx_singlet_larin;
