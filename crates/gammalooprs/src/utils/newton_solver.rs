@@ -660,9 +660,10 @@ fn is_finite<T: FloatLike>(value: &F<T>) -> bool {
 ///
 /// Any strictly negative inside value opens the bracket. The residual tolerance says how well a
 /// root is resolved, not which centers are interior: callers certify their center beforehand, with
-/// a margin which can be smaller than this tolerance. The residual must also not exceed the depth
-/// of the center. Otherwise a center within the tolerance would itself count as a root. On a
-/// convex surface, this keeps the error of the radius below the distance from center to root.
+/// a margin which can be smaller than this tolerance. The residual must also not exceed half the
+/// depth of the center. On a convex ray with exact values, this keeps the error of the radius
+/// within half the distance from center to root. The inside radius itself is never returned as a
+/// root.
 pub(crate) fn safeguarded_newton_iteration_and_derivative<T: FloatLike>(
     inside_radius: &F<T>,
     outside_radius_guess: &F<T>,
@@ -682,9 +683,9 @@ pub(crate) fn safeguarded_newton_iteration_and_derivative<T: FloatLike>(
         });
     }
     let tolerated_residual = inside_radius.epsilon() * tolerance * e_cm;
-    let center_depth = -inside_value;
-    let maximum_residual = if center_depth < tolerated_residual {
-        center_depth
+    let half_center_depth = -inside_value / &two;
+    let maximum_residual = if half_center_depth < tolerated_residual {
+        half_center_depth
     } else {
         tolerated_residual
     };
@@ -734,7 +735,8 @@ pub(crate) fn safeguarded_newton_iteration_and_derivative<T: FloatLike>(
             num_iterations_used: iteration,
         };
 
-        if is_finite(&value) && value.abs() <= maximum_residual {
+        // The midpoint of a bracket without interior points can round back to the inside radius.
+        if solution > *inside_radius && is_finite(&value) && value.abs() <= maximum_residual {
             if is_finite(&derivative) && derivative > zero {
                 return Ok(current_result);
             }
@@ -1067,14 +1069,19 @@ mod tests {
                     &one,
                 )
             };
-            for ulps in [1, 8, 9, 16, 17, 63, 64, 65, 128] {
+            let two = zero.from_i64(2);
+            for ulps in [1, 8, 9, 16, 17, 63, 64, 65, 127, 128, 129, 256] {
                 let depth = zero.epsilon() * zero.from_i64(ulps);
                 let result = solve(-depth.clone()).unwrap();
-                let tolerance = zero.epsilon() * zero.from_i64(ulps.min(ROOT_TOLERANCE));
+                let tolerance = zero.epsilon() * zero.from_i64(ulps.min(2 * ROOT_TOLERANCE)) / &two;
                 assert!(result.error_of_function.abs() <= tolerance, "{ulps} ulps");
-                // The convex bound on the radius, which fails for a residual above the depth.
+                assert!(result.solution > zero, "{ulps} ulps");
+                // The convex bound on the radius for a residual of at most half the depth.
                 let root = depth.sqrt();
-                assert!((&result.solution - &root).abs() <= root, "{ulps} ulps");
+                assert!(
+                    (&result.solution - &root).abs() <= &root / &two,
+                    "{ulps} ulps"
+                );
             }
             for inside_value in [zero.clone(), zero.epsilon(), &zero / &zero] {
                 assert!(matches!(
@@ -1087,6 +1094,27 @@ mod tests {
         check::<f64>();
         check::<f128>();
         check::<ArbPrec>();
+    }
+
+    /// The bracket has no interior point, so its midpoint rounds to the center. The center must
+    /// not count as a root, although its depth is far below the residual tolerance.
+    #[test]
+    fn safeguarded_newton_never_returns_the_center_of_an_exhausted_bracket() {
+        let error = safeguarded_newton_iteration_and_derivative(
+            &F(0.0),
+            &F(f64::from_bits(1)),
+            |x| (F(1e300) * x - F(1e-100), F(1e300)),
+            &F(ROOT_TOLERANCE as f64),
+            2000,
+            64,
+            &F(1.0),
+        )
+        .unwrap_err();
+
+        assert!(matches!(
+            error,
+            SafeguardedNewtonError::DidNotConverge { .. }
+        ));
     }
 
     #[test]

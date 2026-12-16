@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use symbolica::atom::{Atom, AtomCore};
 use symbolica::domains::dual::HyperDual;
-use symbolica::domains::float::{FloatLike as SymFloatLike, Real};
+use symbolica::domains::float::{FloatLike as SymFloatLike, Real, SingleFloat};
 use symbolica::id::Replacement;
 use symbolica::{function, parse};
 use thiserror::Error;
@@ -2556,7 +2556,7 @@ impl Esurface {
                             subspace,
                         ),
                         mass_squared: mass * mass,
-                        is_massless: mass == &mass.zero(),
+                        is_massless: mass.is_zero(),
                     }
                 })
                 .collect(),
@@ -2595,12 +2595,11 @@ impl Esurface {
         energy: &F<T>,
         is_massless: bool,
     ) -> F<T> {
-        let zero = radius.zero();
-        if radius == &zero
+        if radius.is_zero()
             && is_massless
-            && momentum.px == zero
-            && momentum.py == zero
-            && momentum.pz == zero
+            && momentum.px.is_zero()
+            && momentum.py.is_zero()
+            && momentum.pz.is_zero()
         {
             velocity.norm_squared().sqrt()
         } else {
@@ -2650,7 +2649,7 @@ impl Esurface {
                     momentum,
                     &unit_loop_part,
                     &energy,
-                    real_mass_vector[index] == radius.zero(),
+                    real_mass_vector[index].is_zero(),
                 );
 
                 (derivative, energy)

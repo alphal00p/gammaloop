@@ -1907,7 +1907,7 @@ mod tests {
                     value += self.a[row][index + 1] * energy;
                     magnitude += self.a[row][index + 1].abs() * summed;
                 }
-                value < -16.0 * f64::EPSILON * magnitude
+                value.is_finite() && value < -16.0 * f64::EPSILON * magnitude
             })
         }
     }
@@ -1921,8 +1921,8 @@ mod tests {
         for fixture in fixtures {
             let recorded = ThresholdSocp::recorded(&fixture);
             let mut attempts = Vec::new();
-            // The recorded failures carry no collision energy. A zero interior tolerance
-            // decides their centers by the plain energy-sum inequality `sum < b`.
+            // The recorded failures carry no collision energy. With `e_cm = 0`, a center must
+            // lie inside by `16 * epsilon` times the magnitude of the summed terms alone.
             let result = OverlapInput::solve_with_rescaling(
                 &mut ThresholdSocpMemo::disabled(),
                 "GL297",
