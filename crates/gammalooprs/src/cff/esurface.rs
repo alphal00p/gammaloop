@@ -2035,7 +2035,7 @@ impl Esurface {
             .collect::<TiVec<ExternalIndex, _>>();
 
         let remaining_shift = subspace
-            .does_not_contain(&self.energies, graph)
+            .does_not_contain_with_multiplicity(&self.energies, graph)
             .map(|index| {
                 let signature = &lmb.edge_signatures[index];
                 //panic!("signature: {:?}", signature);

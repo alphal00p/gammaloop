@@ -194,3 +194,125 @@ fn gl638_c7_keeps_a_certified_full_overlap_after_solver_failure() {
         ));
     }
 }
+
+/// A one-loop forward-scattering graph whose loop line carries edges 3 and 4 in series through a
+/// two-point vertex, so both propagators have the same routing.
+fn series_propagator_graph() -> Graph {
+    dot!(digraph series_bubble {
+        graph [projector=1]
+        edge [num=1 mass=0]
+        node [num=1]
+        v3:12 -> v4:0 [particle=H id=0 is_cut=12 initial_state_connection=true]
+        v3:13 -> v4:1 [particle=H id=1 is_cut=13 initial_state_connection=true]
+        v4:2 -> v0:3 [particle=H id=2]
+        v0:4 -> v1:5 [particle=H id=3 lmb_id=0]
+        v1:6 -> v2:7 [particle=H id=4]
+        v2:8 -> v0:9 [particle=H id=5]
+        v2:10 -> v3:11 [particle=H id=6]
+    })
+    .unwrap()
+}
+
+#[test]
+fn shared_propagator_cones_respect_mass_and_multiplicity() {
+    test_initialise().unwrap();
+    let graph = series_propagator_graph();
+    let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
+    let subspace = SubspaceData::new_from_parent_basis_edges(
+        &[EdgeIndex::from(3)],
+        &graph.full_filter(),
+        LmbIndex::from(0),
+        &graph,
+        &lmbs,
+    )
+    .unwrap();
+    assert_eq!(
+        graph.loop_momentum_basis.edge_signatures[EdgeIndex::from(3)],
+        graph.loop_momentum_basis.edge_signatures[EdgeIndex::from(4)],
+    );
+    let energy = 4.0;
+    let mut settings = RuntimeSettings::default();
+    settings.kinematics.e_cm = energy;
+    let surface = |energies: &[usize]| -> EsurfaceCollection {
+        vec![Esurface {
+            energies: energies.iter().copied().map(EdgeIndex::from).collect(),
+            external_shift: vec![(EdgeIndex::from(0), -1), (EdgeIndex::from(1), -1)],
+            vertex_set: VertexSet::dummy(),
+        }]
+        .into()
+    };
+    let masses = |edge_masses: &[(usize, f64)]| {
+        graph.underlying.new_edgevec(|_, edge, _| {
+            F(edge_masses
+                .iter()
+                .find_map(|&(mass_edge, mass)| (mass_edge == usize::from(edge)).then_some(mass))
+                .unwrap_or(0.0))
+        })
+    };
+    let loop_moms = LoopMomenta::from_iter([ThreeMomentum::new(F(0.0), F(0.0), F(0.0))]);
+    let externals: ExternalFourMomenta<_> = [
+        FourMomentum::from_args(F(energy / 2.0), F(0.0), F(0.0), F(energy / 2.0)),
+        FourMomentum::from_args(F(energy / 2.0), F(0.0), F(0.0), F(-energy / 2.0)),
+    ]
+    .into_iter()
+    .collect();
+    let solve = |energies: &[usize], edge_masses: &[(usize, f64)]| {
+        let thresholds = surface(energies);
+        let existing: ExistingThresholds = thresholds.keys().collect();
+        let input = OverlapInput {
+            graph: &graph,
+            settings: &settings,
+            subspace: &subspace,
+            threshold_subspaces: None,
+            lmbs: &lmbs,
+            thresholds: &thresholds,
+            edge_masses: masses(edge_masses),
+            surface_kinematics: None,
+        };
+        find_center(
+            &input,
+            &[ExistingEsurfaceId::from(0)],
+            &existing,
+            &loop_moms,
+            &externals,
+            false,
+        )
+        .unwrap()
+    };
+    // E3 + E4 >= m3 + m4 > E_cm: no interior. A cone reused across masses would bound the pair by
+    // 2 E(k; 0.5), and a single coefficient for a reused cone by one energy; both admit k = 0.
+    assert!(solve(&[3, 4], &[(3, 0.5), (4, 3.8)]).is_none());
+    // Equal masses share one cone, which must be counted twice: 2 m = 6 > E_cm.
+    assert!(solve(&[3, 4], &[(3, 3.0), (4, 3.0)]).is_none());
+    // Below threshold both configurations have a strictly interior center.
+    assert!(solve(&[3, 4], &[(3, 0.5), (4, 1.0)]).is_some());
+    assert!(solve(&[3, 4], &[(3, 1.5), (4, 1.5)]).is_some());
+
+    // A repeated active energy counts once per occurrence: 2 E3 >= 6 > E_cm.
+    assert!(solve(&[3, 3], &[(3, 3.0)]).is_none());
+    assert!(solve(&[3, 3], &[(3, 1.5)]).is_some());
+
+    // Edge 6 lies outside the subspace and carries no spatial momentum, so its fixed energy is
+    // its mass and a repeated occurrence adds it again to the shift.
+    assert_eq!(
+        subspace
+            .contains(&[EdgeIndex::from(6)], &graph)
+            .collect_vec(),
+        Vec::<EdgeIndex>::new()
+    );
+    let shift = |energies: &[usize], mass_6: f64| {
+        surface(energies)[EsurfaceID::from(0)].compute_shift_part_from_momenta_in_subspace(
+            &loop_moms,
+            &externals,
+            &subspace,
+            &lmbs,
+            &graph,
+            &masses(&[(6, mass_6)]),
+        )
+    };
+    assert_eq!(shift(&[3, 6], 2.5), F(2.5 - energy));
+    assert_eq!(shift(&[3, 6, 6], 2.5), F(2.0 * 2.5 - energy));
+    // E3 + 2 E6 >= 2 m6 = 5 > E_cm, while a single fixed occurrence would leave 1.5 for E3.
+    assert!(solve(&[3, 6, 6], &[(6, 2.5)]).is_none());
+    assert!(solve(&[3, 6, 6], &[(6, 1.5)]).is_some());
+}
