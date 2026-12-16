@@ -15,6 +15,7 @@ use linnet::half_edge::{
     typed_vec::IndexLike,
 };
 use rayon::prelude::*;
+use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::{OrderedStructure, ScalarStructure};
 
 use schemars::JsonSchema;
@@ -55,13 +56,14 @@ use spenso::{
 };
 #[cfg(test)]
 use std::cell::Cell;
+use std::cmp::Reverse;
 use std::iter;
 use std::mem;
 use std::ops::Neg;
 use std::path::Path;
 use std::time::Instant;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Deref,
     sync::{
         Arc,
@@ -96,7 +98,7 @@ use crate::{
     numerator::{ParsingNet, aind::Aind, symbolica_ext::NumeratorAtomExt},
     processes::{
         ContractionMode, EvaluatorBuildTimings, EvaluatorSettings, ExecutionMode,
-        TensorNetworkContractionOrder,
+        NumeratorFamilySplit, TensorNetworkContractionOrder,
     },
     settings::{
         RuntimeSettings,
@@ -142,15 +144,6 @@ const MONOMIAL_BASIS_MAX_COMPONENT_BYTES: usize = 64 * 1024;
 /// decomposition of a scalar (0-open-port) numerator family such as a global
 /// 2-loop numerator with 3-gluon vertices.
 const MONOMIAL_BASIS_MAX_SCALAR_BYTES: usize = 4 * 1024 * 1024;
-/// Minimum single component body size in bytes before guarding total inlined
-/// call-site footprint.
-const INLINE_COMPONENT_FOOTPRINT_MIN_BODY_BYTES: usize = 256 * 1024;
-/// Minimum distinct call-site argument tuples before guarding total inlined
-/// call-site footprint.
-const INLINE_COMPONENT_FOOTPRINT_MIN_CALLS: usize = 4;
-/// Maximum estimated inlined footprint (`body_bytes * unique_calls`) before
-/// keeping a large multi-call component function non-inlined.
-const INLINE_COMPONENT_FOOTPRINT_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum number of distinct color basis structures pulled out of a single
 /// open-index numerator family before keeping color inside the family.
 const MAX_COLOR_FACTOR_TERMS: usize = 8;
@@ -166,6 +159,19 @@ enum FormalArgDomain {
     General,
 }
 
+/// Identity of a lowered family shadow that other families of one evaluator
+/// stack may rebind instead of lowering an equal body again.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct CanonicalFamilyKey {
+    formal_count: usize,
+    /// Body with formals replaced by positional cache variables.
+    rhs: Atom,
+    slots: Vec<Atom>,
+    domains: Vec<FormalArgDomain>,
+    /// Inlined and opaque families lower to differently shaped shadows.
+    inlining: InliningPolicy,
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct PreparedFamilyCacheKey {
     formal_count: usize,
@@ -174,6 +180,8 @@ struct PreparedFamilyCacheKey {
     do_algebra: bool,
     do_fn_map_replacements: bool,
     compact_factor_budget: usize,
+    tensor_network_contraction_order: TensorNetworkContractionOrder,
+    spenso_execution_mode: (ExecutionMode, ContractionMode),
 }
 
 #[derive(Clone)]
@@ -769,6 +777,466 @@ fn open_interface_component_count(tensor: &SymbolicTensor<IndexedStructure>) -> 
                 .ok()
                 .and_then(|dim| product.checked_mul(dim))
         })
+}
+
+/// Index slot identified by its base representation and abstract index.
+type SlotKey = (LibraryRep, AbstractIndex);
+
+/// Whether a function keeps its tensor arguments visible to the tensor network,
+/// unlike a scalar function such as a conditional.
+fn is_structural_function(view: AtomView<'_>) -> bool {
+    view.is_tensorial(StrictTensorFilter::Tagged)
+        || matches!(view, AtomView::Fun(fun)
+            if [*SYM, *ANTISYM, *CYCLIC].contains(&fun.get_symbol()))
+}
+
+/// Family calls and slots of the caller atoms of a family split.
+struct FamilyCallSurvey<'a> {
+    definitions: &'a [Arc<NumeratorDefinition>],
+    families: &'a HashMap<(Symbol, Vec<Atom>), usize>,
+    tag_counts: &'a HashMap<Symbol, usize>,
+    record_call_tuples: bool,
+    /// Families called anywhere in the caller atoms.
+    referenced: HashSet<usize>,
+    /// Distinct argument tuples of every call, collected for the Tier 3 guard.
+    call_tuples: HashMap<usize, HashSet<Vec<Atom>>>,
+    /// Families whose bridges the caller could not contract exactly twice: a
+    /// call inside a power or a scalar function, such as a conditional, or calls
+    /// in two factors of one product at any depth.
+    blocked_from_bridge_split: HashSet<usize>,
+    /// Slots of the caller atoms.
+    slots: HashSet<SlotKey>,
+}
+
+impl<'a> FamilyCallSurvey<'a> {
+    fn new(
+        definitions: &'a [Arc<NumeratorDefinition>],
+        families: &'a HashMap<(Symbol, Vec<Atom>), usize>,
+        tag_counts: &'a HashMap<Symbol, usize>,
+        record_call_tuples: bool,
+    ) -> Self {
+        Self {
+            definitions,
+            families,
+            tag_counts,
+            record_call_tuples,
+            referenced: HashSet::new(),
+            call_tuples: HashMap::new(),
+            blocked_from_bridge_split: HashSet::new(),
+            slots: HashSet::new(),
+        }
+    }
+
+    fn visit_all<'b>(&mut self, views: impl Iterator<Item = AtomView<'b>>) -> HashSet<usize> {
+        let mut called = HashSet::new();
+        for view in views {
+            called.extend(self.visit(view));
+        }
+        called
+    }
+
+    /// Record the calls and slots in `view` and return the families it calls.
+    fn visit(&mut self, view: AtomView<'_>) -> HashSet<usize> {
+        if let Ok(slot) = Slot::<LibraryRep, AbstractIndex>::try_from(view) {
+            self.slots.insert((slot.rep_name().base(), slot.aind()));
+            return HashSet::new();
+        }
+        match view {
+            AtomView::Fun(call) => {
+                let mut called = self.visit_all(call.iter());
+                let tag_count = self.tag_counts.get(&call.get_symbol()).copied();
+                if tag_count.is_some() || !is_structural_function(view) {
+                    // The tensor network never contracts a bridge inside a scalar
+                    // function or a family call, registered or not.
+                    self.blocked_from_bridge_split.extend(&called);
+                }
+                if let Some(tag_count) = tag_count {
+                    let tags = call.iter().take(tag_count).map(|a| a.to_owned()).collect();
+                    if let Some(&family) = self.families.get(&(call.get_symbol(), tags))
+                        && call.get_nargs() == tag_count + self.definitions[family].args.len()
+                    {
+                        self.referenced.insert(family);
+                        if self.record_call_tuples {
+                            self.call_tuples.entry(family).or_default().insert(
+                                call.iter().skip(tag_count).map(|a| a.to_owned()).collect(),
+                            );
+                        }
+                        called.insert(family);
+                    }
+                }
+                called
+            }
+            AtomView::Pow(power) => {
+                // A power repeats every call in its base.
+                let (base, exponent) = power.get_base_exp();
+                let mut called = self.visit(base);
+                called.extend(self.visit(exponent));
+                self.blocked_from_bridge_split.extend(&called);
+                called
+            }
+            AtomView::Mul(product) => {
+                let mut called = HashSet::new();
+                for factor in product.iter() {
+                    for family in self.visit(factor) {
+                        // Calls in two factors would share every bridge index.
+                        if !called.insert(family) {
+                            self.blocked_from_bridge_split.insert(family);
+                        }
+                    }
+                }
+                called
+            }
+            AtomView::Add(sum) => self.visit_all(sum.iter()),
+            _ => HashSet::new(),
+        }
+    }
+}
+
+/// Union-find over factor positions whose roots are the smallest members.
+struct DisjointSet {
+    parent: Vec<usize>,
+}
+
+impl DisjointSet {
+    fn new(n: usize) -> Self {
+        Self {
+            parent: (0..n).collect(),
+        }
+    }
+
+    fn find(&mut self, mut x: usize) -> usize {
+        while self.parent[x] != x {
+            self.parent[x] = self.parent[self.parent[x]];
+            x = self.parent[x];
+        }
+        x
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let ra = self.find(a);
+        let rb = self.find(b);
+        if ra != rb {
+            if ra < rb {
+                self.parent[rb] = ra;
+            } else {
+                self.parent[ra] = rb;
+            }
+        }
+    }
+}
+
+/// Tier 3 partition of a product family body into classes of factors that
+/// share sign formals, contracted over internal Lorentz bridges.
+struct FormalSupportClasses {
+    /// Formal-free Lorentz metrics joining two classes, kept in the caller prefix.
+    bridge_metrics: Vec<Atom>,
+    /// Class bodies; each open interface has at most
+    /// `MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS` components.
+    classes: Vec<SymbolicTensor<IndexedStructure>>,
+    /// Sorted formal positions each class body depends on.
+    class_formals: Vec<Vec<usize>>,
+    /// Terms of the caller contraction over all bridge indices.
+    bridge_components: usize,
+}
+
+impl FormalSupportClasses {
+    /// Distinct calls the classes receive together once every family call
+    /// is projected onto the formals of each class.
+    fn projected_calls(&self, call_tuples: &HashSet<Vec<Atom>>) -> usize {
+        self.class_formals
+            .iter()
+            .map(|positions| {
+                call_tuples
+                    .iter()
+                    .map(|tuple| {
+                        positions
+                            .iter()
+                            .map(|&position| tuple[position].clone())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<HashSet<_>>()
+                    .len()
+            })
+            .sum()
+    }
+}
+
+/// Body factors and index context of one Tier 3 family split candidate.
+struct FormalSupportFactors<'a> {
+    factors: &'a [AtomView<'a>],
+    factor_slots: &'a [Vec<Slot<LibraryRep, AbstractIndex>>],
+    tensor_indices: &'a [usize],
+    formal_args: &'a [Atom],
+    /// Open ports of the original family.
+    ports: &'a HashSet<SlotKey>,
+    /// Slots of caller atoms and of every family interface.
+    reserved: &'a HashSet<SlotKey>,
+    /// Number of referenced family bodies in which each slot occurs.
+    definition_slot_counts: &'a HashMap<SlotKey, usize>,
+}
+
+impl FormalSupportFactors<'_> {
+    /// Partition the tensor factors by formal support.
+    ///
+    /// Factors sharing a non-Lorentz index, and single-slot Lorentz vectors
+    /// with their partners, form blocks. Blocks sharing a formal form a class.
+    /// Formal-free blocks join the class sharing most indices with them,
+    /// directly or through one formal-free metric; the best-connected block
+    /// is placed first, so chained blocks follow their placed neighbours.
+    /// Formal-free two-slot Lorentz metrics join the class that owns both
+    /// indices, or one index and an original port; a metric between two
+    /// classes stays in the caller prefix as a bridge.
+    ///
+    /// Every index between classes must be an internal Lorentz index that
+    /// occurs exactly twice, in no caller atom, interface or other referenced
+    /// family, so the caller contraction reproduces the body exactly.
+    fn split(&self) -> Result<FormalSupportClasses, &'static str> {
+        let formal_positions = |factor_idx: usize| {
+            self.formal_args
+                .iter()
+                .enumerate()
+                .filter(|(_, formal)| self.factors[factor_idx].contains(*formal))
+                .map(|(position, _)| position)
+                .collect::<BTreeSet<_>>()
+        };
+        let unique_keys = |factor_idx: usize| {
+            let mut keys = Vec::new();
+            for slot in &self.factor_slots[factor_idx] {
+                let key = (slot.rep_name().base(), slot.aind());
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+            keys
+        };
+        let is_lorentz = |key: &SlotKey| is_lorentz_rep(key.0);
+
+        let mut metrics = Vec::new();
+        let mut chain = Vec::new();
+        for &factor_idx in self.tensor_indices {
+            let keys = unique_keys(factor_idx);
+            if keys.len() == 2
+                && keys.iter().all(is_lorentz)
+                && formal_positions(factor_idx).is_empty()
+            {
+                metrics.push(factor_idx);
+            } else {
+                chain.push(factor_idx);
+            }
+        }
+
+        let mut blocks = DisjointSet::new(chain.len());
+        let mut non_lorentz_owner = HashMap::<SlotKey, usize>::new();
+        let mut lorentz_owners = HashMap::<SlotKey, Vec<(usize, bool)>>::new();
+        for (local, &factor_idx) in chain.iter().enumerate() {
+            let keys = unique_keys(factor_idx);
+            let is_vector = keys.len() == 1 && keys.iter().all(is_lorentz);
+            for key in keys {
+                if !is_lorentz(&key) {
+                    if let Some(&previous) = non_lorentz_owner.get(&key) {
+                        blocks.union(previous, local);
+                    } else {
+                        non_lorentz_owner.insert(key, local);
+                    }
+                } else {
+                    lorentz_owners
+                        .entry(key)
+                        .or_default()
+                        .push((local, is_vector));
+                }
+            }
+        }
+        for owners in lorentz_owners.values() {
+            if let Some(&(vector, _)) = owners.iter().find(|(_, is_vector)| *is_vector) {
+                for &(other, _) in owners {
+                    blocks.union(vector, other);
+                }
+            }
+        }
+
+        // Blocks sharing a formal belong to one class.
+        let mut classes = DisjointSet::new(chain.len());
+        let mut formal_owner = HashMap::<usize, usize>::new();
+        for (local, &factor_idx) in chain.iter().enumerate() {
+            let block = blocks.find(local);
+            classes.union(block, local);
+            for position in formal_positions(factor_idx) {
+                if let Some(&previous) = formal_owner.get(&position) {
+                    classes.union(previous, block);
+                } else {
+                    formal_owner.insert(position, block);
+                }
+            }
+        }
+        let mut class_members = BTreeMap::<usize, Vec<usize>>::new();
+        let mut class_formals = BTreeMap::<usize, BTreeSet<usize>>::new();
+        let mut formal_free = BTreeMap::<usize, Vec<usize>>::new();
+        for (local, &factor_idx) in chain.iter().enumerate() {
+            let root = classes.find(local);
+            class_formals
+                .entry(root)
+                .or_default()
+                .extend(formal_positions(factor_idx));
+            class_members.entry(root).or_default().push(factor_idx);
+        }
+        class_members.retain(|root, members| {
+            if class_formals[root].is_empty() {
+                formal_free.insert(*root, mem::take(members));
+                false
+            } else {
+                true
+            }
+        });
+        if class_members.len() < 2 {
+            return Err("single_formal_class");
+        }
+        let mut members = class_members.into_values().collect::<Vec<_>>();
+        let class_keys = |members: &[usize]| {
+            members
+                .iter()
+                .flat_map(|&factor_idx| unique_keys(factor_idx))
+                .collect::<HashSet<_>>()
+        };
+        let mut owned_keys = members
+            .iter()
+            .map(|members| class_keys(members))
+            .collect::<Vec<_>>();
+        // Metrics are placed only after the blocks, so a block may reach its
+        // partner class through a metric alone, such as a propagator metric
+        // between a formal-free trace and the class owning the other vertex.
+        let metric_keys = metrics
+            .iter()
+            .map(|&metric| unique_keys(metric))
+            .collect::<Vec<_>>();
+        let connection = |block_keys: &HashSet<SlotKey>, keys: &HashSet<SlotKey>| {
+            let through_metrics = metric_keys
+                .iter()
+                .filter(|pair| {
+                    (block_keys.contains(&pair[0]) && keys.contains(&pair[1]))
+                        || (block_keys.contains(&pair[1]) && keys.contains(&pair[0]))
+                })
+                .count();
+            keys.intersection(block_keys).count() + through_metrics
+        };
+        let mut pending = formal_free
+            .into_values()
+            .map(|block| {
+                let keys = class_keys(&block);
+                (block, keys)
+            })
+            .collect::<Vec<_>>();
+        // Place the best-connected block first, so that chained blocks follow
+        // their already placed neighbours.
+        while !pending.is_empty() {
+            let (_, target, position) = pending
+                .iter()
+                .enumerate()
+                .flat_map(|(position, (_, block_keys))| {
+                    owned_keys
+                        .iter()
+                        .enumerate()
+                        .map(move |(class, keys)| (connection(block_keys, keys), class, position))
+                })
+                .max_by_key(|&(score, class, position)| (score, Reverse(class), Reverse(position)))
+                .expect("pending blocks are scored against at least two classes");
+            let (block, block_keys) = pending.remove(position);
+            owned_keys[target].extend(block_keys);
+            members[target].extend(block);
+        }
+
+        let mut bridge_metrics = Vec::new();
+        let mut bridge_counts = HashMap::<SlotKey, usize>::new();
+        let mut seen_ports = 0usize;
+        for metric in metrics {
+            let keys = unique_keys(metric);
+            let owner = |key: &SlotKey| owned_keys.iter().position(|keys| keys.contains(key));
+            let (first, second) = (owner(&keys[0]), owner(&keys[1]));
+            let absorbed = match (first, second) {
+                (Some(a), Some(b)) if a == b => Some(a),
+                (Some(class), None) if self.ports.contains(&keys[1]) => Some(class),
+                (None, Some(class)) if self.ports.contains(&keys[0]) => Some(class),
+                (Some(_), Some(_)) => None,
+                _ => return Err("unowned_metric"),
+            };
+            match absorbed {
+                Some(class) => members[class].push(metric),
+                None => {
+                    for key in keys {
+                        self.count_slot(key, &mut seen_ports, &mut bridge_counts)?;
+                    }
+                    bridge_metrics.push(self.factors[metric].to_owned());
+                }
+            }
+        }
+
+        let mut tensors = Vec::with_capacity(members.len());
+        let mut bridge_dims = HashMap::<SlotKey, usize>::new();
+        for class in members {
+            let expr = Atom::mul_many(class.iter().map(|&i| self.factors[i].to_owned()));
+            if expr.validate_chain_like_nesting().is_err() {
+                return Err("invalid_chain_nesting");
+            }
+            let tensor = SymbolicTensor::infer_indexed(expr).map_err(|_| "infer_indexed_failed")?;
+            let dim = open_interface_component_count(&tensor).ok_or("no_dim")?;
+            if dim > MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS {
+                return Err("class_interface_exceeded");
+            }
+            for slot in tensor.structure().logical_slots() {
+                let key = (slot.rep_name().base(), slot.aind());
+                if !self.ports.contains(&key) {
+                    bridge_dims.insert(key, usize::try_from(slot.dim()).unwrap_or(usize::MAX));
+                }
+                self.count_slot(key, &mut seen_ports, &mut bridge_counts)?;
+            }
+            tensors.push(tensor);
+        }
+        if seen_ports != self.ports.len() || bridge_counts.values().any(|&count| count != 2) {
+            return Err("bridge_count_mismatch");
+        }
+        let class_formals = tensors
+            .iter()
+            .map(|tensor| {
+                self.formal_args
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, formal)| tensor.expression().contains(*formal))
+                    .map(|(position, _)| position)
+                    .collect()
+            })
+            .collect();
+        Ok(FormalSupportClasses {
+            bridge_metrics,
+            classes: tensors,
+            class_formals,
+            bridge_components: bridge_dims
+                .values()
+                .try_fold(1usize, |product, &dim| product.checked_mul(dim))
+                .unwrap_or(usize::MAX),
+        })
+    }
+
+    /// Count one class or bridge-metric slot as an original port or a bridge.
+    fn count_slot(
+        &self,
+        key: SlotKey,
+        seen_ports: &mut usize,
+        bridge_counts: &mut HashMap<SlotKey, usize>,
+    ) -> Result<(), &'static str> {
+        if self.ports.contains(&key) {
+            *seen_ports += 1;
+        } else if is_lorentz_rep(key.0)
+            && !self.reserved.contains(&key)
+            && self
+                .definition_slot_counts
+                .get(&key)
+                .is_none_or(|&count| count <= 1)
+        {
+            *bridge_counts.entry(key).or_default() += 1;
+        } else {
+            return Err("non_lorentz_or_colliding_bridge");
+        }
+        Ok(())
+    }
 }
 
 fn freshen_private_indices(
@@ -2892,7 +3360,11 @@ impl EvaluatorStack {
     /// Tier 2 falls back to splitting a single >64-component family across
     /// strictly internal Lorentz (`mink`/`lorentz`) propagator bridges when every
     /// resulting block fits within `MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS`.
-    #[allow(clippy::type_complexity)]
+    /// Tier 3, selected by [`NumeratorFamilySplit::FormalSupport`], splits any
+    /// remaining family, closed ones included, by the sign formals its factors
+    /// depend on (see [`FormalSupportFactors::split`]). Its classes are named
+    /// with `formal_support_symbol`, so their components can be inlined jointly.
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn factor_disconnected_tensor_families(
         atoms: Vec<Atom>,
         definitions: &[Arc<NumeratorDefinition>],
@@ -2900,65 +3372,21 @@ impl EvaluatorStack {
         families: &mut HashMap<(Symbol, Vec<Atom>), usize>,
         tag_counts: &mut HashMap<Symbol, usize>,
         split_symbol: Symbol,
+        split_rule: NumeratorFamilySplit,
+        formal_support_symbol: Symbol,
     ) -> Result<(Vec<Atom>, Vec<Arc<NumeratorDefinition>>)> {
-        let mut referenced = HashSet::new();
-        let mut repeated_in_product = HashSet::new();
-        let mut all_atom_and_external_slots =
-            HashSet::<(LibraryRep, spenso::structure::abstract_index::AbstractIndex)>::new();
-
-        let structural_fn = |view: AtomView<'_>| {
-            view.is_tensorial(StrictTensorFilter::Tagged)
-                || matches!(view, AtomView::Fun(fun)
-                    if [*SYM, *ANTISYM, *CYCLIC].contains(&fun.get_symbol()))
-        };
-
+        let formal_support = split_rule == NumeratorFamilySplit::FormalSupport;
+        let mut survey = FamilyCallSurvey::new(definitions, families, tag_counts, formal_support);
         for atom in &atoms {
-            atom.as_view().visitor(&mut |view| {
-                if let Ok(slot) =
-                    Slot::<LibraryRep, spenso::structure::abstract_index::AbstractIndex>::try_from(
-                        view,
-                    )
-                {
-                    all_atom_and_external_slots.insert((slot.rep_name().base(), slot.aind()));
-                    return false;
-                }
-                if let AtomView::Fun(call) = view
-                    && let Some(&tag_count) = tag_counts.get(&call.get_symbol())
-                {
-                    let tags = call
-                        .iter()
-                        .take(tag_count)
-                        .map(|a| a.to_owned())
-                        .collect::<Vec<_>>();
-                    if let Some(&idx) = families.get(&(call.get_symbol(), tags))
-                        && call.get_nargs() == tag_count + definitions[idx].args.len()
-                    {
-                        referenced.insert(idx);
-                    }
-                    return true;
-                }
-                if let AtomView::Mul(prod) = view {
-                    let mut seen_in_mul = HashSet::new();
-                    for factor in prod.iter() {
-                        if let AtomView::Fun(call) = factor
-                            && let Some(&tag_count) = tag_counts.get(&call.get_symbol())
-                        {
-                            let tags = call
-                                .iter()
-                                .take(tag_count)
-                                .map(|a| a.to_owned())
-                                .collect::<Vec<_>>();
-                            if let Some(&idx) = families.get(&(call.get_symbol(), tags))
-                                && !seen_in_mul.insert(idx)
-                            {
-                                repeated_in_product.insert(idx);
-                            }
-                        }
-                    }
-                }
-                !matches!(view, AtomView::Fun(_) | AtomView::Pow(_)) || structural_fn(view)
-            });
+            survey.visit(atom.as_view());
         }
+        let FamilyCallSurvey {
+            referenced,
+            call_tuples,
+            blocked_from_bridge_split,
+            slots: mut all_atom_and_external_slots,
+            ..
+        } = survey;
         for definition in definitions {
             for slot in definition.rhs.structure().logical_slots() {
                 all_atom_and_external_slots.insert((slot.rep_name().base(), slot.aind()));
@@ -2989,31 +3417,19 @@ impl EvaluatorStack {
             out
         };
 
-        struct DisjointSet {
-            parent: Vec<usize>,
-        }
-        impl DisjointSet {
-            fn new(n: usize) -> Self {
-                Self {
-                    parent: (0..n).collect(),
-                }
-            }
-            fn find(&mut self, mut x: usize) -> usize {
-                while self.parent[x] != x {
-                    self.parent[x] = self.parent[self.parent[x]];
-                    x = self.parent[x];
-                }
-                x
-            }
-            fn union(&mut self, a: usize, b: usize) {
-                let ra = self.find(a);
-                let rb = self.find(b);
-                if ra != rb {
-                    if ra < rb {
-                        self.parent[rb] = ra;
-                    } else {
-                        self.parent[ra] = rb;
-                    }
+        // A Tier 3 bridge becomes a port of its class families and so appears in
+        // the caller. It must not occur in any other referenced family, whose
+        // internal indices could otherwise meet it in the same product.
+        let mut definition_slot_counts = HashMap::<SlotKey, usize>::new();
+        if formal_support {
+            for &family_index in &referenced {
+                let slots =
+                    collect_factor_slots(definitions[family_index].rhs.expression().as_view())
+                        .into_iter()
+                        .map(|slot| (slot.rep_name().base(), slot.aind()))
+                        .collect::<HashSet<_>>();
+                for key in slots {
+                    *definition_slot_counts.entry(key).or_default() += 1;
                 }
             }
         }
@@ -3031,7 +3447,9 @@ impl EvaluatorStack {
             let Some(orig_dim) = open_interface_component_count(&definition.rhs) else {
                 continue;
             };
-            if orig_dim <= 16 {
+            // Tiers 1 and 2 split large open interfaces; Tier 3 applies at any size.
+            let interface_split = orig_dim > 16;
+            if !interface_split && !formal_support {
                 continue;
             }
             let AtomView::Mul(prod) = definition.rhs.expression().as_view() else {
@@ -3126,7 +3544,7 @@ impl EvaluatorStack {
 
             let mut chosen: Option<(Vec<Atom>, Vec<SymbolicTensor<IndexedStructure>>)> = None;
 
-            if groups_map.len() >= 2 {
+            if interface_split && groups_map.len() >= 2 {
                 let mut comp_tensors = Vec::with_capacity(groups_map.len());
                 let mut valid = true;
                 let mut total_ext_slots = 0usize;
@@ -3169,8 +3587,8 @@ impl EvaluatorStack {
             let mut tier2_debug_reason: Option<&'static str> = None;
             let mut tier2_groups_count = 0usize;
             if chosen.is_none() && orig_dim > MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS {
-                if repeated_in_product.contains(&family_index) {
-                    tier2_debug_reason = Some("repeated_in_product");
+                if blocked_from_bridge_split.contains(&family_index) {
+                    tier2_debug_reason = Some("blocked_from_bridge_split");
                 } else {
                     let unique_slot_keys = |slots: &[Slot<
                         LibraryRep,
@@ -3350,6 +3768,60 @@ impl EvaluatorStack {
                 }
             }
 
+            // Tier 3: classes of factors sharing sign formals, any interface size.
+            let mut split_head = split_symbol;
+            if chosen.is_none()
+                && formal_support
+                && !blocked_from_bridge_split.contains(&family_index)
+            {
+                let candidate = FormalSupportFactors {
+                    factors: &factors,
+                    factor_slots: &factor_slots,
+                    tensor_indices: &tensor_indices,
+                    formal_args: &formal_args,
+                    ports: &orig_ext_keys,
+                    reserved: &all_atom_and_external_slots,
+                    definition_slot_counts: &definition_slot_counts,
+                }
+                .split();
+                let family_calls = call_tuples.get(&family_index);
+                let joint_calls = family_calls.map_or(0, HashSet::len);
+                match candidate {
+                    Ok(split) => {
+                        let projected_calls =
+                            family_calls.map_or(0, |calls| split.projected_calls(calls));
+                        // Split only when the classes need fewer distinct calls.
+                        let accepted = projected_calls < joint_calls;
+                        crate::debug_tags!(#generation, #profile;
+                            stage = "evaluator_family_formal_support_split",
+                            family_index,
+                            orig_dim,
+                            classes = split.classes.len(),
+                            formals_per_class = ?split.class_formals.iter().map(Vec::len).collect::<Vec<_>>(),
+                            bridge_components = split.bridge_components,
+                            joint_calls,
+                            projected_calls,
+                            accepted,
+                            "Partitioned numerator family by formal support"
+                        );
+                        if accepted {
+                            split_head = formal_support_symbol;
+                            chosen = Some((split.bridge_metrics, split.classes));
+                        }
+                    }
+                    Err(reason) => {
+                        crate::debug_tags!(#generation, #profile;
+                            stage = "evaluator_family_formal_support_declined",
+                            family_index,
+                            orig_dim,
+                            joint_calls,
+                            reason,
+                            "Numerator family not split by formal support"
+                        );
+                    }
+                }
+            }
+
             let Some((bridge_exprs, comp_tensors)) = chosen else {
                 if orig_dim > MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS {
                     crate::debug_tags!(#generation, #profile, #summary;
@@ -3385,15 +3857,19 @@ impl EvaluatorStack {
                     })
                     .collect::<Vec<_>>();
                 let tags = vec![Atom::num(family_index), Atom::num(comp_idx)];
-                let lhs = FunctionBuilder::new(split_symbol)
+                let lhs = FunctionBuilder::new(split_head)
                     .add_args(&tags)
                     .add_args(comp_positions.iter().map(|&pos| &formal_args[pos]))
                     .finish();
                 let new_index = new_definitions.len();
-                families.insert((split_symbol, tags.clone()), new_index);
-                tag_counts.insert(split_symbol, tags.len());
+                families.insert((split_head, tags.clone()), new_index);
+                tag_counts.insert(split_head, tags.len());
                 new_definitions.push(Arc::new(FnMapEntry {
-                    inlining: definition.inlining,
+                    inlining: if split_head == formal_support_symbol {
+                        InliningPolicy::Always
+                    } else {
+                        definition.inlining
+                    },
                     is_alias: definition.is_alias,
                     lhs: lhs.clone(),
                     rhs: comp_tensor,
@@ -3574,11 +4050,6 @@ impl EvaluatorStack {
         };
         let has_family =
             |view: AtomView<'_>| tag_counts.keys().any(|head| view.contains_symbol(*head));
-        let structural_function = |view: AtomView<'_>| {
-            view.is_tensorial(StrictTensorFilter::Tagged)
-                || matches!(view, AtomView::Fun(fun)
-                    if [*SYM, *ANTISYM, *CYCLIC].contains(&fun.get_symbol()))
-        };
         // Infer closure from small interface shadows, never by copying a body
         // into every physical residue row. Functions keep their argument scope.
         let dangling = |view: AtomView<'_>| {
@@ -3590,7 +4061,7 @@ impl EvaluatorStack {
                         .add_args(interfaces[family].as_ref().unwrap())
                         .finish();
                 } else if matches!(part, AtomView::Fun(_) | AtomView::Pow(_))
-                    && !structural_function(part)
+                    && !is_structural_function(part)
                 {
                     valid &= !has_family(part);
                     out.set_from_view(&part);
@@ -3610,7 +4081,7 @@ impl EvaluatorStack {
                     false
                 } else {
                     !matches!(part, AtomView::Fun(_) | AtomView::Pow(_))
-                        || structural_function(part)
+                        || is_structural_function(part)
                 }
             });
             if calls.is_empty() {
@@ -3629,7 +4100,7 @@ impl EvaluatorStack {
                     **out = function!(joint_symbol, family, positions[occurrence]);
                     occurrence += 1;
                 } else if matches!(part, AtomView::Fun(_) | AtomView::Pow(_))
-                    && !structural_function(part)
+                    && !is_structural_function(part)
                 {
                     out.set_from_view(&part);
                 }
@@ -3825,7 +4296,7 @@ impl EvaluatorStack {
                     all_bounded = false;
                     return false;
                 }
-                !matches!(view, AtomView::Fun(_) | AtomView::Pow(_)) || structural_function(view)
+                !matches!(view, AtomView::Fun(_) | AtomView::Pow(_)) || is_structural_function(view)
             });
             all_bounded && has_nontrivial && dangling(part).is_some_and(|slots| !slots.is_empty())
         };
@@ -4000,6 +4471,7 @@ impl EvaluatorStack {
             shared_symbol,
             color_factored_symbol,
             split_factored_symbol,
+            formal_support_symbol,
             color_index_prefix,
             raw_inline_index_prefix,
         ) = loop {
@@ -4013,6 +4485,7 @@ impl EvaluatorStack {
                 format!("gammalooprs::numerator_shared_{scope}"),
                 format!("gammalooprs::numerator_color_factored_{scope}"),
                 format!("gammalooprs::numerator_split_factored_{scope}"),
+                format!("gammalooprs::numerator_formal_support_{scope}"),
             ];
             if names
                 .iter()
@@ -4027,6 +4500,7 @@ impl EvaluatorStack {
                     symbol!(&names[5]),
                     symbol!(&names[6]),
                     symbol!(&names[7]),
+                    symbol!(&names[8]),
                     format!("gammalooprs::numerator_color_private_{scope}"),
                     format!("gammalooprs::numerator_inline_private_{scope}"),
                 );
@@ -4109,6 +4583,8 @@ impl EvaluatorStack {
             &mut families,
             &mut tag_counts,
             split_factored_symbol,
+            settings.numerator_family_split,
+            formal_support_symbol,
         )?;
         let combination_started = std::time::Instant::now();
         let (atoms, combined) = Self::combine_numerator_families(
@@ -4195,8 +4671,7 @@ impl EvaluatorStack {
         // of materializing all of their dense open components up front.
         let mut raw_inline_families =
             HashMap::<usize, (Atom, Vec<Atom>, HashMap<Atom, usize>, usize)>::new();
-        let mut canonical_families =
-            HashMap::<(usize, Atom, Vec<Atom>, Vec<FormalArgDomain>), Atom>::new();
+        let mut canonical_families = HashMap::<CanonicalFamilyKey, Atom>::new();
         let mut local_family_cache = PreparedNumeratorFamilyCache::default();
         let family_cache = family_cache.unwrap_or(&mut local_family_cache);
         let cache_hits_before = family_cache.hits;
@@ -4215,6 +4690,18 @@ impl EvaluatorStack {
             if !referenced.contains(&family_index) {
                 continue;
             }
+            // Formal-support classes are inlined so the caller-scope CSE shares
+            // their components across all call rows instead of calling opaque
+            // per-component functions.
+            let inlining = if definition
+                .lhs
+                .as_fun_view()
+                .is_some_and(|call| call.get_symbol() == formal_support_symbol)
+            {
+                InliningPolicy::Always
+            } else {
+                inlining
+            };
             let formal_args = definition
                 .args
                 .iter()
@@ -4357,12 +4844,13 @@ impl EvaluatorStack {
                 } else {
                     vec![FormalArgDomain::General; formal_args.len()]
                 };
-                (
-                    formal_args.len(),
-                    canonical_rhs,
-                    canonical_slots,
-                    canonical_domains,
-                )
+                CanonicalFamilyKey {
+                    formal_count: formal_args.len(),
+                    rhs: canonical_rhs,
+                    slots: canonical_slots,
+                    domains: canonical_domains,
+                    inlining,
+                }
             });
             if let Some(key) = &canonical_key
                 && let Some(canonical_shadow) = canonical_families.get(key)
@@ -4606,15 +5094,18 @@ impl EvaluatorStack {
             let use_cross_eval_cache = captured_arguments.is_empty() && collection_cache_enabled;
             let mut uncached_body: Option<CachedFamilyBody>;
             let cached_body: &mut CachedFamilyBody = if use_cross_eval_cache {
-                let (formal_count, canonical_rhs, canonical_slots, _) =
-                    canonical_key.as_ref().unwrap();
+                let canonical = canonical_key
+                    .as_ref()
+                    .expect("an uncaptured family always has a canonical key");
                 let cache_key = PreparedFamilyCacheKey {
-                    formal_count: *formal_count,
-                    canonical_rhs: canonical_rhs.clone(),
-                    canonical_slots: canonical_slots.clone(),
+                    formal_count: canonical.formal_count,
+                    canonical_rhs: canonical.rhs.clone(),
+                    canonical_slots: canonical.slots.clone(),
                     do_algebra: settings.do_algebra,
                     do_fn_map_replacements: settings.do_fn_map_replacements,
                     compact_factor_budget: compact_budget,
+                    tensor_network_contraction_order: settings.tensor_network_contraction_order,
+                    spenso_execution_mode: settings.spenso_execution_mode,
                 };
                 if family_cache.entries.contains_key(&cache_key) {
                     family_cache.hits += 1;
@@ -4974,19 +5465,11 @@ impl EvaluatorStack {
                                     canonical_bodies
                                         .insert(body, (index.clone(), positions.clone()));
                                     let rhs = rebind(body);
-                                    let rhs_bytes = rhs.as_view().get_byte_size();
-                                    let entry_inlining = if inlining == InliningPolicy::Always
-                                        && rhs_bytes >= INLINE_COMPONENT_FOOTPRINT_MIN_BODY_BYTES
-                                        && unique_calls >= INLINE_COMPONENT_FOOTPRINT_MIN_CALLS
-                                        && rhs_bytes.saturating_mul(unique_calls)
-                                            > INLINE_COMPONENT_FOOTPRINT_MAX_BYTES
-                                    {
-                                        InliningPolicy::Never
-                                    } else {
-                                        inlining
-                                    };
+                                    // Each component keeps the family inlining policy, so an
+                                    // inlined body shares its work through caller-scope CSE
+                                    // rather than becoming an opaque per-component call.
                                     generated.push(FnMapEntry {
-                                        inlining: entry_inlining,
+                                        inlining,
                                         is_alias: false,
                                         lhs: FunctionBuilder::new(component_symbol)
                                             .add_args(&tags)
@@ -6874,6 +7357,7 @@ mod tests {
     use typed_index_collections::TiVec;
 
     use idenso::color::CS;
+    use idenso::dirac::gamma_tensor;
     use idenso::tensor::{AlgebraSettings, ReductionStatus};
     use idenso::{dirac::AGS, representations::Bispinor};
     use linnet::half_edge::involution::EdgeIndex;
@@ -9683,16 +10167,26 @@ mod tests {
             do_fn_map_replacements: false,
             ..Default::default()
         };
-        // Round zero is warm-up only. Rotate the order of the three variants, and
+        // Round zero is warm-up only. Rotate the order of the four variants, and
         // report every raw round without asserting a wall-time threshold.
+        // The formal-support variant reports its split decision for these rows.
         for round in 0..4 {
-            for offset in 0..3 {
-                let variant = (round + offset) % 3;
+            for offset in 0..4 {
+                let variant = (round + offset) % 4;
                 let variant_name = [
                     "combined_closed_tensor",
                     "separate_open_tensors",
                     "combined_manual_scalar_alias",
+                    "combined_formal_support_split",
                 ][variant];
+                let settings = EvaluatorSettings {
+                    numerator_family_split: if variant == 3 {
+                        NumeratorFamilySplit::FormalSupport
+                    } else {
+                        NumeratorFamilySplit::InterfaceSize
+                    },
+                    ..settings
+                };
                 let mut builder = base_builder.clone();
                 let mut definitions = if variant == 1 {
                     vec![
@@ -12581,6 +13075,542 @@ mod tests {
         let exp_b = 4.0 * (4.0 * xv + 6.0 * xv * xv);
         assert!((va.re.0 - exp_a).abs() < 1e-12);
         assert!((vb.re.0 - exp_b).abs() < 1e-12);
+    }
+
+    /// Closed family `(s1 + pad) g_{mu nu} (s2 + 2 pad) g^{nu mu}` whose two
+    /// Lorentz-bridged factors each depend on one sign formal.
+    struct FormalSupportFixture {
+        family: Symbol,
+        s1: Atom,
+        s2: Atom,
+        x: Atom,
+        definition: Arc<NumeratorDefinition>,
+    }
+
+    impl FormalSupportFixture {
+        fn new() -> Self {
+            let family = symbol!("evaluator_test::formal_support_family");
+            let s1 = Atom::var(symbol!("evaluator_test::formal_support_s1"));
+            let s2 = Atom::var(symbol!("evaluator_test::formal_support_s2"));
+            let x = Atom::var(symbol!("evaluator_test::formal_support_x"));
+            let mu = parse_lit!(spenso::mink(4, 301));
+            let nu = parse_lit!(spenso::mink(4, 302));
+            let metric = spenso::network::library::symbolic::ETS.metric;
+            let pad = (1..=80).fold(Atom::Zero, |acc, k| acc + x.pow(k));
+            let first = &s1 * function!(metric, &mu, &nu) + &pad * function!(metric, &mu, &nu);
+            let second = &s2 * function!(metric, &nu, &mu) + 2 * &pad * function!(metric, &nu, &mu);
+            // Class bodies this large stay separate families after combination.
+            for factor in [&first, &second] {
+                let bytes = factor.as_view().get_byte_size();
+                assert!(
+                    bytes >= OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES,
+                    "factor bytes = {bytes}"
+                );
+            }
+            let definition = Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: function!(family, 0, s1.clone(), s2.clone()),
+                    rhs: first * second,
+                    tags: vec![Atom::num(0)],
+                    args: vec![
+                        Indeterminate::try_from(s1.clone()).unwrap(),
+                        Indeterminate::try_from(s2.clone()).unwrap(),
+                    ],
+                })
+                .unwrap(),
+            );
+            Self {
+                family,
+                s1,
+                s2,
+                x,
+                definition,
+            }
+        }
+
+        /// Weighted sum of family calls over the Cartesian product of rows.
+        fn root(&self, first_rows: &[i64], second_rows: &[i64]) -> Atom {
+            let mut root = Atom::Zero;
+            let mut weight = 1;
+            for &a in first_rows {
+                for &b in second_rows {
+                    root += Atom::num(weight) * function!(self.family, 0, a, b);
+                    weight += 1;
+                }
+            }
+            root
+        }
+
+        fn expected(&self, first_rows: &[i64], second_rows: &[i64], x: f64) -> f64 {
+            let mut expected = 0.0;
+            let mut weight = 1.0;
+            for &a in first_rows {
+                for &b in second_rows {
+                    expected += weight * Self::call_value(a, b, x);
+                    weight += 1.0;
+                }
+            }
+            expected
+        }
+
+        fn call(&self, a: i64, b: i64) -> Atom {
+            function!(self.family, 0, a, b)
+        }
+
+        fn call_value(a: i64, b: i64, x: f64) -> f64 {
+            let pad = (1..=80).map(|k| x.powi(k)).sum::<f64>();
+            4.0 * (a as f64 + pad) * (b as f64 + 2.0 * pad)
+        }
+
+        /// Value of `root` after preprocessing the family under `rule`.
+        fn evaluate(&self, root: &Atom, rule: NumeratorFamilySplit, x: f64) -> f64 {
+            let settings = EvaluatorSettings {
+                numerator_family_split: rule,
+                ..Default::default()
+            };
+            let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+                std::slice::from_ref(root),
+                &self.builder(),
+                std::slice::from_ref(&self.definition),
+                &settings,
+                symbol!("evaluator_test::formal_support_evaluated_scalar"),
+                InliningPolicy::Always,
+            )
+            .unwrap();
+            let mut evaluator = GenericEvaluator::new_from_builder(
+                atoms,
+                &prepared,
+                None,
+                settings.optimization_settings(),
+                &settings,
+            )
+            .unwrap();
+            <f64 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&[
+                Complex::new_re(F(x)),
+            ])
+            .re
+            .0
+        }
+
+        fn builder(&self) -> ParamBuilder {
+            let mut builder = ParamBuilder::new_empty();
+            builder.pairs.additional_params = [self.x.clone()].into_iter().collect();
+            builder.pairs.update_ranges();
+            builder
+        }
+
+        fn split(
+            &self,
+            root: &Atom,
+            rule: NumeratorFamilySplit,
+            formal_support_symbol: Symbol,
+        ) -> (Vec<Atom>, Vec<Arc<NumeratorDefinition>>) {
+            let mut families = HashMap::from([((self.family, vec![Atom::num(0)]), 0)]);
+            let mut tag_counts = HashMap::from([(self.family, 1)]);
+            EvaluatorStack::factor_disconnected_tensor_families(
+                vec![root.clone()],
+                std::slice::from_ref(&self.definition),
+                &self.builder(),
+                &mut families,
+                &mut tag_counts,
+                symbol!("evaluator_test::formal_support_split_factored"),
+                rule,
+                formal_support_symbol,
+            )
+            .unwrap()
+        }
+    }
+
+    fn term_count(atom: &Atom) -> usize {
+        match atom.as_view() {
+            AtomView::Add(add) => add.get_nargs(),
+            _ => 1,
+        }
+    }
+
+    #[test]
+    fn formal_support_split_reproduces_family_body_with_complete_class_signatures() {
+        test_initialise().unwrap();
+        let fixture = FormalSupportFixture::new();
+        let head = symbol!("evaluator_test::formal_support_classes");
+        let rows = [-1, 1, 2];
+        let root = fixture.root(&rows, &rows);
+        let (atoms, definitions) = fixture.split(&root, NumeratorFamilySplit::FormalSupport, head);
+
+        // Obligation 2: each class lists exactly the formals of its body.
+        let classes = &definitions[1..];
+        assert_eq!(classes.len(), 2);
+        let mut signatures = classes
+            .iter()
+            .map(|class| {
+                assert_eq!(class.lhs.as_fun_view().unwrap().get_symbol(), head);
+                assert_eq!(class.inlining, InliningPolicy::Always);
+                let formals = class
+                    .args
+                    .iter()
+                    .cloned()
+                    .map(Atom::from)
+                    .collect::<Vec<_>>();
+                for formal in [&fixture.s1, &fixture.s2] {
+                    assert_eq!(
+                        formals.contains(formal),
+                        class.rhs.expression().contains(formal)
+                    );
+                }
+                formals
+            })
+            .collect::<Vec<_>>();
+        signatures.sort();
+        let mut expected_signatures = vec![vec![fixture.s1.clone()], vec![fixture.s2.clone()]];
+        expected_signatures.sort();
+        assert_eq!(signatures, expected_signatures);
+
+        // Obligation 3: the rewritten root keeps one term per family call.
+        assert_eq!(atoms.len(), 1);
+        assert_eq!(term_count(&atoms[0]), term_count(&root));
+
+        // Obligation 1: substituting the class bodies restores the original body.
+        let substitute = |atom: &Atom, definitions: &[Arc<NumeratorDefinition>]| {
+            atom.replace_map(|view, _, out| {
+                let AtomView::Fun(call) = view else {
+                    return;
+                };
+                let Some(definition) = definitions.iter().find(|definition| {
+                    let lhs = definition.lhs.as_fun_view().unwrap();
+                    lhs.get_symbol() == call.get_symbol()
+                        && definition
+                            .tags
+                            .iter()
+                            .zip(call.iter())
+                            .all(|(tag, arg)| tag.as_view() == arg)
+                }) else {
+                    return;
+                };
+                **out = definition.rhs.expression().replace_multiple(
+                    definition
+                        .args
+                        .iter()
+                        .cloned()
+                        .map(Atom::from)
+                        .zip(call.iter().skip(definition.tags.len()))
+                        .map(|(formal, arg)| Replacement::new(formal.to_pattern(), arg.to_owned())),
+                );
+            })
+        };
+        assert_eq!(
+            substitute(&atoms[0], classes).expand(),
+            substitute(&root, std::slice::from_ref(&fixture.definition)).expand()
+        );
+    }
+
+    #[test]
+    fn formal_support_split_requires_fewer_projected_calls_and_explicit_setting() {
+        test_initialise().unwrap();
+        let fixture = FormalSupportFixture::new();
+        let head = symbol!("evaluator_test::formal_support_guarded_classes");
+        // Two rows per formal project to 2 + 2 class calls: no fewer than 4 joint calls.
+        let root = fixture.root(&[-1, 1], &[-1, 1]);
+        let (atoms, definitions) = fixture.split(&root, NumeratorFamilySplit::FormalSupport, head);
+        assert_eq!(definitions.len(), 1);
+        assert_eq!(atoms, vec![root]);
+
+        let root = fixture.root(&[-1, 1, 2], &[-1, 1, 2]);
+        let (atoms, definitions) = fixture.split(&root, NumeratorFamilySplit::InterfaceSize, head);
+        assert_eq!(definitions.len(), 1);
+        assert_eq!(atoms, vec![root]);
+    }
+
+    #[test]
+    fn formal_support_split_is_blocked_by_calls_in_two_factors_of_a_product() {
+        test_initialise().unwrap();
+        let fixture = FormalSupportFixture::new();
+        let head = symbol!("evaluator_test::formal_support_self_product_classes");
+        let rows = [-1, 1, 2];
+        let accepted = fixture.root(&rows, &rows);
+        let (_, definitions) = fixture.split(&accepted, NumeratorFamilySplit::FormalSupport, head);
+        assert_eq!(definitions.len(), 3);
+
+        // Both calls would contract the same bridge indices inside one product.
+        let root = &accepted + fixture.call(1, 1) * (1 + fixture.call(-1, 1));
+        let (atoms, definitions) = fixture.split(&root, NumeratorFamilySplit::FormalSupport, head);
+        assert_eq!(definitions.len(), 1);
+        assert_eq!(atoms, vec![root.clone()]);
+
+        let x = 0.5;
+        let expected = fixture.expected(&rows, &rows, x)
+            + FormalSupportFixture::call_value(1, 1, x)
+                * (1.0 + FormalSupportFixture::call_value(-1, 1, x));
+        for rule in [
+            NumeratorFamilySplit::InterfaceSize,
+            NumeratorFamilySplit::FormalSupport,
+        ] {
+            let actual = fixture.evaluate(&root, rule, x);
+            assert!(
+                (actual - expected).abs() <= 1e-12 * expected.abs(),
+                "{rule:?}: actual={actual}, expected={expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn formal_support_split_is_blocked_inside_conditionals_and_powers() {
+        test_initialise().unwrap();
+        let fixture = FormalSupportFixture::new();
+        let head = symbol!("evaluator_test::formal_support_opaque_classes");
+        let rows = [-1, 1, 2];
+        let accepted = fixture.root(&rows, &rows);
+        let conditional = Symbol::IF.call_args([fixture.x.clone(), fixture.call(1, 1), Atom::Zero]);
+        // The tensor network contracts no bridge inside a conditional, and a
+        // power repeats the bridges of its base.
+        for opaque in [
+            conditional.clone(),
+            fixture.call(1, 1).pow(2),
+            fixture.x.pow(fixture.call(1, 1)),
+        ] {
+            let root = &accepted + &opaque;
+            let (atoms, definitions) =
+                fixture.split(&root, NumeratorFamilySplit::FormalSupport, head);
+            assert_eq!(definitions.len(), 1, "{opaque}");
+            assert_eq!(atoms, vec![root], "{opaque}");
+        }
+
+        let root = &accepted + &conditional;
+        let x = 0.5;
+        let expected =
+            fixture.expected(&rows, &rows, x) + FormalSupportFixture::call_value(1, 1, x);
+        for rule in [
+            NumeratorFamilySplit::InterfaceSize,
+            NumeratorFamilySplit::FormalSupport,
+        ] {
+            let actual = fixture.evaluate(&root, rule, x);
+            assert!(
+                (actual - expected).abs() <= 1e-12 * expected.abs(),
+                "{rule:?}: actual={actual}, expected={expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn formal_support_classes_keep_their_inlining_beside_an_equal_opaque_family() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::closed_classes_family");
+        let s1 = Atom::var(symbol!("evaluator_test::closed_classes_s1"));
+        let s2 = Atom::var(symbol!("evaluator_test::closed_classes_s2"));
+        let x = Atom::var(symbol!("evaluator_test::closed_classes_x"));
+        let g = |a: i64, b: i64| {
+            function!(
+                spenso::network::library::symbolic::ETS.metric,
+                function!(symbol!("spenso::mink"), 4, a),
+                function!(symbol!("spenso::mink"), 4, b)
+            )
+        };
+        let pad = (1..=80).fold(Atom::Zero, |acc, k| acc + x.pow(k));
+        // Two closed classes; the first equals the body of the opaque family 1.
+        let first = (&s1 * g(501, 502) + &pad * g(501, 502)) * g(502, 501);
+        let second = (&s2 * g(503, 504) + 2 * &pad * g(503, 504)) * g(504, 503);
+        let definition = |tag: i64, rhs: Atom, args: &[&Atom]| {
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Never,
+                    is_alias: false,
+                    lhs: FunctionBuilder::new(family)
+                        .add_arg(Atom::num(tag))
+                        .add_args(args.iter().copied())
+                        .finish(),
+                    rhs,
+                    tags: vec![Atom::num(tag)],
+                    args: args
+                        .iter()
+                        .map(|arg| Indeterminate::try_from((*arg).clone()).unwrap())
+                        .collect(),
+                })
+                .unwrap(),
+            )
+        };
+        let definitions = [
+            definition(0, &first * &second, &[&s1, &s2]),
+            definition(1, first, &[&s1]),
+        ];
+        let rows = [-1i64, 1, 2];
+        let mut root = Atom::Zero;
+        for &a in &rows {
+            for &b in &rows {
+                root += Atom::num(a + 3 * b + 7) * function!(family, 0, a, b);
+            }
+            root += function!(family, 1, a);
+        }
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [x].into_iter().collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings {
+            numerator_family_split: NumeratorFamilySplit::FormalSupport,
+            ..Default::default()
+        };
+        let (_, prepared) = EvaluatorStack::preprocess_numerator_families(
+            &[root],
+            &builder,
+            &definitions,
+            &settings,
+            symbol!("evaluator_test::closed_classes_scalar"),
+            InliningPolicy::Never,
+        )
+        .unwrap();
+        // The classes follow the two original families. Each class lowers its
+        // own inlined body instead of rebinding the opaque family 1.
+        let policies = |family_index: i64| {
+            prepared
+                .reps
+                .iter()
+                .filter(|rep| rep.tags.first() == Some(&Atom::num(family_index)))
+                .map(|rep| rep.inlining)
+                .collect::<Vec<_>>()
+        };
+        let reps = prepared
+            .reps
+            .iter()
+            .map(|rep| format!("{:?} {:?}", rep.tags, rep.inlining))
+            .collect::<Vec<_>>();
+        assert!(
+            !policies(1).is_empty()
+                && policies(1)
+                    .iter()
+                    .all(|&policy| policy == InliningPolicy::Never),
+            "{reps:#?}"
+        );
+        for class in [2, 3] {
+            let class_policies = policies(class);
+            assert!(
+                !class_policies.is_empty()
+                    && class_policies
+                        .iter()
+                        .all(|&policy| policy == InliningPolicy::Always),
+                "class {class}: {reps:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn formal_support_split_attaches_formal_free_block_through_metrics() {
+        test_initialise().unwrap();
+        let s1 = Atom::var(symbol!("evaluator_test::metric_bridge_s1"));
+        let s2 = Atom::var(symbol!("evaluator_test::metric_bridge_s2"));
+        let x = Atom::var(symbol!("evaluator_test::metric_bridge_x"));
+        let mink = |id: i64| function!(symbol!("spenso::mink"), 4, id);
+        let bis = |id: i64| function!(symbol!("spenso::bis"), 4, id);
+        let g =
+            |a: &Atom, b: &Atom| function!(spenso::network::library::symbolic::ETS.metric, a, b);
+        let [m1, m2, k1, k2, i, j] = [401, 402, 403, 404, 405, 406].map(mink);
+        let [b1, b2] = [411, 412].map(bis);
+        let factors = [
+            &s1 * g(&m1, &m2) + &x * g(&m1, &m2),
+            &s2 * g(&m2, &m1) * g(&k1, &k2) + &x * g(&m2, &m1) * g(&k2, &k1),
+            // A formal-free trace that reaches the s2 class only through the
+            // two propagator metrics below.
+            gamma_tensor(b1.clone(), b2.clone(), i.clone()),
+            gamma_tensor(b2, b1, j.clone()),
+            g(&i, &k1),
+            g(&j, &k2),
+        ];
+        let views = factors.iter().map(Atom::as_view).collect::<Vec<_>>();
+        let factor_slots = factors
+            .iter()
+            .map(|factor| {
+                let mut slots = Vec::new();
+                factor.as_view().visitor(&mut |part| {
+                    if let Ok(slot) = Slot::<LibraryRep, AbstractIndex>::try_from(part) {
+                        slots.push(slot);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                slots
+            })
+            .collect::<Vec<_>>();
+        let tensor_indices = (0..factors.len()).collect::<Vec<_>>();
+        let formal_args = [s1, s2];
+        let no_slots = HashSet::new();
+        let split = FormalSupportFactors {
+            factors: &views,
+            factor_slots: &factor_slots,
+            tensor_indices: &tensor_indices,
+            formal_args: &formal_args,
+            ports: &no_slots,
+            reserved: &no_slots,
+            definition_slot_counts: &HashMap::new(),
+        }
+        .split()
+        .unwrap();
+
+        // Attaching the trace to the s1 class would bridge it through both
+        // metrics and exceed the class interface bound.
+        assert!(split.bridge_metrics.is_empty());
+        assert_eq!(split.bridge_components, 16);
+        let trace_class = split
+            .classes
+            .iter()
+            .position(|class| class.expression().contains_symbol(AGS.gamma))
+            .unwrap();
+        assert_eq!(split.class_formals[trace_class], vec![1]);
+    }
+
+    #[test]
+    fn formal_support_split_preserves_values_in_double_and_quad_precision() {
+        test_initialise().unwrap();
+        let fixture = FormalSupportFixture::new();
+        let rows = [-1, 1, 2];
+        let root = fixture.root(&rows, &rows);
+        let builder = fixture.builder();
+        let xv = 0.5;
+        let expected = fixture.expected(&rows, &rows, xv);
+        for rule in [
+            NumeratorFamilySplit::InterfaceSize,
+            NumeratorFamilySplit::FormalSupport,
+        ] {
+            for inlining in [InliningPolicy::Never, InliningPolicy::Always] {
+                let settings = EvaluatorSettings {
+                    numerator_family_split: rule,
+                    ..Default::default()
+                };
+                let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+                    std::slice::from_ref(&root),
+                    &builder,
+                    std::slice::from_ref(&fixture.definition),
+                    &settings,
+                    symbol!("evaluator_test::formal_support_scalar"),
+                    inlining,
+                )
+                .unwrap();
+                let mut evaluator = GenericEvaluator::new_from_builder(
+                    atoms,
+                    &prepared,
+                    None,
+                    settings.optimization_settings(),
+                    &settings,
+                )
+                .unwrap();
+                let double =
+                    <f64 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&[
+                        Complex::new_re(F(xv)),
+                    ]);
+                assert!(
+                    (double.re.0 - expected).abs() <= 1e-12 * expected.abs(),
+                    "{rule:?} {inlining:?}: actual={}, expected={expected}",
+                    double.re.0
+                );
+                let quad =
+                    <f128 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&[
+                        Complex::new_re(F::<f128>::from_f64(xv)),
+                    ]);
+                assert!(
+                    (quad.re.to_f64() - expected).abs() <= 1e-12 * expected.abs(),
+                    "{rule:?} {inlining:?}: quad={}, expected={expected}",
+                    quad.re.to_f64()
+                );
+            }
+        }
     }
 
     #[test]
