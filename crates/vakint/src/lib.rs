@@ -45,7 +45,7 @@ use std::{
     process::{Command, ExitStatus, Stdio},
     slice,
     sync::{
-        Arc, LazyLock, Mutex,
+        Arc, LazyLock, Mutex, RwLock,
         atomic::{AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -1928,6 +1928,14 @@ impl EvaluationMethod {
         numerator: AtomView,
         integral_specs: &ReplacementRules,
     ) -> Result<Atom, VakintError> {
+        // Analytic backends are deterministic functions of the canonical
+        // integral, its scalar kernel and the settings, so a kernel repeated
+        // across forest nodes and graphs is evaluated once. Numerical pySecDec
+        // results are never shared.
+        let key = KernelCache::key(self, settings, numerator, integral_specs);
+        if let Some(cached) = key.as_ref().and_then(|key| vakint.kernel_cache.get(key)) {
+            return Ok(cached);
+        }
         let result = match self {
             EvaluationMethod::AlphaLoop(opts) => {
                 vakint.alphaloop_evaluate(settings, numerator, integral_specs, opts)
@@ -1945,7 +1953,11 @@ impl EvaluationMethod {
         // Scalar kernels contain only real integral arguments and opaque
         // coefficient symbols. Complex user functions are restored afterward,
         // preserving their original branches in both tensor-projection modes.
-        Ok(simplify_real(result.as_view()))
+        let result = simplify_real(result.as_view());
+        if let Some(key) = key {
+            vakint.kernel_cache.insert(key, result.clone());
+        }
+        Ok(result)
     }
 }
 
@@ -2383,6 +2395,66 @@ impl From<Pattern> for FullPattern {
 pub struct Vakint {
     /// Supported topology registry used for matching, canonicalization, and evaluation.
     pub topologies: Topologies,
+    /// Analytic scalar-kernel results shared by all clones of this instance.
+    kernel_cache: KernelCache,
+}
+
+/// Thread-safe memo of analytic scalar-kernel evaluations.
+///
+/// The key is the exact text of everything an analytic backend reads: the
+/// method and its options, the settings (except the backend list and the
+/// scratch-directory handling, which select or host a backend but never change
+/// an analytic result), the canonical replacement rules and the kernel.
+#[derive(Clone, Default)]
+struct KernelCache(Arc<RwLock<HashMap<String, Atom>>>);
+
+impl KernelCache {
+    fn key(
+        method: &EvaluationMethod,
+        settings: &VakintSettings,
+        numerator: AtomView,
+        integral_specs: &ReplacementRules,
+    ) -> Option<String> {
+        if matches!(method, EvaluationMethod::PySecDec(_)) {
+            return None;
+        }
+        let mut settings = settings.clone();
+        settings.evaluation_order = EvaluationOrder(Vec::new());
+        settings.clean_tmp_dir = true;
+        settings.temporary_directory = None;
+        Some(format!(
+            "{method:?}\n{settings:?}\n{integral_specs}\n{}",
+            numerator.to_canonical_string()
+        ))
+    }
+
+    fn get(&self, key: &str) -> Option<Atom> {
+        self.0
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(key)
+            .cloned()
+    }
+
+    fn insert(&self, key: String, value: Atom) {
+        self.0
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, value);
+    }
+}
+
+impl fmt::Debug for KernelCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let entries = self
+            .0
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len();
+        f.debug_struct("KernelCache")
+            .field("entries", &entries)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4484,7 +4556,10 @@ impl Vakint {
 
         let topologies = Topologies::generate_topologies()?;
 
-        Ok(Vakint { topologies })
+        Ok(Vakint {
+            topologies,
+            kernel_cache: KernelCache::default(),
+        })
     }
 
     pub fn validate_settings(&self, settings: &VakintSettings) -> Result<(), VakintError> {

@@ -30,6 +30,7 @@ use linnet::half_edge::subgraph::{
     Inclusion, InternalSubGraph, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps,
 };
 use linnet::half_edge::{HedgeGraph, NoData, NodeIndex};
+use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
 use symbolica::atom::{Atom, AtomCore, FunctionBuilder};
@@ -1278,6 +1279,49 @@ impl Forests {
         })
     }
 
+    /// Group the topological order into dependency waves.
+    ///
+    /// A node's wave is one more than the latest wave among the forest nodes
+    /// whose stored values `compute_4d_for_node` reads: the unique 4D parent
+    /// of a Taylor step, or the disconnected components of a disjoint union.
+    /// Nodes of one wave never read each other's values, so each wave can be
+    /// computed concurrently while the topological order inside it is kept.
+    fn dependency_waves(&self) -> Result<Vec<Vec<(usize, NodeIndex)>>> {
+        let order = self.graph.topo_sort_kahn(DirectionBasis::Underlying)?;
+        let mut wave_of = AHashMap::<NodeIndex, usize>::with_capacity(order.len());
+        let mut waves = Vec::<Vec<(usize, NodeIndex)>>::new();
+        for (position, node) in order.into_iter().enumerate() {
+            let dependencies = if self.graph[node].key.is_empty() {
+                Vec::new()
+            } else if self.graph.is_disjoint_union(node) {
+                self.disconnected_component_nodes(node)?
+            } else {
+                self.graph
+                    .unique_parent(node)
+                    .map(|(parent, _)| vec![parent])
+                    .unwrap_or_default()
+            };
+            let wave = dependencies
+                .iter()
+                .map(|dependency| {
+                    wave_of.get(dependency).map(|wave| wave + 1).ok_or_else(|| {
+                        eyre!(
+                            "{} depends on {}, which is not ordered before it",
+                            self.graph[node],
+                            self.graph[*dependency]
+                        )
+                    })
+                })
+                .try_fold(0, |latest, wave| wave.map(|wave| latest.max(wave)))?;
+            wave_of.insert(node, wave);
+            if waves.len() <= wave {
+                waves.resize_with(wave + 1, Vec::new);
+            }
+            waves[wave].push((position, node));
+        }
+        Ok(waves)
+    }
+
     pub fn integrate(
         &mut self,
         graph: &Graph,
@@ -1285,47 +1329,56 @@ impl Forests {
         vakint: &Vakint,
         settings: &UVgenerationSettings,
     ) -> Result<()> {
-        for (order, nidx) in self
-            .graph
-            .topo_sort_kahn(DirectionBasis::Underlying)?
-            .into_iter()
-            .enumerate()
-        {
-            debug!(order, nidx=%nidx, key=%self.graph[nidx], "Computing hedge-poset 4D term");
-            let operation = self.graph[nidx].clone();
-            let node_started = std::time::Instant::now();
-            let (local_4d, integrated) =
-                self.compute_4d_for_node(nidx, graph, model, vakint, settings)?;
-            let node_elapsed = node_started.elapsed();
-            let cover = operation
-                .covers()
-                .unwrap_or_else(|| self.graph.empty_subgraph())
-                .string_label();
-            let source = self.source_spinney(nidx).filter().string_label();
-            debug_tags!(#generation, #uv, #integrated, #graph, #term, #inspect, #profile, #summary;
-                stage = "hedge_poset_4d_node_done",
-                graph_name = %graph.name,
-                empty_history = operation.key.is_empty(),
-                elapsed_ms = node_elapsed.as_secs_f64() * 1000.0,
-                finished_unix_milliseconds = u64::try_from(
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)?
-                        .as_millis(),
-                )?,
-                order,
-                node_index = %nidx,
-                forest_term = %operation,
-                cover = %cover,
-                source = %source,
-                is_union = self.graph.is_disjoint_union(nidx),
-                log.local_4d = local_4d.atom().expression(),
-                log.integrated_pole = integrated.physical_pole()?.expression(),
-                log.integrated_finite = integrated.physical_finite_counterterm()?.expression(),
-                "Computed hedge-poset 4D node"
-            );
-            let computed = self.compute_store.entry(operation).or_default();
-            computed.local_4d = Some(local_4d);
-            computed.integrated = Some(integrated);
+        // Nodes of one dependency wave are independent, so they are computed
+        // on the ambient Rayon pool (the generation pool's core budget). The
+        // results are collected in topological order and stored sequentially,
+        // which keeps the compute store, the logs and any reported error
+        // identical to the sequential traversal.
+        for wave in self.dependency_waves()? {
+            let this = &*self;
+            let computed = wave
+                .par_iter()
+                .map(|&(order, nidx)| {
+                    debug!(order, nidx=%nidx, key=%this.graph[nidx], "Computing hedge-poset 4D term");
+                    let node_started = Instant::now();
+                    let result = this.compute_4d_for_node(nidx, graph, model, vakint, settings);
+                    (order, nidx, node_started.elapsed(), result)
+                })
+                .collect::<Vec<_>>();
+
+            for (order, nidx, node_elapsed, result) in computed {
+                let (local_4d, integrated) = result?;
+                let operation = self.graph[nidx].clone();
+                let cover = operation
+                    .covers()
+                    .unwrap_or_else(|| self.graph.empty_subgraph())
+                    .string_label();
+                let source = self.source_spinney(nidx).filter().string_label();
+                debug_tags!(#generation, #uv, #integrated, #graph, #term, #inspect, #profile, #summary;
+                    stage = "hedge_poset_4d_node_done",
+                    graph_name = %graph.name,
+                    empty_history = operation.key.is_empty(),
+                    elapsed_ms = node_elapsed.as_secs_f64() * 1000.0,
+                    finished_unix_milliseconds = u64::try_from(
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)?
+                            .as_millis(),
+                    )?,
+                    order,
+                    node_index = %nidx,
+                    forest_term = %operation,
+                    cover = %cover,
+                    source = %source,
+                    is_union = self.graph.is_disjoint_union(nidx),
+                    log.local_4d = local_4d.atom().expression(),
+                    log.integrated_pole = integrated.physical_pole()?.expression(),
+                    log.integrated_finite = integrated.physical_finite_counterterm()?.expression(),
+                    "Computed hedge-poset 4D node"
+                );
+                let computed = self.compute_store.entry(operation).or_default();
+                computed.local_4d = Some(local_4d);
+                computed.integrated = Some(integrated);
+            }
         }
 
         Ok(())
