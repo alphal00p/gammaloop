@@ -308,10 +308,23 @@ pub(crate) mod shadow {
         ) -> Result<CanonicalPrecision> {
             let sample = canonical_sample(loop_momenta, settings)?;
             let overlaps = with_context(model, settings, |context| {
-                self.prepare_physical_overlaps(&sample, CanonicalPrecision::Guarded, context)
-            })?
-            .expect("a cross section owns physical overlaps");
+                self.solve_physical_overlaps(&sample, CanonicalPrecision::Guarded, context)
+            })?;
             Ok(overlaps.precision())
+        }
+
+        /// Whether an evaluation at this point prepares overlaps at canonical precision.
+        pub(crate) fn needs_physical_overlaps(
+            &mut self,
+            loop_momenta: &[ThreeMomentum<F<f64>>],
+            model: &Model,
+            settings: &RuntimeSettings,
+        ) -> Result<bool> {
+            let sample = canonical_sample(loop_momenta, settings)?;
+            with_context(model, settings, |context| {
+                self.prepare_physical_overlaps(&sample, CanonicalPrecision::Full, context)
+            })
+            .map(|overlaps| overlaps.is_some())
         }
     }
 }

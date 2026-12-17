@@ -1771,6 +1771,16 @@ impl LUCounterTerm {
         self.active_cut_groups[cut_group_id]
     }
 
+    /// Whether generation left any threshold counterterm active. Without one no
+    /// overlap center can enter the integrand, at any kinematic point.
+    pub(crate) fn has_active_thresholds(&self) -> bool {
+        self.active_left_thresholds
+            .iter()
+            .flatten()
+            .chain(self.active_right_thresholds.iter().flatten())
+            .any(|&active| active)
+    }
+
     pub(crate) fn compile(
         &mut self,
         path: impl AsRef<Path>,

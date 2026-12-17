@@ -1637,6 +1637,37 @@ impl CrossSectionGraphTerm {
         Ok(())
     }
 
+    fn solve_physical_overlaps(
+        &mut self,
+        sample: &MomentumSample<ArbPrec>,
+        precision: CanonicalPrecision,
+        mut context: GraphTermEvaluationContext<'_, '_, ArbPrec>,
+    ) -> Result<CanonicalOverlaps> {
+        // Selectors read the complete canonical event, which only the full pass provides.
+        let has_selectors = context
+            .event_processing_runtime
+            .as_deref()
+            .is_some_and(|runtime| runtime.has_selectors());
+        let guarded = (precision == CanonicalPrecision::Guarded && !has_selectors)
+            .then(|| self.guarded_canonical_geometry(sample, context.model, context.settings))
+            .flatten();
+        let (geometry, precision) = match guarded {
+            Some(geometry) => (geometry, CanonicalPrecision::Guarded),
+            None => (
+                self.full_canonical_geometry(sample, &mut context)?,
+                CanonicalPrecision::Full,
+            ),
+        };
+        self.counterterm.solve_canonical_overlaps(
+            geometry,
+            precision,
+            &self.graph,
+            &self.lmbs,
+            context.settings,
+            context.rotation,
+        )
+    }
+
     fn generate_event_for_cut<T: FloatLike>(
         &self,
         event_context: CutEventGenerationContext<'_>,
@@ -2800,32 +2831,14 @@ impl GraphTerm for CrossSectionGraphTerm {
         &mut self,
         sample: &MomentumSample<ArbPrec>,
         precision: CanonicalPrecision,
-        mut context: GraphTermEvaluationContext<'_, '_, ArbPrec>,
+        context: GraphTermEvaluationContext<'_, '_, ArbPrec>,
     ) -> Result<Option<CanonicalOverlaps>> {
-        // Selectors read the complete canonical event, which only the full pass provides.
-        let has_selectors = context
-            .event_processing_runtime
-            .as_deref()
-            .is_some_and(|runtime| runtime.has_selectors());
-        let guarded = (precision == CanonicalPrecision::Guarded && !has_selectors)
-            .then(|| self.guarded_canonical_geometry(sample, context.model, context.settings))
-            .flatten();
-        let (geometry, precision) = match guarded {
-            Some(geometry) => (geometry, CanonicalPrecision::Guarded),
-            None => (
-                self.full_canonical_geometry(sample, &mut context)?,
-                CanonicalPrecision::Full,
-            ),
-        };
-        self.counterterm
-            .solve_canonical_overlaps(
-                geometry,
-                precision,
-                &self.graph,
-                &self.lmbs,
-                context.settings,
-                context.rotation,
-            )
+        // Overlap centers are the only product of this pass. Cut roots and selector
+        // decisions are established again by the native evaluation.
+        if !self.counterterm.has_active_thresholds() {
+            return Ok(None);
+        }
+        self.solve_physical_overlaps(sample, precision, context)
             .map(Some)
     }
 
@@ -3433,7 +3446,9 @@ impl GraphTerm for CrossSectionGraphTerm {
             });
         }
 
-        let shared_overlaps = if context.settings.subtraction.disable_threshold_subtraction {
+        let shared_overlaps = if context.settings.subtraction.disable_threshold_subtraction
+            || !self.counterterm.has_active_thresholds()
+        {
             ti_vec![None; self.cut_group_data.cut_groups.len()]
         } else {
             let deferred_points = deferred_cut_evaluations

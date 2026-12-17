@@ -2465,6 +2465,34 @@ fn conditional_cut_sampling_preserves_both_sides_and_raised_sum() {
                     },
                     false,
                 ).unwrap();
+                // Without an active threshold the subtracted integrand needs no
+                // canonical geometry and is the bare one, bit for bit.
+                let mut inactive = integrand.clone();
+                let settings = inactive.get_settings().clone();
+                let momenta = to_loops(&mapped.raw_coordinates).0;
+                let ProcessIntegrand::CrossSection(cross_section) = &mut inactive else {
+                    unreachable!("the fixture is a cross section")
+                };
+                let term = &mut cross_section.data.graph_terms[0];
+                assert!(term.counterterm.has_active_thresholds());
+                assert!(term.needs_physical_overlaps(&momenta, &model, &settings).unwrap());
+                for active in term.counterterm.active_left_thresholds.iter_mut().flatten()
+                    .chain(term.counterterm.active_right_thresholds.iter_mut().flatten())
+                {
+                    *active = false;
+                }
+                assert!(!term.counterterm.has_active_thresholds());
+                assert!(!term.needs_physical_overlaps(&momenta, &model, &settings).unwrap());
+                let unsubtracted = inactive.evaluate_momentum_configuration(
+                    &model,
+                    &MomentumSpaceEvaluationInput {
+                        loop_momenta: momenta,
+                        integrator_weight: F(1.0), graph_id: Some(0), group_id: None,
+                        orientation: None, channel_id: None,
+                    },
+                    false,
+                ).unwrap();
+                assert_eq!(unsubtracted.integrand_result, bare.integrand_result);
                 let selected = ct_off.evaluate_samples_raw(
                     EvaluationTarget::Physical(&model),
                     &[Sample::Discrete(F(1.0), 0, Some(Box::new(Sample::Discrete(
