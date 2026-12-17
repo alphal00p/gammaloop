@@ -1,4 +1,5 @@
 mod fixed_frame_regressions;
+mod ndr;
 
 use insta::assert_snapshot;
 use spenso::network::StructureLessDisplay;
@@ -453,6 +454,128 @@ fn gamma5_trace_pair_reduces_to_ordinary_trace() {
     );
 
     assert_snapshot!(crate::tensor::SymbolicTensor::infer((expr).as_atom_view().to_owned()).unwrap().simplify_algebra(&crate::tensor::AlgebraSettings { gamma: Some(crate::dirac::GammaSimplifySettings::default()), epsilon: true, ..Default::default() }).unwrap().contract(crate::tensor::ContractSettings { collect_chains: false, collect_traces: false, ..Default::default() }).unwrap().into_expression().to_bare_ordered_string(), @"4*g(mink(4,mu),mink(4,nu))");
+}
+
+/// Simplifies with the given gamma settings and prints the bare result.
+fn gamma_simplification(expr: Atom, settings: GammaSimplifySettings) -> String {
+    crate::tensor::SymbolicTensor::infer(expr)
+        .unwrap()
+        .simplify_algebra(&crate::tensor::AlgebraSettings {
+            gamma: Some(settings),
+            epsilon: true,
+            ..Default::default()
+        })
+        .unwrap()
+        .contract(crate::tensor::ContractSettings {
+            collect_chains: false,
+            collect_traces: false,
+            ..Default::default()
+        })
+        .unwrap()
+        .into_expression()
+        .to_bare_ordered_string()
+}
+
+#[test]
+fn gamma5_trace_pair_does_not_cross_symbolic_dimension_gammas() {
+    let r = test_initialize();
+    // Moving gamma5 through gamma(mink(d)) would select a prescription: the
+    // anticommuting one gives -4 g, while gamma5 commutes with the part of
+    // the gamma outside four dimensions in the 't Hooft-Veltman scheme.
+    let expr = trace!(
+        r.bis4.to_symbolic([]),
+        gamma5!(),
+        gamma!(slot!(r.mink_d, mu)),
+        gamma5!(),
+        gamma!(slot!(r.mink_d, nu)),
+    );
+
+    assert_snapshot!(gamma_simplification(expr.as_atom_view().to_owned(), GammaSimplifySettings::default()), @"trace(bis(4),cyclic(gamma(in,out,mink(d,mu)),gamma5(in,out),gamma(in,out,mink(d,nu)),gamma5(in,out)))");
+}
+
+#[test]
+fn gamma5_trace_pair_crosses_symbolic_dimension_gammas_on_request() {
+    let r = test_initialize();
+    let expr = trace!(
+        r.bis4.to_symbolic([]),
+        gamma5!(),
+        gamma!(slot!(r.mink_d, mu)),
+        gamma5!(),
+        gamma!(slot!(r.mink_d, nu)),
+    );
+
+    assert_snapshot!(gamma_simplification(expr.as_atom_view().to_owned(), GammaSimplifySettings::default().with_scheme(GammaScheme::AnticommutingGamma5Pairs)), @"-4*g(mink(d,mu),mink(d,nu))");
+}
+
+#[test]
+fn gamma5_trace_pair_crosses_only_four_dimensional_gammas() {
+    let r = test_initialize();
+    // One arc between the two gamma5 holds a four-dimensional gamma and the
+    // other a gamma of symbolic dimension. Only the first may be crossed,
+    // whichever gamma5 the word is written from.
+    let written_from_symbolic_arc = trace!(
+        r.bis4.to_symbolic([]),
+        gamma5!(),
+        gamma!(slot!(r.mink_d, mu)),
+        gamma5!(),
+        gamma!(slot!(r.mink4, nu)),
+    );
+    let written_from_four_dimensional_arc = trace!(
+        r.bis4.to_symbolic([]),
+        gamma5!(),
+        gamma!(slot!(r.mink4, nu)),
+        gamma5!(),
+        gamma!(slot!(r.mink_d, mu)),
+    );
+
+    let reduced = gamma_simplification(
+        written_from_symbolic_arc.as_atom_view().to_owned(),
+        GammaSimplifySettings::default(),
+    );
+    assert_eq!(
+        reduced,
+        gamma_simplification(
+            written_from_four_dimensional_arc.as_atom_view().to_owned(),
+            GammaSimplifySettings::default(),
+        )
+    );
+    assert_snapshot!(reduced, @"-1*trace(bis(4),cyclic(gamma(in,out,mink(4,nu)),gamma(in,out,mink(d,mu))))");
+}
+
+#[test]
+fn gamma5_trace_pair_keeps_the_sign_of_an_even_four_dimensional_arc() {
+    let r = test_initialize();
+    let written_from_symbolic_arc = trace!(
+        r.bis4.to_symbolic([]),
+        gamma5!(),
+        gamma!(slot!(r.mink_d, mu)),
+        gamma!(slot!(r.mink_d, nu)),
+        gamma5!(),
+        gamma!(slot!(r.mink4, rho)),
+        gamma!(slot!(r.mink4, sigma)),
+    );
+    let written_from_four_dimensional_arc = trace!(
+        r.bis4.to_symbolic([]),
+        gamma5!(),
+        gamma!(slot!(r.mink4, rho)),
+        gamma!(slot!(r.mink4, sigma)),
+        gamma5!(),
+        gamma!(slot!(r.mink_d, mu)),
+        gamma!(slot!(r.mink_d, nu)),
+    );
+
+    let reduced = gamma_simplification(
+        written_from_symbolic_arc.as_atom_view().to_owned(),
+        GammaSimplifySettings::default(),
+    );
+    assert_eq!(
+        reduced,
+        gamma_simplification(
+            written_from_four_dimensional_arc.as_atom_view().to_owned(),
+            GammaSimplifySettings::default(),
+        )
+    );
+    assert_snapshot!(reduced, @"trace(bis(4),cyclic(gamma(in,out,mink(4,rho)),gamma(in,out,mink(4,sigma)),gamma(in,out,mink(d,mu)),gamma(in,out,mink(d,nu))))");
 }
 
 #[test]
@@ -2314,4 +2437,36 @@ fn charge_conjugation_multiword_requires_every_factor_to_be_known_and_four_dimen
             word
         );
     }
+}
+
+#[test]
+fn anticommuting_gamma5_pairs_does_not_reduce_odd_gamma5_trace_across_d() {
+    let r = test_initialize();
+    let word = trace!(
+        r.bis4.to_symbolic([]),
+        gamma5!(),
+        gamma!(slot!(r.mink_d, mu)),
+        gamma5!(),
+        gamma!(slot!(r.mink_d, nu)),
+        gamma5!(),
+        gamma!(slot!(r.mink_d, rho)),
+    );
+    let settings = crate::tensor::AlgebraSettings {
+        gamma: Some(
+            GammaSimplifySettings::default().with_scheme(GammaScheme::AnticommutingGamma5Pairs),
+        ),
+        ..Default::default()
+    };
+    let reduced = crate::tensor::SymbolicTensor::infer(word.clone())
+        .unwrap()
+        .simplify_algebra(&settings)
+        .unwrap()
+        .contract(crate::tensor::ContractSettings {
+            collect_chains: false,
+            collect_traces: false,
+            ..Default::default()
+        })
+        .unwrap()
+        .into_expression();
+    assert_eq!(reduced, word);
 }

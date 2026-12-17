@@ -192,6 +192,7 @@ fn contracted_sixteen_unsupported_coefficients_keep_atom_fallback() {
         let result = DiracSimplifier {
             settings: &settings,
             output: trace_kernel::TraceOutput::Expanded,
+            facts: None,
         }
         .evaluate_terminal_trace::<false>(input.as_view())
         .map(|(expression, _)| expression)

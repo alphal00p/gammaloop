@@ -1,12 +1,13 @@
 //! Preserve tensor binding scopes while scalar expansion distributes terms.
 use super::{ExplicitIndexOccurrences, PortRewriteState};
-use crate::tensor::SymbolicTensor;
-use crate::tensor::inference::InterfaceInference;
+use crate::shorthands::bracket::BracketNormalizer;
+use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
 use crate::tensor::network::RenamedLeafPorts;
+use crate::tensor::{SymbolicTensor, TensorProofs};
 use ahash::{AHashMap, AHashSet};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
-use spenso::structure::partial::PartialStructure;
+use spenso::structure::partial::{PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, RepName};
 use spenso::structure::slot::{IsAbstractSlot, Slot, SlotMatcher};
 use std::borrow::Cow;
@@ -325,6 +326,98 @@ impl<'a, F: FnMut() -> AbstractIndex> FreshDummies<'a, F> {
 }
 
 impl ExplicitIndexOccurrences {
+    /// Raise a rewritten tensor base without sharing its internal sums between
+    /// copies. Ports exported by the base retain their names and contract across
+    /// the power. The original scalar boundary keeps closed powers compact.
+    ///
+    /// `facts` are the producer's retained facts for its admitted source. They
+    /// supply the base boundary and the declared ports of leaves whose copies
+    /// are renamed, and receive the renamed leaves' facts. Raw syntax without an
+    /// admitted source reads both from the written arguments.
+    pub(crate) fn rewritten_power(
+        original: AtomView<'_>,
+        rewritten: Atom,
+        exponent: AtomView<'_>,
+        facts: Option<&TensorProofs>,
+        fresh: &mut impl FnMut() -> AbstractIndex,
+    ) -> Result<Atom, TensorInferenceError> {
+        let mut slots = SlotMatcher::default();
+        let boundary = match facts {
+            Some(facts) => facts.inspect_interface(original).ok_or_else(|| {
+                TensorInferenceError::invalid(format!(
+                    "power base `{original}` has no retained tensor interface"
+                ))
+            })?,
+            None => InterfaceInference::replacement_interface(original)?,
+        };
+        if boundary.logical_slots().is_empty() {
+            return Ok(Self::scalar_scope(rewritten, &boundary, facts).pow(exponent));
+        }
+        let Ok(multiplicity @ (-2 | 2)) = i64::try_from(exponent) else {
+            // Admission lowers automatic tensor powers before a rewrite. A
+            // raw higher power of explicitly indexed data inside an opaque
+            // argument has no established pairing.
+            return Err(TensorInferenceError::invalid(format!(
+                "cannot contract the open tensor `{original}` at exponent `{exponent}` without an established pairing"
+            )));
+        };
+        let base = rewritten.as_view();
+        let exported = Self::from_atom(base, &mut slots);
+        let mut bound = Self::written_slots(base, &mut slots);
+        bound.retain(|slot| exported.count(*slot) != 1);
+        let square = if bound.is_empty() {
+            rewritten.pow(2)
+        } else {
+            let leaves = facts.map_or_else(RenamedLeafPorts::default, RenamedLeafPorts::new);
+            let mut dummies = FreshDummies::new(fresh, leaves);
+            let square = Atom::mul_many(
+                (0..2)
+                    .map(|_| Self::renamed(base, &bound, &mut slots, &mut dummies))
+                    .collect::<Vec<_>>(),
+            );
+            if let Some(facts) = facts {
+                dummies.into_leaf_ports().retain(square.as_view(), facts)?;
+            }
+            square
+        };
+        if multiplicity == -2 {
+            // Take the reciprocal of the contracted scalar. A raw negative
+            // power of its product would invert its individual tensor factors.
+            let scalar = PartialStructure::from_logical_slots([]);
+            Ok(Self::scalar_scope(square, &scalar, facts).pow(-1))
+        } else {
+            Ok(square)
+        }
+    }
+
+    /// Scope a closed scalar for a power. A producer publishes the boundary of
+    /// the new scope and its payload, which later observation reads as a region.
+    fn scalar_scope(
+        value: Atom,
+        boundary: &PartialStructure,
+        facts: Option<&TensorProofs>,
+    ) -> Atom {
+        // Later contractions keep only normalized scopes, which can move a
+        // coefficient out of the bracket. Publish the scopes in that form.
+        let scoped = BracketNormalizer::normalize(
+            SymbolicTensor::<PartialStructure>::scalar_power_expression(value, None).as_view(),
+        );
+        if let Some(facts) = facts {
+            facts.retain_boundary(scoped.as_view(), boundary);
+            scoped.visitor(&mut |node| {
+                let AtomView::Fun(bracket) = node else {
+                    return true;
+                };
+                if bracket.get_symbol() == SPENSO_TAG.bracket && bracket.get_nargs() == 1 {
+                    facts.retain_boundary(node, boundary);
+                    facts.retain_boundary(bracket.get(0), boundary);
+                }
+                false
+            });
+        }
+        scoped
+    }
+
     /// Keep each closed scope which an expansion distributes in its own factors.
     ///
     /// A sum binds its internal pairs, so the same name may also occur in a
