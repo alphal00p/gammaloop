@@ -2123,16 +2123,14 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 27` currently).
-- Version 27 combines version-26 tensor archive v3 (native composite tensor
-  dimensions such as `Nc^2-1` and producer-scoped private indices in place of
-  the retired topology-local UV index family) and the version-24 fixed on-shell
-  graph layout with staged generation requests, checked graph numerator data
-  and amplitude left/right symmetrization (process layout 5). Field-class search
-  belongs to execution-only `Run` settings. States through version 26 are
-  incompatible predecessors and are rejected before model parsing, Symbolica
-  import or process decoding; regenerate states from their run cards or source
-  recipes.
+- State format is versioned with `state_manifest.toml` (`version = 28` currently).
+- Version 28 adds `os_soft_carrier_edges` to `LmbMultiChannelingSetup` on top of
+  version 27's tensor archive v3, fixed on-shell graph layout, staged generation
+  requests, checked graph numerator data, and amplitude left/right
+  symmetrization (process layout 5). Field-class search belongs to
+  execution-only `Run` settings. States through version 27 are incompatible
+  predecessors and are rejected before model parsing, Symbolica import or
+  process decoding; regenerate states from their run cards or source recipes.
 - Version 26 kept the version-25 tensor proofs and moved to Idenso tensor
   archive v3 with native composite tensor dimensions and producer-scoped private
   indices.
