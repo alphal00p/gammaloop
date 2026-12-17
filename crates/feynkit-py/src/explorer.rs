@@ -4061,6 +4061,11 @@ assert "live.cloneNode(true)" in esm and "this.root.isConnected" in esm
 # Contribution disables nested [data-spenso-math] scrolling so there is at most one scrollbar.
 assert ".fkx .fkx-term [data-spenso-math]:not(math)" in esm
 assert "overflow:visible; max-width:none" in esm
+# Thumbnails clip overflow and keep transparent, bounded sizing against host svg[width$="pt"] rules.
+assert ".fkx-thumb" in esm and "overflow:hidden" in esm
+assert ".fkx .fkx-tile .fkx-thumb > svg" in esm
+assert "height:100%; max-width:100%; max-height:100%; margin:0; padding:0; background:transparent" in esm
+assert ".fkx .fkx-detail .fkx-stage > svg" in esm
 "##);
     }
 

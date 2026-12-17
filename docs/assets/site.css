@@ -1216,8 +1216,9 @@ html:not(.js) .portal-showcase { display: none; }
 /* Editor integrations may insert status nodes between these siblings. */
 .live-notebook marimo-ui-element:has(> marimo-code-editor:defined) > .live-notebook-code-preview { display: none; }
 body:has(.live-notebook) > .marimo-islands-loading-toast { display: none; }
-/* Keep Typst artwork on light paper without recoloring its drawing semantics. */
-:is(.live-notebook, :host) :is(svg[width$="pt"], img[src^="data:image/svg+xml;"]) { display: block; max-width: 100%; height: auto; margin: 1rem auto; padding: .75rem; border-radius: 0; background: white; }
+/* Keep Typst artwork on light paper without recoloring its drawing semantics.
+   Native Linnet/FeynKit/Spenso SVGs and themed thumbnails adapt to the page theme themselves. */
+:is(.live-notebook, :host) :is(svg[width$="pt"]:not([data-linnet-renderer="native"]):not([data-linnet-interactive]):not(.feynkit-diagram-svg):not(.linnet-subgraph):not(.spenso-network-svg), img[src^="data:image/svg+xml;"]:not(.fk-thumbnail)) { display: block; max-width: 100%; height: auto; margin: 1rem auto; padding: .75rem; border-radius: 0; background: white; }
 .live-notebook marimo-island { display: flex; flex-direction: column; gap: .65rem; min-width: 0; margin-block: 1.5rem; }
 /* Islands render outputs first by default. Keep the document's code-then-result
    reading order, without putting both inside an application panel. */

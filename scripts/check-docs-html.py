@@ -426,6 +426,17 @@ def progressive_navigation_errors(root: Path) -> list[str]:
         "generated Python examples have no syntax token colors": (
             r"(?:^|\n)\s*\.syntax-keyword\s*,\s*\.syntax-operator\s*\{[^}]*color:"
         ),
+        "live notebook Typst paper rule does not exclude native and themed SVGs": (
+            r"(?:^|\n)\s*:is\(\.live-notebook,\s*:host\)\s*:is\("
+            r"svg\[width\$=[\"']pt[\"']\]"
+            r":not\(\[data-linnet-renderer=[\"']native[\"']\]\)"
+            r":not\(\[data-linnet-interactive\]\)"
+            r":not\(\.feynkit-diagram-svg\)"
+            r":not\(\.linnet-subgraph\)"
+            r":not\(\.spenso-network-svg\),\s*"
+            r"img\[src\^=[\"']data:image/svg\+xml;[\"']\]:not\(\.fk-thumbnail\)\)"
+            r"\s*\{[^}]*background:\s*white"
+        ),
     }
     errors.extend(
         message
