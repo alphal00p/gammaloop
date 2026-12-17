@@ -20,7 +20,8 @@ static _CF: LazyLock<Canonicalized<IndexlessNamedStructure<Symbol, ()>>> = LazyL
     )
 });
 
-use spenso::{antisym, chain, mink, network::parsing::ShadowedStructure, s, slot, sym, trace};
+use spenso::network::parsing::ShadowedStructure;
+use spenso::{antisym, chain, mink, s, slot, sym, trace};
 use symbolica::{function, parse, parse_lit};
 
 use crate::shorthands::schoonschip::Schoonschip;

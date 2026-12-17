@@ -1263,22 +1263,68 @@ impl SymbolicTensor<PartialStructure> {
     /// them. Cancellation can leave a single product whose pairs then meet any
     /// surrounding factor. Return proofs with those pairs when the retained
     /// history lacks them. A result that is still a sum needs no inspection.
-    pub(crate) fn proofs_exposing(
+    /// `sources` are the payloads the producer combined; see
+    /// [`ExplicitIndexOccurrences::exposed_by`].
+    pub(crate) fn proofs_exposing<'a>(
         &self,
         expression: &Atom,
+        sources: impl IntoIterator<Item = AtomView<'a>>,
     ) -> InferenceResult<Option<TensorProofs>> {
-        let retained = self.explicit_index_occurrences()?;
-        let Some(root) = ExplicitIndexOccurrences::root_product(expression.as_view())
-            .filter(|root| !root.is_bounded_by(retained))
+        let Some(occurrences) = self
+            .explicit_index_occurrences()?
+            .exposed_by(expression.as_view(), sources)?
         else {
             return Ok(None);
         };
-        let mut occurrences = retained.clone();
-        occurrences.branch_max(&root);
-        occurrences.validate()?;
         let mut proofs = self.proofs.clone();
         proofs.occurrences = OnceLock::from(Arc::new(occurrences));
         Ok(Some(proofs))
+    }
+
+    /// Index history of this payload with the pairs which a collapsed sum in
+    /// `expression` exposes. This payload is the producer's only source.
+    pub(crate) fn occurrences_exposing(
+        &self,
+        expression: &Atom,
+    ) -> InferenceResult<Arc<ExplicitIndexOccurrences>> {
+        let retained = self.explicit_index_occurrences()?;
+        Ok(
+            match retained.exposed_by(expression.as_view(), [self.expression.as_view()])? {
+                Some(exposed) => Arc::new(exposed),
+                None => Arc::clone(
+                    self.proofs
+                        .occurrences
+                        .get()
+                        .expect("published index history"),
+                ),
+            },
+        )
+    }
+
+    /// This payload reporting the pairs which `expression` exposes after a
+    /// structural producer, such as number distribution or dot notation,
+    /// collapsed one of its root-level sums. Without such a sum no pair can
+    /// surface, so other payloads skip the walk over `expression`.
+    pub(crate) fn exposing_collapsed_sum(
+        &self,
+        expression: &Atom,
+    ) -> InferenceResult<Option<Self>> {
+        let is_sum = |value: AtomView<'_>| match value {
+            AtomView::Add(_) => true,
+            AtomView::Pow(power) => matches!(power.get_base(), AtomView::Add(_)),
+            _ => false,
+        };
+        let source = self.expression.as_view();
+        if *expression == self.expression
+            || !(is_sum(source)
+                || matches!(source, AtomView::Mul(product) if product.iter().any(is_sum)))
+        {
+            return Ok(None);
+        }
+        self.explicit_index_occurrences()?
+            .exposed_by(expression.as_view(), [source])?
+            .map(|occurrences| self.with_merged_operands(occurrences, iter::empty()))
+            .transpose()
     }
 
     /// Represent several merged operands by this payload. The merged operation
@@ -1327,16 +1373,10 @@ impl SymbolicTensor<PartialStructure> {
                     .as_ref()
                     .is_some_and(DomainObservations::is_terminal_polynomial))
         {
-            // Terminal certificates exclude internal connections between open
-            // ports, but a certified scalar may still close explicit pairs.
-            let exposed = self.proofs_exposing(&expression)?;
-            exposed
-                .as_ref()
-                .map_or_else(
-                    || self.borrowed_parts(),
-                    |proofs| self.borrowed_with_proofs(proofs),
-                )
-                .with_produced_expression(expression)?
+            // Terminal certificates exclude internal connections. Every visible
+            // index is already part of the retained interface/history: a
+            // producer which can collapse a sum reports its exposed pairs first.
+            self.with_produced_expression(expression)?
         } else {
             // General color/gamma identities can introduce internal contractions.
             // Account for those occurrences using the producer's regional facts.
@@ -2203,7 +2243,9 @@ impl SymbolicTensor<PartialStructure> {
         // Cancellation can leave one term whose formerly closed pairs now
         // belong to the outermost product. Report them in the source history
         // before the producer contract compares the result against it.
-        let widened = self.proofs_exposing(&expression)?;
+        // Fresh dummies of separated scopes are written only in `source`.
+        let widened =
+            self.proofs_exposing(&expression, [self.expression.as_view(), source.as_view()])?;
         let parts = widened.as_ref().map_or_else(
             || self.borrowed_parts(),
             |proofs| self.borrowed_with_proofs(proofs),
@@ -8411,6 +8453,40 @@ pub(crate) mod tests {
             .add_arg(dummy.to_atom())
             .finish();
         source.with_produced_expression(left * right).unwrap();
+    }
+
+    /// A pair which the result's root product writes, but no source did.
+    fn fabricated_pair() -> Atom {
+        let dummy = ExtendibleReps::EUCLIDEAN
+            .new_rep(3)
+            .slot::<AbstractIndex, _>(AbstractIndex::Dummy(99762));
+        let factor = |head| FunctionBuilder::new(head).add_arg(dummy.to_atom()).finish();
+        factor(tensor_symbol!("producer_transport::fabricated_left"))
+            * factor(tensor_symbol!("producer_transport::fabricated_right"))
+    }
+
+    /// Terminal certificates never widen the history from the result itself.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "tensor producer introduced unreported index occurrences")]
+    fn terminal_identity_results_must_report_allocated_dummies() {
+        test_support::test_initialize();
+        let source = SymbolicTensor::infer(Atom::one()).unwrap();
+        let certified = DomainObservations::terminal_polynomial(&source.structure, true);
+        source
+            .with_identity_result(fabricated_pair(), Some(certified))
+            .unwrap();
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "collapsed sum exposed index occurrences absent from its sources")]
+    fn collapsed_sums_expose_only_written_pairs() {
+        test_support::test_initialize();
+        let source =
+            SymbolicTensor::infer(Atom::var(symbol!("producer_transport::x")) + Atom::one())
+                .unwrap();
+        source.exposing_collapsed_sum(&fabricated_pair()).unwrap();
     }
 
     #[cfg(debug_assertions)]

@@ -2157,6 +2157,59 @@ impl ExplicitIndexOccurrences {
             .then(|| Self::from_atom(payload, &mut SlotMatcher::default()))
     }
 
+    /// This history with the pairs which the root product of `payload` exposes,
+    /// or `None` when it already bounds them. Only producers which can collapse
+    /// a sum call this; every other producer keeps its retained history.
+    ///
+    /// # Panics
+    /// Panics in debug builds if a newly reported identity is not written in
+    /// any of `sources`. Collapse only exposes pairs its summands wrote, so a
+    /// fabricated dummy or an omitted operand cannot hide behind it.
+    pub(crate) fn exposed_by<'a>(
+        &self,
+        payload: AtomView<'_>,
+        sources: impl IntoIterator<Item = AtomView<'a>>,
+    ) -> Result<Option<Self>, TensorCompositionError> {
+        let Some(root) = Self::root_product(payload).filter(|root| !root.is_bounded_by(self))
+        else {
+            return Ok(None);
+        };
+        #[cfg(debug_assertions)]
+        root.assert_exposed_slots_written(self, payload, sources);
+        #[cfg(not(debug_assertions))]
+        let _ = sources;
+        let mut exposed = self.clone();
+        exposed.branch_max(&root);
+        exposed.validate()?;
+        Ok(Some(exposed))
+    }
+
+    #[cfg(debug_assertions)]
+    fn assert_exposed_slots_written<'a>(
+        &self,
+        retained: &Self,
+        payload: AtomView<'_>,
+        sources: impl IntoIterator<Item = AtomView<'a>>,
+    ) {
+        let mut slots = SlotMatcher::default();
+        let mut written = HashSet::new();
+        for source in sources {
+            written.extend(Self::written_slots(source, &mut slots));
+        }
+        let unwritten = self
+            .entries()
+            .filter(|&(slot, count)| {
+                count > retained.count(slot)
+                    && !written.contains(&slot.rep().base().slot(slot.aind()))
+            })
+            .map(|(slot, _)| slot)
+            .collect::<Vec<_>>();
+        assert!(
+            unwritten.is_empty(),
+            "collapsed sum exposed index occurrences absent from its sources: result {payload}; unwritten {unwritten:?}",
+        );
+    }
+
     /// Transport every retained identity with the same mapping as the free ports.
     pub(crate) fn mapped<E>(
         &self,

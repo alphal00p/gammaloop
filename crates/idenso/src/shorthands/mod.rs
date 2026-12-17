@@ -49,17 +49,25 @@ impl SymbolicTensor<PartialStructure> {
             .then(|| DomainObservations::terminal_polynomial(&self.structure, false));
         #[cfg(test)]
         DOT_NOTATION_PASSES.with(|count| count.set(count.get() + 1));
-        self.with_identity_result(
-            DotNormalizer::notation(
-                self.expression().as_view(),
-                SlotMatcher::with_leaf_interfaces([self
-                    .proofs
-                    .leaf_interfaces
-                    .read_cache()
-                    .unwrap_or_default()]),
-            ),
-            facts,
-        )
+        let expression = DotNormalizer::notation(
+            self.expression().as_view(),
+            SlotMatcher::with_leaf_interfaces([self
+                .proofs
+                .leaf_interfaces
+                .read_cache()
+                .unwrap_or_default()]),
+        );
+        // A dot can cancel its written contraction, `dot(p,q) - p(m)*q(m) + t(n,n)`,
+        // leaving one summand whose pairs then belong to the root product.
+        let exposed = facts
+            .is_some()
+            .then(|| self.exposing_collapsed_sum(&expression))
+            .transpose()?
+            .flatten();
+        exposed
+            .as_ref()
+            .unwrap_or(self)
+            .with_identity_result(expression, facts)
     }
 
     /// Open dots into symbolic indexed contractions, retaining other shorthands.

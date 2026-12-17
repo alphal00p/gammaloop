@@ -55,11 +55,19 @@ pub(crate) struct CollectedOutput<'a> {
 }
 
 struct CollectedSector {
-    selected: SymbolicTensor<PartialStructure>,
+    /// The first state's tensor product, absent when its coefficient is a
+    /// scalar and its selected factor represents the sector alone.
+    product: Option<SymbolicTensor<PartialStructure>>,
     /// Every merged factor, in state order. Together they own the index history
     /// and regional proofs of the polynomial.
     operands: Vec<SymbolicTensor<PartialStructure>>,
     polynomial: CollectedPolynomial,
+}
+
+impl CollectedSector {
+    fn representative(&self) -> &SymbolicTensor<PartialStructure> {
+        self.product.as_ref().unwrap_or(&self.operands[0])
+    }
 }
 
 impl<'a> CollectedOutput<'a> {
@@ -655,7 +663,17 @@ impl<'a> CollectedOutput<'a> {
                     let observations = coefficient
                         .reduction_observations()
                         .updated(expression.as_view());
-                    coefficient.with_identity_result(expression, Some(observations))?
+                    // Distribution can cancel a summand, `2*(x + s) - 2*x` to
+                    // `2*s`, so a terminal row reports the pairs of `s`.
+                    let exposed = observations
+                        .is_terminal_polynomial()
+                        .then(|| coefficient.exposing_collapsed_sum(&expression))
+                        .transpose()?
+                        .flatten();
+                    exposed
+                        .as_ref()
+                        .unwrap_or(&coefficient)
+                        .with_identity_result(expression, Some(observations))?
                 };
                 retained.push((selected, coefficient));
                 continue;
@@ -712,7 +730,7 @@ impl<'a> CollectedOutput<'a> {
             }
             if let Some(position) = generated.iter().position(|previous| {
                 InterfaceInference::additive_interfaces_match(
-                    &previous.selected.structure,
+                    &previous.representative().structure,
                     &interface,
                 )
             }) {
@@ -722,13 +740,11 @@ impl<'a> CollectedOutput<'a> {
                 sector.operands.extend([selected, coefficient]);
             } else {
                 let operands = vec![selected, coefficient];
-                let selected = if operands[1].is_scalar() {
-                    operands[0].clone()
-                } else {
-                    SymbolicTensor::collection_product(&operands)?
-                };
+                let product = (!operands[1].is_scalar())
+                    .then(|| SymbolicTensor::collection_product(&operands))
+                    .transpose()?;
                 generated.push(CollectedSector {
-                    selected,
+                    product,
                     operands,
                     polynomial,
                 });
@@ -736,25 +752,38 @@ impl<'a> CollectedOutput<'a> {
         }
         self.refused = false;
         for CollectedSector {
-            selected,
+            product,
             operands,
             polynomial,
         } in generated
         {
+            let expression = self
+                .finish(polynomial)
+                .expect("certified polynomial variables retain their interfaces");
             // The factors of one state share no port, and a name which both
             // close belongs to two separate pairs. The maximum over all factors
             // therefore reports every index without inventing a third use.
-            let history = ExplicitIndexOccurrences::merge_many(
-                iter::once(&selected)
+            let mut history = ExplicitIndexOccurrences::merge_many(
+                product
+                    .iter()
                     .chain(&operands)
                     .map(|operand| operand.explicit_index_occurrences().cloned())
                     .collect::<Result<Vec<_>, _>>()?,
                 OccurrenceMerge::Alternatives,
             );
-            let selected = selected.with_merged_operands(history, &operands)?;
-            let expression = self
-                .finish(polynomial)
-                .expect("certified polynomial variables retain their interfaces");
+            // Rows of different states can cancel, leaving one product whose
+            // pairs then belong to the outermost product.
+            if let Some(exposed) = history.exposed_by(
+                expression.as_view(),
+                operands.iter().map(|operand| operand.expression.as_view()),
+            )? {
+                history = exposed;
+            }
+            let (selected, inherited) = match &product {
+                Some(product) => (product, operands.as_slice()),
+                None => (&operands[0], &operands[1..]),
+            };
+            let selected = selected.with_merged_operands(history, inherited)?;
             let observations = DomainObservations::terminal_polynomial(&selected.structure, true);
             let selected = selected.with_identity_result(expression, Some(observations))?;
             let coefficient = SymbolicTensor::from_validated_parts(
