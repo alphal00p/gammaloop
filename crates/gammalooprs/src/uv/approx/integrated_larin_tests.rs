@@ -11,6 +11,11 @@
 //! coincide, and the anomaly-free doublet sum `a_t F(m_t) + a_b F(m_b)` with
 //! `a_t = -a_b` cancels identically, for any masses. The unequal-mass
 //! difference of the doublet lives in the finite subtracted integrand.
+//!
+//! The two-loop `Z g g` triangles corrected by one gluon on the closed loop
+//! complete its one-loop QCD corrections: across the axial vertex, with
+//! Larin's finite non-singlet renormalization, and as a quark self-energy or a
+//! correction of a gluon vertex, whose subgraphs keep the conventional algebra.
 
 use std::thread;
 
@@ -32,8 +37,9 @@ use super::*;
 use crate::initialisation::test_initialise;
 use crate::numerator::AppliedFeynmanRule;
 use crate::uv::lorentz::tests::{
-    CORRECTED_TRIANGLE, CURRENT_VERTEX, SINGLET_TRIANGLE, SINGLET_VERTEX,
-    corrected_triangle_amplitude, singlet_vertex,
+    CORRECTED_TRIANGLE, CURRENT_VERTEX, GLUON_VERTEX, SELF_ENERGY, SINGLET_TRIANGLE,
+    SINGLET_VERTEX, corrected_triangle_amplitude, gluon_vertex_triangle_amplitude,
+    self_energy_triangle_amplitude, singlet_vertex,
 };
 use crate::uv::lorentz::{UvLorentzScheme, distribute_levi_civita_vectors};
 
@@ -389,6 +395,10 @@ fn larin_current_vertex_restores_the_anticommuting_vertex() -> Result<()> {
     );
     let unrestored = (larin_finite - &restored).expand();
     assert!(
+        !vanishes(&(&unrestored - ndr_finite)),
+        "the unrestored Larin vertex differs from the anticommuting one: {unrestored} vs {ndr_finite}"
+    );
+    assert!(
         vanishes(&(&unrestored - ndr_finite + &restored)),
         "the evanescent difference is the restoration: {unrestored} vs {ndr_finite}"
     );
@@ -500,6 +510,146 @@ fn corrected_vector_triangle_has_local_poles() -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The integrated counterterms of the forests of the axial monomials of
+/// `fixture` for the top and the bottom loop, with the one-loop correction
+/// `child` of the closed loop and the two-loop triangle, and their couplings.
+fn conventional_child_forests(
+    fixture: fn(&str) -> Graph,
+    child: &[usize],
+) -> Result<[([IntegratedCts; 3], Atom); 2]> {
+    // Each forest takes a few minutes.
+    let [top, bottom] = thread::scope(|scope| {
+        ["t", "b"]
+            .map(|flavour| {
+                scope.spawn(move || -> Result<_> {
+                    let mut graph = fixture(flavour);
+                    let coupling = keep_monomials(&mut graph, "tz", Part::Axial)?;
+                    let forest = nested_forest(
+                        &graph,
+                        UvLorentzScheme::NdrLarin,
+                        child,
+                        &CORRECTED_TRIANGLE,
+                    )?;
+                    Ok((forest, coupling))
+                })
+            })
+            .map(|forest| forest.join().expect("the forest thread completes"))
+    });
+    Ok([top?, bottom?])
+}
+
+/// The Laurent coefficients of the pole of the two nodes of the two-loop
+/// triangle that close the loop, the node given the child and the overall
+/// node, and of their sum.
+fn closed_poles(forest: &[IntegratedCts; 3]) -> Result<[Vec<Atom>; 3]> {
+    let [_, given_child, overall] = forest;
+    let given_child = physical_laurent(given_child.physical_pole()?.expression())?;
+    let overall = physical_laurent(overall.physical_pole()?.expression())?;
+    let sum = given_child
+        .iter()
+        .zip(&overall)
+        .map(|(given, overall)| canonical(&(given + overall)))
+        .collect::<Result<Vec<_>>>()?;
+    Ok([given_child, overall, sum])
+}
+
+/// The poles of the two nodes that close the loop of the forest of a two-loop
+/// `Z g g` triangle with a conventional one-loop child: neither has a double
+/// pole, as the axial triangle has no pole, and each simple pole, as their sum,
+/// is local, without the logarithm of the UV mass. Both nodes, pole and finite
+/// counterterm, are the same per unit coupling for the top and the bottom loop.
+fn assert_closed_nodes_are_local_and_mass_independent(
+    label: &str,
+    [(top, top_coupling), (bottom, bottom_coupling)]: &[([IntegratedCts; 3], Atom); 2],
+) -> Result<()> {
+    for (top, bottom) in top.iter().zip(bottom).skip(1) {
+        for (top, bottom) in [
+            (top.physical_pole()?, bottom.physical_pole()?),
+            (
+                top.physical_finite_counterterm()?,
+                bottom.physical_finite_counterterm()?,
+            ),
+        ] {
+            let doublet = top.expression() * bottom_coupling - bottom.expression() * top_coupling;
+            assert!(
+                physical_laurent(&doublet)?.iter().all(vanishes),
+                "{label}: the counterterm depends on the loop mass: {doublet}"
+            );
+        }
+    }
+    for forest in [top, bottom] {
+        let [given_child, overall, sum] = closed_poles(forest)?;
+        for (node, pole) in [
+            ("given the child", &given_child),
+            ("overall", &overall),
+            ("sum", &sum),
+        ] {
+            assert!(
+                vanishes(&pole[0]),
+                "{label} {node}: no double pole: {}",
+                pole[0]
+            );
+            assert!(!vanishes(&pole[1]), "{label} {node}: a simple pole");
+            assert!(
+                vanishes(&canonical(&pole[1].derivative(GS.m_uv_vacuum))?),
+                "{label} {node}: the simple pole is local: {}",
+                pole[1]
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A quark self-energy on a propagator of the closed axial triangle: the
+/// self-energy keeps the conventional algebra, and its MUV counterterm carries
+/// the loop mass through its mass term, while the nodes that close the loop in
+/// Larin's form have local poles and do not depend on the loop mass.
+#[test]
+fn self_energy_corrected_axial_triangle_poles_are_local_and_mass_independent() -> Result<()> {
+    test_initialise()?;
+    let forests = conventional_child_forests(self_energy_triangle_amplitude, &SELF_ENERGY)?;
+    for ((forest, _), mass) in forests.iter().zip(["UFO::MT", "UFO::MB"]) {
+        let [self_energy, ..] = forest;
+        let pole = self_energy.physical_pole()?;
+        assert!(!pole.expression().contains_symbol(*EPSILON_SYMBOL));
+        assert!(
+            pole.expression().contains_symbol(symbol!(mass)),
+            "the self-energy counterterm has a mass term: {}",
+            pole.expression()
+        );
+    }
+    assert_closed_nodes_are_local_and_mass_independent("self-energy", &forests)
+}
+
+/// A gluon across a gluon vertex of the closed axial triangle: the vertex
+/// subgraph keeps the conventional algebra, and every counterterm of the
+/// forest, the vertex included, is independent of the loop mass, while the
+/// nodes that close the loop in Larin's form have local poles.
+#[test]
+fn gluon_vertex_corrected_axial_triangle_poles_are_local_and_mass_independent() -> Result<()> {
+    test_initialise()?;
+    let forests = conventional_child_forests(gluon_vertex_triangle_amplitude, &GLUON_VERTEX)?;
+    let [(top, _), (bottom, _)] = &forests;
+    for (top, bottom) in [
+        (top[0].physical_pole()?, bottom[0].physical_pole()?),
+        (
+            top[0].physical_finite_counterterm()?,
+            bottom[0].physical_finite_counterterm()?,
+        ),
+    ] {
+        assert!(!top.expression().contains_symbol(*EPSILON_SYMBOL));
+        let difference = top.expression() - bottom.expression();
+        assert!(
+            physical_laurent(&difference)?.iter().all(vanishes),
+            "the vertex counterterm depends on the loop mass: {difference}"
+        );
+    }
+    assert!(!vanishes(
+        &physical_laurent(top[0].physical_pole()?.expression())?[1]
+    ));
+    assert_closed_nodes_are_local_and_mass_independent("gluon vertex", &forests)
 }
 
 /// The finite restoration of the current vertex, reinserted into the loop,

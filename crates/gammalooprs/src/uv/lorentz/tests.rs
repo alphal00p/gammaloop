@@ -4,10 +4,11 @@
 use idenso::representations::Bispinor;
 use idenso::{bis, gamma5};
 use linnet::half_edge::involution::EdgeIndex;
-use linnet::half_edge::subgraph::SubSetOps;
+use linnet::half_edge::subgraph::{OrientedCut, SubSetOps};
 use spenso::trace;
 
 use super::*;
+use crate::graph::FinalizedCut;
 use crate::initialisation::test_initialise;
 use crate::numerator::AppliedFeynmanRule;
 use crate::utils;
@@ -467,6 +468,54 @@ pub(in crate::uv) fn corrected_triangle_amplitude(flavour: &str) -> Graph {
 pub(in crate::uv) const CURRENT_VERTEX: [usize; 3] = [5, 6, 8];
 pub(in crate::uv) const CORRECTED_TRIANGLE: [usize; 6] = [3, 4, 5, 6, 7, 8];
 
+/// The two-loop `Z g g` amplitude of the closed `flavour` triangle
+/// `tz -> ta -> tb -> tz`, with external gluons at `ta` and `tb`, whose
+/// propagator `ta -> tb` carries a quark self-energy `sa -> sb`.
+///
+/// Internal edges: `3..=7` (closed loop), `4`, `8` (self-energy).
+pub(in crate::uv) fn self_energy_triangle_amplitude(flavour: &str) -> Graph {
+    import(&format!(
+        "digraph larin_self_energy_triangle_{flavour} {{
+            ext [style=invis]
+            ext -> tz:0 [id=0 particle=Z]
+            ta:1 -> ext [id=1 particle=g]
+            tb:2 -> ext [id=2 particle=g]
+            ta:3 -> sa:4 [id=3 particle={flavour} lmb_id=0]
+            sa:5 -> sb:6 [id=4 particle={flavour} lmb_id=1]
+            sb:7 -> tb:8 [id=5 particle={flavour}]
+            tb:9 -> tz:10 [id=6 particle={flavour}]
+            tz:11 -> ta:12 [id=7 particle={flavour}]
+            sa:13 -> sb:14 [id=8 particle=g]
+        }}"
+    ))
+}
+
+pub(in crate::uv) const SELF_ENERGY: [usize; 2] = [4, 8];
+
+/// The two-loop `Z g g` amplitude of the closed `flavour` triangle
+/// `tz -> ta -> tb -> tz`, with external gluons at `ta` and `tb`, whose vertex
+/// `ta` is corrected by a gluon `c -> d` between its adjacent propagators.
+///
+/// Internal edges: `3..=7` (closed loop), `3`, `7`, `8` (vertex correction).
+pub(in crate::uv) fn gluon_vertex_triangle_amplitude(flavour: &str) -> Graph {
+    import(&format!(
+        "digraph larin_gluon_vertex_triangle_{flavour} {{
+            ext [style=invis]
+            ext -> tz:0 [id=0 particle=Z]
+            ta:1 -> ext [id=1 particle=g]
+            tb:2 -> ext [id=2 particle=g]
+            ta:3 -> d:4 [id=3 particle={flavour} lmb_id=0]
+            d:5 -> tb:6 [id=4 particle={flavour}]
+            tb:7 -> tz:8 [id=5 particle={flavour}]
+            tz:9 -> c:10 [id=6 particle={flavour}]
+            c:11 -> ta:12 [id=7 particle={flavour}]
+            c:13 -> d:14 [id=8 particle=g lmb_id=1]
+        }}"
+    ))
+}
+
+pub(in crate::uv) const GLUON_VERTEX: [usize; 3] = [3, 7, 8];
+
 /// One gluon between the neighbors of the axial vertex is admitted in the
 /// closed loop, and the one-loop vertex subgraph it forms, on which the loop
 /// is cut open, is reduced with the same Larin current.
@@ -614,10 +663,9 @@ fn closed_loop(attachments: &[Option<usize>], boson: &str) -> Graph {
     ))
 }
 
-/// Every other correction of the closed current stays refused in the closed
-/// loop: two gluons across it, and one boson that is no gluon or does not join
-/// the neighbors of the axial vertex. A two-loop vertex subgraph is refused as
-/// well, while a subgraph without the axial vertex keeps its vector algebra.
+/// Every correction of the closed current beyond one loop of QCD stays refused
+/// in the closed loop: two gluons across it or two self-energies on it, and one
+/// boson that is no gluon. A two-loop vertex subgraph is refused as well.
 #[test]
 fn ndr_larin_refuses_other_closed_current_corrections() {
     test_initialise().unwrap();
@@ -643,21 +691,16 @@ fn ndr_larin_refuses_other_closed_current_corrections() {
         Ok(LorentzCtx::LarinCurrentVertex)
     );
 
+    // Two quark self-energies on the loop.
+    let graph = closed_loop(&[Some(0), Some(0), Some(1), Some(1), None, None], "g");
+    let component = (0..=8).collect::<Vec<_>>();
+    assert_eq!(graph.n_loops(&subgraph(&graph, &component)), 3);
+    assert_eq!(
+        larin_refusal(&graph, &component),
+        Err(LarinRefusal::CurrentCorrection)
+    );
+
     let component = [0, 1, 2, 3, 4, 5];
-    // A quark self-energy on the loop and a correction of a gluon vertex have
-    // no chiral factor of their own.
-    for (attachments, child) in [
-        ([Some(0), Some(0), None, None], &[1, 5][..]),
-        ([Some(0), None, Some(0), None], &[1, 2, 5][..]),
-    ] {
-        let graph = closed_loop(&attachments, "g");
-        assert_eq!(graph.n_loops(&subgraph(&graph, child)), 1);
-        assert_eq!(larin_refusal(&graph, child), Ok(LorentzCtx::Conventional));
-        assert_eq!(
-            larin_refusal(&graph, &component),
-            Err(LarinRefusal::CurrentCorrection)
-        );
-    }
     // A photon across the axial vertex adds two currents to the loop.
     let photon = closed_loop(&[Some(0), None, None, Some(0)], "a");
     assert_eq!(larin_refusal(&photon, &[0, 4, 5]), Ok(LorentzCtx::Ndr));
@@ -665,6 +708,271 @@ fn ndr_larin_refuses_other_closed_current_corrections() {
         larin_refusal(&photon, &component),
         Err(LarinRefusal::CurrentCorrection)
     );
+    // Electroweak self-energies on the loop are no QCD corrections.
+    for boson in ["a", "H"] {
+        let graph = closed_loop(&[Some(0), Some(0), None, None], boson);
+        assert_eq!(
+            larin_refusal(&graph, &component),
+            Err(LarinRefusal::CurrentCorrection),
+            "{boson}"
+        );
+    }
+}
+
+/// The other one-loop QCD corrections of the closed current: a quark
+/// self-energy on a propagator of the axial triangle `z l3 l4`, a gluon across
+/// its gluon vertex `l2` and a gluon across the axial vertex and a gluon vertex
+/// of a box. The subgraphs of these gluons that are UV divergent have no axial
+/// vertex, and keep the conventional algebra, while the arc through the axial
+/// vertex has at least three propagators and converges. The closed component
+/// reads the loop in Larin's form.
+#[test]
+fn ndr_larin_admits_every_one_loop_gluon_on_the_closed_loop() {
+    test_initialise().unwrap();
+    let component = [0, 1, 2, 3, 4, 5];
+    for (attachments, child, through_axial) in [
+        (
+            [Some(0), Some(0), None, None],
+            &[1, 5][..],
+            &[0, 2, 3, 4, 5][..],
+        ),
+        ([Some(0), None, Some(0), None], &[1, 2, 5], &[0, 3, 4, 5]),
+    ] {
+        let graph = closed_loop(&attachments, "g");
+        assert_eq!(graph.n_loops(&subgraph(&graph, child)), 1);
+        assert!(graph.compute_dod(&subgraph(&graph, child)) >= 0);
+        assert_eq!(larin_refusal(&graph, child), Ok(LorentzCtx::Conventional));
+        assert_eq!(graph.n_loops(&subgraph(&graph, through_axial)), 1);
+        assert!(graph.compute_dod(&subgraph(&graph, through_axial)) < 0);
+        assert_eq!(graph.n_loops(&subgraph(&graph, &component)), 2);
+        assert_eq!(
+            larin_refusal(&graph, &component),
+            Ok(LorentzCtx::ClosedLarin)
+        );
+        assert_eq!(
+            ndr_refusal(&graph, &component),
+            Some(NdrRefusal::ClosedChiralLoop)
+        );
+    }
+
+    // A gluon `l2 -> l5` across `z` and the gluon vertex `l1` of the loop
+    // `z l1 l2 l3 l4 l5`, with external gluons at `l1`, `l3` and `l4`: both arcs
+    // are convergent boxes, with the axial vertex in one of them.
+    let graph = closed_loop(&[None, Some(0), None, None, Some(0)], "g");
+    for arc in [&[5, 0, 1, 6][..], &[2, 3, 4, 6]] {
+        assert_eq!(graph.n_loops(&subgraph(&graph, arc)), 1);
+        assert_eq!(graph.compute_dod(&subgraph(&graph, arc)), -1);
+    }
+    let component = (0..=6).collect::<Vec<_>>();
+    assert_eq!(graph.n_loops(&subgraph(&graph, &component)), 2);
+    assert_eq!(
+        larin_refusal(&graph, &component),
+        Ok(LorentzCtx::ClosedLarin)
+    );
+
+    // The three-loop singlet `Z d d~` vertex whose closed triangle carries a
+    // quark self-energy `a -> b`.
+    let graph = import(
+        "digraph larin_singlet_self_energy {
+            ext [style=invis]
+            ext -> z [id=0 particle=Z]
+            ext -> q1 [id=1 particle=d]
+            q2 -> ext [id=2 particle=d]
+            z -> ta [id=3 particle=t]
+            ta -> a [id=4 particle=t]
+            a -> b [id=5 particle=t]
+            b -> tb [id=6 particle=t]
+            tb -> z [id=7 particle=t]
+            a -> b [id=8 particle=g]
+            ta -> q1 [id=9 particle=g]
+            tb -> q2 [id=10 particle=g]
+            q1 -> q2 [id=11 particle=d]
+        }",
+    );
+    assert_eq!(larin_refusal(&graph, &[5, 8]), Ok(LorentzCtx::Conventional));
+    let closed = [3, 4, 5, 6, 7, 8];
+    assert_eq!(larin_refusal(&graph, &closed), Ok(LorentzCtx::ClosedLarin));
+    let three = (3..=11).collect::<Vec<_>>();
+    assert_eq!(graph.n_loops(&subgraph(&graph, &three)), 3);
+    assert_eq!(larin_refusal(&graph, &three), Ok(LorentzCtx::ClosedLarin));
+
+    // The fixtures of the integrated forests.
+    for flavour in ["t", "b"] {
+        for (graph, child) in [
+            (self_energy_triangle_amplitude(flavour), &SELF_ENERGY[..]),
+            (gluon_vertex_triangle_amplitude(flavour), &GLUON_VERTEX[..]),
+        ] {
+            assert_eq!(larin_refusal(&graph, child), Ok(LorentzCtx::Conventional));
+            assert_eq!(graph.n_loops(&subgraph(&graph, &CORRECTED_TRIANGLE)), 2);
+            assert_eq!(
+                larin_refusal(&graph, &CORRECTED_TRIANGLE),
+                Ok(LorentzCtx::ClosedLarin)
+            );
+        }
+    }
+}
+
+/// A closed axial top loop `z -> v1 -> v2 -> v3 -> v4 -> z` through the given
+/// vertices, with an external photon at `la`, an external gluon at `lg` and a
+/// gluon `l1 -> l2`.
+///
+/// Internal edges: `3..=7` (loop), `8` (gluon).
+fn z_photon_loop(vertices: [&str; 4]) -> Graph {
+    let [v1, v2, v3, v4] = vertices;
+    import(&format!(
+        "digraph larin_z_photon_{v1} {{
+            ext [style=invis]
+            ext -> z [id=0 particle=Z]
+            ext -> la [id=1 particle=a]
+            ext -> lg [id=2 particle=g]
+            z -> {v1} [id=3 particle=t]
+            {v1} -> {v2} [id=4 particle=t]
+            {v2} -> {v3} [id=5 particle=t]
+            {v3} -> {v4} [id=6 particle=t]
+            {v4} -> z [id=7 particle=t]
+            l1 -> l2 [id=8 particle=g]
+        }}"
+    ))
+}
+
+/// On a closed loop with a photon beside the `Z`, a gluon across the axial
+/// vertex would need the restoration of a non-singlet current, while a gluon
+/// across the photon vertex keeps the conventional algebra.
+#[test]
+fn ndr_larin_refuses_a_gluon_across_a_non_singlet_closed_current() {
+    test_initialise().unwrap();
+    let component = (3..=8).collect::<Vec<_>>();
+    let across = z_photon_loop(["l1", "la", "lg", "l2"]);
+    assert_eq!(
+        larin_refusal(&across, &component),
+        Err(LarinRefusal::CurrentCorrection)
+    );
+    assert_eq!(larin_refusal(&across, &[3, 7, 8]), Ok(LorentzCtx::Ndr));
+    let photon_vertex = z_photon_loop(["lg", "l1", "la", "l2"]);
+    assert_eq!(
+        larin_refusal(&photon_vertex, &[5, 6, 8]),
+        Ok(LorentzCtx::Conventional)
+    );
+    assert_eq!(
+        larin_refusal(&photon_vertex, &component),
+        Ok(LorentzCtx::ClosedLarin)
+    );
+}
+
+/// The finalized cut through the given edges of `graph`.
+fn finalized_cut(graph: &Graph, edges: &[usize]) -> FinalizedCut {
+    let empty = graph.empty_subgraph::<SuBitGraph>();
+    FinalizedCut {
+        cut: OrientedCut {
+            left: subgraph(graph, edges),
+            right: empty.clone(),
+        },
+        left: empty.clone(),
+        right: empty,
+    }
+}
+
+/// The forward graph of the interference of the non-singlet `Z* -> t t~`
+/// amplitude, with a two-loop vertex correction at `z1`, and the singlet one
+/// through the closed `b` triangle at `z2`. Its cut top loop carries a single
+/// `Z`, of the first amplitude, and is no closed singlet current: its vertex
+/// corrections keep the NDR algebra once the cut is finalized.
+///
+/// Internal edges: `2..=8` (top loop, cut at `4` and `6`), `9`, `10` (vertex
+/// gluons), `11..=13` (bottom triangle), `14`, `15` (gluons between the loops).
+#[test]
+fn ndr_larin_keeps_ndr_on_a_top_loop_that_every_cut_crosses() {
+    test_initialise().unwrap();
+    let mut graph = import(
+        "digraph larin_interference_b_t {
+            ext [style=invis]
+            ext -> z1 [id=0 particle=Z]
+            z2 -> ext [id=1 particle=Z]
+            z1 -> c1 [id=2 particle=t]
+            c1 -> d1 [id=3 particle=t]
+            d1 -> a1 [id=4 particle=t]
+            a1 -> a2 [id=5 particle=t]
+            a2 -> d2 [id=6 particle=t]
+            d2 -> c2 [id=7 particle=t]
+            c2 -> z1 [id=8 particle=t]
+            c1 -> c2 [id=9 particle=g]
+            d1 -> d2 [id=10 particle=g]
+            z2 -> b1 [id=11 particle=b]
+            b1 -> b2 [id=12 particle=b]
+            b2 -> z2 [id=13 particle=b]
+            b1 -> a1 [id=14 particle=g]
+            b2 -> a2 [id=15 particle=g]
+        }",
+    );
+    let (one, two) = ([2, 8, 9], [2, 3, 7, 8, 9, 10]);
+    // Without finalized cuts, the top loop reads as a closed singlet current.
+    assert_eq!(
+        larin_refusal(&graph, &one),
+        Ok(LorentzCtx::LarinCurrentVertex)
+    );
+    assert_eq!(
+        larin_refusal(&graph, &two),
+        Err(LarinRefusal::CurrentCorrection)
+    );
+    graph.finalized_cuts = vec![finalized_cut(&graph, &[4, 6])];
+    for vertex in [&one[..], &two[..]] {
+        assert_eq!(larin_refusal(&graph, vertex), Ok(LorentzCtx::Ndr));
+    }
+    // The uncut bottom triangle stays a closed singlet current.
+    assert_eq!(
+        larin_refusal(&graph, &[11, 12, 13]),
+        Ok(LorentzCtx::ClosedLarin)
+    );
+}
+
+/// The forward graph of the interference of two singlet amplitudes, through
+/// the closed top loops `L1` at `z1`, corrected by a gluon across `z1`, and
+/// `L2` at `z2`, which exchange gluons with the final-state top loop. A cut
+/// through `L1` and another through `L2` share one UV forest, in which `L1`
+/// stays a singlet loop; only a loop that every cut crosses is no singlet.
+///
+/// Internal edges: `2..=6` (`L1`), `7` (gluon across `z1`), `8`, `9`, `13`,
+/// `14` (gluons to the final-state loop), `10..=12` (`L2`), `15..=18`
+/// (final-state loop).
+#[test]
+fn ndr_larin_keeps_larin_on_a_singlet_loop_that_some_cut_leaves_closed() {
+    test_initialise().unwrap();
+    let mut graph = import(
+        "digraph larin_interference_t_t {
+            ext [style=invis]
+            ext -> z1 [id=0 particle=Z]
+            z2 -> ext [id=1 particle=Z]
+            z1 -> c1 [id=2 particle=t]
+            c1 -> p1 [id=3 particle=t]
+            p1 -> p2 [id=4 particle=t]
+            p2 -> c2 [id=5 particle=t]
+            c2 -> z1 [id=6 particle=t]
+            c1 -> c2 [id=7 particle=g]
+            p1 -> f1 [id=8 particle=g]
+            p2 -> f2 [id=9 particle=g]
+            z2 -> r1 [id=10 particle=t]
+            r1 -> r2 [id=11 particle=t]
+            r2 -> z2 [id=12 particle=t]
+            r1 -> h1 [id=13 particle=g]
+            r2 -> h2 [id=14 particle=g]
+            f1 -> f2 [id=15 particle=t]
+            f2 -> h2 [id=16 particle=t]
+            h2 -> h1 [id=17 particle=t]
+            h1 -> f1 [id=18 particle=t]
+        }",
+    );
+    let vertex = [2, 6, 7];
+    let (first, second) = (
+        finalized_cut(&graph, &[3, 5]),
+        finalized_cut(&graph, &[10, 12]),
+    );
+    graph.finalized_cuts = vec![first.clone(), second];
+    assert_eq!(
+        larin_refusal(&graph, &vertex),
+        Ok(LorentzCtx::LarinCurrentVertex)
+    );
+    graph.finalized_cuts = vec![first];
+    assert_eq!(larin_refusal(&graph, &vertex), Ok(LorentzCtx::Ndr));
 }
 
 /// The forward graph of `Z* -> t t~` closes the non-singlet top line through

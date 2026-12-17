@@ -35,7 +35,8 @@
 //!   gamma^c / 6` before its cyclic trace is reduced. It admits the one-loop
 //!   axial triangle, the two-loop singlet vertex that encloses it and their
 //!   QCD corrections up to three loops outside the closed current or by one
-//!   gluon across its axial vertex. The integrated counterterm is the MS-bar
+//!   gluon on its loop: a quark self-energy, a correction of a gluon vertex
+//!   or a gluon across its axial vertex. The integrated counterterm is the MS-bar
 //!   subtraction of the Larin-continued numerator, with no finite singlet
 //!   renormalization: the singlet pole and finite `Z_5^s` restoration of a
 //!   closed loop are independent of its mass and cancel in every anomaly-free
@@ -294,11 +295,11 @@ pub enum LarinRefusal {
     /// contracted Levi-Civita tensors would need a pairing prescription.
     SeveralChiralLoops(usize),
     /// A boson, or a part of the component that does not leave it, joins two
-    /// vertices of the closed chiral loop, other than one gluon between the
-    /// neighbors of the axial vertex of a loop with no further color-singlet
-    /// current: only that correction has its finite non-singlet `Z_5`, at one
-    /// loop. Also a vertex subgraph of such a loop, cut open, other than this
-    /// one-loop correction alone.
+    /// vertices of the closed chiral loop, other than one gluon: the one-loop
+    /// QCD corrections, of which only the gluon between the neighbors of the
+    /// axial vertex needs a finite non-singlet `Z_5`, qualified on a loop with
+    /// no further color-singlet current. Also a vertex subgraph of such a
+    /// loop, cut open, other than this one-loop correction alone.
     CurrentCorrection,
     /// The three-loop connected component around the closed chiral loop has
     /// this superficial degree of divergence, above one: its counterterm may
@@ -332,7 +333,7 @@ impl fmt::Display for LarinRefusal {
             ),
             Self::CurrentCorrection => write!(
                 f,
-                "it corrects the current of a closed chiral fermion loop other than by one gluon between the neighbors of its axial vertex, the only correction whose finite non-singlet Z_5 is qualified"
+                "it corrects the current of a closed chiral fermion loop beyond one loop of QCD, or by one gluon across the axial vertex of a loop with a further current; only the finite non-singlet Z_5 of the one-loop gluon across a singlet current is qualified"
             ),
             Self::PowerDivergent(degree) => write!(
                 f,

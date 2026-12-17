@@ -150,10 +150,13 @@ cograph or an external-state projector is outside this check.
   and one closed chiral loop, that loop carries one chiral factor per
   monomial, that factor belongs to an axial-vector current `gamma^mu gamma5`
   of a vector boson leaving the subgraph, and nothing closes between two
-  vertices of that loop but at most one gluon across its axial vertex: no
-  other boson joins two of its vertices, and no part of the component off the
-  loop, such as a dressed gluon or a three-gluon vertex, attaches to two or
-  more of them without leaving the component. This covers the one-loop
+  vertices of that loop but at most one gluon: no other boson joins two of its
+  vertices, and no part of the component off the loop, such as a dressed gluon
+  or a three-gluon vertex, attaches to two or more of them without leaving the
+  component. That gluon completes the one-loop QCD corrections of the closed
+  current: a quark self-energy on one of its propagators, a correction of one
+  of its gluon vertices, a gluon across its axial vertex and a further vertex,
+  or a gluon across its axial vertex alone (below). This covers the one-loop
   `Z g g` triangle, the two-loop singlet `Z q q~` vertex that encloses it and their three-loop QCD corrections
   outside the closed current or by that one gluon, such as a gluon exchanged along the open line, a
   third gluon between the loop and the line, or a bubble or three-gluon vertex
@@ -162,9 +165,9 @@ cograph or an external-state projector is outside this check.
   several closed chiral loops in one component, such as the `Z Z` or `Z Z g`
   double triangle, or several axial currents on one loop (whose Levi-Civita
   tensors would need a pairing prescription), a pseudoscalar closed-loop
-  vertex, any other correction across the closed current (a quark self-energy
-  on the loop, two gluons, a dressed gluon or a three-gluon vertex, or a gluon
-  that does not join the neighbors of the axial vertex) or a three-loop
+  vertex, any other correction of the closed current (two gluons, a dressed
+  gluon, a three-gluon vertex or an electroweak boson on the loop, or a gluon
+  across the axial vertex of a loop with a further current) or a three-loop
   component around the closed loop with a degree of divergence above one, such as the `Z gamma` double triangle, is
   refused with a typed error. `ndr` keeps refusing every closed chiral loop.
 
@@ -178,7 +181,25 @@ cograph or an external-state projector is outside this check.
   through two currents, such as the top line of the `Z* -> t t~` forward graph
   with the `Z` of both amplitudes, is the non-singlet line of each amplitude:
   no UV subgraph contains it, its vertex corrections keep the `ndr` algebra,
-  and a closed subgraph around a correction of it is refused.
+  and a closed subgraph around a correction of it is refused. In a
+  forward-scattering graph with finalized cuts, a loop that every cut crosses
+  is likewise no singlet current, even with a single current: in the
+  interference of the non-singlet `Z* -> t t~` amplitude with the singlet one
+  through a closed `b` loop, the cut top loop carries only the `Z` of the
+  former. A loop that some cut leaves closed stays a singlet current for every
+  cut, because the cuts of one supergraph share one UV forest: in the
+  interference of two singlet amplitudes, one cut crossing either closed top
+  loop, both loops are read in Larin's form.
+
+  The other one-loop QCD corrections of the closed current need no finite
+  renormalization: Larin's scheme changes only the axial vertex, so the quark
+  self-energy and the `q q g` vertex keep their `ndr` (conventional)
+  renormalization constants. The arc of the loop between the ends of such a
+  gluon that avoids the axial vertex forms a subgraph without chiral factor,
+  which keeps the conventional algebra, and the arc through the axial vertex
+  has at least three quark propagators, of degree of divergence `-1` or less
+  with the gluon: no UV divergent one-loop subgraph contains the axial vertex,
+  so no `ndr` vertex counterterm is reinserted into the Larin trace.
 - `bmhv` admits one recognized insertion: a one-loop subgraph whose only
   chiral factor is a single vertex with a current leaving the subgraph, on a
   fermion line with a vector-boson exchange, such as the QCD vertex correction
