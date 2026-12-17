@@ -16,6 +16,8 @@ use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair};
 use linnet::half_edge::subgraph::{
     Inclusion, ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps,
 };
+use rayon::iter::ParallelIterator;
+use rayon::slice::ParallelSlice;
 use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::{ParseSettings, SchoonschipExpansionMode, ShorthandParsing};
 use spenso::network::tags::SPENSO_TAG;
@@ -628,6 +630,74 @@ fn simplify_with_ordering(
             "Sigma tensors are not supported by d-dimensional analytic UV numerator algebra"
         ));
     }
+    // The algebra is linear in the terms of the sum, and each term owns its
+    // dummy indices. The sum of the closed chunks is exact, but terms from
+    // different chunks keep their own factorization until a later expansion
+    // merges them; another whole-sum pass would cost as much as the serial
+    // algebra.
+    let dotted = map_sum_chunks(
+        integrand.expression(),
+        |part| {
+            close_spin_algebra(
+                &integrand.with_checked_expression(part)?,
+                lorentz,
+                chain_ordering,
+            )
+        },
+        Ok,
+    )?;
+    debug_tags!(#uv, #integrated, #diagnostic_stage;
+        stage = 1u8, finished = true,
+        elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+        output_bytes = dotted.expression().as_view().get_byte_size(),
+        "Completed retained analytic tensor simplification"
+    );
+    Ok(dotted)
+}
+
+/// A sum below this size is mapped as a whole.
+const PARALLEL_ALGEBRA_BYTES: usize = 1 << 15;
+/// Chunks per worker thread, so uneven terms still balance.
+const PARALLEL_ALGEBRA_CHUNKS_PER_THREAD: usize = 16;
+
+/// Apply `map`, which must be linear in the terms of `expression` with each
+/// term owning its dummy indices, to independent chunks of a large sum in
+/// parallel. The chunks normalize independently; `renormalize` acts once on
+/// their sum, and does not run when the expression is mapped as a whole.
+fn map_sum_chunks(
+    expression: &Atom,
+    map: impl Fn(Atom) -> Result<SymbolicTensor<IndexedStructure>> + Sync,
+    renormalize: impl FnOnce(
+        SymbolicTensor<IndexedStructure>,
+    ) -> Result<SymbolicTensor<IndexedStructure>>,
+) -> Result<SymbolicTensor<IndexedStructure>> {
+    let AtomView::Add(sum) = expression.as_view() else {
+        return map(expression.clone());
+    };
+    if rayon::current_num_threads() == 1
+        || expression.as_view().get_byte_size() < PARALLEL_ALGEBRA_BYTES
+    {
+        return map(expression.clone());
+    }
+    let terms = sum.iter().collect::<Vec<_>>();
+    let chunk = terms
+        .len()
+        .div_ceil(rayon::current_num_threads() * PARALLEL_ALGEBRA_CHUNKS_PER_THREAD);
+    let mapped = terms
+        .par_chunks(chunk)
+        .map(|chunk| map(Atom::add_many(chunk)))
+        .collect::<Result<Vec<_>>>()?;
+    // Every chunk result shares the source's free ports and producer.
+    let sum = Atom::add_many(mapped.iter().map(|part| part.expression()));
+    renormalize(mapped[0].with_materialized_expression("parallel term chunk sum", sum)?)
+}
+
+/// The Dirac, Levi-Civita and metric algebra of [`simplify_with_ordering`].
+fn close_spin_algebra(
+    integrand: &SymbolicTensor<IndexedStructure>,
+    lorentz: &LorentzCtx,
+    chain_ordering: GammaChainOrdering,
+) -> Result<SymbolicTensor<IndexedStructure>> {
     // Only the analytically integrated UV subgraph reaches this boundary. The
     // shared tensor owner keeps compact scalar products and color spectators
     // factorized while closing spin chains, so powered dots need no temporary
@@ -679,12 +749,6 @@ fn simplify_with_ordering(
             "an unresolved Lorentz trace remains after d-dimensional UV numerator algebra"
         ));
     }
-    debug_tags!(#uv, #integrated, #diagnostic_stage;
-        stage = 1u8, finished = true,
-        elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
-        output_bytes = dotted.expression().as_view().get_byte_size(),
-        "Completed retained analytic tensor simplification"
-    );
     Ok(dotted)
 }
 
@@ -1829,54 +1893,60 @@ impl Integrated<'_> {
             input_bytes = res.as_view().get_byte_size(),
             "Start integrated coefficient cleanup"
         );
-        let res = Self::restore_numerator(res)?;
-
         let cooking = CookSettings::indices()
             .with_mode(CookMode::ReversibleEncoding)
             .with_representation_payloads(true, true);
-        // Close internal momentum pairs into completed scalar products. The
-        // remaining private contractions, including cancelled ones, are owned
-        // by this integration before independently integrated factors multiply.
-        let dotted = integrand
-            .with_materialized_expression(
-                "Vakint result restoration",
-                cooking.try_cook(res.as_view())?,
-            )?
-            .contract(ContractSettings {
-                collect_chains: false,
-                collect_traces: false,
-                ..Default::default()
-            })?
-            .to_dots()?;
-        let regulated =
-            dotted.with_algebra_result(Self::dimensionally_regularized(dotted.expression()))?;
+        // Every step up to and including the expansion acts term by term,
+        // and expanded chunks add up to the expanded whole.
+        let result = map_sum_chunks(
+            &res,
+            |part| {
+                // Close internal momentum pairs into completed scalar products. The
+                // remaining private contractions, including cancelled ones, are owned
+                // by this integration before independently integrated factors multiply.
+                let dotted = integrand
+                    .with_materialized_expression(
+                        "Vakint result restoration",
+                        cooking.try_cook(Self::restore_numerator(part)?.as_view())?,
+                    )?
+                    .contract(ContractSettings {
+                        collect_chains: false,
+                        collect_traces: false,
+                        ..Default::default()
+                    })?
+                    .to_dots()?;
+                let regulated = dotted
+                    .with_algebra_result(Self::dimensionally_regularized(dotted.expression()))?;
 
-        debug_tags!(#uv, #integrated, #vakint, #inspect, #trace, #replace;
-            log.res = regulated.expression(),
-            "Replaced post vakint "
-        );
+                debug_tags!(#uv, #integrated, #vakint, #inspect, #trace, #replace;
+                    log.res = regulated.expression(),
+                    "Replaced post vakint "
+                );
 
-        // This strips as many dummies as possible after undoing chains and traces,
-        // so that terms can merge later on.
-        let collected = regulated.contract(ContractSettings {
-            representations: Some(&[Bispinor {}.into()]),
-            metrics: false,
-            rank_one: false,
-            collect_chains: true,
-            collect_traces: true,
-            ..Default::default()
-        })?;
-        // Collection already returns isolated one-factor words in indexed form.
-        debug_tags!(#uv, #integrated, #vakint, #profile, #trace, #collect;
-            log.expr = collected.expression(),
-            "Integrated UV cleanup through shared chain collection"
-        );
+                // This strips as many dummies as possible after undoing chains and traces,
+                // so that terms can merge later on.
+                let collected = regulated.contract(ContractSettings {
+                    representations: Some(&[Bispinor {}.into()]),
+                    metrics: false,
+                    rank_one: false,
+                    collect_chains: true,
+                    collect_traces: true,
+                    ..Default::default()
+                })?;
+                // Collection already returns isolated one-factor words in indexed form.
+                debug_tags!(#uv, #integrated, #vakint, #profile, #trace, #collect;
+                    log.expr = collected.expression(),
+                    "Integrated UV cleanup through shared chain collection"
+                );
 
-        // println!("\nIntegrated CT:\n{}\n", res);
-        // Normalize the fully integrated UV subgraph before Laurent projection
-        // and reinsertion: identical scalar masters can arrive as 2*(A+B) or
-        // 2*A+2*B. No cograph numerator is present at this analytic boundary.
-        let result = collected.expanded(None, false)?;
+                // println!("\nIntegrated CT:\n{}\n", res);
+                // Normalize the fully integrated UV subgraph before Laurent projection
+                // and reinsertion: identical scalar masters can arrive as 2*(A+B) or
+                // 2*A+2*B. No cograph numerator is present at this analytic boundary.
+                Ok(collected.expanded(None, false)?)
+            },
+            |expanded| Ok(expanded.expanded(None, false)?),
+        )?;
         debug_tags!(#uv, #integrated, #diagnostic_stage;
             stage = 3u8, finished = true,
             elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
