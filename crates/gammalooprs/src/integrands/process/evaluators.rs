@@ -6522,13 +6522,18 @@ impl GenericEvaluator {
     /// Declare the axes of the parameters which feed this evaluator. The native
     /// code generated from here on relies on them. `phases` describes the
     /// parameters of the builder this evaluator was generated from; the
-    /// derivative components of a parameter share its axis.
+    /// derivative components of a parameter share its axis, but not its sign.
     pub(crate) fn bind_input_phases(&mut self, phases: &[InputPhase]) {
-        let components = self.dual_shape.as_ref().map_or(1, Vec::len);
+        let derivatives = self
+            .dual_shape
+            .as_ref()
+            .map_or(0, |shape| shape.len().saturating_sub(1));
         self.input_phases.set(
             phases
                 .iter()
-                .flat_map(|&phase| iter::repeat_n(phase, components))
+                .flat_map(|&phase| {
+                    iter::once(phase).chain(iter::repeat_n(phase.axis(), derivatives))
+                })
                 .collect(),
         );
     }
@@ -6589,9 +6594,23 @@ impl GenericEvaluator {
             .ok_or_else(|| eyre!("Frozen mode {frozen_mode} is not externally compiled"))?;
         let has_x64_assembly = matches!(frozen_mode, FrozenCompilationMode::Assembly(_))
             && InlineASM::default() == InlineASM::X64;
-        let exported = if has_x64_assembly && let Some(program) = self.axis_program() {
-            let name = Complex::<f64>::construct_function_name(function_name.as_ref());
-            fs::write(cpp_path.as_ref(), program.export_x64(&name))?;
+        let axis_source = has_x64_assembly
+            .then(|| self.axis_program())
+            .flatten()
+            .and_then(|program| {
+                let name = Complex::<f64>::construct_function_name(function_name.as_ref());
+                program
+                    .export_x64(&name)
+                    .inspect_err(|reason| {
+                        crate::debug_tags!(#generation, #compile, #summary;
+                            reason = %reason,
+                            "Evaluator stays in complex arithmetic"
+                        );
+                    })
+                    .ok()
+            });
+        let exported = if let Some(source) = axis_source {
+            fs::write(cpp_path.as_ref(), source)?;
             ExportedCode::new(cpp_path.as_ref(), function_name.as_ref().to_owned())
         } else {
             self.f64_eager

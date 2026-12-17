@@ -51,18 +51,16 @@ impl InputPhase {
                 Coefficient::Complex(value) if value.re.is_zero() => Self::Imaginary,
                 _ => Self::Complex,
             },
-            AtomView::Var(variable) => {
-                known
-                    .get(&expression.to_owned())
-                    .copied()
-                    .unwrap_or_else(|| {
-                        if variable.get_symbol().is_real() {
-                            Self::Real
-                        } else {
-                            Self::Complex
-                        }
-                    })
-            }
+            AtomView::Var(variable) => known.get(&expression.to_owned()).map_or_else(
+                || {
+                    if variable.get_symbol().is_real() {
+                        Self::Real
+                    } else {
+                        Self::Complex
+                    }
+                },
+                |phase| phase.axis(),
+            ),
             AtomView::Add(sum) => sum
                 .iter()
                 .map(|term| Self::of_expression(term, known))
@@ -107,10 +105,18 @@ impl InputPhase {
         }
     }
 
+    /// The axis alone, without the knowledge of a sign.
+    pub(super) fn axis(self) -> Self {
+        match self {
+            Self::NonNegative => Self::Real,
+            phase => phase,
+        }
+    }
+
     fn times(self, other: Self) -> Self {
-        match (self, other) {
+        match (self.axis(), other.axis()) {
             (Self::Complex, _) | (_, Self::Complex) => Self::Complex,
-            _ if self == other => Self::Real,
+            (left, right) if left == right => Self::Real,
             _ => Self::Imaginary,
         }
     }
@@ -675,7 +681,7 @@ impl<'a> Lowering<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, process};
+    use std::{env, fs, process};
 
     use symbolica::evaluate::{FunctionMap, OptimizationSettings};
     use symbolica::parse;
@@ -686,7 +692,7 @@ mod tests {
     };
     use crate::processes::EvaluatorSettings;
     use crate::settings::global::{FrozenCompilationMode, GammaloopCompileOptions};
-    use crate::utils::hyperdual_utils::DualOrNot;
+    use crate::utils::hyperdual_utils::{DualOrNot, simple_n_deriv_shape};
 
     use super::*;
 
@@ -731,25 +737,38 @@ mod tests {
         PARAMETERS.iter().map(|(_, phase)| *phase).collect()
     }
 
-    fn evaluator(expressions: &[&str]) -> GenericEvaluator {
+    /// An evaluator of `expressions` with axes bound to `phases`. With a
+    /// `dual_shape`, every parameter supplies one input per derivative component.
+    fn build_evaluator(
+        expressions: &[impl AsRef<str>],
+        parameters: &[Atom],
+        phases: &[InputPhase],
+        dual_shape: Option<Vec<Vec<usize>>>,
+    ) -> GenericEvaluator {
         test_initialise().unwrap();
-        let real: Vec<_> = phases()
+        let components = dual_shape.as_ref().map_or(1, Vec::len);
+        let real = phases
             .iter()
             .positions(|phase| matches!(phase, InputPhase::Real | InputPhase::NonNegative))
-            .collect();
+            .flat_map(|index| index * components..(index + 1) * components)
+            .collect_vec();
         let mut evaluator = GenericEvaluator::new_from_raw_params_impl(
-            expressions.iter().map(|source| parse!(*source)),
-            &parameters(),
+            expressions.iter().map(|source| parse!(source.as_ref())),
+            parameters,
             &FunctionMap::default(),
             Vec::new(),
             OptimizationSettings::default(),
-            None,
+            dual_shape.map(|shape| (shape, Vec::new())),
             &real,
             &EvaluatorSettings::default(),
         )
         .unwrap();
-        evaluator.bind_input_phases(&phases());
+        evaluator.bind_input_phases(phases);
         evaluator
+    }
+
+    fn evaluator(expressions: &[impl AsRef<str>]) -> GenericEvaluator {
+        build_evaluator(expressions, &parameters(), &phases(), None)
     }
 
     fn points() -> Vec<Vec<Complex<F<f64>>>> {
@@ -774,12 +793,13 @@ mod tests {
         .collect()
     }
 
+    /// Every output component, derivatives included.
     fn values(evaluator: &mut GenericEvaluator, point: &[Complex<F<f64>>]) -> Vec<Complex<F<f64>>> {
         f64::get_evaluator(evaluator)(point)
             .into_iter()
-            .map(|value| match value {
-                DualOrNot::NonDual(value) => value,
-                DualOrNot::Dual(_) => panic!("expected scalar outputs"),
+            .flat_map(|value| match value {
+                DualOrNot::NonDual(value) => vec![value],
+                DualOrNot::Dual(dual) => dual.values.to_vec(),
             })
             .collect()
     }
@@ -795,13 +815,22 @@ mod tests {
         }
     }
 
-    /// Compile `evaluator` natively and compare it with the interpreter.
-    fn assert_compiled_agreement(mut evaluator: GenericEvaluator, name: &str) {
-        let expected: Vec<_> = points()
+    /// Compile `evaluator` natively and compare it with the interpreter at the
+    /// standard points.
+    fn assert_compiled_agreement(evaluator: GenericEvaluator, name: &str) {
+        assert_compiled_agreement_at(evaluator, &points(), name);
+    }
+
+    fn assert_compiled_agreement_at(
+        mut evaluator: GenericEvaluator,
+        points: &[Vec<Complex<F<f64>>>],
+        name: &str,
+    ) {
+        let expected: Vec<_> = points
             .iter()
             .map(|point| values(&mut evaluator, point))
             .collect();
-        let directory = std::env::temp_dir().join(format!("gammaloop-{name}-{}", process::id()));
+        let directory = env::temp_dir().join(format!("gammaloop-{name}-{}", process::id()));
         fs::create_dir_all(&directory).unwrap();
         let mode =
             FrozenCompilationMode::Assembly(GammaloopCompileOptions::default().options_snapshot());
@@ -818,7 +847,7 @@ mod tests {
         evaluator
             .activate_external_from_artifact(ActiveF64Backend::Assembly)
             .unwrap();
-        for (point, expected) in points().iter().zip(&expected) {
+        for (point, expected) in points.iter().zip(&expected) {
             assert_agreement(&values(&mut evaluator, point), expected, name);
         }
         fs::remove_dir_all(directory).unwrap();
@@ -949,6 +978,11 @@ mod tests {
             ("unknown_function(x)", InputPhase::Complex),
             ("log(x)", InputPhase::Complex),
             ("g^(1/2)", InputPhase::Complex),
+            ("x*m", InputPhase::Real),
+            ("x+m", InputPhase::Real),
+            ("m*g", InputPhase::Imaginary),
+            ("m^2", InputPhase::Real),
+            ("sqrt(m)", InputPhase::Real),
         ] {
             assert_eq!(
                 InputPhase::of_expression(parse!(source).as_view(), &known),
@@ -956,5 +990,182 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    /// Displacements from the base register `%{base}` in the generated assembly.
+    fn displacements(source: &str, base: usize) -> Vec<isize> {
+        let suffix = format!("(%{base})");
+        source
+            .split([' ', ',', '"'])
+            .filter_map(|token| token.strip_suffix(&suffix)?.parse().ok())
+            .collect()
+    }
+
+    /// Values which stay live across a library call, more than there are
+    /// registers, and which occupy scratch memory beyond one-byte displacements.
+    fn live_across_calls(term: impl Fn(usize) -> String) -> Vec<String> {
+        let terms = (1..=40).map(|n| format!("({})", term(n))).collect_vec();
+        let square = terms.iter().map(|term| format!("{term}^2")).join("+");
+        let square = format!("({square})");
+        let mut outputs = vec![
+            terms
+                .iter()
+                .map(|term| format!("({term}^2+2+cos({square}))"))
+                .join("*"),
+        ];
+        for term in &terms {
+            outputs.extend([
+                format!("{term}*exp(-{square})"),
+                format!("{term}*(2+sin({square}*{term}))"),
+                format!("{term}*log({square}+m+2)"),
+                format!("{term}*({square}+m)^(1/3)"),
+            ]);
+        }
+        outputs
+    }
+
+    /// Division by values on the imaginary axis and of pairs by scalars.
+    #[test]
+    fn divisions_keep_their_axes() {
+        let evaluator = evaluator(&["1/g", "x/g", "c/g", "c/x", "g^(-3)*h", "c/(x*g)"]);
+        let program = evaluator.axis_program().unwrap();
+        assert!(
+            program
+                .operations
+                .iter()
+                .any(|operation| matches!(operation, Operation::Inverse(_)))
+        );
+        // Division by zero yields different non-finite values in each program.
+        let points = points()
+            .into_iter()
+            .filter(|point| point[3].im.0 != 0.0)
+            .collect_vec();
+        assert_compiled_agreement_at(evaluator, &points, "axis_program_divisions");
+    }
+
+    /// Outputs which are an input or a constant, computed by no operation.
+    #[test]
+    fn inputs_and_constants_pass_through() {
+        let evaluator = evaluator(&["x", "g", "-g", "c", "1+2*𝑖", "-3", "0"]);
+        let program = evaluator.axis_program().unwrap();
+        let passed = program
+            .outputs
+            .iter()
+            .flatten()
+            .filter(|output| output.operand.definition().is_none());
+        assert!(passed.count() >= 4);
+        assert_compiled_agreement(evaluator, "axis_program_pass_through");
+    }
+
+    /// Every register is saved before a library call and restored after it.
+    #[test]
+    fn library_calls_preserve_spilled_values() {
+        let outputs = live_across_calls(|n| format!("x/{n}+y^2/{}+h^2", n + 1));
+        let outputs = outputs.iter().map(|output| format!("({output})/100"));
+        let outputs = outputs.chain(["g*exp(x)".to_owned()]).collect_vec();
+        let evaluator = evaluator(&outputs);
+        let program = evaluator.axis_program().unwrap();
+        let source = program.export_x64("calls").unwrap();
+        for function in ["exp", "log", "sin", "cos", "pow"] {
+            assert!(source.contains(&format!("std::{function}(")), "{function}");
+        }
+        assert!(displacements(&source, 0).iter().any(|&offset| offset > 127));
+        assert_compiled_agreement(evaluator, "axis_program_calls");
+    }
+
+    /// Inputs, constants and scratch memory beyond one-byte displacements.
+    #[test]
+    fn distant_memory_is_addressed() {
+        const AXES: [InputPhase; 4] = [
+            InputPhase::Real,
+            InputPhase::Imaginary,
+            InputPhase::Complex,
+            InputPhase::NonNegative,
+        ];
+        let count = 24;
+        let parameters = (0..count)
+            .map(|j| parse!(format!("p{j}").as_str()))
+            .collect_vec();
+        let phases = (0..count).map(|j| AXES[j % 4]).collect_vec();
+        let coupled = (0..count).map(|j| format!("({j}+3/({j}+7))*p{j}*p{}", (j + 5) % count));
+        let mut outputs = vec![
+            coupled.clone().join("+"),
+            coupled.map(|term| format!("{term}*p23")).join("+"),
+            "exp(p20/10)*p23+sin(p16)+log(p19)+p23^(1/3)*p21".to_owned(),
+        ];
+        let live = live_across_calls(|n| format!("p0/{n}+p4^2/{}+p8^2", n + 1));
+        outputs.push(format!("({})/100", live[0]));
+        let points = (0..3)
+            .map(|k| {
+                (0..count)
+                    .map(|j| {
+                        let value = 0.3 + 0.17 * j as f64 + 0.5 * k as f64;
+                        match phases[j] {
+                            InputPhase::Real => Complex::new_re(F(value * (-1.0_f64).powi(k))),
+                            InputPhase::NonNegative => Complex::new_re(F(value)),
+                            InputPhase::Imaginary => Complex::new(F(0.0), F(-value)),
+                            InputPhase::Complex => Complex::new(F(value), F(0.1 - 0.6 * value)),
+                        }
+                    })
+                    .collect_vec()
+            })
+            .collect_vec();
+        let evaluator = build_evaluator(&outputs, &parameters, &phases, None);
+        let program = evaluator.axis_program().unwrap();
+        let source = program.export_x64("distant").unwrap();
+        for base in 0..3 {
+            let offsets = displacements(&source, base);
+            assert!(offsets.iter().any(|&offset| offset < 128), "%{base}");
+            assert!(offsets.iter().any(|&offset| offset > 127), "%{base}");
+        }
+        assert_compiled_agreement_at(evaluator, &points, "axis_program_distant");
+    }
+
+    /// Dual evaluators take one input per derivative component of each parameter.
+    #[test]
+    fn dual_evaluators_keep_their_axes() {
+        let shape = simple_n_deriv_shape(2);
+        let components = shape.len();
+        let evaluator = build_evaluator(
+            &[
+                "g^2*h*x*y/(x+y)-x^3",
+                "c*g*x+c*h*(x-y)-y*c^2",
+                "𝑖*exp(-x^2)+cos(y)*g+sin(x*y)",
+                "log((x^2+3)/m)*(x^2+m*y^2)^(-5/2)*g+m^(1/3)",
+            ],
+            &parameters(),
+            &phases(),
+            Some(shape),
+        );
+        assert!(evaluator.axis_program().is_some());
+        // Derivatives share the axis of their parameter, but not its sign.
+        let scales = [1.0, -0.7, 0.4];
+        let points = points()
+            .into_iter()
+            .map(|point| {
+                point
+                    .into_iter()
+                    .flat_map(|value| {
+                        scales[..components].iter().map(move |&scale| {
+                            Complex::new(F(value.re.0 * scale), F(value.im.0 * scale))
+                        })
+                    })
+                    .collect_vec()
+            })
+            .collect_vec();
+        assert_compiled_agreement_at(evaluator, &points, "axis_program_dual");
+    }
+
+    #[test]
+    fn displacements_beyond_32_bits_are_rejected() {
+        let program = AxisProgram {
+            input_count: 1 << 28,
+            constants: Vec::new(),
+            constant_pairs: Vec::new(),
+            operations: Vec::new(),
+            outputs: Vec::new(),
+        };
+        let error = program.export_x64("distant").unwrap_err();
+        assert!(error.to_string().contains("32-bit"), "{error}");
     }
 }

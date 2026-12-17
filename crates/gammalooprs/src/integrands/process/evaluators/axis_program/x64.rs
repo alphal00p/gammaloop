@@ -9,13 +9,18 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
+use std::mem;
 
+use color_eyre::Result;
+use eyre::eyre;
 use itertools::Itertools;
 
 use super::{AxisProgram, Function, Operand, Operation, Rotated, Signed};
 
 const REGISTERS: usize = 16;
-/// Offset of each base pointer, which centres the range of one-byte displacements.
+/// Offset of each base address, which centres the range of one-byte
+/// displacements. The biased addresses stay integers in C++: as pointers they
+/// could lie outside of their arrays.
 const BIAS: isize = 128;
 
 /// Constants in front of those of the program, in units of `f64`.
@@ -30,12 +35,23 @@ const LEADING_CONSTANTS: [u64; 8] = [SIGN, 0, 0, SIGN, SIGN, SIGN, !SIGN, 1.0_f6
 impl AxisProgram {
     /// C++ source of `function_name`, which has the interface of a complex
     /// Symbolica evaluator. A stored library therefore loads like any other one.
+    /// Programs whose memory lies beyond 32-bit displacements are rejected.
     pub(in crate::integrands::process::evaluators) fn export_x64(
         &self,
         function_name: &str,
-    ) -> String {
-        Generator::new(self).run(function_name)
+    ) -> Result<String> {
+        Generator::new(self, function_name).run()
     }
+}
+
+/// Fail unless every displacement into `count` values of `bytes` each fits into
+/// the 32 bits which an x86-64 address encodes.
+fn check_displacements(count: usize, bytes: usize, memory: &str) -> Result<()> {
+    count
+        .checked_mul(bytes)
+        .and_then(|extent| i32::try_from(extent).ok())
+        .map(|_| ())
+        .ok_or_else(|| eyre!("{memory} of {count} values exceeds 32-bit displacements"))
 }
 
 /// Current places of a value. Its memory copy stays valid once written.
@@ -47,6 +63,7 @@ struct Location {
 
 struct Generator<'a> {
     program: &'a AxisProgram,
+    function_name: &'a str,
     constants: Vec<u64>,
     /// Position of each program constant in `constants`.
     scalar_constants: Vec<usize>,
@@ -68,7 +85,7 @@ struct Generator<'a> {
 }
 
 impl<'a> Generator<'a> {
-    fn new(program: &'a AxisProgram) -> Self {
+    fn new(program: &'a AxisProgram, function_name: &'a str) -> Self {
         let count = program.operations.len();
         let mut is_live = vec![false; count];
         let outputs = program.outputs.iter().flatten();
@@ -102,6 +119,7 @@ impl<'a> Generator<'a> {
         }
         Self {
             program,
+            function_name,
             constants,
             scalar_constants,
             pair_constants,
@@ -117,8 +135,9 @@ impl<'a> Generator<'a> {
         }
     }
 
-    fn run(mut self, function_name: &str) -> String {
+    fn run(mut self) -> Result<String> {
         let program = self.program;
+        let function_name = self.function_name;
         let mut outputs: HashMap<_, Vec<_>> = HashMap::new();
         for (index, output) in program.outputs.iter().enumerate() {
             if let Some(output) = output {
@@ -147,17 +166,22 @@ impl<'a> Generator<'a> {
 
         let input_count = program.input_count;
         let output_count = program.outputs.len();
+        let constant_count = self.constants.len();
+        check_displacements(input_count, 16, "input memory")?;
+        check_displacements(output_count, 16, "output memory")?;
+        check_displacements(constant_count, 8, "constant memory")?;
+        check_displacements(self.memory, 8, "scratch memory")?;
         // One more pair leaves room to align the scratch memory.
         let buffer_len = self.memory.div_ceil(2) + 1;
-        let constant_count = self.constants.len();
         let constants = self.constants.iter().map(|bits| format!("{bits:#x}"));
         let constants = constants.format(",");
         let code = &self.code;
-        format!(
+        Ok(format!(
             r#"#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 extern "C" unsigned long {function_name}_get_buffer_len() {{ return {buffer_len}; }}
 extern "C" std::size_t {function_name}_get_input_len() {{ return {input_count}; }}
@@ -165,15 +189,25 @@ extern "C" std::size_t {function_name}_get_output_len() {{ return {output_count}
 
 alignas(16) static const std::uint64_t {function_name}_CONSTANTS[{constant_count}] = {{{constants}}};
 
+// The constant at `position`, whose bits are not accessed as a double.
+static inline double {function_name}_constant(std::size_t position)
+{{
+	double value;
+	std::memcpy(&value, &{function_name}_CONSTANTS[position], sizeof value);
+	return value;
+}}
+
 extern "C" void {function_name}(const std::complex<double> *params, std::complex<double> *Z, std::complex<double> *out)
 {{
-	char *scratch = reinterpret_cast<char *>((reinterpret_cast<std::uintptr_t>(Z) + 15) / 16 * 16) + {BIAS};
-	const char *constants = reinterpret_cast<const char *>({function_name}_CONSTANTS) + {BIAS};
-	const char *inputs = reinterpret_cast<const char *>(params) + {BIAS};
+	double *scratch __attribute__((unused)) = reinterpret_cast<double *>((reinterpret_cast<std::uintptr_t>(Z) + 15) / 16 * 16);
+	// Base addresses for the assembly, offset by {BIAS} bytes.
+	const std::uintptr_t scratch_base __attribute__((unused)) = reinterpret_cast<std::uintptr_t>(scratch) + {BIAS};
+	const std::uintptr_t constants_base __attribute__((unused)) = reinterpret_cast<std::uintptr_t>({function_name}_CONSTANTS) + {BIAS};
+	const std::uintptr_t inputs_base __attribute__((unused)) = reinterpret_cast<std::uintptr_t>(params) + {BIAS};
 	for (std::size_t i = 0; i < {output_count}; i++) out[i] = 0.;
 {code}}}
 "#
-        )
+        ))
     }
 
     fn operation(&mut self, position: usize, operation: &Operation) {
@@ -379,21 +413,25 @@ extern "C" void {function_name}(const std::complex<double> *params, std::complex
             Function::Cos => "cos",
             Function::Pow => "pow",
         };
+        // C++ reads every value through its declared type and within its array.
+        let function_name = self.function_name;
         let values = arguments
             .iter()
             .map(|argument| match argument {
-                Operand::Input { index, imaginary } => Self::cpp_value(
-                    "inputs",
-                    Self::displacement(2 * index + usize::from(*imaginary)),
-                ),
-                Operand::Constant(index) => Self::cpp_value(
-                    "constants",
-                    Self::displacement(self.scalar_constants[*index]),
-                ),
+                Operand::Input { index, imaginary } => {
+                    let component = if *imaginary { "imag" } else { "real" };
+                    format!("params[{index}].{component}()")
+                }
+                Operand::Constant(index) => {
+                    format!(
+                        "{function_name}_constant({})",
+                        self.scalar_constants[*index]
+                    )
+                }
                 Operand::Scalar(index) => {
                     let memory = self.locations[*index].memory;
                     let memory = memory.expect("every live value has been spilled");
-                    Self::cpp_value("scratch", Self::displacement(memory))
+                    format!("scratch[{memory}]")
                 }
                 Operand::InputPair(_) | Operand::ConstantPair(_) | Operand::Pair(_) => {
                     unreachable!("library functions take scalars")
@@ -405,12 +443,8 @@ extern "C" void {function_name}(const std::complex<double> *params, std::complex
         }
         let memory = self.allocate_memory(false);
         self.locations[position].memory = Some(memory);
-        let result = Self::displacement(memory);
-        writeln!(
-            self.code,
-            "\t*reinterpret_cast<double *>(scratch + {result}) = std::{name}({values});"
-        )
-        .expect("writing to a string cannot fail");
+        writeln!(self.code, "\tscratch[{memory}] = std::{name}({values});")
+            .expect("writing to a string cannot fail");
     }
 
     fn store_outputs(&mut self, outputs: &[(usize, Rotated)]) {
@@ -519,7 +553,7 @@ extern "C" void {function_name}(const std::complex<double> *params, std::complex
     }
 
     fn release(&mut self, index: usize) {
-        let Location { register, memory } = std::mem::take(&mut self.locations[index]);
+        let Location { register, memory } = mem::take(&mut self.locations[index]);
         if let Some(register) = register {
             self.registers[register] = None;
         }
@@ -612,10 +646,6 @@ extern "C" void {function_name}(const std::complex<double> *params, std::complex
         8 * position as isize - BIAS
     }
 
-    fn cpp_value(base: &str, displacement: isize) -> String {
-        format!("*reinterpret_cast<const double *>({base} + {displacement})")
-    }
-
     /// Current place of `operand`, valid until the next register allocation.
     fn source(&self, operand: Operand) -> String {
         if let Some(register) = self.register_of(operand) {
@@ -650,7 +680,7 @@ extern "C" void {function_name}(const std::complex<double> *params, std::complex
 
     fn line(&mut self, instruction: &str) {
         if !self.in_assembly {
-            self.code.push_str("\t__asm__(\n");
+            self.code.push_str("\t__asm__ volatile(\n");
             self.in_assembly = true;
         }
         writeln!(self.code, "\t\t\"{instruction}\\n\\t\"")
@@ -663,7 +693,7 @@ extern "C" void {function_name}(const std::complex<double> *params, std::complex
             let clobbers = clobbers.format(", ");
             writeln!(
                 self.code,
-                "\t\t:\n\t\t: \"r\"(scratch), \"r\"(constants), \"r\"(inputs), \"r\"(out)\n\t\t: \"memory\", {clobbers});"
+                "\t\t:\n\t\t: \"r\"(scratch_base), \"r\"(constants_base), \"r\"(inputs_base), \"r\"(out)\n\t\t: \"memory\", {clobbers});"
             )
             .expect("writing to a string cannot fail");
             self.in_assembly = false;

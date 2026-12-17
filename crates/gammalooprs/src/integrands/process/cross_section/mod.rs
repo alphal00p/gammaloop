@@ -3211,6 +3211,9 @@ impl GraphTerm for CrossSectionGraphTerm {
             return Ok(differential_result);
         }
 
+        // Without an active threshold counterterm, the LU caches feed nothing.
+        let subtracts_thresholds = !context.settings.subtraction.disable_threshold_subtraction
+            && self.counterterm.has_active_thresholds();
         for (cut_group_id, cut_group) in self.cut_group_data.cut_groups.iter_enumerated() {
             let max_occurrence = cut_group.related_esurface_group.max_occurence;
             if !self.counterterm.cut_group_is_active(cut_group_id) {
@@ -3340,7 +3343,7 @@ impl GraphTerm for CrossSectionGraphTerm {
 
                 let lu_params = LUParams { h_function, tstar };
 
-                if !context.settings.subtraction.disable_threshold_subtraction {
+                if subtracts_thresholds {
                     kinematic_point
                         .dualized_momentum_sample_cache
                         .push(rescaled_momenta.clone());
@@ -3446,9 +3449,7 @@ impl GraphTerm for CrossSectionGraphTerm {
             });
         }
 
-        let shared_overlaps = if context.settings.subtraction.disable_threshold_subtraction
-            || !self.counterterm.has_active_thresholds()
-        {
+        let shared_overlaps = if !subtracts_thresholds {
             ti_vec![None; self.cut_group_data.cut_groups.len()]
         } else {
             let deferred_points = deferred_cut_evaluations
@@ -3484,29 +3485,28 @@ impl GraphTerm for CrossSectionGraphTerm {
             let record_threshold_decomposition = deferred.accepted_event.is_some()
                 && context.settings.general.store_additional_weights_in_event
                 && self.counterterm.metadata_registry.is_some();
-            let counterterm_evaluation =
-                if context.settings.subtraction.disable_threshold_subtraction {
-                    LUCountertermEvaluation {
-                        total: Complex::new_re(momentum_sample.zero()),
-                        components: record_threshold_decomposition.then(Vec::new),
-                    }
-                } else {
-                    self.counterterm.evaluate(
-                        &deferred.kinematic_point,
-                        cut_group_id,
-                        &self.lmbs,
-                        &self.graph,
-                        &self.graph.get_real_mass_vector(context.model),
-                        context.rotation,
-                        context.settings,
-                        context.representation,
-                        &mut self.param_builder,
-                        orientations,
-                        context.evaluation_metadata,
-                        record_threshold_decomposition,
-                        shared_overlaps[cut_group_id].as_ref(),
-                    )?
-                };
+            let counterterm_evaluation = if !subtracts_thresholds {
+                LUCountertermEvaluation {
+                    total: Complex::new_re(momentum_sample.zero()),
+                    components: record_threshold_decomposition.then(Vec::new),
+                }
+            } else {
+                self.counterterm.evaluate(
+                    &deferred.kinematic_point,
+                    cut_group_id,
+                    &self.lmbs,
+                    &self.graph,
+                    &self.graph.get_real_mass_vector(context.model),
+                    context.rotation,
+                    context.settings,
+                    context.representation,
+                    &mut self.param_builder,
+                    orientations,
+                    context.evaluation_metadata,
+                    record_threshold_decomposition,
+                    shared_overlaps[cut_group_id].as_ref(),
+                )?
+            };
             let threshold_decomposition = counterterm_evaluation.components.map(|components| {
                 let mut decomposition = GenericThresholdCountertermEventInfo {
                     original: Complex::new_re(momentum_sample.zero()),
