@@ -1558,13 +1558,17 @@ pub(crate) enum SmoothPieceCollection {
     WithMonomials,
 }
 
+/// Per-piece collection filter passed into [`LUThresholdPieceCollector::with_filter`].
+pub(crate) type SmoothPieceFilter<'a> =
+    &'a dyn Fn(&[LUThresholdSide], usize, usize) -> SmoothPieceCollection;
+
 /// Collects [`LUThresholdPieceTotal`]s during [`LUCounterTerm::evaluate`].
 pub(crate) struct LUThresholdPieceCollector<'a, T: FloatLike> {
     pub(crate) pieces: Vec<LUThresholdPieceTotal<T>>,
     /// Pass-one sums of the current LU order of each point, per canonical monomial.
     pass_one: Vec<MonomialPassOne<T>>,
     /// Optional per-piece collection policy; when absent, every piece collects all monomials.
-    filter: Option<&'a dyn Fn(&[LUThresholdSide], usize, usize) -> SmoothPieceCollection>,
+    filter: Option<SmoothPieceFilter<'a>>,
 }
 
 impl<T: FloatLike> std::fmt::Debug for LUThresholdPieceCollector<'_, T> {
@@ -1590,9 +1594,7 @@ impl<T: FloatLike> Default for LUThresholdPieceCollector<'_, T> {
 impl<'a, T: FloatLike> LUThresholdPieceCollector<'a, T> {
     /// Collect pieces using `filter` to skip zero-weight pieces and avoid extra
     /// per-monomial helper/pass-two evaluations when scalar weighting suffices.
-    pub(crate) fn with_filter(
-        filter: &'a dyn Fn(&[LUThresholdSide], usize, usize) -> SmoothPieceCollection,
-    ) -> Self {
+    pub(crate) fn with_filter(filter: SmoothPieceFilter<'a>) -> Self {
         Self {
             pieces: Vec::new(),
             pass_one: Vec::new(),
@@ -2925,9 +2927,11 @@ impl LUCounterTerm {
                                         )]
                                         .into_iter()
                                         .chain(raised)
-                                        .map(|(monomial, pass_one)| {
-                                            (monomial, negate_dual_or_not_complex(pass_one))
-                                        }),
+                                        .map(
+                                            |(monomial, pass_one)| {
+                                                (monomial, negate_dual_or_not_complex(pass_one))
+                                            },
+                                        ),
                                     );
                                 }
                             }
@@ -3249,9 +3253,11 @@ impl LUCounterTerm {
                                         )]
                                         .into_iter()
                                         .chain(raised)
-                                        .map(|(monomial, pass_one)| {
-                                            (monomial, negate_dual_or_not_complex(pass_one))
-                                        }),
+                                        .map(
+                                            |(monomial, pass_one)| {
+                                                (monomial, negate_dual_or_not_complex(pass_one))
+                                            },
+                                        ),
                                     );
                                 }
                             }
@@ -4317,8 +4323,11 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
     /// Damping scale from the soft-pinch edge energies at the non-dual radial root.
     ///
     /// Thresholds of one overlap group cancel each other's residue poles where their roots
-    /// merge. They therefore share the union of their edges, including thresholds without any
-    /// of their own: different scales would leave a pole in the inverse root separation.
+    /// merge. Every member therefore uses the smallest per-threshold damping scale across
+    /// the members of the group that have soft-pinch edges (including members with none of
+    /// their own): all members evaluate the same globally Lipschitz function of the root
+    /// momenta, so simple poles still cancel where roots merge while any member whose own
+    /// soft-pinch edges vanish damps the group.
     ///
     /// The root depends only on the radial direction, so the scale is constant along the
     /// radial line. Freezing it also for dual geometries keeps every damped envelope even.
@@ -4332,21 +4341,15 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
         if !soft_pinch_damping.enabled {
             return None;
         }
-        let edges = self
+        let group_esurfaces = &self
             .esurface_ct_builder
             .overlap_builder
             .overlap_group
-            .existing_esurfaces
-            .iter()
-            .flat_map(|&id| {
-                let esurface_id = builder.overlap_structure.existing_esurfaces[id];
-                &builder.soft_pinch_edges[esurface_id.0]
-            })
-            .copied()
-            .sorted()
-            .dedup()
-            .collect_vec();
-        if edges.is_empty() {
+            .existing_esurfaces;
+        if !group_esurfaces.iter().any(|&id| {
+            let esurface_id = builder.overlap_structure.existing_esurfaces[id];
+            !builder.soft_pinch_edges[esurface_id.0].is_empty()
+        }) {
             return None;
         }
         let lmb = self.subspace().get_lmb(builder.all_lmbs);
@@ -4357,15 +4360,30 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             .transformed_kinematic_point
             .representative_sample()
             .external_moms();
-        let energies = SoftPinchEdgeEnergies::new(
-            builder.e_cm.zero(),
-            edges.iter().map(|edge| {
-                lmb.edge_signatures[*edge]
-                    .compute_three_momentum_from_four(&loop_moms, external_moms)
-                    .norm()
-            }),
-        );
-        Some(energies.damping_scale(soft_pinch_damping))
+        let mut minimum_scale: Option<F<T>> = None;
+        for &id in group_esurfaces {
+            let esurface_id = builder.overlap_structure.existing_esurfaces[id];
+            let edges = &builder.soft_pinch_edges[esurface_id.0];
+            if edges.is_empty() {
+                continue;
+            }
+            let energies = SoftPinchEdgeEnergies::new(
+                builder.e_cm.zero(),
+                edges.iter().map(|edge| {
+                    lmb.edge_signatures[*edge]
+                        .compute_three_momentum_from_four(&loop_moms, external_moms)
+                        .norm()
+                }),
+            );
+            let scale = energies.damping_scale(soft_pinch_damping);
+            if minimum_scale
+                .as_ref()
+                .is_none_or(|current| !current.is_nan() && (scale.is_nan() || scale < *current))
+            {
+                minimum_scale = Some(scale);
+            }
+        }
+        minimum_scale
     }
 
     fn truncated_alpha_solution(&self, order: usize) -> HyperDual<F<T>> {

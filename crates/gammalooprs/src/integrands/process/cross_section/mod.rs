@@ -3739,13 +3739,7 @@ impl GraphTerm for CrossSectionGraphTerm {
             };
             let mut pieces = piece_filter.as_ref().map(|filter| {
                 LUThresholdPieceCollector::with_filter(
-                    filter
-                        as &dyn Fn(
-                            &[crate::subtraction::lu_counterterm::LUThresholdSide],
-                            usize,
-                            usize,
-                        )
-                            -> crate::subtraction::lu_counterterm::SmoothPieceCollection,
+                    filter as crate::subtraction::lu_counterterm::SmoothPieceFilter<'_>,
                 )
             });
             let record_threshold_decomposition = deferred.accepted_event.is_some()

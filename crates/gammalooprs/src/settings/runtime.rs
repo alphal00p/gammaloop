@@ -349,7 +349,7 @@ pub struct GeneralSettings {
     /// Persist every configured additional weight on each generated event.
     #[serde(skip_serializing_if = "is_false")]
     pub store_additional_weights_in_event: bool,
-    /// Average every draw over a finite group of loop-momentum rotations; see
+    /// Average every draw over a finite set of loop-momentum rotations; see
     /// [`LoopRotation`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loop_rotation: Option<LoopRotation>,
@@ -3086,12 +3086,14 @@ pub struct LocalCounterTermSettings {
 /// `delta_r` and one at the pole. The local counterterm preserves the radial principal value
 /// and the integrated counterterm is unchanged.
 ///
-/// Thresholds of one cut side that share an overlap center use the union of their edges, also
-/// those without edges of their own, so that their poles still cancel where they intersect.
+/// Thresholds of one cut side that share an overlap center take the smallest per-threshold
+/// damping scale across members that have soft-pinch edges (including members without any of
+/// their own), so that their poles still cancel where they intersect while any pinching member
+/// damps the group.
 ///
-/// The sum vanishes only when every tagged edge becomes soft. The minimum follows a single
-/// soft edge even when other edges stay hard. Check the resulting envelopes at intersecting
-/// thresholds before using this choice for integration.
+/// The default per-threshold sum vanishes when every tagged edge of at least one member in the
+/// overlap group becomes soft. The minimum follows a single soft edge even when other edges of
+/// that threshold stay hard. Check the resulting envelopes before using `minimum_edge_energy`.
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Encode, Decode, JsonSchema)]
 #[serde(default, deny_unknown_fields)]

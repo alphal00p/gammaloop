@@ -431,3 +431,67 @@ fn surface_below_the_origin_margin_keeps_a_center() {
         assert!(sphere.value(&center.unwrap(), &external_momenta) < F(0.0));
     }
 }
+
+#[test]
+fn exact_center_validator_preserves_original_surface_ids_across_subsets() {
+    use std::cell::RefCell;
+
+    let mut sphere = ShiftedSphere::new();
+    // Duplicate the sphere into two disjoint thresholds via distinct per-surface kinematics.
+    let second = sphere.thresholds[EsurfaceID(0)].clone();
+    sphere.thresholds.push(second);
+    let existing: ExistingThresholds = sphere.thresholds.keys().collect();
+    let kin0 = OverlapKinematics {
+        loop_moms: ShiftedSphere::origin(),
+        external_momenta: ShiftedSphere::external_momenta(
+            &ThreeMomentum::new(F(-10.0), F(0.0), F(0.0)),
+            F(2.0),
+        ),
+        edge_masses: None,
+    };
+    let kin1 = OverlapKinematics {
+        loop_moms: ShiftedSphere::origin(),
+        external_momenta: ShiftedSphere::external_momenta(
+            &ThreeMomentum::new(F(10.0), F(0.0), F(0.0)),
+            F(2.0),
+        ),
+        edge_masses: None,
+    };
+    let surface_kinematics = vec![kin0, kin1];
+    let seen = RefCell::new(Vec::<Vec<EsurfaceID>>::new());
+    let validator = |surfaces: &ExistingThresholds, center: &LoopMomenta<F<f64>>| {
+        seen.borrow_mut().push(surfaces.iter().copied().collect());
+        surfaces
+            .iter()
+            .all(|&id| sphere.value(center, &surface_kinematics[id.0].external_momenta) < F(0.0))
+    };
+    let input = OverlapInput {
+        graph: &sphere.graph,
+        settings: &sphere.settings,
+        subspace: &sphere.subspace,
+        threshold_subspaces: None,
+        lmbs: &sphere.lmbs,
+        thresholds: &sphere.thresholds,
+        edge_masses: sphere.graph.underlying.new_edgevec(|_, _, _| F(0.0)),
+        surface_kinematics: Some(&surface_kinematics),
+        exact_center_validator: Some(&validator),
+    };
+    let overlap = find_maximal_overlap(
+        &input,
+        &existing,
+        &surface_kinematics[0].loop_moms,
+        &surface_kinematics[0].external_momenta,
+        &Rotation::new(RotationMethod::Identity),
+    )
+    .unwrap();
+    assert_eq!(overlap.overlap_groups.len(), 2);
+    let seen = seen.into_inner();
+    assert!(
+        seen.iter().any(|ids| ids == &[EsurfaceID(0)]),
+        "expected singleton validation for EsurfaceID(0), saw {seen:?}"
+    );
+    assert!(
+        seen.iter().any(|ids| ids == &[EsurfaceID(1)]),
+        "expected singleton validation for EsurfaceID(1), saw {seen:?}"
+    );
+}

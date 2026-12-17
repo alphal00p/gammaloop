@@ -447,18 +447,23 @@ is the signed radial displacement, both divided by `E_cm`. The experimental opti
 when one edge becomes soft while another stays hard. Thresholds with one tagged edge give
 the same scale either way.
 
-Thresholds on one side of a cut that share an overlap center use one common set of tagged
-edges, the union over the group, evaluated at each threshold's own root. Their poles cancel
-where the thresholds intersect, and different damping scales would leave a remainder in the
-inverse root separation. A threshold without tagged edges is therefore damped when another
-member of its group has some, and a group without any receives no damping. The sum over the
-union vanishes only when the tagged edges of every member become soft.
+Thresholds on one side of a cut that share an overlap center evaluate the smallest
+per-threshold damping scale across the members of the group that carry tagged soft-pinch edges,
+evaluated at each threshold's own root. Their poles cancel where the thresholds intersect, and
+different damping scales would leave a remainder in the inverse root separation. Because every
+member of the group uses the same globally Lipschitz function of the root momenta, simple poles
+still cancel where roots merge. A threshold without tagged edges is therefore damped when
+another member of its group has some, and a group without any receives no damping. In the
+default sum mode the shared scale vanishes whenever any member of the group has all of its
+tagged edges soft.
 
 The factor is one at the pole and even in `delta` because the scale is frozen at the
 non-dual root along the radial line. The damped counterterm keeps its zero principal-value
-integral and the integrated counterterm is unchanged. At intersecting thresholds the minimum
-can give different envelopes to terms that cancel each other. Check the joint soft and
-threshold limits before relying on this option for integration.
+integral and the integrated counterterm is unchanged. Within one overlap group both `sum` and
+`minimum_edge_energy = true` give every member the same scale function, though separate overlap
+groups or cross-cut cancellations can still see different scales and `minimum_edge_energy = true`
+damps as soon as a single edge goes soft. Check the joint soft and threshold limits before
+relying on `minimum_edge_energy` for integration.
 
 On a soft ray with `a ~ delta ~ lambda` the default powers suppress the local
 counterterm by `lambda^2`. Other overlap groups are unaffected. The soft edges are recorded at

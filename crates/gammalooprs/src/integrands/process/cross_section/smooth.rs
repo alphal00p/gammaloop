@@ -89,10 +89,13 @@ impl<'a> RaisedWeight<'a> {
 pub(super) struct SmoothPieceClassifier<'a> {
     pub(super) graph_name: &'a str,
     pub(super) cut_group_data: &'a crate::processes::CutGroupData,
-    pub(super) cut_esurface: &'a typed_index_collections::TiVec<CutId, crate::cff::esurface::Esurface>,
+    pub(super) cut_esurface:
+        &'a typed_index_collections::TiVec<CutId, crate::cff::esurface::Esurface>,
     pub(super) active_groups: &'a [CutGroupId],
     pub(super) certificate: RaisedPoleCertificate<'a>,
 }
+
+type ClassifiedSmoothPiece = (SmoothWeightClass, Vec<CutGroupId>, Option<usize>);
 
 impl<'a> SmoothPieceClassifier<'a> {
     fn cut_group_edges(&self, group: CutGroupId) -> impl Iterator<Item = &[EdgeIndex]> + '_ {
@@ -107,8 +110,7 @@ impl<'a> SmoothPieceClassifier<'a> {
         reference: ResolvedSmoothReference,
         owner: CutGroupId,
         sides: &[LUThresholdSide],
-    ) -> Result<Option<(SmoothWeightClass, Vec<CutGroupId>, Option<usize>)>, SmoothReferenceError>
-    {
+    ) -> Result<Option<ClassifiedSmoothPiece>, SmoothReferenceError> {
         let class = sides
             .iter()
             .map(|side| {

@@ -1513,15 +1513,16 @@ fn overlap_group_soft_pinch_scale_damps_soft_edges_without_a_radial_bias() {
     for (edges, minimum_edge_energy) in [
         ([vec![active], vec![]], false),
         ([vec![active], vec![]], true),
+        ([vec![fixed, active], vec![active]], false),
         ([vec![fixed, active], vec![active]], true),
     ] {
         let (scales, envelopes) = scales(edges, minimum_edge_energy);
         for (scale, [plus, _]) in scales.into_iter().zip(envelopes) {
             assert!(scale < F(1.0e-5), "{scale}");
-            assert!(plus < 1.0e-20, "a soft edge must damp both thresholds");
+            assert!(plus < 1.0e-20, "a soft member must damp both thresholds");
         }
     }
-    // The default sum vanishes only when every edge of the group is soft.
-    let (scales, _) = scales([vec![fixed, active], vec![active]], false);
+    // In sum mode, when no member has all of its soft-pinch edges soft, the group stays undamped.
+    let (scales, _) = scales([vec![fixed, active], vec![fixed]], false);
     assert!(scales.into_iter().all(|scale| scale > F(2.9)));
 }

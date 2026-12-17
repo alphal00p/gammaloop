@@ -445,11 +445,9 @@ fn mixed_simple_and_raised_cuts_cancel_poles_and_match_rotated_probes() {
             &model,
         )
         .unwrap();
-        let mut cross_section = CrossSection::from_graph_list(
-            "mixed_simple_dotted_bubble".to_string(),
-            vec![graph],
-        )
-        .unwrap();
+        let mut cross_section =
+            CrossSection::from_graph_list("mixed_simple_dotted_bubble".to_string(), vec![graph])
+                .unwrap();
         cross_section
             .preprocess(&model, &definition, &generation, (&runtime).into(), &pool)
             .unwrap();
@@ -461,7 +459,11 @@ fn mixed_simple_and_raised_cuts_cancel_poles_and_match_rotated_probes() {
             .map(|group| group.related_esurface_group.max_occurence)
             .collect();
         orders.sort_unstable();
-        assert_eq!(orders, vec![1, 2], "fixture must have one simple and one raised cut group");
+        assert_eq!(
+            orders,
+            vec![1, 2],
+            "fixture must have one simple and one raised cut group"
+        );
         let definition =
             ProcessDefinition::from_cross_section_graphs(&cross_section.supergraphs, &model)
                 .unwrap();

@@ -115,7 +115,8 @@ anchor = "fn load_selected_at_revision("
 # Reviewed 2026-12-06: shared read leases and save publication cover payloads plus caller settings; expected-revision loads reject changed snapshots.
 # Reviewed 2026-12-07: rebased publication leases retain main's version-26 tensor archives and transactional model-parameter display loading.
 # Reviewed 2026-12-09: artifact compilation takes the exclusive lease before checking for a published manifest; State::load, version-27 persistence and load order are unchanged.
-digest = "c4e956397337586e56d5d35da8b677c11b3a0107"
+# Reviewed 2026-12-17: bumps CURRENT_STATE_MANIFEST_VERSION to 28 for smooth-reference metadata (`skipped_cut_thresholds`, `soft_pinch_edges`, and multi-axis `LoopRotation` encoding); load order and lease semantics are unchanged.
+digest = "3d5d9b14d2e48b4c784bca75e9da7dc596250164"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -300,7 +301,8 @@ anchor = "pub struct ObservableBundleDefinition {"
 # Reviewed 2026-12-09: protocol 5 adds include_upper_edge to histogram identity and removes the AFB forward-backward definition.
 # Reviewed 2026-12-15: histogram_is_outgoing_scale_invariant reports invariance under rescaling the outgoing
 # momenta, which raised LU poles need (architecture-current.typ 3.5).
-digest = "8be2619518845690565f2871e6af4142da58bc32"
+# Reviewed 2026-12-17: adds smooth_dual_spec for dual-jet raised-pole observable weighting.
+digest = "3e5ce10fc5e5b3a3dcad4c05574044fa844f6589"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/classification.rs"
@@ -345,7 +347,8 @@ anchor = "pub(crate) struct HistogramObservable {"
 # coefficient; misbinning-mitigated histograms reject them.
 # Reviewed 2026-12-15: direct fills validate every bin index before skipping a zero coefficient and add only
 # validated pairs, as documented in architecture-current.typ 3.5.
-digest = "7ca0cce3ded7e87bee34a224872621b2fd16525c"
+# Reviewed 2026-12-17: exposes smooth_dual_spec on HistogramObservable (rejecting jets, selections, value-dependent bins, and non-All entry selection).
+digest = "a79acf2eb02fd985911170542ea91267d8385c61"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/quantities.rs"
@@ -355,7 +358,8 @@ anchor = "pub struct QuantityEvaluator {"
 # Reviewed 2026-12-15: the moments computation fills discrete bin i with modifier p_i(x) for monomial, Legendre or exact explicit polynomial bases; scalar projections are unchanged. Unsupported degrees fail at compilation, and fill products avoid premature underflow and overflow.
 # Reviewed 2026-12-15: quantities report outgoing scale invariance (CosTheta and pseudorapidity orderings,
 # counts, DeltaR, integral, metadata; not jets) for the raised-pole certificate.
-digest = "98f74ebd997165a7e2d8fd2d96c9c249375c8170"
+# Reviewed 2026-12-17: exposes BeamReference, MomentBasis, and smooth_dual_spec on QuantityEvaluator.
+digest = "6def191ab65d837b12426fb2442e419a219f1b5e"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning_descriptor.rs"

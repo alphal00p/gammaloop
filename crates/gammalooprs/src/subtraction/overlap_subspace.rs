@@ -996,20 +996,22 @@ fn find_maximal_overlap_single(
 
         // Rounding can move a surface through the origin to either side of it. Accept the
         // origin without a solve only when it is comfortably inside every surface.
+        let e_cm = F(settings.kinematics.e_cm);
         let maximum_value = -F(ORIGIN_INTERIOR_MARGIN * settings.kinematics.e_cm);
         let is_comfortably_inside = existing_esurfaces.iter().all(|&esurface_id| {
-            overlap_input.surface_value_at_center(esurface_id, &origin, loop_moms, external_momenta)
-                < maximum_value
-        });
-
-        if is_comfortably_inside
-            && check_global_center(
-                overlap_input,
-                existing_esurfaces,
+            let value = overlap_input.surface_value_at_center(
+                esurface_id,
                 &origin,
                 loop_moms,
                 external_momenta,
-            )
+            );
+            esurface_value_is_strictly_inside(&value, &e_cm) && value < maximum_value
+        });
+
+        if is_comfortably_inside
+            && overlap_input
+                .exact_center_validator
+                .is_none_or(|validate| validate(existing_esurfaces, &origin))
         {
             let single_group = OverlapGroup {
                 existing_esurfaces: all_existing_esurfaces,
