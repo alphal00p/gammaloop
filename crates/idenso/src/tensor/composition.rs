@@ -8345,6 +8345,83 @@ mod tests {
         assert_eq!(closed.multiply(&a).unwrap().rank(), 1);
     }
 
+    fn assert_add_many_matches_fold(
+        summands: &[&SymbolicTensor<PartialStructure>],
+    ) -> SymbolicTensor<PartialStructure> {
+        let (first, rest) = summands.split_first().unwrap();
+        let expected = rest
+            .iter()
+            .try_fold((*first).clone(), |left, right| left.try_add(right))
+            .unwrap();
+        let actual = SymbolicTensor::<PartialStructure>::try_add_many(summands).unwrap();
+        assert_eq!(actual.expression, expected.expression);
+        assert_eq!(
+            actual.structure.logical_slots(),
+            expected.structure.logical_slots()
+        );
+        let actual_history = actual.explicit_index_occurrences().unwrap();
+        let expected_history = expected.explicit_index_occurrences().unwrap();
+        assert_eq!(
+            actual_history.oriented_entries().collect::<Vec<_>>(),
+            expected_history.oriented_entries().collect::<Vec<_>>()
+        );
+        assert_eq!(actual.proofs.private_owners, expected.proofs.private_owners);
+        assert_eq!(
+            actual.proofs.leaf_interfaces.is_present(),
+            expected.proofs.leaf_interfaces.is_present()
+        );
+        assert_eq!(
+            actual.proofs.admitted_interfaces.get().is_some(),
+            expected.proofs.admitted_interfaces.get().is_some()
+        );
+        assert_eq!(
+            actual.proofs.normalized_product.get(),
+            expected.proofs.normalized_product.get()
+        );
+        actual
+    }
+
+    #[test]
+    fn add_many_matches_the_binary_fold_across_owners_and_zero_summands() {
+        test_support::test_initialize();
+        let mu = rep()
+            .slot::<AbstractIndex, _>(AbstractIndex::Dummy(0))
+            .to_atom();
+        let p = SPENSO_TAG.tensor_symbol("add_many_p");
+        let q = SPENSO_TAG.tensor_symbol("add_many_q");
+        let closed = SymbolicTensor::infer(function!(p, &mu) * function!(q, &mu)).unwrap();
+        let owned_a = closed
+            .claim_private_indices(symbol!("add_many_owner_a"))
+            .unwrap();
+        let owned_b = closed
+            .claim_private_indices(symbol!("add_many_owner_b"))
+            .unwrap();
+        let x = SymbolicTensor::infer(Atom::var(symbol!("add_many_x"))).unwrap();
+        let zero = SymbolicTensor::infer(Atom::Zero).unwrap();
+        for summands in [
+            vec![&owned_a, &owned_b, &x],
+            // A leading zero summand still contributes nothing but its facts.
+            vec![&zero, &owned_a, &owned_b],
+            vec![&zero, &owned_b],
+            // Unowned summands without private indices keep the owners whole.
+            vec![&x, &owned_a, &zero],
+            // An unowned closed pair drops the default owner.
+            vec![&owned_a, &closed, &x],
+            vec![&closed, &x],
+        ] {
+            assert_add_many_matches_fold(&summands);
+        }
+        // Differently owned copies of the same closed pair stay distinct.
+        let sum = assert_add_many_matches_fold(&[&owned_a, &owned_b]);
+        assert!(sum.proofs.private_owners.is_some());
+        assert!(!sum.is_zero());
+        let single = assert_add_many_matches_fold(&[&owned_a]);
+        assert!(single.same_value(&owned_a));
+        assert!(SymbolicTensor::<PartialStructure>::try_add_many(&[]).is_err());
+        let vector = tensor("add_many_vector", &[rep()]);
+        assert!(SymbolicTensor::<PartialStructure>::try_add_many(&[&x, &vector]).is_err());
+    }
+
     #[test]
     fn multiply_many_rejects_malformed_intake_and_uses_global_collision_keys() {
         test_support::test_initialize();

@@ -5517,7 +5517,41 @@ impl SymbolicTensor<PartialStructure> {
                 "addition requires compatible tensor interfaces",
             ));
         }
-        self.additive_result(right, &self.expression + &right.expression)
+        Self::additive_result(&[self, right], &self.expression + &right.expression)
+    }
+
+    /// Add a sequence of tensors with compatible interfaces in one normalized
+    /// sum, instead of renormalizing every partial sum of a
+    /// [`try_add`](Self::try_add) fold. The result carries every summand's
+    /// index history, private owners and interface facts.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an empty sequence, invalid operand metadata or incompatible
+    /// logical interfaces.
+    pub fn try_add_many(summands: &[&Self]) -> InferenceResult<Self> {
+        let Some((first, rest)) = summands.split_first() else {
+            return Err(TensorInferenceError::invalid(
+                "a sum requires at least one summand",
+            ));
+        };
+        for summand in summands {
+            summand.explicit_index_occurrences()?;
+        }
+        if rest.is_empty() {
+            return Ok((*first).clone());
+        }
+        if rest.iter().any(|summand| {
+            !InterfaceInference::additive_interfaces_match(&first.structure, &summand.structure)
+        }) {
+            return Err(TensorInferenceError::invalid(
+                "addition requires compatible tensor interfaces",
+            ));
+        }
+        Self::additive_result(
+            summands,
+            Atom::add_many(summands.iter().map(|summand| &summand.expression)),
+        )
     }
 
     /// Index history of the normalized sum of operands with matching interfaces.
@@ -5546,102 +5580,89 @@ impl SymbolicTensor<PartialStructure> {
     }
 
     /// Publish a normalized sum of operands with matching interfaces.
-    fn additive_result(&self, right: &Self, expression: Atom) -> InferenceResult<Self> {
-        let occurrences = Self::additive_occurrences([self, right], &expression)?;
-        let merged_owners = Self::merge_private_owners_additive(self, right)?;
+    fn additive_result(summands: &[&Self], expression: Atom) -> InferenceResult<Self> {
+        let occurrences = Self::additive_occurrences(summands.iter().copied(), &expression)?;
+        let merged_owners = Self::merge_private_owners_additive(summands)?;
         let mut result = Self::from_validated_parts(
             expression,
-            self.structure.clone().into_algebra_result(),
+            summands[0].structure.clone().into_algebra_result(),
             Arc::new(occurrences),
         );
         result.proofs.private_owners = merged_owners;
         result
             .proofs
-            .inherit_interfaces([&self.proofs, &right.proofs]);
+            .inherit_interfaces(summands.iter().map(|summand| &summand.proofs));
         let _ = result.proofs.normalized_product.set(
-            self.borrowed_parts().product_is_normalized()
-                && right.borrowed_parts().product_is_normalized(),
+            summands
+                .iter()
+                .all(|summand| summand.borrowed_parts().product_is_normalized()),
         );
         Ok(result)
     }
 
+    /// Private owners of a sum. Equal owners carry over whole. Otherwise each
+    /// owned summand keeps the owners of its own unprotected indices, and a
+    /// common default owner survives only when no summand has unowned
+    /// unprotected indices. A summand without owners or unprotected indices
+    /// constrains nothing.
     fn merge_private_owners_additive(
-        left: &Self,
-        right: &Self,
+        summands: &[&Self],
     ) -> InferenceResult<Option<Arc<PrivateIndexOwners>>> {
-        match (&left.proofs.private_owners, &right.proofs.private_owners) {
-            (None, None) => Ok(None),
-            (Some(a), Some(b)) if Arc::ptr_eq(a, b) || a == b => Ok(Some(Arc::clone(a))),
-            (Some(a), None) => {
-                let mut matcher = SlotMatcher::default();
-                let right_keys = right.collect_factor_index_keys(&mut matcher)?;
-                if right_keys.unprotected_keys.is_empty() {
-                    return Ok(Some(Arc::clone(a)));
+        if summands
+            .iter()
+            .all(|summand| summand.proofs.private_owners.is_none())
+        {
+            return Ok(None);
+        }
+        let mut matcher = SlotMatcher::default();
+        let mut owned = Vec::with_capacity(summands.len());
+        let mut unowned_indices = false;
+        for &summand in summands {
+            match &summand.proofs.private_owners {
+                Some(owners) => owned.push((owners, summand)),
+                None if !unowned_indices => {
+                    unowned_indices = !summand
+                        .collect_factor_index_keys(&mut matcher)?
+                        .unprotected_keys
+                        .is_empty();
                 }
-                let left_keys = left.collect_factor_index_keys(&mut matcher)?;
-                let mut slots = AHashMap::new();
-                for &key in &left_keys.unprotected_keys {
-                    if let Some(owner) = a.owner_of(key)
-                        && key.aind().scoped(owner) != key.aind()
-                    {
-                        slots.insert(key, owner);
-                    }
-                }
-                Ok((!slots.is_empty()).then(|| {
-                    Arc::new(PrivateIndexOwners {
-                        default_owner: None,
-                        slots,
-                    })
-                }))
-            }
-            (None, Some(b)) => {
-                let mut matcher = SlotMatcher::default();
-                let left_keys = left.collect_factor_index_keys(&mut matcher)?;
-                if left_keys.unprotected_keys.is_empty() {
-                    return Ok(Some(Arc::clone(b)));
-                }
-                let right_keys = right.collect_factor_index_keys(&mut matcher)?;
-                let mut slots = AHashMap::new();
-                for &key in &right_keys.unprotected_keys {
-                    if let Some(owner) = b.owner_of(key)
-                        && key.aind().scoped(owner) != key.aind()
-                    {
-                        slots.insert(key, owner);
-                    }
-                }
-                Ok((!slots.is_empty()).then(|| {
-                    Arc::new(PrivateIndexOwners {
-                        default_owner: None,
-                        slots,
-                    })
-                }))
-            }
-            (Some(a), Some(b)) => {
-                let mut matcher = SlotMatcher::default();
-                let left_keys = left.collect_factor_index_keys(&mut matcher)?;
-                let right_keys = right.collect_factor_index_keys(&mut matcher)?;
-                let mut slots = AHashMap::new();
-                for (owners, keys) in [(a, &left_keys), (b, &right_keys)] {
-                    for &key in &keys.unprotected_keys {
-                        if let Some(owner) = owners.owner_of(key)
-                            && key.aind().scoped(owner) != key.aind()
-                        {
-                            slots.entry(key).or_insert(owner);
-                        }
-                    }
-                }
-                let default_owner = (a.default_owner.is_some()
-                    && a.default_owner == b.default_owner)
-                    .then_some(a.default_owner)
-                    .flatten();
-                Ok((default_owner.is_some() || !slots.is_empty()).then(|| {
-                    Arc::new(PrivateIndexOwners {
-                        default_owner,
-                        slots,
-                    })
-                }))
+                None => {}
             }
         }
+        let first = owned[0].0;
+        if !unowned_indices
+            && owned
+                .iter()
+                .all(|(owners, _)| Arc::ptr_eq(owners, first) || *owners == first)
+        {
+            return Ok(Some(Arc::clone(first)));
+        }
+        let mut slots = AHashMap::new();
+        for (owners, summand) in &owned {
+            for &key in &summand
+                .collect_factor_index_keys(&mut matcher)?
+                .unprotected_keys
+            {
+                if let Some(owner) = owners.owner_of(key)
+                    && key.aind().scoped(owner) != key.aind()
+                {
+                    slots.entry(key).or_insert(owner);
+                }
+            }
+        }
+        let default_owner = (!unowned_indices
+            && first.default_owner.is_some()
+            && owned
+                .iter()
+                .all(|(owners, _)| owners.default_owner == first.default_owner))
+        .then_some(first.default_owner)
+        .flatten();
+        Ok((default_owner.is_some() || !slots.is_empty()).then(|| {
+            Arc::new(PrivateIndexOwners {
+                default_owner,
+                slots,
+            })
+        }))
     }
 
     /// Subtract tensors with compatible logical interfaces, retaining typed zero.
@@ -5658,7 +5679,7 @@ impl SymbolicTensor<PartialStructure> {
                 "subtraction requires compatible tensor interfaces",
             ));
         }
-        self.additive_result(right, &self.expression - &right.expression)
+        Self::additive_result(&[self, right], &self.expression - &right.expression)
     }
 
     /// Validate index multiplicity and the scopes of chain and trace placeholders.

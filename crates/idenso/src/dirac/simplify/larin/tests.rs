@@ -217,7 +217,8 @@ fn a_weighted_pseudoscalar_in_an_open_word_lowers_with_its_coefficient() {
 /// The direct antisymmetrized trace of an axial current agrees with its
 /// explicit lowering `epsilon(mu, a, b, c) Tr(a b c X) / 6` in `D` dimensions,
 /// for words of three, five and seven gammas with free indices, repeated
-/// internal indices, repeated momenta and the current's own index.
+/// internal indices, repeated momenta and the current's own index, with the
+/// current first or after one or two gammas.
 #[test]
 fn direct_axial_current_traces_match_the_explicit_lowering() {
     test_support::test_initialize();
@@ -254,17 +255,29 @@ fn direct_axial_current_traces_match_the_explicit_lowering() {
             .into_expression()
             .expand()
     };
+    // A current after an odd or even number of gammas closes the trace
+    // cyclically: Tr(B J A) = Tr(J A B).
     for word in words {
-        let direct = trace!(bis!(4); iter::once(current.clone())
-            .chain(word.iter().map(|&index| gamma!(index))));
-        let lowered = epsilon::epsilon(iter::once(&mu).chain(&dummies))
-            * trace!(bis!(4); dummies.iter().chain(word.iter().copied()).map(|index| gamma!(index)))
-            / 6;
-        let direct = canonical(reduce(direct));
-        assert_eq!(
-            canonical(direct.clone() - reduce(lowered)),
-            Atom::Zero,
-            "Tr(J {word:?}): {direct}"
-        );
+        for rotation in [0, 1, 2] {
+            let (before, after) = word.split_at(rotation);
+            let direct = trace!(bis!(4); before
+                .iter()
+                .map(|&index| gamma!(index))
+                .chain(iter::once(current.clone()))
+                .chain(after.iter().map(|&index| gamma!(index))));
+            let lowered = epsilon::epsilon(iter::once(&mu).chain(&dummies))
+                * trace!(bis!(4); dummies
+                    .iter()
+                    .chain(after.iter().copied())
+                    .chain(before.iter().copied())
+                    .map(|index| gamma!(index)))
+                / 6;
+            let direct = canonical(reduce(direct));
+            assert_eq!(
+                canonical(direct.clone() - reduce(lowered)),
+                Atom::Zero,
+                "Tr({before:?} J {after:?}): {direct}"
+            );
+        }
     }
 }

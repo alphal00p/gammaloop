@@ -396,6 +396,21 @@ impl IndexedTensor {
             .try_into_indexed()
     }
 
+    /// Add a sequence of indexed tensors in one normalized sum; see
+    /// [`SymbolicTensor::<PartialStructure>::try_add_many`].
+    ///
+    /// # Errors
+    ///
+    /// Rejects an empty sequence, invalid operand metadata or incompatible
+    /// logical interfaces.
+    pub fn try_add_many_indexed(summands: &[Self]) -> Result<Self> {
+        let partials = summands
+            .iter()
+            .map(Self::partial_engine)
+            .collect::<Vec<_>>();
+        PartialTensor::try_add_many(&partials.iter().collect::<Vec<_>>())?.try_into_indexed()
+    }
+
     pub fn try_sub(&self, right: &Self) -> Result<Self> {
         self.partial_engine()
             .try_sub(&right.partial_engine())?

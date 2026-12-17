@@ -38,6 +38,7 @@ use symbolica::poly::series::Series;
 use symbolica::{function, get_symbol, parse, parse_lit};
 use symbolica_utils::ReplaceBuilderExt;
 use tracing::debug;
+use vakint::VakintSettings as VakintBackendSettings;
 use vakint::symbols::S as VS;
 use vakint::{Vakint, VakintExpression, vakint_symbol};
 
@@ -600,20 +601,31 @@ impl Graph {
     }
 }
 
+/// Close the spin algebra of a retained analytic UV tensor as one sum, so
+/// equal terms merge in the result and it can be inspected, for example for
+/// zero, without a later expansion.
 pub(super) fn simplify(
     integrand: &SymbolicTensor<IndexedStructure>,
     lorentz: &LorentzCtx,
 ) -> Result<SymbolicTensor<IndexedStructure>> {
-    simplify_with_ordering(integrand, lorentz, GammaChainOrdering::Canonical)
+    simplify_with_ordering(
+        integrand,
+        lorentz,
+        GammaChainOrdering::Canonical,
+        TermChunking::WHOLE,
+    )
 }
 
 /// Close the spin algebra of a retained analytic UV tensor. Repeated-pair
 /// ordering only contracts repeated indices; canonical ordering also sorts the
 /// remaining open-chain gammas, which the projected numerator needs to cancel.
+/// The algebra is linear in the terms of the sum, and each term owns its dummy
+/// indices, so `chunking` may close the terms of a large sum in parallel.
 fn simplify_with_ordering(
     integrand: &SymbolicTensor<IndexedStructure>,
     lorentz: &LorentzCtx,
     chain_ordering: GammaChainOrdering,
+    chunking: TermChunking,
 ) -> Result<SymbolicTensor<IndexedStructure>> {
     let started = std::time::Instant::now();
     debug_tags!(#uv, #integrated, #diagnostic_stage;
@@ -630,12 +642,7 @@ fn simplify_with_ordering(
             "Sigma tensors are not supported by d-dimensional analytic UV numerator algebra"
         ));
     }
-    // The algebra is linear in the terms of the sum, and each term owns its
-    // dummy indices. The sum of the closed chunks is exact, but terms from
-    // different chunks keep their own factorization until a later expansion
-    // merges them; another whole-sum pass would cost as much as the serial
-    // algebra.
-    let dotted = map_sum_chunks(
+    let dotted = chunking.map_sum(
         integrand.expression(),
         |part| {
             close_spin_algebra(
@@ -655,41 +662,61 @@ fn simplify_with_ordering(
     Ok(dotted)
 }
 
-/// A sum below this size is mapped as a whole.
-const PARALLEL_ALGEBRA_BYTES: usize = 1 << 15;
-/// Chunks per worker thread, so uneven terms still balance.
-const PARALLEL_ALGEBRA_CHUNKS_PER_THREAD: usize = 16;
+/// How a term-by-term map, in which each term owns its dummy indices, splits
+/// the terms of a large sum into chunks mapped in parallel.
+///
+/// The chunk boundaries depend only on the expression, never on the worker
+/// count, so every thread pool produces the same result. The sum of the
+/// mapped chunks is exact, but equal terms from different chunks may keep
+/// their own factorization until a later expansion merges them; another
+/// whole-sum pass would cost as much as the serial algebra.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TermChunking {
+    /// A sum below this byte size is mapped as a whole.
+    min_bytes: usize,
+    /// The largest number of chunks of a sum, enough to balance uneven terms
+    /// over the workers of a generation pool.
+    max_chunks: usize,
+}
 
-/// Apply `map`, which must be linear in the terms of `expression` with each
-/// term owning its dummy indices, to independent chunks of a large sum in
-/// parallel. The chunks normalize independently; `renormalize` acts once on
-/// their sum, and does not run when the expression is mapped as a whole.
-fn map_sum_chunks(
-    expression: &Atom,
-    map: impl Fn(Atom) -> Result<SymbolicTensor<IndexedStructure>> + Sync,
-    renormalize: impl FnOnce(
-        SymbolicTensor<IndexedStructure>,
-    ) -> Result<SymbolicTensor<IndexedStructure>>,
-) -> Result<SymbolicTensor<IndexedStructure>> {
-    let AtomView::Add(sum) = expression.as_view() else {
-        return map(expression.clone());
+impl TermChunking {
+    /// Map every sum as a whole.
+    const WHOLE: Self = Self {
+        min_bytes: usize::MAX,
+        max_chunks: 1,
     };
-    if rayon::current_num_threads() == 1
-        || expression.as_view().get_byte_size() < PARALLEL_ALGEBRA_BYTES
-    {
-        return map(expression.clone());
+    /// Internal pipeline stages, whose results are expanded or normalized
+    /// again before anything inspects them.
+    const PIPELINE: Self = Self {
+        min_bytes: 1 << 15,
+        max_chunks: 128,
+    };
+
+    /// Apply `map` to the chunks of `expression` in parallel and add the
+    /// results, carrying every chunk's index history, private owners and
+    /// interface facts. `renormalize` acts once on that sum, and does not run
+    /// when the expression is mapped as a whole.
+    fn map_sum(
+        self,
+        expression: &Atom,
+        map: impl Fn(Atom) -> Result<SymbolicTensor<IndexedStructure>> + Sync,
+        renormalize: impl FnOnce(
+            SymbolicTensor<IndexedStructure>,
+        ) -> Result<SymbolicTensor<IndexedStructure>>,
+    ) -> Result<SymbolicTensor<IndexedStructure>> {
+        let AtomView::Add(sum) = expression.as_view() else {
+            return map(expression.clone());
+        };
+        if self.max_chunks < 2 || expression.as_view().get_byte_size() < self.min_bytes {
+            return map(expression.clone());
+        }
+        let terms = sum.iter().collect::<Vec<_>>();
+        let mapped = terms
+            .par_chunks(terms.len().div_ceil(self.max_chunks))
+            .map(|chunk| map(Atom::add_many(chunk)))
+            .collect::<Result<Vec<_>>>()?;
+        renormalize(SymbolicTensor::try_add_many_indexed(&mapped)?)
     }
-    let terms = sum.iter().collect::<Vec<_>>();
-    let chunk = terms
-        .len()
-        .div_ceil(rayon::current_num_threads() * PARALLEL_ALGEBRA_CHUNKS_PER_THREAD);
-    let mapped = terms
-        .par_chunks(chunk)
-        .map(|chunk| map(Atom::add_many(chunk)))
-        .collect::<Result<Vec<_>>>()?;
-    // Every chunk result shares the source's free ports and producer.
-    let sum = Atom::add_many(mapped.iter().map(|part| part.expression()));
-    renormalize(mapped[0].with_materialized_expression("parallel term chunk sum", sum)?)
 }
 
 /// The Dirac, Levi-Civita and metric algebra of [`simplify_with_ordering`].
@@ -1071,7 +1098,7 @@ type AngularObserver<'a> = dyn Fn(&Atom, &SymbolicTensor<IndexedStructure>) -> R
 
 pub(crate) struct Integrated<'a> {
     pub vakint: &'a Vakint,
-    pub vakint_settings: &'a vakint::VakintSettings,
+    pub vakint_settings: &'a VakintBackendSettings,
     /// The Dirac algebra of the subgraph being integrated, resolved in [`Self::run`].
     lorentz: LorentzCtx,
     #[cfg(test)]
@@ -1138,7 +1165,7 @@ impl Integrated<'_> {
 
     pub(crate) fn new<'a>(
         vakint: &'a Vakint,
-        vakint_settings: &'a vakint::VakintSettings,
+        vakint_settings: &'a VakintBackendSettings,
     ) -> Integrated<'a> {
         Integrated {
             vakint,
@@ -1224,10 +1251,13 @@ impl Integrated<'_> {
                     )?;
                     // The Vakint bridge materializes every chain; sorting the open
                     // gammas here would only multiply terms before projection.
+                    // A zero split over chunks only costs its integration, whose
+                    // Vakint normalization and expansion merge the chunks.
                     let simplified = simplify_with_ordering(
                         &physical,
                         &lorentz,
                         GammaChainOrdering::RepeatedPairs,
+                        TermChunking::PIPELINE,
                     )?;
                     if !simplified.is_zero() {
                         let integrate = |source: &SymbolicTensor<IndexedStructure>| {
@@ -1797,7 +1827,7 @@ impl Integrated<'_> {
                 // Keep the projected loop invariants as compact dots. Indexed
                 // output gives each occurrence fresh dummies, so equal terms
                 // would only merge after the much slower tensor contraction.
-                let reduction_settings = vakint::VakintSettings {
+                let reduction_settings = VakintBackendSettings {
                     use_dot_product_notation: true,
                     ..self.vakint_settings.clone()
                 };
@@ -1897,8 +1927,11 @@ impl Integrated<'_> {
             .with_mode(CookMode::ReversibleEncoding)
             .with_representation_payloads(true, true);
         // Every step up to and including the expansion acts term by term,
-        // and expanded chunks add up to the expanded whole.
-        let result = map_sum_chunks(
+        // and expanded chunks add up to the expanded whole. The dummies of the
+        // whole result are numbered once, so equal terms of different chunks
+        // restore to equal indices and merge in the final expansion.
+        let dummies = VakintDummies::new(&res)?;
+        let result = TermChunking::PIPELINE.map_sum(
             &res,
             |part| {
                 // Close internal momentum pairs into completed scalar products. The
@@ -1907,7 +1940,7 @@ impl Integrated<'_> {
                 let dotted = integrand
                     .with_materialized_expression(
                         "Vakint result restoration",
-                        cooking.try_cook(Self::restore_numerator(part)?.as_view())?,
+                        cooking.try_cook(dummies.restore(part)?.as_view())?,
                     )?
                     .contract(ContractSettings {
                         collect_chains: false,
@@ -1990,15 +2023,25 @@ impl Integrated<'_> {
         // only orders the remaining open gammas, so the projected numerator
         // keeps the normal form its cancellations rely on. A numerator
         // without a spinor index, such as a closed trace, has no gamma left
-        // to order and skips that pass.
-        let numerator =
-            simplify_with_ordering(&numerator, &self.lorentz, GammaChainOrdering::RepeatedPairs)?;
+        // to order and skips that pass. Network execution and Vakint merge
+        // equal terms of different chunks.
+        let numerator = simplify_with_ordering(
+            &numerator,
+            &self.lorentz,
+            GammaChainOrdering::RepeatedPairs,
+            TermChunking::PIPELINE,
+        )?;
         let spinor = Bispinor {}
             .to_symbolic([W_.d_])
             .get_symbol()
             .expect("a spinor representation is a function");
         let numerator = if numerator.expression().contains_symbol(spinor) {
-            simplify(&numerator, &self.lorentz)?
+            simplify_with_ordering(
+                &numerator,
+                &self.lorentz,
+                GammaChainOrdering::Canonical,
+                TermChunking::PIPELINE,
+            )?
         } else {
             numerator
         };
@@ -2200,130 +2243,8 @@ impl Integrated<'_> {
     ///
     /// Fails, before any index is renamed or allocated, if Vakint returns a
     /// negative dummy number or a restored dummy leaves the GammaLoop range.
-    pub(crate) fn restore_numerator(mut res: Atom) -> Result<Atom> {
-        let vk_metric = vakint_symbol!("g");
-        let dummies = VakintDummies::new(&res, vk_metric)?;
-        // Projector indices may close two opaque tensor leaves. Restore their
-        // complete Minkowski representation before exposing the tensor bodies.
-        let mink = Minkowski {}.new_rep(GS.dim);
-        let minkowski = mink.to_symbolic([]).get_symbol().unwrap();
-        let regulated_dimension = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
-        // The projector works in 4-2*epsilon while opaque source slots retain
-        // d. These are the same Lorentz representation; unify only metadata,
-        // leaving every scalar evanescent coefficient for the later expansion.
-        res = res
-            .replace(function!(minkowski, &regulated_dimension, W_.x___))
-            .with(function!(minkowski, GS.dim, W_.x___))
-            .replace(function!(minkowski, W_.d_, VS.dot_dummy_ind(W_.j_)))
-            .when(W_.j_.filter(VakintDummies::is_literal_integer))
-            .with(function!(
-                minkowski,
-                W_.d_,
-                dummies.dummy(Atom::var(W_.j_).as_view())
-            ));
-
-        let mut projected_indices = BTreeMap::new();
-        res = res.replace_map(|view, _, out| {
-            if matches!(view, AtomView::Fun(index) if index.get_symbol() == VS.tensor_index) {
-                let position = projected_indices.len();
-                **out = projected_indices
-                    .entry(view.to_owned())
-                    .or_insert_with(|| mink.to_symbolic([dummies.projector(position).to_atom()]))
-                    .clone();
-            }
-        });
-
-        res = res
-            .replace(parse_lit!(vakint::cl2))
-            .with(parse_lit!(cl2))
-            .replace(parse_lit!(vakint::sqrt3))
-            .with(parse_lit!(sqrt(3)));
-
-        // Vakint momenta omit their compact ports, whereas fixed native
-        // vectors retain them. Restore both operands of the same dot without
-        // removing or reconstructing the fixed vector's actual tensor leaf.
-        res = res.replace_map(|view, _, out| {
-            let AtomView::Fun(dot) = view else { return };
-            if dot.get_symbol() != VS.dot || dot.get_nargs() != 2 {
-                return;
-            }
-            let restored = [dot.get(0), dot.get(1)].map(|vector| {
-                if let AtomView::Fun(momentum) = vector
-                    && [VS.k, VS.p].contains(&momentum.get_symbol())
-                    && momentum.get_nargs() == 1
-                {
-                    let head = if momentum.get_symbol() == VS.k {
-                        GS.loop_mom
-                    } else {
-                        GS.emr_mom
-                    };
-                    function!(head, momentum.get(0), mink.to_symbolic([]))
-                } else {
-                    vector.to_owned()
-                }
-            });
-            **out = function!(SPENSO_TAG.dot, &restored[0], &restored[1]);
-        });
-
-        // Raw indexed momenta also occur when dot notation is disabled. Bind
-        // loop and external indices to the same restored dummies before the
-        // native tensor owner contracts them with projected metrics.
-        for (source, target) in [(VS.k, GS.loop_mom), (VS.p, GS.emr_mom)] {
-            res = res
-                .replace(function!(source, W_.i_, W_.j_))
-                .when(W_.j_.filter(VakintDummies::is_literal_integer))
-                .with(function!(
-                    source,
-                    W_.i_,
-                    mink.to_symbolic([dummies.dummy(Atom::var(W_.j_).as_view())])
-                ))
-                .replace(function!(source, W_.i_, VS.dot_dummy_ind(W_.j_)))
-                .when(W_.j_.filter(VakintDummies::is_literal_integer))
-                .with(function!(
-                    source,
-                    W_.i_,
-                    mink.to_symbolic([dummies.dummy(Atom::var(W_.j_).as_view())])
-                ))
-                // Native projection can return the original abstract label
-                // without its representation. Preserve that source identity;
-                // only raw numeric backend dummies are renamed.
-                .replace(function!(source, W_.i_, W_.j_))
-                .when(W_.j_.filter(|index| Aind::peek(index).is_ok()))
-                .with(function!(
-                    source,
-                    W_.i_,
-                    mink.to_symbolic([Atom::var(W_.j_)])
-                ))
-                .replace(function!(source, W_.x___))
-                .with(function!(target, W_.x___));
-        }
-        res = res.replace_map(|view, _, out| {
-            let AtomView::Fun(metric) = view else { return };
-            if metric.get_symbol() != vk_metric || metric.get_nargs() != 2 {
-                return;
-            }
-            let slots = [metric.get(0), metric.get(1)].map(|slot| {
-                let raw_index = if let AtomView::Fun(index) = slot
-                    && index.get_symbol() == VS.dot_dummy_ind
-                    && index.get_nargs() == 1
-                {
-                    index.get(0)
-                } else {
-                    slot
-                };
-                if VakintDummies::is_literal_integer(raw_index) {
-                    mink.to_symbolic([dummies.dummy(raw_index)])
-                } else if Aind::peek(raw_index).is_ok() {
-                    mink.to_symbolic([raw_index.to_owned()])
-                } else {
-                    slot.to_owned()
-                }
-            });
-            **out = function!(ETS.metric, &slots[0], &slots[1]);
-        });
-        res = res.replace(VS.cmplx_i).with(Atom::i());
-
-        Ok(res)
+    pub(crate) fn restore_numerator(res: Atom) -> Result<Atom> {
+        VakintDummies::new(&res)?.restore(res)
     }
 
     fn to_vakint_numerator(numerator: &SymbolicTensor<IndexedStructure>) -> Result<Atom> {
@@ -2426,9 +2347,15 @@ impl Integrated<'_> {
 /// They become GammaLoop dummies above every dummy already written in the
 /// result, and the indices of its tensor projectors follow them, so that no
 /// restored index meets a source dummy. The producer later scopes the result.
+/// The numbering belongs to the whole result: every part of it, such as one
+/// chunk of its terms, restores equal Vakint indices to equal dummies.
 struct VakintDummies {
+    /// The metric head of the Vakint result.
+    metric: Symbol,
     first_free: usize,
     first_projector: usize,
+    /// Each tensor projector index and its position in first occurrence order.
+    projectors: BTreeMap<Atom, usize>,
 }
 
 impl VakintDummies {
@@ -2439,14 +2366,15 @@ impl VakintDummies {
         matches!(view, AtomView::Num(number) if number.get_coeff_view().is_integer())
     }
 
-    /// Number the dummies of `res`, whose metric head is `metric`, after
-    /// checking every Vakint dummy number. Nothing is renamed or allocated.
+    /// Number the dummies of the Vakint result `res` after checking every
+    /// Vakint dummy number. Nothing is renamed or allocated.
     ///
     /// # Errors
     ///
     /// Fails if a Vakint dummy is a negative integer or beyond the `i64` range,
     /// or if a restored or projector dummy would exceed that range.
-    fn new(res: &Atom, metric: Symbol) -> Result<Self> {
+    fn new(res: &Atom) -> Result<Self> {
+        let metric = vakint_symbol!("g");
         let mut largest = None;
         let mut invalid = None;
         let mut record = |number: AtomView<'_>| {
@@ -2463,12 +2391,13 @@ impl VakintDummies {
                 }
             }
         };
-        let mut projectors = BTreeSet::new();
+        let mut projectors = BTreeMap::new();
         res.visitor(&mut |view| {
             if let AtomView::Fun(function) = view {
                 let symbol = function.get_symbol();
                 if symbol == VS.tensor_index {
-                    projectors.insert(view.to_owned());
+                    let position = projectors.len();
+                    projectors.entry(view.to_owned()).or_insert(position);
                 } else if symbol == VS.dot_dummy_ind && function.get_nargs() == 1 {
                     record(function.get(0));
                 } else if [VS.k, VS.p].contains(&symbol) && function.get_nargs() == 2 {
@@ -2501,8 +2430,10 @@ impl VakintDummies {
             return Err(exhausted());
         }
         Ok(Self {
+            metric,
             first_free,
             first_projector,
+            projectors,
         })
     }
 
@@ -2517,8 +2448,146 @@ impl VakintDummies {
     fn projector(&self, position: usize) -> Aind {
         Aind::Dummy(self.first_projector + position)
     }
-}
 
+    /// Restore `res`, the numbered result or a part of it, to the GammaLoop
+    /// tensor ABI; see [`Integrated::restore_numerator`].
+    ///
+    /// # Errors
+    ///
+    /// Fails if `res` holds a tensor projector index the numbered result
+    /// does not.
+    fn restore(&self, mut res: Atom) -> Result<Atom> {
+        // Projector indices may close two opaque tensor leaves. Restore their
+        // complete Minkowski representation before exposing the tensor bodies.
+        let mink = Minkowski {}.new_rep(GS.dim);
+        let minkowski = mink.to_symbolic([]).get_symbol().unwrap();
+        let regulated_dimension = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
+        // The projector works in 4-2*epsilon while opaque source slots retain
+        // d. These are the same Lorentz representation; unify only metadata,
+        // leaving every scalar evanescent coefficient for the later expansion.
+        res = res
+            .replace(function!(minkowski, &regulated_dimension, W_.x___))
+            .with(function!(minkowski, GS.dim, W_.x___))
+            .replace(function!(minkowski, W_.d_, VS.dot_dummy_ind(W_.j_)))
+            .when(W_.j_.filter(VakintDummies::is_literal_integer))
+            .with(function!(
+                minkowski,
+                W_.d_,
+                self.dummy(Atom::var(W_.j_).as_view())
+            ));
+
+        let mut unnumbered = None;
+        res = res.replace_map(|view, _, out| {
+            if matches!(view, AtomView::Fun(index) if index.get_symbol() == VS.tensor_index) {
+                match self.projectors.get(&view.to_owned()) {
+                    Some(&position) => {
+                        **out = mink.to_symbolic([self.projector(position).to_atom()]);
+                    }
+                    None => {
+                        unnumbered.get_or_insert_with(|| view.to_owned());
+                    }
+                }
+            }
+        });
+        if let Some(projector) = unnumbered {
+            return Err(eyre!(
+                "the Vakint tensor projector {projector} is not part of the numbered result"
+            ));
+        }
+
+        res = res
+            .replace(parse_lit!(vakint::cl2))
+            .with(parse_lit!(cl2))
+            .replace(parse_lit!(vakint::sqrt3))
+            .with(parse_lit!(sqrt(3)));
+
+        // Vakint momenta omit their compact ports, whereas fixed native
+        // vectors retain them. Restore both operands of the same dot without
+        // removing or reconstructing the fixed vector's actual tensor leaf.
+        res = res.replace_map(|view, _, out| {
+            let AtomView::Fun(dot) = view else { return };
+            if dot.get_symbol() != VS.dot || dot.get_nargs() != 2 {
+                return;
+            }
+            let restored = [dot.get(0), dot.get(1)].map(|vector| {
+                if let AtomView::Fun(momentum) = vector
+                    && [VS.k, VS.p].contains(&momentum.get_symbol())
+                    && momentum.get_nargs() == 1
+                {
+                    let head = if momentum.get_symbol() == VS.k {
+                        GS.loop_mom
+                    } else {
+                        GS.emr_mom
+                    };
+                    function!(head, momentum.get(0), mink.to_symbolic([]))
+                } else {
+                    vector.to_owned()
+                }
+            });
+            **out = function!(SPENSO_TAG.dot, &restored[0], &restored[1]);
+        });
+
+        // Raw indexed momenta also occur when dot notation is disabled. Bind
+        // loop and external indices to the same restored dummies before the
+        // native tensor owner contracts them with projected metrics.
+        for (source, target) in [(VS.k, GS.loop_mom), (VS.p, GS.emr_mom)] {
+            res = res
+                .replace(function!(source, W_.i_, W_.j_))
+                .when(W_.j_.filter(VakintDummies::is_literal_integer))
+                .with(function!(
+                    source,
+                    W_.i_,
+                    mink.to_symbolic([self.dummy(Atom::var(W_.j_).as_view())])
+                ))
+                .replace(function!(source, W_.i_, VS.dot_dummy_ind(W_.j_)))
+                .when(W_.j_.filter(VakintDummies::is_literal_integer))
+                .with(function!(
+                    source,
+                    W_.i_,
+                    mink.to_symbolic([self.dummy(Atom::var(W_.j_).as_view())])
+                ))
+                // Native projection can return the original abstract label
+                // without its representation. Preserve that source identity;
+                // only raw numeric backend dummies are renamed.
+                .replace(function!(source, W_.i_, W_.j_))
+                .when(W_.j_.filter(|index| Aind::peek(index).is_ok()))
+                .with(function!(
+                    source,
+                    W_.i_,
+                    mink.to_symbolic([Atom::var(W_.j_)])
+                ))
+                .replace(function!(source, W_.x___))
+                .with(function!(target, W_.x___));
+        }
+        res = res.replace_map(|view, _, out| {
+            let AtomView::Fun(metric) = view else { return };
+            if metric.get_symbol() != self.metric || metric.get_nargs() != 2 {
+                return;
+            }
+            let slots = [metric.get(0), metric.get(1)].map(|slot| {
+                let raw_index = if let AtomView::Fun(index) = slot
+                    && index.get_symbol() == VS.dot_dummy_ind
+                    && index.get_nargs() == 1
+                {
+                    index.get(0)
+                } else {
+                    slot
+                };
+                if VakintDummies::is_literal_integer(raw_index) {
+                    mink.to_symbolic([self.dummy(raw_index)])
+                } else if Aind::peek(raw_index).is_ok() {
+                    mink.to_symbolic([raw_index.to_owned()])
+                } else {
+                    slot.to_owned()
+                }
+            });
+            **out = function!(ETS.metric, &slots[0], &slots[1]);
+        });
+        res = res.replace(VS.cmplx_i).with(Atom::i());
+
+        Ok(res)
+    }
+}
 #[debug_instrument]
 pub(crate) fn to_vakint_integrand<
     E: UVE,
@@ -3710,6 +3779,117 @@ mod tests {
         ] {
             assert!(Integrated::restore_numerator(&backend * invalid).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn vakint_dummies_number_every_chunk_of_a_result_alike() -> Result<()> {
+        test_initialise()?;
+        let mink = Minkowski {}.new_rep(GS.dim);
+        let slot = |number: usize| mink.to_symbolic([Aind::Dummy(number).to_atom()]);
+        // Only the first term holds the source dummy 4, so a chunk without it
+        // would number its own Vakint dummies from zero.
+        let source = function!(tensor_symbol!("chunk_dummy_v"), slot(4))
+            * function!(tensor_symbol!("chunk_dummy_w"), slot(4));
+        let contraction = function!(VS.g, VS.dot_dummy_ind(0), VS.dot_dummy_ind(1))
+            * function!(VS.k, 1, VS.dot_dummy_ind(1))
+            * function!(VS.p, 0, VS.dot_dummy_ind(0));
+        let terms = [
+            &source * &contraction,
+            parse_lit!(chunk_dummy_b) * &contraction * function!(VS.tensor_index, 1, 0),
+            parse_lit!(chunk_dummy_c) * &contraction * function!(VS.tensor_index, 1, 0),
+            parse_lit!(chunk_dummy_d) * function!(VS.tensor_index, 2, 0),
+        ];
+        let backend = Atom::add_many(&terms);
+        let dummies = VakintDummies::new(&backend)?;
+        let whole = Integrated::restore_numerator(backend.clone())?;
+        let AtomView::Add(sum) = backend.as_view() else {
+            panic!("the backend result is a sum");
+        };
+        let by_term = sum
+            .iter()
+            .map(|term| dummies.restore(term.to_owned()))
+            .collect::<Result<Vec<_>>>()?;
+        assert_eq!(Atom::add_many(&by_term), whole);
+        // Numbering a chunk on its own reuses the dummies of the source term.
+        let alone = Integrated::restore_numerator(terms[1].clone())?;
+        assert_ne!(alone, dummies.restore(terms[1].clone())?);
+        assert!(dummies.restore(function!(VS.tensor_index, 3, 0)).is_err());
+
+        // The restored chunks add up to the whole result for every split.
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let restore = |part: Atom| -> Result<SymbolicTensor<IndexedStructure>> {
+            let restored = cooking.try_cook(dummies.restore(part)?.as_view())?;
+            Ok(SymbolicTensor::infer_indexed(restored)?.expanded(None, false)?)
+        };
+        let expand = |sum: SymbolicTensor<IndexedStructure>| Ok(sum.expanded(None, false)?);
+        let serial = TermChunking::WHOLE.map_sum(&backend, restore, expand)?;
+        for max_chunks in [2, 3, 8] {
+            let chunking = TermChunking {
+                min_bytes: 0,
+                max_chunks,
+            };
+            let chunked = chunking.map_sum(&backend, restore, expand)?;
+            assert!(chunked.same_value(&serial), "{max_chunks} chunks");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn term_chunks_keep_the_owners_and_history_of_every_chunk() -> Result<()> {
+        test_initialise()?;
+        let mink = Minkowski {}.new_rep(GS.dim);
+        let mu = mink.to_symbolic([Aind::Dummy(0).to_atom()]);
+        let p = tensor_symbol!("chunk_owner_p");
+        let q = tensor_symbol!("chunk_owner_q");
+        let r = tensor_symbol!("chunk_owner_r");
+        let expression = parse_lit!(chunk_owner_a)
+            + parse_lit!(chunk_owner_b) * function!(p, &mu) * function!(q, &mu)
+            + parse_lit!(chunk_owner_c) * function!(p, &mu) * function!(r, &mu);
+        let source = SymbolicTensor::infer_indexed(expression.clone())?;
+        let AtomView::Add(sum) = expression.as_view() else {
+            panic!("the source is a sum");
+        };
+        let first = sum.iter().next().expect("a sum has terms").to_owned();
+        let [owner_q, owner_r] = [
+            symbol!("gammalooprs::chunk_owner_q"),
+            symbol!("gammalooprs::chunk_owner_r"),
+        ];
+        // The first chunk closes to an unowned typed zero; the others claim
+        // their dummy for distinct owners.
+        let map = |part: Atom| -> Result<SymbolicTensor<IndexedStructure>> {
+            let tensor = source.with_checked_expression(part.clone())?;
+            if part == first {
+                Ok(tensor.with_produced_expression(Atom::Zero)?)
+            } else if part.contains_symbol(q) {
+                Ok(tensor.claim_private_indices(owner_q)?)
+            } else {
+                Ok(tensor.claim_private_indices(owner_r)?)
+            }
+        };
+        let folded = sum
+            .iter()
+            .map(|term| map(term.to_owned()))
+            .reduce(|left, right| Ok(left?.try_add(&right?)?))
+            .expect("a sum has terms")?;
+        let chunked = TermChunking {
+            min_bytes: 0,
+            max_chunks: 8,
+        }
+        .map_sum(&expression, map, Ok)?;
+        assert!(chunked.same_value(&folded));
+        // A product with an unowned copy of the dummy observes the owners and
+        // index history carried by the sum.
+        let probe = SymbolicTensor::infer_indexed(function!(p, &mu) * function!(q, &mu))?;
+        let [chunked, folded] = [chunked, folded].map(|sum| {
+            sum.multiply(probe.clone())
+                .map(|product| product.expression().clone())
+        });
+        let chunked = chunked?;
+        assert_eq!(chunked, folded?);
+        assert!(chunked.contains_symbol(AIND_SYMBOLS.scope));
         Ok(())
     }
 
