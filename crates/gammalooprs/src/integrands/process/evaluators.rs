@@ -962,6 +962,50 @@ impl FormalSupportClasses {
     }
 }
 
+impl FormalSupportClasses {
+    /// Rename every bridge index to a fresh symbol, consistently in all classes
+    /// and bridge metrics.
+    ///
+    /// A bridge is a dummy index of the family body, so renaming it is exact.
+    /// The split promotes it into the caller, where its original name could
+    /// meet the same name in a caller atom, an interface or another family,
+    /// such as the parent graph edge that a UV counterterm was built from.
+    fn freshen_bridges(
+        self,
+        ports: &HashSet<SlotKey>,
+        prefix: &str,
+        next_index: &mut usize,
+    ) -> Result<Self> {
+        let mut bridges = HashMap::<SlotKey, Atom>::new();
+        // Bridges are exactly the open slots of the classes that are no port.
+        for class in &self.classes {
+            for slot in class.structure().logical_slots() {
+                let key = (slot.rep_name().base(), slot.aind());
+                if !ports.contains(&key) {
+                    bridges
+                        .entry(key)
+                        .or_insert_with(|| fresh_index(prefix, next_index));
+                }
+            }
+        }
+        let rename = |expr: &Atom| {
+            rename_slot_indices(expr, |view| {
+                let slot = Slot::<LibraryRep, AbstractIndex>::try_from(view).ok()?;
+                bridges.get(&(slot.rep_name().base(), slot.aind())).cloned()
+            })
+        };
+        Ok(Self {
+            bridge_metrics: self.bridge_metrics.iter().map(rename).collect(),
+            classes: self
+                .classes
+                .iter()
+                .map(|class| SymbolicTensor::infer_indexed(rename(class.expression())))
+                .collect::<std::result::Result<_, _>>()?,
+            ..self
+        })
+    }
+}
+
 /// Body factors and index context of one Tier 3 family split candidate.
 struct FormalSupportFactors<'a> {
     factors: &'a [AtomView<'a>],
@@ -970,10 +1014,6 @@ struct FormalSupportFactors<'a> {
     formal_args: &'a [Atom],
     /// Open ports of the original family.
     ports: &'a HashSet<SlotKey>,
-    /// Slots of caller atoms and of every family interface.
-    reserved: &'a HashSet<SlotKey>,
-    /// Number of referenced family bodies in which each slot occurs.
-    definition_slot_counts: &'a HashMap<SlotKey, usize>,
 }
 
 impl FormalSupportFactors<'_> {
@@ -989,8 +1029,9 @@ impl FormalSupportFactors<'_> {
     /// classes stays in the caller prefix as a bridge.
     ///
     /// Every index between classes must be an internal Lorentz index that
-    /// occurs exactly twice, in no caller atom, interface or other referenced
-    /// family, so the caller contraction reproduces the body exactly.
+    /// occurs exactly twice, so the caller contraction reproduces the body
+    /// exactly once [`FormalSupportClasses::freshen_bridges`] has given the
+    /// bridges names that occur nowhere else.
     fn split(&self) -> Result<FormalSupportClasses, &'static str> {
         let formal_positions = |factor_idx: usize| {
             self.formal_args
@@ -1225,19 +1266,42 @@ impl FormalSupportFactors<'_> {
     ) -> Result<(), &'static str> {
         if self.ports.contains(&key) {
             *seen_ports += 1;
-        } else if is_lorentz_rep(key.0)
-            && !self.reserved.contains(&key)
-            && self
-                .definition_slot_counts
-                .get(&key)
-                .is_none_or(|&count| count <= 1)
-        {
+        } else if is_lorentz_rep(key.0) {
             *bridge_counts.entry(key).or_default() += 1;
         } else {
-            return Err("non_lorentz_or_colliding_bridge");
+            return Err("non_lorentz_bridge");
         }
         Ok(())
     }
+}
+
+/// A new index symbol `{prefix}_index_{n}`.
+fn fresh_index(prefix: &str, next_index: &mut usize) -> Atom {
+    loop {
+        let name = format!("{prefix}_index_{}", *next_index);
+        *next_index += 1;
+        if get_symbol!(name.as_str()).is_none() {
+            break Atom::var(symbol!(&name));
+        }
+    }
+}
+
+/// Replace the index of every tensor slot for which `rename` returns a new one.
+/// Arguments of scalar functions are opaque and stay unchanged.
+fn rename_slot_indices(expr: &Atom, mut rename: impl FnMut(AtomView<'_>) -> Option<Atom>) -> Atom {
+    expr.replace_map(|part, _, output| {
+        if let Ok(slot) = Slot::<LibraryRep, Aind>::try_from(part) {
+            match rename(part) {
+                Some(index) => **output = slot.rep().to_symbolic([index]),
+                None => output.set_from_view(&part),
+            }
+        } else if let AtomView::Fun(function) = part
+            && !part.is_tensorial(StrictTensorFilter::Tagged)
+            && ![*SYM, *ANTISYM, *CYCLIC].contains(&function.get_symbol())
+        {
+            output.set_from_view(&part);
+        }
+    })
 }
 
 fn freshen_private_indices(
@@ -1247,28 +1311,15 @@ fn freshen_private_indices(
     next_index: &mut usize,
 ) -> Atom {
     let mut private_indices = HashMap::new();
-    expr.replace_map(|part, _, output| {
-        if let Ok(slot) = Slot::<LibraryRep, Aind>::try_from(part) {
-            if !interface.contains(&part.to_owned()) {
-                let fresh = private_indices.entry(slot.aind()).or_insert_with(|| {
-                    loop {
-                        let name = format!("{prefix}_index_{}", *next_index);
-                        *next_index += 1;
-                        if get_symbol!(name.as_str()).is_none() {
-                            break Atom::var(symbol!(&name));
-                        }
-                    }
-                });
-                **output = slot.rep().to_symbolic([fresh.clone()]);
-            } else {
-                output.set_from_view(&part);
-            }
-        } else if let AtomView::Fun(function) = part
-            && !part.is_tensorial(StrictTensorFilter::Tagged)
-            && ![*SYM, *ANTISYM, *CYCLIC].contains(&function.get_symbol())
-        {
-            output.set_from_view(&part);
+    rename_slot_indices(expr, |part| {
+        if interface.contains(&part.to_owned()) {
+            return None;
         }
+        let slot = Slot::<LibraryRep, Aind>::try_from(part).ok()?;
+        let fresh = private_indices
+            .entry(slot.aind())
+            .or_insert_with(|| fresh_index(prefix, next_index));
+        Some(fresh.clone())
     })
 }
 
@@ -3418,28 +3469,13 @@ impl EvaluatorStack {
             out
         };
 
-        // A Tier 3 bridge becomes a port of its class families and so appears in
-        // the caller. It must not occur in any other referenced family, whose
-        // internal indices could otherwise meet it in the same product.
-        let mut definition_slot_counts = HashMap::<SlotKey, usize>::new();
-        if formal_support {
-            for &family_index in &referenced {
-                let slots =
-                    collect_factor_slots(definitions[family_index].rhs.expression().as_view())
-                        .into_iter()
-                        .map(|slot| (slot.rep_name().base(), slot.aind()))
-                        .collect::<HashSet<_>>();
-                for key in slots {
-                    *definition_slot_counts.entry(key).or_default() += 1;
-                }
-            }
-        }
-
         // Per split family_index: (outer_prefix_expr_in_formals, formal_args, Vec<(new_lhs, comp_formal_positions)>)
         type SplitReplacement = (Atom, Vec<Atom>, Vec<(Atom, Vec<usize>)>);
         let mut new_definitions = definitions.to_vec();
         let mut replacements: HashMap<usize, SplitReplacement> = HashMap::new();
         let mut split_families = 0usize;
+        let bridge_index_prefix = format!("{}_bridge", formal_support_symbol.get_name());
+        let mut next_bridge_index = 0usize;
 
         for (family_index, definition) in definitions.iter().enumerate() {
             if !referenced.contains(&family_index) {
@@ -3781,8 +3817,6 @@ impl EvaluatorStack {
                     tensor_indices: &tensor_indices,
                     formal_args: &formal_args,
                     ports: &orig_ext_keys,
-                    reserved: &all_atom_and_external_slots,
-                    definition_slot_counts: &definition_slot_counts,
                 }
                 .split();
                 let family_calls = call_tuples.get(&family_index);
@@ -3807,6 +3841,11 @@ impl EvaluatorStack {
                         );
                         if accepted {
                             split_head = formal_support_symbol;
+                            let split = split.freshen_bridges(
+                                &orig_ext_keys,
+                                &bridge_index_prefix,
+                                &mut next_bridge_index,
+                            )?;
                             chosen = Some((split.bridge_metrics, split.classes));
                         }
                     }
@@ -13360,8 +13399,24 @@ mod tests {
                 );
             })
         };
+        // The bridges are fresh dummies; restore the names they replaced.
+        let mut bridges = classes[0]
+            .rhs
+            .structure()
+            .logical_slots()
+            .into_iter()
+            .map(|slot| slot.to_atom())
+            .collect::<Vec<_>>();
+        bridges.sort();
+        assert_eq!(bridges.len(), 2);
+        let restored = substitute(&atoms[0], classes).replace_multiple(
+            bridges
+                .iter()
+                .zip([301, 302].map(|id| function!(symbol!("spenso::mink"), 4, id)))
+                .map(|(fresh, original)| Replacement::new(fresh.to_pattern(), original)),
+        );
         assert_eq!(
-            substitute(&atoms[0], classes).expand(),
+            restored.expand(),
             substitute(&root, std::slice::from_ref(&fixture.definition)).expand()
         );
     }
@@ -13381,6 +13436,113 @@ mod tests {
         let (atoms, definitions) = fixture.split(&root, NumeratorFamilySplit::InterfaceSize, head);
         assert_eq!(definitions.len(), 1);
         assert_eq!(atoms, vec![root]);
+    }
+
+    /// The bridges of two families built from one parent graph reuse its edge
+    /// indices, as a UV counterterm and its cograph do.
+    #[test]
+    fn formal_support_split_freshens_bridges_shared_with_other_families_and_callers() {
+        test_initialise().unwrap();
+        let fixture = FormalSupportFixture::new();
+        let twin = Arc::new(
+            NumeratorDefinition::try_from(FnMapEntry {
+                inlining: InliningPolicy::Always,
+                is_alias: false,
+                lhs: function!(fixture.family, 1, fixture.s1.clone(), fixture.s2.clone()),
+                rhs: fixture.definition.rhs.expression().clone(),
+                tags: vec![Atom::num(1)],
+                args: fixture.definition.args.clone(),
+            })
+            .unwrap(),
+        );
+        let definitions = [fixture.definition.clone(), twin];
+        let [mu, nu] = [301, 302].map(|id| function!(symbol!("spenso::mink"), 4, id));
+        let metric = spenso::network::library::symbolic::ETS.metric;
+        // A caller contraction over the very indices that bridge both families.
+        let caller = function!(metric, &mu, &nu) * function!(metric, &nu, &mu);
+        let rows = [-1, 1, 2];
+        let xv = 0.5;
+        let mut root = Atom::Zero;
+        let mut expected = 0.0;
+        for a in rows {
+            for b in rows {
+                let weight = 2 * a + 3 * b + 7;
+                root += Atom::num(weight)
+                    * &caller
+                    * function!(fixture.family, 0, a, b)
+                    * function!(fixture.family, 1, b, a);
+                expected += 4.0
+                    * weight as f64
+                    * FormalSupportFixture::call_value(a, b, xv)
+                    * FormalSupportFixture::call_value(b, a, xv);
+            }
+        }
+
+        let head = symbol!("evaluator_test::formal_support_fresh_classes");
+        let mut families = HashMap::from([
+            ((fixture.family, vec![Atom::num(0)]), 0),
+            ((fixture.family, vec![Atom::num(1)]), 1),
+        ]);
+        let mut tag_counts = HashMap::from([(fixture.family, 1)]);
+        let (_, split) = EvaluatorStack::factor_disconnected_tensor_families(
+            vec![root.clone()],
+            &definitions,
+            &fixture.builder(),
+            &mut families,
+            &mut tag_counts,
+            symbol!("evaluator_test::formal_support_fresh_factored"),
+            NumeratorFamilySplit::FormalSupport,
+            head,
+        )
+        .unwrap();
+        // Both families split, and no bridge keeps a name known elsewhere.
+        let ports = |classes: &[Arc<NumeratorDefinition>]| {
+            classes
+                .iter()
+                .flat_map(|class| class.rhs.structure().logical_slots())
+                .map(|slot| slot.to_atom())
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(split.len(), 6);
+        let (first, second) = (ports(&split[2..4]), ports(&split[4..6]));
+        assert_eq!((first.len(), second.len()), (2, 2));
+        assert!(first.is_disjoint(&second));
+        assert!(
+            [&mu, &nu]
+                .iter()
+                .all(|slot| !first.contains(*slot) && !second.contains(*slot))
+        );
+
+        let settings = EvaluatorSettings {
+            numerator_family_split: NumeratorFamilySplit::FormalSupport,
+            ..Default::default()
+        };
+        let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+            &[root],
+            &fixture.builder(),
+            &definitions,
+            &settings,
+            symbol!("evaluator_test::formal_support_fresh_scalar"),
+            InliningPolicy::Always,
+        )
+        .unwrap();
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            atoms,
+            &prepared,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+        let actual = <f64 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&[
+            Complex::new_re(F(xv)),
+        ])
+        .re
+        .0;
+        assert!(
+            (actual - expected).abs() <= 1e-12 * expected.abs(),
+            "actual={actual}, expected={expected}"
+        );
     }
 
     #[test]
@@ -13599,8 +13761,6 @@ mod tests {
             tensor_indices: &tensor_indices,
             formal_args: &formal_args,
             ports: &no_slots,
-            reserved: &no_slots,
-            definition_slot_counts: &HashMap::new(),
         }
         .split()
         .unwrap();
