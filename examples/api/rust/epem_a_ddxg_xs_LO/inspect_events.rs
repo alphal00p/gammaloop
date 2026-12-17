@@ -90,7 +90,7 @@ fn main() -> Result<()> {
         .new_observable_accumulator()?;
     let sample = &single_result.sample.evaluation;
     accumulator.accumulate_sample(&sample.event_groups, &sample.integrator_weight)?;
-    for (name, histogram) in accumulator.snapshot_bundle().histograms {
+    for (name, histogram) in accumulator.snapshot_bundle()?.histograms {
         println!(
             "{name}: {} samples, {} bins",
             histogram.sample_count,

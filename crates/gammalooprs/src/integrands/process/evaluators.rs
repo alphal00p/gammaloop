@@ -1,3 +1,4 @@
+use super::ExternalCompiledArtifact;
 use bincode_trait_derive::{Decode, Encode};
 use color_eyre::{Result, Section};
 use eyre::{Context, eyre};
@@ -3063,7 +3064,7 @@ pub struct GenericEvaluator {
     pub exprs_len: usize,
     pub backend_policy: EvaluatorBackendPolicy,
     pub rational: Option<ExpressionEvaluator<symbolica::domains::float::Complex<Rational>>>,
-    pub f64_compiled: Option<CompiledCode<Complex<f64>>>,
+    pub f64_compiled: Option<ExternalCompiledArtifact>,
     pub f64_eager: ExpressionEvaluator<Complex<F<f64>>>,
     pub f128: ExpressionEvaluator<Complex<F<f128>>>,
     pub dual_shape: Option<Vec<Vec<usize>>>,
@@ -3087,7 +3088,7 @@ impl GenericEvaluator {
         self.activate_eager();
     }
 
-    fn is_eager_only(&self) -> bool {
+    pub(super) fn is_eager_only(&self) -> bool {
         matches!(self.backend_policy, EvaluatorBackendPolicy::EagerOnly)
     }
 
@@ -3128,7 +3129,10 @@ impl GenericEvaluator {
             .map_err(|err| eyre!(err))?;
         let loaded = compiled.load().map_err(|err| eyre!(err))?;
 
-        self.f64_compiled = Some(compiled);
+        self.f64_compiled = Some(ExternalCompiledArtifact::new(
+            lib_path.as_ref(),
+            function_name.as_ref(),
+        ));
         self.loaded_f64_compiled.set(loaded);
         self.symjit_f64.invalidate();
         self.active_f64_backend

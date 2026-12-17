@@ -1164,9 +1164,11 @@ fn select_tth_graph_after_generation_discards_and_regenerates() -> Result<()> {
 
     let selected_master = select_single_tth_graph(&mut cli)?;
     assert!(
-        !generated_artifact_path.exists(),
-        "select should remove generated integrand artifacts before regeneration"
+        generated_artifact_path.exists(),
+        "select must preserve the saved state until explicit publication"
     );
+    cli.save_state()?;
+    assert!(!generated_artifact_path.exists());
 
     cli.run_command(&format!(
         "generate existing -p {TTH_PROCESS_NAME} -i {TTH_INTEGRAND_NAME}"
@@ -1266,9 +1268,11 @@ fn select_ddxg_graph_by_raised_cuts_after_generation_discards_and_regenerates() 
         true,
     )?;
     assert!(
-        !generated_artifact_path.exists(),
-        "select should remove generated integrand artifacts before regeneration"
+        generated_artifact_path.exists(),
+        "select must preserve the saved state until explicit publication"
     );
+    cli.save_state()?;
+    assert!(!generated_artifact_path.exists());
 
     cli.run_command(&format!(
         "generate existing -p {DDXG_RAISED_CUT_PROCESS_NAME} -i {DDXG_RAISED_CUT_INTEGRAND_NAME}"
@@ -1368,9 +1372,11 @@ fn select_ddx_amplitude_graph_after_generation_discards_and_regenerates() -> Res
 
     let selected_master = select_single_ddx_amplitude_graph(&mut cli)?;
     assert!(
-        !generated_artifact_path.exists(),
-        "select should remove generated integrand artifacts before regeneration"
+        generated_artifact_path.exists(),
+        "select must preserve the saved state until explicit publication"
     );
+    cli.save_state()?;
+    assert!(!generated_artifact_path.exists());
 
     cli.run_command(&format!(
         "generate existing -p {DDX_AMPLITUDE_PROCESS_NAME} -i {DDX_AMPLITUDE_INTEGRAND_NAME}"
