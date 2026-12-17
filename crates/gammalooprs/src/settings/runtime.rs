@@ -3079,12 +3079,15 @@ pub struct LocalCounterTermSettings {
 
 /// Damps a local threshold counterterm by `a^p / (a^p + c * (delta_r^2)^q)` near a soft pinch.
 ///
-/// Applies only to thresholds classified as able to become pinched, whose pinch requires
+/// Applies to overlap groups with a threshold classified as able to become pinched, which requires
 /// massless edges inside the cut/threshold sandwich to become soft. `a` is their summed
 /// energy at the radial root, or optionally their smallest energy, and `delta_r = r - r_star`,
 /// both divided by `E_cm`. Since `a` is constant along the radial line, the factor is even in
 /// `delta_r` and one at the pole. The local counterterm preserves the radial principal value
 /// and the integrated counterterm is unchanged.
+///
+/// Thresholds of one cut side that share an overlap center use the union of their edges, also
+/// those without edges of their own, so that their poles still cancel where they intersect.
 ///
 /// The sum vanishes only when every tagged edge becomes soft. The minimum follows a single
 /// soft edge even when other edges stay hard. Check the resulting envelopes at intersecting

@@ -445,7 +445,14 @@ Here `a` is the sum of the tagged massless edge energies at the radial root and 
 is the signed radial displacement, both divided by `E_cm`. The experimental option
 `minimum_edge_energy = true` takes the smallest of those energies. It lets the scale vanish
 when one edge becomes soft while another stays hard. Thresholds with one tagged edge give
-the same scale either way. Thresholds without tagged edges receive no damping.
+the same scale either way.
+
+Thresholds on one side of a cut that share an overlap center use one common set of tagged
+edges, the union over the group, evaluated at each threshold's own root. Their poles cancel
+where the thresholds intersect, and different damping scales would leave a remainder in the
+inverse root separation. A threshold without tagged edges is therefore damped when another
+member of its group has some, and a group without any receives no damping. The sum over the
+union vanishes only when the tagged edges of every member become soft.
 
 The factor is one at the pole and even in `delta` because the scale is frozen at the
 non-dual root along the radial line. The damped counterterm keeps its zero principal-value
@@ -454,7 +461,7 @@ can give different envelopes to terms that cancel each other. Check the joint so
 threshold limits before relying on this option for integration.
 
 On a soft ray with `a ~ delta ~ lambda` the default powers suppress the local
-counterterm by `lambda^2`. Other thresholds are unaffected. The soft edges are recorded at
+counterterm by `lambda^2`. Other overlap groups are unaffected. The soft edges are recorded at
 generation, so states generated before this metadata existed must be regenerated.
 
 The integrated counterterm's normalized radial profile is

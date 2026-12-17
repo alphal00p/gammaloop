@@ -464,6 +464,16 @@ pub(crate) fn find_center(
     })
 }
 
+/// Decides whether an `f64` center lies strictly inside all listed thresholds, evaluated
+/// from the kinematics that were rounded to set up the `f64` overlap problem.
+pub(crate) type ExactCenterValidator<'a> =
+    &'a dyn Fn(&ExistingThresholds, &LoopMomenta<F<f64>>) -> bool;
+
+/// Minimum depth, in units of `E_cm`, at which the origin heuristic may replace the overlap
+/// solve. It lies far above `f64` rounding noise, so a soft-pinched surface that passes through
+/// the origin goes to the solver, which maximizes the interior depth instead.
+const ORIGIN_INTERIOR_MARGIN: f64 = 1.0e-9;
+
 pub(crate) struct OverlapInput<'a> {
     pub graph: &'a Graph,
     pub settings: &'a RuntimeSettings,
@@ -477,6 +487,9 @@ pub(crate) struct OverlapInput<'a> {
     /// Optional per-threshold kinematics for a multi-cut solve. If absent, the single sample
     /// passed to the overlap routine is used for every threshold.
     pub surface_kinematics: Option<&'a [OverlapKinematics]>,
+    /// Required in addition to the `f64` interior check of every candidate center when the
+    /// kinematics of this input were rounded from a higher precision.
+    pub exact_center_validator: Option<ExactCenterValidator<'a>>,
 }
 
 impl OverlapInput<'_> {
@@ -543,6 +556,39 @@ impl OverlapInput<'_> {
         .into())
     }
 
+    /// Value of one threshold at the active coordinates of `center`, keeping the threshold's
+    /// own complementary coordinates fixed.
+    fn surface_value_at_center(
+        &self,
+        esurface_id: EsurfaceID,
+        center: &LoopMomenta<F<f64>>,
+        loop_moms: &LoopMomenta<F<f64>>,
+        external_momenta: &ExternalFourMomenta<F<f64>>,
+    ) -> F<f64> {
+        let threshold_subspace = self.threshold_subspace(esurface_id);
+        let (surface_loop_moms, surface_external_momenta, edge_masses) = self
+            .surface_kinematics
+            .and_then(|kinematics| kinematics.get(esurface_id.0))
+            .map(|kinematics| {
+                (
+                    &kinematics.loop_moms,
+                    &kinematics.external_momenta,
+                    kinematics.edge_masses.as_ref().unwrap_or(&self.edge_masses),
+                )
+            })
+            .unwrap_or((loop_moms, external_momenta, &self.edge_masses));
+        let mut center_with_fixed_complement = surface_loop_moms.clone();
+        for loop_index in threshold_subspace.iter_lmb_indices() {
+            center_with_fixed_complement[loop_index] = center[loop_index];
+        }
+        self.thresholds[esurface_id].compute_from_momenta(
+            threshold_subspace.get_lmb(self.lmbs),
+            edge_masses,
+            &center_with_fixed_complement,
+            surface_external_momenta,
+        )
+    }
+
     fn threshold_subspace(&self, esurface_id: EsurfaceID) -> &SubspaceData {
         self.threshold_subspaces
             .map_or(self.subspace, |subspaces| &subspaces[esurface_id.0])
@@ -590,39 +636,14 @@ pub(crate) fn check_global_center(
     loop_moms: &LoopMomenta<F<f64>>,
     external_momenta: &ExternalFourMomenta<F<f64>>,
 ) -> bool {
-    existing_esurfaces.iter().all(|esurface_id| {
-        let esurface = &overlap_input.thresholds[*esurface_id];
-        let threshold_subspace = overlap_input.threshold_subspace(*esurface_id);
-        let (surface_loop_moms, surface_external_momenta, edge_masses) = overlap_input
-            .surface_kinematics
-            .and_then(|kinematics| kinematics.get(esurface_id.0))
-            .map(|kinematics| {
-                (
-                    &kinematics.loop_moms,
-                    &kinematics.external_momenta,
-                    kinematics
-                        .edge_masses
-                        .as_ref()
-                        .unwrap_or(&overlap_input.edge_masses),
-                )
-            })
-            .unwrap_or((loop_moms, external_momenta, &overlap_input.edge_masses));
-        let mut center_with_fixed_complement = surface_loop_moms.clone();
-        for loop_index in threshold_subspace.iter_lmb_indices() {
-            center_with_fixed_complement[loop_index] = center[loop_index];
-        }
-
-        let lmb = threshold_subspace.get_lmb(overlap_input.lmbs);
-
-        let esurface_val = esurface.compute_from_momenta(
-            lmb,
-            edge_masses,
-            &center_with_fixed_complement,
-            surface_external_momenta,
-        );
-
-        esurface_value_is_strictly_inside(&esurface_val, &F(overlap_input.settings.kinematics.e_cm))
-    })
+    let e_cm = F(overlap_input.settings.kinematics.e_cm);
+    existing_esurfaces.iter().all(|&esurface_id| {
+        let value =
+            overlap_input.surface_value_at_center(esurface_id, center, loop_moms, external_momenta);
+        esurface_value_is_strictly_inside(&value, &e_cm)
+    }) && overlap_input
+        .exact_center_validator
+        .is_none_or(|validate| validate(existing_esurfaces, center))
 }
 
 /// Runtime overlap failures are returned to the stability machinery. An unresolved
@@ -710,6 +731,8 @@ pub(crate) fn find_maximal_overlap(
             thresholds: overlap_input.thresholds,
             edge_masses: overlap_input.edge_masses.clone(),
             surface_kinematics: overlap_input.surface_kinematics,
+            // Members keep their index into the complete threshold collection.
+            exact_center_validator: overlap_input.exact_center_validator,
         };
         let local = find_maximal_overlap_single(
             &partition_input,
@@ -971,15 +994,23 @@ fn find_maximal_overlap_single(
             (0..global_loop_count).map(|_| ThreeMomentum::new(F(0.0), F(0.0), F(0.0))),
         );
 
-        let is_valid = check_global_center(
-            overlap_input,
-            existing_esurfaces,
-            &origin,
-            loop_moms,
-            external_momenta,
-        );
+        // Rounding can move a surface through the origin to either side of it. Accept the
+        // origin without a solve only when it is comfortably inside every surface.
+        let maximum_value = -F(ORIGIN_INTERIOR_MARGIN * settings.kinematics.e_cm);
+        let is_comfortably_inside = existing_esurfaces.iter().all(|&esurface_id| {
+            overlap_input.surface_value_at_center(esurface_id, &origin, loop_moms, external_momenta)
+                < maximum_value
+        });
 
-        if is_valid {
+        if is_comfortably_inside
+            && check_global_center(
+                overlap_input,
+                existing_esurfaces,
+                &origin,
+                loop_moms,
+                external_momenta,
+            )
+        {
             let single_group = OverlapGroup {
                 existing_esurfaces: all_existing_esurfaces,
                 center: origin,
@@ -1461,6 +1492,7 @@ mod tests {
             thresholds: &thresholds,
             edge_masses: masses.clone(),
             surface_kinematics: Some(&kinematics),
+            exact_center_validator: None,
         };
         let existing: ExistingThresholds = thresholds.keys().collect();
         let rotation = Rotation::new(RotationMethod::Identity);
@@ -1554,6 +1586,7 @@ mod tests {
             thresholds: &thresholds,
             edge_masses: masses,
             surface_kinematics: Some(&kinematics),
+            exact_center_validator: None,
         };
         assert!(
             find_maximal_overlap(
@@ -1743,6 +1776,7 @@ mod tests {
             thresholds: &thresholds,
             edge_masses: masses,
             surface_kinematics: None,
+            exact_center_validator: None,
         };
 
         let external_momenta = ExternalFourMomenta::from_iter([
@@ -1813,6 +1847,7 @@ mod tests {
             thresholds: &projected_thresholds,
             edge_masses: overlap_input.edge_masses.clone(),
             surface_kinematics: overlap_input.surface_kinematics,
+            exact_center_validator: None,
         };
         assert!(!check_global_center(
             &projected_input,
@@ -1857,6 +1892,7 @@ mod tests {
             thresholds: &thresholds,
             edge_masses: overlap_input.edge_masses.clone(),
             surface_kinematics: overlap_input.surface_kinematics,
+            exact_center_validator: None,
         };
 
         let forced_overlap = find_maximal_overlap(
@@ -1896,6 +1932,7 @@ mod tests {
             thresholds: &empty_thresholds,
             edge_masses: overlap_input.edge_masses.clone(),
             surface_kinematics: overlap_input.surface_kinematics,
+            exact_center_validator: None,
         };
         let rotated_external_spatial = external_momenta
             .iter()
@@ -1970,6 +2007,7 @@ mod tests {
             thresholds: &empty_thresholds,
             edge_masses: overlap_input.edge_masses.clone(),
             surface_kinematics: overlap_input.surface_kinematics,
+            exact_center_validator: None,
         };
         let affine_overlap = find_maximal_overlap(
             &affine_overlap_input,
@@ -2007,6 +2045,7 @@ mod tests {
             thresholds: &covariant_thresholds,
             edge_masses: overlap_input.edge_masses.clone(),
             surface_kinematics: overlap_input.surface_kinematics,
+            exact_center_validator: None,
         };
         let covariant_loop_momenta = LoopMomenta::from_iter([
             ThreeMomentum::new(F(0.3), F(-0.4), F(0.5)),

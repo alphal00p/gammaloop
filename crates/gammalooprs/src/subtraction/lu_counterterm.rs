@@ -2225,6 +2225,24 @@ impl LUCounterTerm {
                     })
                     .collect_vec();
                 let existing: ExistingThresholds = thresholds.keys().collect();
+                // The solver sees rounded kinematics. A surface through a candidate center can
+                // round to either side of it, so certify every center in the native precision,
+                // exactly as `solve_rstar` does when it adopts the center.
+                let exact_center_validator =
+                    |surfaces: &ExistingThresholds, center: &LoopMomenta<F<f64>>| {
+                        surfaces.iter().all(|&surface_id| {
+                            let value = threshold_value_at_canonical_center(
+                                &thresholds[surface_id],
+                                &kinematics[surface_id.0],
+                                center,
+                                &subspace,
+                                all_lmbs,
+                                masses,
+                                probe_rotation,
+                            );
+                            esurface_value_is_strictly_inside(&value, &e_cm)
+                        })
+                    };
                 let input = OverlapInput {
                     graph,
                     settings,
@@ -2234,6 +2252,7 @@ impl LUCounterTerm {
                     thresholds: &thresholds,
                     edge_masses: masses.iter().map(|(_, mass)| F(mass.to_f64())).collect(),
                     surface_kinematics: Some(&solver_kinematics),
+                    exact_center_validator: Some(&exact_center_validator),
                 };
                 let first = &solver_kinematics[0];
                 overlap_subspace::find_maximal_overlap(
@@ -3779,6 +3798,31 @@ impl LUCounterTerm {
     }
 }
 
+/// Value of a threshold at a canonical identity-frame center. The center's bits are promoted
+/// exactly and rotated natively, while the complementary coordinates stay at `sample`.
+fn threshold_value_at_canonical_center<T: FloatLike>(
+    surface: &Esurface,
+    sample: &MomentumSample<T>,
+    center: &LoopMomenta<F<f64>>,
+    subspace: &SubspaceData,
+    all_lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+    masses: &EdgeVec<F<T>>,
+    probe_rotation: &Rotation,
+) -> F<T> {
+    let mut momenta = sample.loop_moms().clone();
+    for index in subspace.iter_lmb_indices() {
+        momenta[index] = center[index]
+            .map(&|value| F(T::from_f64_exact_binary(value.0)))
+            .rotate(probe_rotation);
+    }
+    surface.compute_from_momenta(
+        subspace.get_lmb(all_lmbs),
+        masses,
+        &momenta,
+        sample.external_moms(),
+    )
+}
+
 struct CounterTermBuilder<'a, T: FloatLike> {
     overlap_structure: &'a OverlapStructure,
     real_mass_vector: &'a EdgeVec<F<T>>,
@@ -3888,6 +3932,7 @@ impl<'a, T: FloatLike> CounterTermBuilder<'a, T> {
             shifted_loop_momenta,
             radius,
             transformed_kinematic_point,
+            overlap_group: &self.overlap_structure.overlap_groups[group_index],
             shared_group,
             shared_center: *shared_center,
         }
@@ -3905,6 +3950,8 @@ struct OverlapBuilder<'a, T: FloatLike> {
     shifted_loop_momenta: LoopMomenta<F<T>>,
     radius: F<T>,
     transformed_kinematic_point: LUCTKinematicPoint<T>,
+    /// Thresholds of this cut side that are projected about the same center.
+    overlap_group: &'a OverlapGroup,
     shared_group: &'a ThresholdSolveGroup<T>,
     shared_center: usize,
 }
@@ -3967,7 +4014,6 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
         }
 
         let shared = self.overlap_builder.shared_group;
-        let shared_lmb = shared.subspace.get_lmb(lmbs);
         let shared_center = &shared.overlap.overlap_groups[self.overlap_builder.shared_center];
         // Validate every member with its own solved-cut data, including members
         // whose counterterm is dispatched by another cut.
@@ -3976,18 +4022,14 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
             .iter()
             .map(|&id| {
                 let surface_id = shared.overlap.existing_esurfaces[id];
-                let sample = &shared.kinematics[surface_id.0];
-                let mut momenta = sample.loop_moms().clone();
-                for index in shared.subspace.iter_lmb_indices() {
-                    momenta[index] = shared_center.center[index]
-                        .map(&|value| F(T::from_f64_exact_binary(value.0)))
-                        .rotate(self.overlap_builder.counterterm_builder.probe_rotation);
-                }
-                let value = shared.thresholds[surface_id].compute_from_momenta(
-                    shared_lmb,
+                let value = threshold_value_at_canonical_center(
+                    &shared.thresholds[surface_id],
+                    &shared.kinematics[surface_id.0],
+                    &shared_center.center,
+                    &shared.subspace,
+                    lmbs,
                     masses,
-                    &momenta,
-                    sample.external_moms(),
+                    self.overlap_builder.counterterm_builder.probe_rotation,
                 );
                 let valid = esurface_value_is_strictly_inside(
                     &value,
@@ -4180,7 +4222,7 @@ impl<'a, T: FloatLike> EsurfaceCTBuilder<'a, T> {
     }
 }
 
-/// Energies of a threshold's soft-pinch edges at its non-dual radial root.
+/// Energies of an overlap group's soft-pinch edges at one threshold's non-dual radial root.
 #[derive(Clone, Debug, PartialEq)]
 struct SoftPinchEdgeEnergies<T: FloatLike> {
     sum: F<T>,
@@ -4272,7 +4314,11 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             + &self.esurface_ct_builder.overlap_builder.center
     }
 
-    /// Damping scale from this threshold's soft-pinch edge energies at the non-dual radial root.
+    /// Damping scale from the soft-pinch edge energies at the non-dual radial root.
+    ///
+    /// Thresholds of one overlap group cancel each other's residue poles where their roots
+    /// merge. They therefore share the union of their edges, including thresholds without any
+    /// of their own: different scales would leave a pole in the inverse root separation.
     ///
     /// The root depends only on the radial direction, so the scale is constant along the
     /// radial line. Freezing it also for dual geometries keeps every damped envelope even.
@@ -4286,7 +4332,20 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
         if !soft_pinch_damping.enabled {
             return None;
         }
-        let edges = &builder.soft_pinch_edges[self.esurface_ct_builder.esurface_id.0];
+        let edges = self
+            .esurface_ct_builder
+            .overlap_builder
+            .overlap_group
+            .existing_esurfaces
+            .iter()
+            .flat_map(|&id| {
+                let esurface_id = builder.overlap_structure.existing_esurfaces[id];
+                &builder.soft_pinch_edges[esurface_id.0]
+            })
+            .copied()
+            .sorted()
+            .dedup()
+            .collect_vec();
         if edges.is_empty() {
             return None;
         }

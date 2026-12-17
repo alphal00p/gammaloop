@@ -5,13 +5,14 @@ use crate::dot;
 use crate::graph::lmb::LMBext;
 use crate::initialisation::test_initialise;
 use crate::momentum::sample::BareMomentumSample;
-use crate::momentum::{FourMomentum, RotationMethod};
+use crate::momentum::{Energy, FourMomentum, RotationMethod};
 use crate::processes::{
     CrossSectionGraph, ResolvedCutGroupThresholdCounterterms, ResolvedThresholdCountertermVariant,
     ResolvedThresholdCounterterms, ThresholdCountertermVariantStatus,
 };
 use crate::settings::global::RepresentationMode;
 use crate::subtraction::generate_rstar_t_dependence_evaluator;
+use crate::utils::f128;
 use linnet::half_edge::involution::EdgeIndex;
 use symbolica::atom::Atom;
 
@@ -910,4 +911,617 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
             .iter()
             .any(|piece| piece.max_threshold_order == 2)
     );
+}
+
+/// Two-loop self-energy with a triangle inserted behind the cut through edges 1 and 2.
+/// The threshold through edges 4 and 5 becomes pinched when edge 3 between them is soft.
+/// Edge 3 is the only active coordinate, and both loop momentum bases keep its cycle.
+struct SoftPinchFixture {
+    graph: Graph,
+    lmbs: TiVec<LmbIndex, LoopMomentumBasis>,
+    subspaces: [SubspaceData; 2],
+    surface: Esurface,
+}
+
+impl SoftPinchFixture {
+    const ACTIVE: EdgeIndex = EdgeIndex(3);
+    const FIXED: EdgeIndex = EdgeIndex(1);
+
+    fn new() -> Self {
+        test_initialise().unwrap();
+        let graph: Graph = dot!(digraph soft_pinch {
+                graph [projector=1]
+            ext [style=invis]
+            edge [num=1 mass=0]
+            node [num=1]
+            ext->u:0 [particle=H id=0]
+            u->a [particle=H id=1 lmb_id=1]
+            u->b [particle=H id=2]
+            a->b [particle=H id=3 lmb_id=0]
+            a->v [particle=H id=4]
+            b->v [particle=H id=5]
+            ext->v:1 [particle=H id=6]
+        })
+        .unwrap();
+        let alternate = graph
+            .generate_loop_momentum_bases()
+            .into_iter()
+            .find(|basis| {
+                basis.loop_edges.contains(&Self::ACTIVE) && basis.loop_edges.contains(&EdgeIndex(2))
+            })
+            .unwrap();
+        let lmbs = ti_vec![graph.loop_momentum_basis.clone(), alternate];
+        let subspaces = [0, 1].map(|parent| {
+            SubspaceData::new_from_parent_basis_edges(
+                &[Self::ACTIVE],
+                &graph.full_filter(),
+                LmbIndex::from(parent),
+                &graph,
+                &lmbs,
+            )
+            .unwrap()
+        });
+        assert_eq!(
+            subspaces[0].solve_signature(&lmbs),
+            subspaces[1].solve_signature(&lmbs)
+        );
+        let surface = Esurface {
+            energies: vec![EdgeIndex(4), EdgeIndex(5)],
+            external_shift: vec![(lmbs[LmbIndex::from(0)].ext_edges[ExternalIndex(0)], -1)],
+            vertex_set: VertexSet::dummy(),
+        };
+        Self {
+            graph,
+            lmbs,
+            subspaces,
+            surface,
+        }
+    }
+
+    fn masses<T: FloatLike>(&self) -> EdgeVec<F<T>> {
+        self.graph
+            .underlying
+            .new_edgevec(|_, _, _| F::from_f64(0.0))
+    }
+
+    /// Sample whose incoming energies are `energies`.
+    fn sample<T: FloatLike>(
+        &self,
+        active: ThreeMomentum<F<T>>,
+        fixed: ThreeMomentum<F<T>>,
+        incoming: ThreeMomentum<F<T>>,
+        energies: [F<T>; 2],
+    ) -> MomentumSample<T> {
+        let lmb = &self.graph.loop_momentum_basis;
+        let [first, second] = energies;
+        MomentumSample {
+            sample: BareMomentumSample {
+                loop_moms: lmb
+                    .loop_edges
+                    .iter()
+                    .map(|&edge| {
+                        if edge == Self::ACTIVE {
+                            active.clone()
+                        } else {
+                            fixed.clone()
+                        }
+                    })
+                    .collect(),
+                dual_loop_moms: None,
+                loop_mom_cache_id: 0,
+                loop_mom_base_cache_id: 0,
+                external_moms: [
+                    FourMomentum {
+                        temporal: Energy::new(first),
+                        spatial: incoming.clone(),
+                    },
+                    FourMomentum {
+                        temporal: Energy::new(second),
+                        spatial: -incoming,
+                    },
+                ]
+                .into_iter()
+                .collect(),
+                external_mom_cache_id: 0,
+                external_mom_base_cache_id: 0,
+                external_rotations: Vec::new(),
+                jacobian: F::from_f64(1.0),
+                orientation: None,
+                parameterization_branch: None,
+            },
+        }
+    }
+
+    fn point<T: FloatLike>(sample: MomentumSample<T>) -> LUCTKinematicPoint<T> {
+        LUCTKinematicPoint {
+            unrescaled_sample: sample.clone(),
+            dualized_momentum_sample_cache: vec![sample],
+            lu_cut_parameter_cache: vec![],
+            lu_cut_esurface_values: vec![],
+        }
+    }
+
+    /// A counterterm with the pinched threshold once in each loop momentum basis.
+    fn counterterm(&self) -> LUCounterTerm {
+        LUCounterTerm {
+            evaluators: ti_vec![LUCounterTermEvaluators {
+                integrands: BTreeMap::new(),
+                threshold_helpers: LUThresholdHelperEvaluators {
+                    left_thresholds: ti_vec![BTreeMap::new(), BTreeMap::new()],
+                    right_thresholds: TiVec::new(),
+                    iterated: IteratedCtCollection::new(vec![], 2, 0),
+                },
+                threshold_multipliers: None,
+                residue_from_e_surface_evaluators: vec![],
+            }],
+            thresholds: ti_vec![(
+                ti_vec![self.surface.clone(), self.surface.clone()],
+                TiVec::new()
+            )],
+            soft_pinch_edges: ti_vec![(ti_vec![vec![Self::ACTIVE]; 2], TiVec::new())],
+            subspaces: ti_vec![(self.subspaces[0].clone(), self.subspaces[0].clone())],
+            variant_subspaces: Some(ti_vec![LUVariantSubspaces {
+                left_variant_ids: ti_vec![
+                    ThresholdCountertermVariantId(0),
+                    ThresholdCountertermVariantId(1)
+                ],
+                right_variant_ids: TiVec::new(),
+                left: self.subspaces.to_vec().into(),
+                right: TiVec::new(),
+            }]),
+            metadata_registry: None,
+            active_cut_groups: ti_vec![true],
+            active_left_thresholds: ti_vec![ti_vec![true, true]],
+            active_right_thresholds: ti_vec![TiVec::new()],
+            active_iterated_thresholds: ti_vec![IteratedCtCollection::new(vec![], 2, 0)],
+            rstar_dependence_calculator: ti_vec![generate_rstar_t_dependence_evaluator(0).unwrap()],
+        }
+    }
+}
+
+#[test]
+fn canonical_center_of_a_soft_pinched_threshold_is_interior_in_every_precision() {
+    /// The cut-edge momenta `q` and `p - q` put the cut and, at vanishing active momentum, the
+    /// threshold exactly at the incoming energy `|q| + |p - q|`.
+    fn sample_on_the_cut<T: FloatLike>(fixture: &SoftPinchFixture, qx: f64) -> MomentumSample<T> {
+        let momentum = |[x, y, z]: [f64; 3]| {
+            ThreeMomentum::new(F::<T>::from_f64(x), F::from_f64(y), F::from_f64(z))
+        };
+        let fixed = momentum([qx, -433.91, 287.53]);
+        let incoming = momentum([0.71, -0.37, 0.53]);
+        let energy = fixed.norm() + (&incoming - &fixed).norm();
+        fixture.sample(
+            momentum([31.7, -12.9, 54.3]),
+            fixed,
+            incoming,
+            [energy.clone(), -energy],
+        )
+    }
+
+    fn check_adoption<T: FloatLike>(
+        fixture: &SoftPinchFixture,
+        counterterm: &mut LUCounterTerm,
+        settings: &RuntimeSettings,
+        canonical: &TiVec<CutGroupId, Option<LUSharedOverlaps<ArbPrec>>>,
+        qx: f64,
+    ) {
+        let masses = fixture.masses::<T>();
+        for method in [
+            RotationMethod::Identity,
+            RotationMethod::EulerAngles(0.1, 0.2, 0.3),
+        ] {
+            let rotation = Rotation::new(method);
+            let sample = sample_on_the_cut::<T>(fixture, qx).rotate(&rotation, 0, 0);
+            let shared = counterterm
+                .prepare_shared_overlaps(
+                    &[(CutGroupId(0), &sample)],
+                    &fixture.graph,
+                    &masses,
+                    &fixture.lmbs,
+                    settings,
+                    &rotation,
+                    Some(canonical),
+                )
+                .unwrap();
+            let shared = shared[CutGroupId(0)].as_ref().unwrap();
+            let edges = [vec![], vec![]];
+            let thresholds = counterterm.thresholds[CutGroupId(0)].0.raw.clone().into();
+            let builder = CounterTermBuilder::new(
+                &fixture.graph,
+                settings,
+                &thresholds,
+                SoftPinchFixture::point(sample),
+                &shared.left,
+                &masses,
+                &fixture.lmbs,
+                &fixture.subspaces[0],
+                Some(&fixture.subspaces),
+                &edges,
+                &rotation,
+                CutGroupId(0),
+                &shared.left_groups,
+            );
+            for id in [0, 1] {
+                let overlap_builder = builder.new_overlap_builder(0, EsurfaceID(id));
+                // The radial solve starts from the center in the threshold's own basis.
+                let transformed = overlap_builder
+                    .transformed_kinematic_point
+                    .representative_sample();
+                let mut center = transformed.loop_moms().clone();
+                for index in overlap_builder.subspace.iter_lmb_indices() {
+                    center[index] = overlap_builder.center[index].clone();
+                }
+                let native_value = fixture.surface.compute_from_momenta(
+                    overlap_builder.subspace.get_lmb(&fixture.lmbs),
+                    &masses,
+                    &center,
+                    transformed.external_moms(),
+                );
+                assert!(native_value < F::from_f64(-1.0), "{method}: {native_value}");
+                assert!(
+                    overlap_builder
+                        .new_esurface_builder(ExistingEsurfaceId::from(id))
+                        .solve_rstar(
+                            &mut counterterm.rstar_dependence_calculator[CutGroupId(0)],
+                            &RadialRootIdentity::new("soft-pinched threshold".into()),
+                            &mut EvaluationMetaData::new_empty(),
+                        )
+                        .is_some(),
+                    "{method}: threshold {id} rejected its canonical center"
+                );
+            }
+        }
+    }
+
+    let fixture = SoftPinchFixture::new();
+    let mut settings = RuntimeSettings::default();
+    settings.kinematics.e_cm = 91.188;
+    assert!(settings.subtraction.overlap_settings.try_origin);
+    let e_cm = F(settings.kinematics.e_cm);
+
+    // At the origin of the active coordinate the threshold value vanishes exactly. Select a
+    // cut momentum for which rounding the kinematics puts the origin strictly inside instead.
+    let active = fixture.subspaces[0].iter_lmb_indices().next().unwrap();
+    let lmb = &fixture.graph.loop_momentum_basis;
+    let (qx, canonical_sample) = (0..1000)
+        .map(|step| {
+            let qx = 612.37 + 0.11 * f64::from(step);
+            (qx, sample_on_the_cut::<ArbPrec>(&fixture, qx))
+        })
+        .find(|(_, sample)| {
+            let mut origin = sample.loop_moms().clone();
+            origin[active] = origin[active].map_ref(&|value| value.zero());
+            let exact = fixture.surface.compute_from_momenta(
+                lmb,
+                &fixture.masses(),
+                &origin,
+                sample.external_moms(),
+            );
+            assert!(exact.abs() < F::from_f64(1.0e-290), "{exact}");
+            let rounded = fixture.surface.compute_from_momenta(
+                lmb,
+                &fixture.masses(),
+                &origin.iter().map(|momentum| momentum.to_f64()).collect(),
+                &sample
+                    .external_moms()
+                    .iter()
+                    .map(|momentum| momentum.to_f64())
+                    .collect(),
+            );
+            esurface_value_is_strictly_inside(&rounded, &e_cm)
+        })
+        .expect("rounding moves some threshold across the origin");
+
+    let mut counterterm = fixture.counterterm();
+    let canonical = counterterm
+        .prepare_shared_overlaps(
+            &[(CutGroupId(0), &canonical_sample)],
+            &fixture.graph,
+            &fixture.masses(),
+            &fixture.lmbs,
+            &settings,
+            &Rotation::new(RotationMethod::Identity),
+            None,
+        )
+        .unwrap();
+    let left = &canonical[CutGroupId(0)].as_ref().unwrap().left;
+    assert_eq!(left.overlap_groups.len(), 1);
+    assert_eq!(left.overlap_groups[0].existing_esurfaces.len(), 2);
+    assert!(left.overlap_groups[0].center[active].norm() > F(1.0));
+
+    check_adoption::<f64>(&fixture, &mut counterterm, &settings, &canonical, qx);
+    check_adoption::<f128>(&fixture, &mut counterterm, &settings, &canonical, qx);
+    check_adoption::<ArbPrec>(&fixture, &mut counterterm, &settings, &canonical, qx);
+}
+
+/// Damping scale and counterterm of each threshold for the integrand `1 / (eta_1 * eta_2)`.
+struct DampedPair {
+    scales: [Option<F<f64>>; 2],
+    envelopes: [[f64; 2]; 2],
+    /// The local and integrated counterterms summed over both thresholds.
+    local: f64,
+    integrated: f64,
+}
+
+/// Evaluate two concentric spheres in the active momentum `k` around the cut-edge momentum
+/// `q`: `2 |k - q| = E` and, with both cut energies, `2 |k - q| + 2 |q| = 2 E`. Their radii are
+/// `3` and `3 + separation`.
+fn damped_pair(
+    fixture: &SoftPinchFixture,
+    edges: &[Vec<EdgeIndex>; 2],
+    groups: &[Vec<usize>],
+    direction: ThreeMomentum<F<f64>>,
+    radius: f64,
+    separation: f64,
+    minimum_edge_energy: bool,
+) -> DampedPair {
+    let mut settings = RuntimeSettings::default();
+    settings.kinematics.e_cm = 10.0;
+    let damping = &mut settings.subtraction.local_ct_settings.soft_pinch_damping;
+    damping.enabled = true;
+    damping.minimum_edge_energy = minimum_edge_energy;
+    let rotation = Rotation::new(RotationMethod::Identity);
+    let masses = fixture.masses::<f64>();
+    let lmb = &fixture.graph.loop_momentum_basis;
+    let active = fixture.subspaces[0].iter_lmb_indices().next().unwrap();
+    let fixed = ThreeMomentum::new(F(3.0 - separation), F(0.0), F(0.0));
+    let signature = &lmb.edge_signatures[EdgeIndex(4)].internal;
+    let fixed_index = LoopIndex(1 - active.0);
+    let center = fixed * -F((signature[fixed_index] * signature[active]) as i8 as f64);
+    let direction = direction * direction.norm().inv();
+    let sample = fixture.sample(
+        center + direction * F(radius),
+        fixed,
+        ThreeMomentum::new(F(0.0), F(0.0), F(0.0)),
+        [F(6.0), F(-6.0)],
+    );
+    let thresholds: EsurfaceCollection = vec![
+        fixture.surface.clone(),
+        Esurface {
+            energies: [1, 2, 4, 5].map(EdgeIndex).to_vec(),
+            external_shift: vec![(lmb.ext_edges[ExternalIndex(0)], -2)],
+            ..fixture.surface.clone()
+        },
+    ]
+    .into();
+    let mut centers = LoopMomenta::from_iter([ThreeMomentum::new(F(0.0), F(0.0), F(0.0)); 2]);
+    centers[active] = center;
+    let overlap = OverlapStructure {
+        existing_esurfaces: ti_vec![EsurfaceID(0), EsurfaceID(1)],
+        overlap_groups: groups
+            .iter()
+            .map(|members| OverlapGroup {
+                existing_esurfaces: members
+                    .iter()
+                    .copied()
+                    .map(ExistingEsurfaceId::from)
+                    .collect(),
+                complement: vec![],
+                center: centers.clone(),
+            })
+            .collect(),
+    };
+    let shared = Arc::new(ThresholdSolveGroup {
+        thresholds: thresholds.clone(),
+        subspace: fixture.subspaces[0].clone(),
+        kinematics: vec![sample.clone(); 2],
+        records: (0..2)
+            .map(|local_threshold_id| GlobalOverlapRecord {
+                cut_group_id: CutGroupId(0),
+                side: ThresholdCountertermSide::Right,
+                local_threshold_id,
+                variant_id: None,
+            })
+            .collect(),
+        overlap: overlap.clone(),
+        prefactor_power: 2,
+    });
+    let contexts = (0..groups.len())
+        .map(|index| (Arc::clone(&shared), index))
+        .collect_vec();
+    // The two thresholds use different parent loop momentum bases.
+    let builder = CounterTermBuilder::new(
+        &fixture.graph,
+        &settings,
+        &thresholds,
+        SoftPinchFixture::point(sample),
+        &overlap,
+        &masses,
+        &fixture.lmbs,
+        &fixture.subspaces[0],
+        Some(&fixture.subspaces),
+        edges,
+        &rotation,
+        CutGroupId(0),
+        &contexts,
+    );
+    let mut evaluator = generate_rstar_t_dependence_evaluator(0).unwrap();
+    let mut local = 0.0;
+    let mut integrated = 0.0;
+    let results = [0, 1].map(|id| {
+        let group = groups
+            .iter()
+            .position(|members| members.contains(&id))
+            .unwrap();
+        let overlap_builder = builder.new_overlap_builder(group, EsurfaceID(id));
+        let solution = overlap_builder
+            .new_esurface_builder(ExistingEsurfaceId::from(id))
+            .solve_rstar(
+                &mut evaluator,
+                &RadialRootIdentity::new("damped pair".into()),
+                &mut EvaluationMetaData::new_empty(),
+            )
+            .unwrap();
+        let sample = solution.rstar_sample_for_order(0);
+        let [radius, root, slope, plus, minus, profile] = [
+            &sample.threshold_params.radius,
+            &sample.threshold_params.radius_star,
+            &sample.threshold_params.esurface_derivative,
+            &sample.threshold_params.uv_damp_plus,
+            &sample.threshold_params.uv_damp_minus,
+            &sample.threshold_params.h_function,
+        ]
+        .map(|value| match value {
+            DualOrNot::NonDual(value) => value.0,
+            DualOrNot::Dual(_) => panic!("order zero has no dual geometry"),
+        });
+        // Value of the other threshold at this root. The exact separation avoids a second,
+        // unrelated cancellation in this algebraic residue.
+        let other = if id == 0 {
+            -2.0 * separation
+        } else {
+            2.0 * separation
+        };
+        let residue = 1.0 / (slope * other);
+        local += residue * (plus / (radius - root) - minus / (radius + root));
+        integrated += residue * profile;
+        (solution.soft_pinch_scale(), [plus, minus])
+    });
+    let [(first, first_envelopes), (second, second_envelopes)] = results;
+    DampedPair {
+        scales: [first, second],
+        envelopes: [first_envelopes, second_envelopes],
+        local,
+        integrated,
+    }
+}
+
+#[test]
+fn soft_pinch_damping_keeps_the_cancellation_of_merging_thresholds() {
+    let fixture = SoftPinchFixture::new();
+    let direction = ThreeMomentum::new(F(0.6), F(0.7), F(-0.2));
+    let active = SoftPinchFixture::ACTIVE;
+    let fixed = SoftPinchFixture::FIXED;
+    let common = [vec![0, 1]];
+    let separate = [vec![0], vec![1]];
+    for edges in [[vec![fixed, active], vec![active]], [vec![active], vec![]]] {
+        for minimum_edge_energy in [false, true] {
+            let evaluate = |groups: &[Vec<usize>], separation| {
+                damped_pair(
+                    &fixture,
+                    &edges,
+                    groups,
+                    direction,
+                    3.5,
+                    separation,
+                    minimum_edge_energy,
+                )
+            };
+            let reference = evaluate(&common, 1.0e-3);
+            for separation in [1.0e-3, 1.0e-5, 1.0e-7] {
+                let pair = evaluate(&common, separation);
+                let [Some(first), Some(second)] = pair.scales else {
+                    panic!("one tagged threshold damps its complete overlap group");
+                };
+                assert!(first > F(0.0));
+                assert!((first - second).abs() < F(2.0 * separation), "{edges:?}");
+                // Both sums approach a finite derivative with respect to the common root.
+                for (value, expected) in [
+                    (pair.local, reference.local),
+                    (pair.integrated, reference.integrated),
+                ] {
+                    assert!(value.abs() < 10.0, "{edges:?} {separation}: {value}");
+                    assert!(
+                        (value - expected).abs() < 1.0e-2 * expected.abs(),
+                        "{edges:?} {separation}: {value} differs from {expected}"
+                    );
+                }
+            }
+            // Negative control: one scale per threshold leaves the inverse separation.
+            let coarse = evaluate(&separate, 1.0e-5);
+            let fine = evaluate(&separate, 1.0e-7);
+            let growth = fine.local / coarse.local;
+            assert!((growth - 100.0).abs() < 1.0, "{edges:?}: {growth}");
+        }
+    }
+}
+
+#[test]
+fn overlap_group_soft_pinch_scale_damps_soft_edges_without_a_radial_bias() {
+    let fixture = SoftPinchFixture::new();
+    let active = SoftPinchFixture::ACTIVE;
+    let fixed = SoftPinchFixture::FIXED;
+    let generic = ThreeMomentum::new(F(0.6), F(0.7), F(-0.2));
+    let common = [vec![0, 1]];
+
+    for minimum_edge_energy in [false, true] {
+        let edges = [vec![fixed, active], vec![active]];
+        let evaluate = |groups: &[Vec<usize>], radius| {
+            damped_pair(
+                &fixture,
+                &edges,
+                groups,
+                generic,
+                radius,
+                0.25,
+                minimum_edge_energy,
+            )
+        };
+        // The scale is constant along the radial line, so each envelope is even about its
+        // root and the local counterterm has a vanishing principal value.
+        for (id, root) in [3.0, 3.25].into_iter().enumerate() {
+            for displacement in [0.1, 1.0, 2.5] {
+                let above = evaluate(&common, root + displacement);
+                let below = evaluate(&common, root - displacement);
+                let [above_scale, below_scale] =
+                    [&above, &below].map(|pair| pair.scales[id].unwrap());
+                assert!((above_scale - below_scale).abs() < F(1.0e-13) * above_scale);
+                let [above, below] = [&above, &below].map(|pair| pair.envelopes[id][0]);
+                assert!((above - below).abs() < 1.0e-12 * above);
+            }
+        }
+        // A threshold alone in its group keeps exactly its own edges.
+        let separate = evaluate(&[vec![0], vec![1]], 3.5);
+        for (id, own_edges) in edges.iter().enumerate() {
+            let mut alone = [vec![], vec![]];
+            alone[id] = own_edges.clone();
+            let single = damped_pair(
+                &fixture,
+                &alone,
+                &[vec![0], vec![1]],
+                generic,
+                3.5,
+                0.25,
+                minimum_edge_energy,
+            );
+            assert_eq!(single.scales[id], separate.scales[id]);
+            assert_eq!(single.scales[1 - id], None);
+        }
+    }
+
+    // Towards the origin of the active coordinate edge 3 is soft at the root, edge 1 is hard.
+    let signature = &fixture.graph.loop_momentum_basis.edge_signatures[EdgeIndex(4)].internal;
+    let active_index = fixture.subspaces[0].iter_lmb_indices().next().unwrap();
+    let fixed_index = LoopIndex(1 - active_index.0);
+    let soft = ThreeMomentum::new(
+        F((signature[fixed_index] * signature[active_index]) as i8 as f64),
+        F(1.0e-6),
+        F(0.0),
+    );
+    let scales = |edges: [Vec<EdgeIndex>; 2], minimum_edge_energy| {
+        let pair = damped_pair(
+            &fixture,
+            &edges,
+            &common,
+            soft,
+            3.5,
+            1.0e-7,
+            minimum_edge_energy,
+        );
+        (pair.scales.map(Option::unwrap), pair.envelopes)
+    };
+    for (edges, minimum_edge_energy) in [
+        ([vec![active], vec![]], false),
+        ([vec![active], vec![]], true),
+        ([vec![fixed, active], vec![active]], true),
+    ] {
+        let (scales, envelopes) = scales(edges, minimum_edge_energy);
+        for (scale, [plus, _]) in scales.into_iter().zip(envelopes) {
+            assert!(scale < F(1.0e-5), "{scale}");
+            assert!(plus < 1.0e-20, "a soft edge must damp both thresholds");
+        }
+    }
+    // The default sum vanishes only when every edge of the group is soft.
+    let (scales, _) = scales([vec![fixed, active], vec![active]], false);
+    assert!(scales.into_iter().all(|scale| scale > F(2.9)));
 }

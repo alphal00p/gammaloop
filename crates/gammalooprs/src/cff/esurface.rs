@@ -1467,6 +1467,7 @@ impl Esurface {
                             thresholds: &thresholds,
                             edge_masses: masses.iter().map(|(_, mass)| mass.into_ff64()).collect(),
                             surface_kinematics: None,
+                            exact_center_validator: None,
                         };
                         let loops: LoopMomenta<F<f64>> =
                             center.iter().map(ThreeMomentum::to_f64).collect();

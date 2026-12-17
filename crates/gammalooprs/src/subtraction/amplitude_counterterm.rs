@@ -472,6 +472,7 @@ impl AmplitudeOverlapCatalogue {
                 thresholds: &thresholds,
                 edge_masses: topology.get_real_mass_vector::<f64>(model),
                 surface_kinematics: Some(&surface_kinematics),
+                exact_center_validator: None,
             };
             find_maximal_subspace_overlap(
                 &overlap_input,
