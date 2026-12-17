@@ -94,6 +94,45 @@ impl ContinuousBinning {
         }
     }
 
+    /// Shares of one entry at `value` when every edge is a linear ramp `width` bin widths
+    /// wide, as `(bin, share)` pairs with underflow at `count` and overflow at `count + 1`.
+    ///
+    /// The part of the entry right of an edge `e` is
+    /// `clamp((value - e) / (width * bin_width) + 1/2, 0, 1)`, and a bin receives the
+    /// difference between its two edges. Shares are positive and sum to one up to
+    /// rounding. An entry further than half a width from every edge keeps a single share
+    /// of exactly one in the bin [`Self::position`] assigns. The upper-edge rule does not
+    /// apply: the outermost edges are ramps like the interior ones.
+    ///
+    /// Return `None` where [`Self::position`] does, for a nonpositive or nonfinite width,
+    /// and when the bin width or the entry's offset is not a normal binary64 number.
+    pub(crate) fn ramp_shares(
+        self,
+        value: f64,
+        width: f64,
+    ) -> Option<impl Iterator<Item = (usize, f64)>> {
+        self.position(value)?;
+        let count = self.count;
+        let bin_width = (self.maximum - self.minimum) / count as f64;
+        let offset = (value - self.minimum) / bin_width;
+        if !bin_width.is_normal() || !offset.is_finite() || !width.is_finite() || width <= 0.0 {
+            return None;
+        }
+        let right_of =
+            move |edge: usize| (((value - self.edge(edge)) / bin_width) / width + 0.5).clamp(0.0, 1.0);
+        // One extra bin on each side absorbs rounding in `offset`; untouched bins have
+        // zero share and are dropped below.
+        let limit = count as f64;
+        let first = ((offset - width / 2.0).floor() - 1.0).clamp(0.0, limit) as usize;
+        let end = ((offset + width / 2.0).ceil() + 1.0).clamp(0.0, limit) as usize;
+        Some(
+            std::iter::once((count, 1.0 - right_of(0)))
+                .chain((first..end).map(move |bin| (bin, right_of(bin) - right_of(bin + 1))))
+                .chain(std::iter::once((count + 1, right_of(count))))
+                .filter(|&(_, share)| share > 0.0),
+        )
+    }
+
     /// Return `None` for nonfinite values or an invalid layout.
     pub(crate) fn position(self, value: f64) -> Option<HistogramBinPosition> {
         let Self {

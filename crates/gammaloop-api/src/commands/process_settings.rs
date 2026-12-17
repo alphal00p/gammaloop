@@ -200,6 +200,7 @@ pub(crate) fn observable_template() -> ObservableSettings {
         value_transform: ObservableValueTransform::Identity,
         phase: ObservablePhase::Real,
         misbinning_max_normalized_distance: None,
+        edge_ramp_width: None,
         covariance: Default::default(),
         histogram: HistogramSettings::Continuous(ContinuousHistogramSettings::default()),
     }

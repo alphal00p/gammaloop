@@ -344,6 +344,7 @@ fn observable_settings_serialize_flat_histogram_fields() {
         value_transform: ObservableValueTransform::Identity,
         phase: ObservablePhase::Real,
         misbinning_max_normalized_distance: None,
+        edge_ramp_width: None,
         covariance: Default::default(),
         histogram: HistogramSettings::Continuous(ContinuousHistogramSettings {
             x_min: 0.0,

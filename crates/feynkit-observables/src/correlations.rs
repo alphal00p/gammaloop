@@ -90,6 +90,12 @@ pub enum HistogramEstimator {
     ClusterMisbinning {
         max_normalized_distance: f64,
     },
+    /// Every bin edge is a linear ramp `width` bin widths wide, so an entry near an
+    /// edge is shared between the adjacent bins. The histogram is the unmodified one
+    /// convolved with a box of that width.
+    EdgeRamp {
+        width: f64,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -103,9 +109,22 @@ enum EstimatorCheckpoint {
     ClusterMisbinning {
         max_normalized_distance: f64,
     },
+    EdgeRamp {
+        width: f64,
+    },
 }
 
 impl HistogramEstimator {
+    pub(crate) fn edge_ramp(width: f64) -> Result<Self> {
+        if width.is_finite() && width > 0.0 {
+            Ok(Self::EdgeRamp { width })
+        } else {
+            Err(ObservableError::InvalidDefinition(
+                "active edge ramp width must be finite and positive".into(),
+            ))
+        }
+    }
+
     pub(crate) fn cluster(max_normalized_distance: f64) -> Result<Self> {
         if max_normalized_distance.is_finite() && max_normalized_distance > 0.0 {
             Ok(Self::ClusterMisbinning {
@@ -126,6 +145,7 @@ impl HistogramEstimator {
             self.serialize(serializer)
         } else {
             match *self {
+                Self::EdgeRamp { width } => EstimatorCheckpoint::EdgeRamp { width },
                 Self::Unmodified => EstimatorCheckpoint::Unmodified,
                 Self::LegacyMisbinning {
                     max_normalized_distance,
@@ -150,6 +170,7 @@ impl HistogramEstimator {
                 Self::ClusterMisbinning {
                     max_normalized_distance,
                 } => Self::cluster(max_normalized_distance).map_err(Input::Error::custom),
+                Self::EdgeRamp { width } => Self::edge_ramp(width).map_err(Input::Error::custom),
                 estimator => Ok(estimator),
             }
         } else {
@@ -163,6 +184,9 @@ impl HistogramEstimator {
                 EstimatorCheckpoint::ClusterMisbinning {
                     max_normalized_distance,
                 } => Self::cluster(max_normalized_distance).map_err(Input::Error::custom),
+                EstimatorCheckpoint::EdgeRamp { width } => {
+                    Self::edge_ramp(width).map_err(Input::Error::custom)
+                }
                 EstimatorCheckpoint::Retired => {
                     Err(Input::Error::custom("retired linear histogram estimator"))
                 }
@@ -200,7 +224,10 @@ impl HistogramEstimator {
                 Self::LegacyMisbinning {
                     max_normalized_distance: right,
                 },
-            ) => left.to_bits() == right.to_bits(),
+            )
+            | (Self::EdgeRamp { width: left }, Self::EdgeRamp { width: right }) => {
+                left.to_bits() == right.to_bits()
+            }
             _ => false,
         }
     }
@@ -2156,6 +2183,7 @@ mod tests {
                     max_normalized_distance: 0.125,
                 },
             ),
+            (4, HistogramEstimator::EdgeRamp { width: 0.125 }),
         ] {
             let bytes =
                 bincode_serde::encode_to_vec(Checkpoint(estimator), config::standard()).unwrap();
