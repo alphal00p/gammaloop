@@ -698,6 +698,7 @@ impl<'a> Lowering<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::{env, fs, process};
 
     use symbolica::evaluate::{FunctionMap, OptimizationSettings};
@@ -1259,8 +1260,17 @@ mod tests {
                 .export_avx2("warnings_batch4_complexf64", 0)
                 .unwrap()
         );
+        /// Removes the directory when the test ends, also when it fails.
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
         let directory = env::temp_dir().join(format!("gammaloop-warnings-{}", process::id()));
         fs::create_dir_all(&directory).unwrap();
+        let scratch = Scratch(directory);
+        let directory = &scratch.0;
         let path = directory.join("program.cpp");
         fs::write(&path, source).unwrap();
         let compiler = GammaloopCompileOptions::default().compiler;
@@ -1295,6 +1305,5 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        fs::remove_dir_all(directory).unwrap();
     }
 }
