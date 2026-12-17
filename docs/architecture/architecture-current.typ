@@ -1367,10 +1367,16 @@ counterterms are being evaluated. The chosen active center is transported by def
 to each native parent; fixed complements, radial powers and LU Jacobians remain association
 specific. Incompatible spaces never share centers or threshold multichannel normalization.
 
-Only a strictly interior physical center proves an overlap. The solver checks the returned
-center even if optimization did not converge. It accepts Clarabel's `PrimalInfeasible`
-status directly. If neither the original solve nor the retry in rescaled energy units
-decides the question, every remaining route to separation requires an exact certificate.
+Only a strictly interior physical center proves an overlap. The origin, forced centers and
+solver results all pass the same test. Its margin follows the summed magnitude of the routed
+momenta and energies. Large fixed momenta can cancel, which leaves an `f64` error far above
+the rounding of `E_cm`. A center exactly on a surface is therefore rejected however its fixed
+complement rounds.
+
+The solver checks the returned center even if optimization did not converge. It accepts
+Clarabel's `PrimalInfeasible` status directly. If neither the original solve nor the retry in
+rescaled energy units decides the question, every remaining route to separation requires an
+exact certificate.
 The verifier repairs a proposed dual ray in rational arithmetic. It checks dual-cone
 membership, stationarity and a negative `b·z` on the literal physical problem, with
 a margin above the strict interior tolerance.
