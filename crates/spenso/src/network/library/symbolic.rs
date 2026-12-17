@@ -46,7 +46,7 @@ impl CompactMetricVector<'_> {
     fn weighted(&self, value: Atom) -> Atom {
         match self.product {
             Some((product, position)) => {
-                Atom::mul_many(
+                Atom::product(
                     product
                         .iter()
                         .enumerate()
@@ -984,49 +984,6 @@ impl ProjNormalization {
             || usize::try_from(target.offset()).is_ok()
             || source.offset() == target.offset()
     }
-
-    /// Print `Π_(a,b)` in Spenso's presentation modes, rendering MathML and
-    /// Typst like other tensors.
-    fn print(value: AtomView<'_>, options: &PrintOptions, state: &PrintState) -> Option<String> {
-        if options.mode.is_mathml() {
-            return mathml::render(value, options, state, &|_, _| None);
-        }
-        if options.mode.is_typst()
-            && let Some(output) = tensor_print(value, options, state)
-        {
-            return Some(output);
-        }
-        let resolved = SpensoPrintSettings::resolve(options)?;
-        let AtomView::Fun(function) = value else {
-            return None;
-        };
-        if function.get_nargs() != 2 {
-            return None;
-        }
-        let (script_open, script_close) = resolved.script_delimiters();
-        let SpensoPrintSettings { parens, commas, .. } = resolved.presentation;
-        let mut out = if options.color_builtin_symbols {
-            nu_ansi_term::Color::Magenta.paint("Π_").to_string()
-        } else {
-            "Π_".to_string()
-        };
-        if parens {
-            out.push(script_open);
-        }
-        function
-            .get(0)
-            .format(&mut out, options, PrintState::new())
-            .ok()?;
-        out.push(if commas { ',' } else { ' ' });
-        function
-            .get(1)
-            .format(&mut out, options, PrintState::new())
-            .ok()?;
-        if parens {
-            out.push(script_close);
-        }
-        Some(out)
-    }
 }
 
 crate::symbolica_init_lazy_static! {
@@ -1055,7 +1012,7 @@ pub static ETS, ETS_INNER: ExplicitTensorSymbols = || ExplicitTensorSymbols {
             }
         }
     }),
-    proj: tensor_symbol!("Π";Symmetric,Real,Linear;print = ProjNormalization::print,norm = |value, out| {
+    proj: tensor_symbol!("Π";Symmetric,Real,Linear;print = tensor_print,norm = |value, out| {
         if let Some(normalized) = ProjNormalization::normalize(value, false) {
             **out = normalized;
         }

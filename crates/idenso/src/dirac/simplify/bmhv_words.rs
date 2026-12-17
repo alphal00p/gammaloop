@@ -321,7 +321,7 @@ impl BmhvSpaces {
             if left == right && self.slot_parts(left).is_some() {
                 return Some(dirac_dimension.clone());
             }
-            Some(Atom::add_many([LorentzSpace::Bar, LorentzSpace::Hat].map(
+            Some(Atom::sum([LorentzSpace::Bar, LorentzSpace::Hat].map(
                 |space| {
                     let slots = [left, right]
                         .into_iter()

@@ -1196,6 +1196,8 @@ impl<'a> TensorNotation<'a> {
         }
         Head::new(if symbol == ETS.flat {
             self.glyph("♭", r"\flat ", r#"upright("♭")"#, "<mi>♭</mi>")
+        } else if symbol == ETS.proj {
+            name("Pi")
         } else {
             name(symbol.get_stripped_name())
         })

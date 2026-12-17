@@ -1407,7 +1407,7 @@ impl BmhvSpaces {
             }
             kept.push(term);
         }
-        let projected = Atom::add_many(&kept);
+        let projected = Atom::sum(&kept);
         let projected = tensor.with_identity_result(projected, None)?;
         // The full and the barred space become the native four-space, in the
         // payload and the ports, and a slice within the barred space the same

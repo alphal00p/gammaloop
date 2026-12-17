@@ -2501,7 +2501,7 @@ releases, exact sources, FORM programs, raw timings, profiles and validation.
 
 A matched three-way experiment keeps the trace recurrence and its shared recipe
 nodes, then replaces only final emission. Each recipe leaf builds one product
-with `Atom::mul_many`; a single `Atom::add_many` collects the complete result.
+with `Atom::product`; a single `Atom::sum` collects the complete result.
 It removes the coefficient-list polynomial, dense exponent arrays and
 `to_expression` call. The saved baseline, corrected conversion experiment and
 direct emitter all start from that preceding build, so this comparison does not

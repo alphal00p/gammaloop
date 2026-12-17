@@ -300,7 +300,7 @@ impl PhysicalAxes {
         if let Some((i, _)) = matcher.fixed_basis_vector(physical) {
             return Some(ETS.metric_literal(full, &self.full[i]));
         }
-        Some(Atom::add_many((0..4).map(|i| {
+        Some(Atom::sum((0..4).map(|i| {
             let signature = if i == 0 { 1 } else { -1 };
             ETS.metric_literal(physical, &self.bar[i])
                 * ETS.metric_literal(full, &self.full[i])
@@ -330,7 +330,7 @@ impl PhysicalAxes {
             })
         {
             let mut reduced = word.to_vec();
-            return Atom::add_many((0..4).map(|i| {
+            return Atom::sum((0..4).map(|i| {
                 reduced[first] = self.full[i].as_view();
                 reduced[second] = self.full[i].as_view();
                 self.trace(&reduced) * if i == 0 { 1 } else { -1 }

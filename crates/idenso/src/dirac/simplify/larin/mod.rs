@@ -223,7 +223,7 @@ impl Larin {
                     _ => None,
                 })
         {
-            return Some(Atom::add_many(sum.iter().map(|term| {
+            return Some(Atom::sum(sum.iter().map(|term| {
                 let letters = factors.iter().enumerate().map(|(i, factor)| {
                     if i == position {
                         term.to_owned()

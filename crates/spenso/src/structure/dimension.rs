@@ -22,7 +22,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol, UserData};
 #[cfg(feature = "symbolica")]
 use symbolica::coefficient::CoefficientView;
 #[cfg(feature = "symbolica")]
-use symbolica::printer::{PrintOptions, PrintState};
+use symbolica::printer::{Precedence, PrintContext, PrintFragment, PrintOutput, RenderExt};
 #[cfg(feature = "symbolica")]
 use symbolica::state::HasStateMap;
 #[cfg(feature = "symbolica")]
@@ -667,31 +667,53 @@ impl SliceDimension {
 
     /// Print `root[start:end]` in Spenso's presentation modes, deferring to
     /// the canonical function syntax otherwise.
-    fn print(value: AtomView<'_>, options: &PrintOptions, _state: &PrintState) -> Option<String> {
-        SpensoPrintSettings::resolve(options)?;
+    fn print(value: AtomView<'_>, ctx: PrintContext<'_>) -> Option<PrintOutput> {
+        let options = ctx.options();
+        SpensoPrintSettings::presentation(options)?;
         let AtomView::Fun(slice) = value else {
             return None;
         };
         if slice.get_nargs() != 3 {
             return None;
         }
-        let end = slice.get(1).to_owned() + slice.get(2).to_owned();
-        let mut out = String::new();
-        slice
-            .get(0)
-            .format(&mut out, options, PrintState::new())
-            .ok()?;
-        out.push('[');
-        slice
-            .get(1)
-            .format(&mut out, options, PrintState::new())
-            .ok()?;
-        out.push(':');
-        end.as_view()
-            .format(&mut out, options, PrintState::new())
-            .ok()?;
-        out.push(']');
-        Some(out)
+        let colon = PrintFragment::raw(if options.mode.is_mathml() {
+            "<mo>:</mo>"
+        } else {
+            ":"
+        });
+        let end = match (
+            Self::bound_from_view(slice.get(1)).ok(),
+            Self::bound_from_view(slice.get(2)).ok(),
+        ) {
+            (Some(Dimension::Concrete(0)), _) => PrintFragment::arg(2),
+            (Some(Dimension::Concrete(offset)), Some(Dimension::Concrete(len)))
+                if offset.checked_add(len).is_some() =>
+            {
+                let stop = offset + len;
+                if options.mode.is_mathml() {
+                    PrintFragment::raw(format!("<mn>{stop}</mn>"))
+                } else {
+                    PrintFragment::text(stop.to_string())
+                }
+            }
+            _ if !options.mode.is_mathml() => {
+                let stop = slice.get(1).to_owned() + slice.get(2).to_owned();
+                PrintFragment::raw(stop.render().with(options).to_string())
+            }
+            _ => {
+                let plus = PrintFragment::raw("<mo>+</mo>");
+                PrintFragment::sequence([PrintFragment::arg(1), plus, PrintFragment::arg(2)])
+            }
+        };
+        let bounds = PrintFragment::sequence([PrintFragment::arg(1), colon, end]);
+        Some(
+            PrintFragment::sequence([
+                PrintFragment::arg(0),
+                PrintFragment::fenced("[", bounds, "]"),
+            ])
+            .with_precedence(Precedence::Atom)
+            .into(),
+        )
     }
 }
 
@@ -1347,6 +1369,7 @@ mod slice_tests {
 
     use bincode::config;
     use symbolica::atom::{Atom, AtomCore, AtomView};
+    use symbolica::printer::RenderExt;
     use symbolica::state::State;
     use symbolica::{function, parse, symbol};
 
@@ -1818,7 +1841,8 @@ mod slice_tests {
         assert_eq!(
             physical
                 .to_symbolic()
-                .printer(SpensoPrintSettings::compact().nice_symbolica())
+                .render()
+                .with(&SpensoPrintSettings::compact().nice_symbolica())
                 .to_string(),
             "d[0:4]"
         );
@@ -1826,7 +1850,8 @@ mod slice_tests {
             .slice(4, dh())
             .unwrap()
             .to_symbolic()
-            .printer(SpensoPrintSettings::typst_options())
+            .render()
+            .with(&SpensoPrintSettings::typst_options())
             .to_string();
         assert!(typst.contains("[4:"), "{typst}");
     }

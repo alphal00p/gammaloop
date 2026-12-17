@@ -361,7 +361,7 @@ impl ExplicitIndexOccurrences {
         } else {
             let mut dummies = FreshDummies::new(fresh, RenamedLeafPorts::default());
             let copies = (0..2).map(|_| Self::renamed(base, &bound, &mut slots, &mut dummies));
-            Atom::mul_many(copies)
+            Atom::product(copies)
         };
         if multiplicity == -2 {
             // Take the reciprocal of the contracted scalar. A raw negative

@@ -1334,7 +1334,7 @@ anchor = "pub trait IndexTooling {"
 # heads register after the existing Dirac symbols and use the established slots.
 # Reviewed 2026-12-16: the BMHV embedding heads are retired in favour of Spenso's
 # slice projection Π; the Larin heads still register after the Dirac symbols.
-digest = "79c0e03fc417d69919b70aa0fbe81721d1d380c1"
+digest = "c7ace5a99c9484e64924e9510002ed7d0f0ac0d2"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1426,7 +1426,7 @@ anchor = "pub struct Network<S, LibKey, FunKey, Aind = AbstractIndex> {"
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum; network execution is unchanged.
 # Reviewed 2026-12-16: network traces of library and stored leaves use the checked
 # internal contraction described in the note.
-digest = "6f9fe5646353e5882ea221637f460b04729dfb65"
+digest = "7c23500a0fec7f7db70784ffc2ae49b4e8ec5f79"
 
 [[section.note.scope]]
 path = "crates/spenso/src/network/parsing/mod.rs"
@@ -1521,7 +1521,7 @@ anchor = "pub trait IndexTooling {"
 # pseudoscalar after the existing Dirac symbols.
 # Reviewed 2026-12-16: the BMHV embedding heads are retired; BMHV embeds through
 # Spenso's slice projection Π, as the Idenso note describes.
-digest = "79c0e03fc417d69919b70aa0fbe81721d1d380c1"
+digest = "c7ace5a99c9484e64924e9510002ed7d0f0ac0d2"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1689,7 +1689,7 @@ anchor = "pub struct ContractSettings<'a> {"
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; contraction is unchanged.
 # Reviewed 2026-12-16: the projection Π is a pairing head like the metric, including
 # terminal pairs of external ports, as the Idenso note describes.
-digest = "8e66f5e12318c805a461b5d330429b7fe3adf57f"
+digest = "6d8619f920e8e6bf6a1b1ce1a87ef5388023bae3"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification.rs"
@@ -1737,7 +1737,7 @@ anchor = "pub struct AlgebraSettings {"
 # into Dirac, BMHV, and epsilon passes under one shared ReductionPolicy.
 # Reviewed 2026-12-16: a metric or projection Π is a prerequisite, not an identity
 # seed, as the Idenso note describes.
-digest = "ec48828fde79423488d551fd3e664489f8b79b15"
+digest = "370796674d8acf886f943108a254f070a21c181a"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
