@@ -808,6 +808,7 @@ impl AmplitudeGraphTerm {
         frozen_mode: &FrozenCompilationMode,
     ) -> Result<GraphGenerationStats> {
         let compile_started = std::time::Instant::now();
+        self.bind_evaluator_inputs()?;
         let mut stats = GraphGenerationStats::default();
         let graph_path = path.as_ref().join(&self.graph.name);
 
@@ -849,6 +850,18 @@ impl AmplitudeGraphTerm {
         stats.timings.total_time = compile_started.elapsed();
         stats.timings.evaluator_compile_time = stats.timings.total_time;
         Ok(stats)
+    }
+
+    /// Declare the axes of the evaluator inputs for native code generation. The
+    /// evaluators with a representation are generated from this term's parameters.
+    fn bind_evaluator_inputs(&mut self) -> Result<()> {
+        let phases = self.param_builder.input_phases();
+        self.for_each_generic_evaluator_mut(|representation, evaluator| {
+            if representation.is_some() {
+                evaluator.bind_input_phases(&phases);
+            }
+            Ok(())
+        })
     }
 
     pub(crate) fn for_each_generic_evaluator_mut(

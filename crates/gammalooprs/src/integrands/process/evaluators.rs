@@ -56,6 +56,7 @@ use spenso::{
 #[cfg(test)]
 use std::cell::Cell;
 use std::cmp::Reverse;
+use std::fs;
 use std::iter;
 use std::mem;
 use std::ops::Neg;
@@ -73,8 +74,8 @@ use symbolica::atom::representation::FunView;
 use symbolica::coefficient::CoefficientView;
 use symbolica::evaluate::Slot::{Const, Out, Param, Temp};
 use symbolica::evaluate::{
-    ComplexEvaluatorSettings, ExportedInstructions, InliningPolicy, Instruction,
-    JITCompiledEvaluator,
+    ComplexEvaluatorSettings, ExportedCode, ExportedInstructions, InlineASM, InliningPolicy,
+    Instruction, JITCompiledEvaluator,
 };
 use symbolica::get_symbol;
 use symbolica::{
@@ -84,6 +85,7 @@ use symbolica::{
 use tracing::{debug, info, instrument};
 use typed_index_collections::TiSlice;
 
+use self::axis_program::{AxisProgram, InputPhase};
 use crate::{
     GammaLoopContext,
     cff::expression::OrientationID,
@@ -6512,9 +6514,39 @@ pub struct GenericEvaluator {
     pub(crate) loaded_f64_compiled: RuntimeCache<CompiledComplexEvaluatorSpenso>,
     pub(crate) symjit_f64: RuntimeCache<SymjitComplexEvaluatorGL>,
     pub(crate) active_f64_backend: RuntimeCache<ActiveF64Backend>,
+    /// Axes of the flat inputs, bound before native code is generated.
+    input_phases: RuntimeCache<Vec<InputPhase>>,
 }
 
 impl GenericEvaluator {
+    /// Declare the axes of the parameters which feed this evaluator. The native
+    /// code generated from here on relies on them. `phases` describes the
+    /// parameters of the builder this evaluator was generated from; the
+    /// derivative components of a parameter share its axis.
+    pub(crate) fn bind_input_phases(&mut self, phases: &[InputPhase]) {
+        let components = self.dual_shape.as_ref().map_or(1, Vec::len);
+        self.input_phases.set(
+            phases
+                .iter()
+                .flat_map(|&phase| iter::repeat_n(phase, components))
+                .collect(),
+        );
+    }
+
+    /// The `f64` program with its real values in real arithmetic, if the axes of
+    /// the inputs are known and the program can be followed along them.
+    fn axis_program(&self) -> Option<AxisProgram> {
+        let phases = self.input_phases.as_ref()?;
+        AxisProgram::new(&self.f64_eager.export_instructions(), phases)
+            .inspect_err(|reason| {
+                crate::debug_tags!(#generation, #compile, #summary;
+                    reason = %reason,
+                    "Evaluator stays in complex arithmetic"
+                );
+            })
+            .ok()
+    }
+
     pub(crate) fn into_eager_only(mut self) -> Self {
         self.backend_policy = EvaluatorBackendPolicy::EagerOnly;
         self.activate_eager_only();
@@ -6555,14 +6587,22 @@ impl GenericEvaluator {
         let compile_options = frozen_mode
             .to_symbolica_compile_options()
             .ok_or_else(|| eyre!("Frozen mode {frozen_mode} is not externally compiled"))?;
-        let compiled = self
-            .f64_eager
-            .export_cpp::<Complex<f64>>(
-                cpp_path.as_ref(),
-                function_name.as_ref(),
-                frozen_mode.export_settings(),
-            )
-            .map_err(|err| eyre!(err))?
+        let has_x64_assembly = matches!(frozen_mode, FrozenCompilationMode::Assembly(_))
+            && InlineASM::default() == InlineASM::X64;
+        let exported = if has_x64_assembly && let Some(program) = self.axis_program() {
+            let name = Complex::<f64>::construct_function_name(function_name.as_ref());
+            fs::write(cpp_path.as_ref(), program.export_x64(&name))?;
+            ExportedCode::new(cpp_path.as_ref(), function_name.as_ref().to_owned())
+        } else {
+            self.f64_eager
+                .export_cpp::<Complex<f64>>(
+                    cpp_path.as_ref(),
+                    function_name.as_ref(),
+                    frozen_mode.export_settings(),
+                )
+                .map_err(|err| eyre!(err))?
+        };
+        let compiled = exported
             .compile(lib_path.as_ref(), compile_options)
             .map_err(|err| eyre!(err))?;
         let loaded = compiled.load().map_err(|err| eyre!(err))?;
@@ -7018,6 +7058,7 @@ impl GenericEvaluator {
             loaded_f64_compiled: RuntimeCache::default(),
             symjit_f64: RuntimeCache::default(),
             active_f64_backend: RuntimeCache::default(),
+            input_phases: RuntimeCache::default(),
         };
 
         let mut evaluator = evaluator;
@@ -7341,6 +7382,8 @@ impl_eager_evaluator_float!(f128, evaluator => &mut evaluator.f128);
 impl_eager_evaluator_float!(ArbPrec, evaluator => &mut evaluator.arb);
 impl_eager_evaluator_float!(SamplingFloat, evaluator => evaluator.sampling_fixed256.as_mut()
     .expect("fixed256 sampling evaluator must be prepared during warmup"));
+
+pub(crate) mod axis_program;
 
 #[cfg(test)]
 mod hyperbolic_tests;

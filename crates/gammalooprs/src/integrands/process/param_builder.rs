@@ -34,6 +34,7 @@ use tracing::warn;
 use crate::GammaLoopContext;
 use crate::graph::{Graph, LoopMomentumBasis};
 use crate::integrands::process::amplitude::export::ExportAtomTo;
+use crate::integrands::process::evaluators::axis_program::InputPhase;
 use crate::integrands::process::evaluators::{InputParams, SliceMut};
 use crate::model::{Model, ModelGammaLoopExt, ParameterType, UFOSymbol};
 use crate::momentum::sample::ExternalIndex;
@@ -135,14 +136,16 @@ macro_rules! define_gamma_loop_pairs {
         #[derive(Clone, Default)]
         pub struct GammaLoopPairs {
             $($vis $field: ParamValuePairs,)+
-            /// Positions in `model_parameters` that the model declares complex:
-            /// every coupling and every complex-typed parameter. Evaluators
-            /// never treat these as real inputs, whatever value they held at
-            /// generation, so a runtime update may make them complex.
+            /// Axis of the complex plane which the model guarantees for each of
+            /// the `model_parameters`: the declared type of a parameter, and for
+            /// a coupling what its defining expression implies. Evaluators never
+            /// restrict an input which the model allows to be complex, whatever
+            /// value it held at generation, so a runtime update may change it
+            /// freely.
             ///
             /// Derived from the model: the encoding omits it and decoding
             /// recomputes it from the context's model.
-            complex_model_parameters: BTreeSet<usize>,
+            model_parameter_phases: Vec<InputPhase>,
         }
 
         impl Encode for GammaLoopPairs {
@@ -156,9 +159,9 @@ macro_rules! define_gamma_loop_pairs {
             fn decode<D: Decoder<Context = C>>(decoder: &mut D) -> Result<Self, DecodeError> {
                 let mut pairs = Self {
                     $($field: Decode::decode(decoder)?,)+
-                    complex_model_parameters: BTreeSet::new(),
+                    model_parameter_phases: Vec::new(),
                 };
-                pairs.refresh_complex_model_parameters(decoder.context().get_model());
+                pairs.refresh_model_parameter_phases(decoder.context().get_model());
                 Ok(pairs)
             }
         }
@@ -362,30 +365,49 @@ impl GammaLoopPairs {
 
     pub(crate) fn update_model(&mut self, model: &Model) {
         self.model_parameters = model.generate_params().into_iter().collect();
-        self.refresh_complex_model_parameters(model);
+        self.refresh_model_parameter_phases(model);
     }
 
-    /// Recompute which of the current `model_parameters` `model` declares complex.
-    fn refresh_complex_model_parameters(&mut self, model: &Model) {
-        let real_parameters: BTreeSet<Atom> = model
+    /// Recompute which axes `model` guarantees for the current `model_parameters`.
+    fn refresh_model_parameter_phases(&mut self, model: &Model) {
+        let mut phases: HashMap<Atom, InputPhase> = model
             .parameters()
             .iter()
             .filter(|parameter| parameter.parameter_type == ParameterType::Real)
-            .map(|parameter| Atom::from(UFOSymbol::from(&parameter.name)))
+            .map(|parameter| (UFOSymbol::from(&parameter.name).into(), InputPhase::Real))
             .collect();
-        self.complex_model_parameters = self
+        let couplings = model
+            .couplings()
+            .iter()
+            .map(|coupling| {
+                (
+                    UFOSymbol::from(&coupling.name).into(),
+                    InputPhase::of_expression(coupling.expression.as_view(), &phases),
+                )
+            })
+            .collect_vec();
+        phases.extend(couplings);
+        self.model_parameter_phases = self
             .model_parameters
             .params
             .iter()
-            .positions(|param| !real_parameters.contains(param))
+            .map(|param| phases.get(param).copied().unwrap_or_default())
             .collect();
     }
 
-    /// Whether evaluators built from these pairs treat the model parameter at
-    /// `position` in `model_parameters`, holding `value`, as a real input: the
-    /// model must not declare it complex and its value must be real.
-    fn is_real_model_input<T: FloatLike>(&self, position: usize, value: &Complex<F<T>>) -> bool {
-        !self.complex_model_parameters.contains(&position) && value.im.is_zero()
+    /// Axis to which evaluators built from these pairs confine the model
+    /// parameter at `position` in `model_parameters`, holding `value`: the one
+    /// which the model guarantees, provided that the value lies on it.
+    fn model_input_phase<T: FloatLike>(
+        &self,
+        position: usize,
+        value: &Complex<F<T>>,
+    ) -> InputPhase {
+        match self.model_parameter_phases.get(position) {
+            None | Some(InputPhase::Real) if value.im.is_zero() => InputPhase::Real,
+            Some(InputPhase::Imaginary) if value.re.is_zero() => InputPhase::Imaginary,
+            _ => InputPhase::Complex,
+        }
     }
 
     pub(crate) fn external_spatial<G: ParamBuilderGraph>(&mut self, graph: &G) {
@@ -475,10 +497,10 @@ impl GammaLoopPairs {
     ///
     /// Polarizations and `additional_params` are excluded so complex external states
     /// and arbitrary test inputs keep full complex arithmetic. A model parameter
-    /// is included only when the model does not declare it complex and its
-    /// initialized value in `base_values` has zero imaginary part: couplings and
-    /// complex-typed parameters such as CKM entries may become complex at
-    /// runtime. Derivative components of every model parameter are statically
+    /// is included only when the model guarantees that it is real and its
+    /// initialized value in `base_values` has zero imaginary part: complex-typed
+    /// parameters such as CKM entries, and couplings which depend on them, may
+    /// become complex at runtime. Derivative components of every model parameter are statically
     /// zero for `dim > 1`.
     pub(crate) fn real_param_indices(
         &self,
@@ -527,7 +549,7 @@ impl GammaLoopPairs {
             }
             if base_values
                 .and_then(|vals| vals.get(param))
-                .is_some_and(|value| self.is_real_model_input(position, value))
+                .is_some_and(|value| self.model_input_phase(position, value) == InputPhase::Real)
             {
                 indices.extend(param * dim..(param + 1) * dim);
             } else if dim > 1 {
@@ -537,6 +559,33 @@ impl GammaLoopPairs {
         indices.sort_unstable();
         indices.dedup();
         indices
+    }
+
+    /// Axis of every parameter, in evaluator input order. Real inputs are those
+    /// of [`Self::real_param_indices`]; a coupling proportional to `i` is confined
+    /// to the imaginary axis under the same conditions.
+    fn input_phases(
+        &self,
+        param_count: usize,
+        base_values: Option<&[Complex<F<f64>>]>,
+    ) -> Vec<InputPhase> {
+        let mut phases = vec![InputPhase::Complex; param_count];
+        for real in self.real_param_indices(1, param_count, base_values) {
+            phases[real] = InputPhase::Real;
+        }
+        for square in self.mu_r_sq.value_range.clone() {
+            if let Some(phase) = phases.get_mut(square) {
+                *phase = InputPhase::NonNegative;
+            }
+        }
+        for (position, param) in self.model_parameters.value_range.clone().enumerate() {
+            if let Some(phase) = phases.get_mut(param)
+                && let Some(value) = base_values.and_then(|values| values.get(param))
+            {
+                *phase = self.model_input_phase(position, value);
+            }
+        }
+        phases
     }
 
     pub(crate) fn add_external_four_mom_impl<T: FloatLike>(
@@ -1075,6 +1124,19 @@ pub trait UpdateAndGetParams<T: FloatLike> {
         right_threshold_params: Option<&ThresholdParams<T>>,
         lu_params: Option<&LUParams<T>>,
     ) -> InputParams<'a, T>;
+}
+
+impl ParamBuilder<f64> {
+    /// Axis of the complex plane to which each parameter is confined, in the
+    /// order in which evaluators built from this builder receive them.
+    pub(crate) fn input_phases(&self) -> Vec<InputPhase> {
+        let param_count = (&self.pairs)
+            .into_iter()
+            .map(|pair| pair.params.len())
+            .sum();
+        self.pairs
+            .input_phases(param_count, self.values.first().map(Vec::as_slice))
+    }
 }
 
 impl UpdateAndGetParams<f64> for ParamBuilder<f64> {
@@ -1703,11 +1765,12 @@ impl<T: FloatLike> ParamBuilder<T> {
     /// Refresh model-dependent parameter slots while preserving the builder's graph layout.
     ///
     /// Evaluators built from this builder treat a model parameter that the model
-    /// declares real, and whose value has a zero imaginary part, as a real
-    /// input. Such a parameter therefore cannot become complex: the update
-    /// fails without changing any slot, and the state must be regenerated with
-    /// the complex value. Couplings and complex-typed parameters may change
-    /// freely.
+    /// guarantees to be real, and whose value has a zero imaginary part, as a
+    /// real input. Likewise a coupling proportional to `i` is an imaginary input.
+    /// Such a parameter therefore cannot leave its axis: the update fails without
+    /// changing any slot, and the state must be regenerated with the complex
+    /// value. Complex-typed parameters, and couplings which depend on them, may
+    /// change freely.
     pub fn update_model_values(&mut self, model: &Model) -> Result<()> {
         let required_values = self.required_model_values(model)?;
         if let Some(current) = self.values.first() {
@@ -1721,10 +1784,16 @@ impl<T: FloatLike> ParamBuilder<T> {
                 .zip_eq(&required_values)
                 .enumerate()
             {
-                if self.pairs.is_real_model_input(position, old) && !new.im.is_zero() {
+                let phase = self.pairs.model_input_phase(position, old);
+                let (axis, leaves_axis) = match phase {
+                    InputPhase::Real | InputPhase::NonNegative => ("real", !new.im.is_zero()),
+                    InputPhase::Imaginary => ("imaginary", !new.re.is_zero()),
+                    InputPhase::Complex => continue,
+                };
+                if leaves_axis {
                     return Err(eyre!(
-                        "Model parameter {param} was real when this builder's evaluators were \
-                         generated, which treat it as a real input; its new value {new} is \
+                        "Model parameter {param} was {axis} when this builder's evaluators were \
+                         generated, which treat it as a {axis} input; its new value {new} is \
                          complex. Regenerate the state with the complex value."
                     ));
                 }
@@ -2649,11 +2718,12 @@ mod tests {
         assert!(!builder.values[0][ckm].re.is_zero() && builder.values[0][ckm].im.is_zero());
         assert!(builder.values[0][gc].im.is_zero());
 
-        // Only parameters the model declares real are real inputs, even when a
-        // coupling or a complex-typed CKM entry happens to be real now.
+        // Only parameters the model guarantees to be real are real inputs, even
+        // when a complex-typed CKM entry happens to be real now. The strong
+        // coupling GC_10 = -G is real for every value of its real parameters.
         let reals = real_inputs(&builder);
-        assert!(reals.contains(&mt));
-        assert!(!reals.contains(&ckm) && !reals.contains(&gc));
+        assert!(reals.contains(&mt) && reals.contains(&gc));
+        assert!(!reals.contains(&ckm));
 
         // A CP-violating CKM phase therefore updates the builder.
         model
@@ -2664,9 +2734,97 @@ mod tests {
     }
 
     #[test]
+    fn couplings_keep_the_axis_of_their_definition() {
+        let (mut model, mut builder) = real_ckm_model_and_builder();
+        let ckm_coupling = model
+            .couplings()
+            .iter()
+            .find(|coupling| coupling.expression.to_canonical_string().contains("CKM1x3"))
+            .unwrap()
+            .name
+            .clone();
+        let names = ["GC_1", "GC_2", "GC_10", "GC_11", "GC_12", &ckm_coupling];
+        let expected = [
+            InputPhase::Imaginary,
+            InputPhase::Imaginary,
+            InputPhase::Real,
+            InputPhase::Imaginary,
+            InputPhase::Imaginary,
+            // With real CKM entries this coupling is imaginary now, but not by
+            // definition.
+            InputPhase::Complex,
+        ];
+        let axes = |builder: &ParamBuilder<f64>| {
+            let phases = builder.input_phases();
+            names.map(|name| phases[model_parameter_slot(builder, name)])
+        };
+        assert_eq!(axes(&builder), expected);
+        let slot = model_parameter_slot(&builder, &ckm_coupling);
+        assert!(builder.values[0][slot].re.is_zero());
+
+        // Masses, widths and the CP-violating phase may all change at runtime.
+        model
+            .apply_param_card(&param_card(
+                "aS = [0.2, 0.0]\nWT = [1.4, 0.0]\netaWS = [0.341, 0.0]",
+            ))
+            .unwrap();
+        builder.update_model_values(&model).unwrap();
+        assert!(!builder.values[0][slot].re.is_zero());
+        assert_eq!(axes(&builder), expected);
+    }
+
+    #[test]
+    fn coupling_overrides_off_their_axis_are_rejected_or_complex() {
+        let (model, mut builder) = real_ckm_model_and_builder();
+        let definition: serde_json::Value =
+            serde_json::from_str(&model.to_json().unwrap()).unwrap();
+        let with_coupling = |name: &str, value: [f64; 2]| {
+            let mut definition = definition.clone();
+            for coupling in definition["couplings"].as_array_mut().unwrap() {
+                if coupling["name"] == name {
+                    coupling["value"] = serde_json::json!(value);
+                }
+            }
+            Model::from_json(&definition.to_string()).unwrap()
+        };
+
+        for (name, axis, allowed) in [
+            ("GC_10", "real", [-0.5, 0.0]),
+            ("GC_11", "imaginary", [0.0, 0.5]),
+        ] {
+            builder
+                .update_model_values(&with_coupling(name, allowed))
+                .unwrap();
+            let previous = builder.values.clone();
+            let error = builder
+                .update_model_values(&with_coupling(name, [0.3, 0.4]))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(name) && error.contains(axis) && error.contains("Regenerate"),
+                "{error}"
+            );
+            assert_eq!(builder.values, previous);
+
+            // Evaluators generated with the complex value use complex arithmetic.
+            let mut regenerated = builder.clone();
+            regenerated
+                .initialize_model_values(&with_coupling(name, [0.3, 0.4]))
+                .unwrap();
+            let slot = model_parameter_slot(&regenerated, name);
+            assert_eq!(regenerated.input_phases()[slot], InputPhase::Complex);
+        }
+    }
+
+    #[test]
     fn bincode_roundtrip_recomputes_complex_model_parameters() {
         let (mut model, builder) = real_ckm_model_and_builder();
-        assert!(!builder.pairs.complex_model_parameters.is_empty());
+        assert!(
+            builder
+                .pairs
+                .model_parameter_phases
+                .contains(&InputPhase::Complex)
+        );
 
         // The state format holds only the parameter groups, in declaration order.
         let encoded_groups: Vec<u8> = (&builder.pairs)
@@ -2694,8 +2852,8 @@ mod tests {
             .unwrap();
         assert_eq!(consumed, encoded.len());
         assert_eq!(
-            restored.pairs.complex_model_parameters,
-            builder.pairs.complex_model_parameters
+            restored.pairs.model_parameter_phases,
+            builder.pairs.model_parameter_phases
         );
         assert_eq!(
             bincode::encode_to_vec(&restored, config::standard()).unwrap(),
@@ -2706,8 +2864,9 @@ mod tests {
         assert_eq!(reals, real_inputs(&builder));
         let [mt, ckm, gc] =
             ["MT", "CKM1x3", "GC_10"].map(|name| model_parameter_slot(&restored, name));
-        assert!(reals.contains(&mt));
-        assert!(!reals.contains(&ckm) && !reals.contains(&gc));
+        assert!(reals.contains(&mt) && reals.contains(&gc));
+        assert!(!reals.contains(&ckm));
+        assert_eq!(restored.input_phases(), builder.input_phases());
 
         // A loaded builder still accepts a CP-violating CKM phase.
         model
