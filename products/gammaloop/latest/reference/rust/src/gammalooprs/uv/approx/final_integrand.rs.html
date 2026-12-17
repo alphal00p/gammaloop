@@ -1801,13 +1801,13 @@
 <a href=#1800 id=1800 data-nosnippet>1800</a>        <span class="kw">let </span>inverse_denominators = (<span class="number">0</span>..<span class="number">2048</span>)
 <a href=#1801 id=1801 data-nosnippet>1801</a>            .map(|index| <span class="macro">function!</span>(denominator, index).pow(-<span class="number">1</span>))
 <a href=#1802 id=1802 data-nosnippet>1802</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#1803 id=1803 data-nosnippet>1803</a>        <span class="kw">let </span>source = Atom::add_many(
+<a href=#1803 id=1803 data-nosnippet>1803</a>        <span class="kw">let </span>source = Atom::sum(
 <a href=#1804 id=1804 data-nosnippet>1804</a>            inverse_denominators
 <a href=#1805 id=1805 data-nosnippet>1805</a>                .iter()
 <a href=#1806 id=1806 data-nosnippet>1806</a>                .map(|inverse| <span class="kw-2">&amp;</span>numerator * inverse)
 <a href=#1807 id=1807 data-nosnippet>1807</a>                .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
 <a href=#1808 id=1808 data-nosnippet>1808</a>        );
-<a href=#1809 id=1809 data-nosnippet>1809</a>        <span class="kw">let </span>expected = <span class="kw-2">&amp;</span>numerator * Atom::add_many(<span class="kw-2">&amp;</span>inverse_denominators);
+<a href=#1809 id=1809 data-nosnippet>1809</a>        <span class="kw">let </span>expected = <span class="kw-2">&amp;</span>numerator * Atom::sum(<span class="kw-2">&amp;</span>inverse_denominators);
 <a href=#1810 id=1810 data-nosnippet>1810</a>        <span class="kw">let </span>index = CutCFFIndex::new_all_none();
 <a href=#1811 id=1811 data-nosnippet>1811</a>        <span class="kw">let </span>collected = FinalIntegrands {
 <a href=#1812 id=1812 data-nosnippet>1812</a>            integrands: [(index, source)].into_iter().collect(),

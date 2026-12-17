@@ -635,7 +635,7 @@
 <a href=#634 id=634 data-nosnippet>634</a>                slots,
 <a href=#635 id=635 data-nosnippet>635</a>                selection.as_deref(),
 <a href=#636 id=636 data-nosnippet>636</a>            ) <span class="kw">else </span>{
-<a href=#637 id=637 data-nosnippet>637</a>                <span class="kw">let </span>result = Atom::mul_many(factors);
+<a href=#637 id=637 data-nosnippet>637</a>                <span class="kw">let </span>result = Atom::product(factors);
 <a href=#638 id=638 data-nosnippet>638</a>                <span class="kw">return </span><span class="prelude-val">Some</span>(result);
 <a href=#639 id=639 data-nosnippet>639</a>            };
 <a href=#640 id=640 data-nosnippet>640</a>            contraction = next;
@@ -833,14 +833,14 @@
 <a href=#832 id=832 data-nosnippet>832</a>                        <span class="self">self</span>.contract_linear_source(term, partner, chain_like, rank_one, slots)<span class="question-mark">?</span>;
 <a href=#833 id=833 data-nosnippet>833</a>                    terms.push(term);
 <a href=#834 id=834 data-nosnippet>834</a>                }
-<a href=#835 id=835 data-nosnippet>835</a>                <span class="prelude-val">Some</span>(Atom::add_many(terms))
+<a href=#835 id=835 data-nosnippet>835</a>                <span class="prelude-val">Some</span>(Atom::sum(terms))
 <a href=#836 id=836 data-nosnippet>836</a>            }
 <a href=#837 id=837 data-nosnippet>837</a>            AtomView::Mul(product) =&gt; {
 <a href=#838 id=838 data-nosnippet>838</a>                <span class="kw">for </span>(position, factor) <span class="kw">in </span>product.iter().enumerate() {
 <a href=#839 id=839 data-nosnippet>839</a>                    <span class="kw">if let </span><span class="prelude-val">Some</span>(replaced) =
 <a href=#840 id=840 data-nosnippet>840</a>                        <span class="self">self</span>.contract_linear_source(factor, partner, chain_like, rank_one, slots)
 <a href=#841 id=841 data-nosnippet>841</a>                    {
-<a href=#842 id=842 data-nosnippet>842</a>                        <span class="kw">return </span><span class="prelude-val">Some</span>(Atom::mul_many(product.iter().enumerate().map(
+<a href=#842 id=842 data-nosnippet>842</a>                        <span class="kw">return </span><span class="prelude-val">Some</span>(Atom::product(product.iter().enumerate().map(
 <a href=#843 id=843 data-nosnippet>843</a>                            |(i, factor)| {
 <a href=#844 id=844 data-nosnippet>844</a>                                <span class="kw">if </span>i == position {
 <a href=#845 id=845 data-nosnippet>845</a>                                    replaced.as_view()
@@ -931,7 +931,7 @@
 <a href=#930 id=930 data-nosnippet>930</a>                <span class="kw">if </span>absent {
 <a href=#931 id=931 data-nosnippet>931</a>                    SlotReplacement::Absent
 <a href=#932 id=932 data-nosnippet>932</a>                } <span class="kw">else </span>{
-<a href=#933 id=933 data-nosnippet>933</a>                    SlotReplacement::Replaced(Atom::add_many(replaced))
+<a href=#933 id=933 data-nosnippet>933</a>                    SlotReplacement::Replaced(Atom::sum(replaced))
 <a href=#934 id=934 data-nosnippet>934</a>                }
 <a href=#935 id=935 data-nosnippet>935</a>            }
 <a href=#936 id=936 data-nosnippet>936</a>            AtomView::Mul(product) =&gt; {
@@ -948,7 +948,7 @@
 <a href=#947 id=947 data-nosnippet>947</a>                <span class="kw">let </span><span class="prelude-val">Some</span>((position, replacement)) = changed <span class="kw">else </span>{
 <a href=#948 id=948 data-nosnippet>948</a>                    <span class="kw">return </span>SlotReplacement::Absent;
 <a href=#949 id=949 data-nosnippet>949</a>                };
-<a href=#950 id=950 data-nosnippet>950</a>                SlotReplacement::Replaced(Atom::mul_many(product.iter().enumerate().map(
+<a href=#950 id=950 data-nosnippet>950</a>                SlotReplacement::Replaced(Atom::product(product.iter().enumerate().map(
 <a href=#951 id=951 data-nosnippet>951</a>                    |(i, factor)| {
 <a href=#952 id=952 data-nosnippet>952</a>                        <span class="kw">if </span>i == position {
 <a href=#953 id=953 data-nosnippet>953</a>                            replacement.as_view()
@@ -2101,11 +2101,11 @@
 <a href=#2100 id=2100 data-nosnippet>2100</a>            );
 <a href=#2101 id=2101 data-nosnippet>2101</a>            <span class="kw">let </span>left = <span class="macro">function!</span>(p, rp.to_symbolic([Atom::from(a)]));
 <a href=#2102 id=2102 data-nosnippet>2102</a>            <span class="kw">let </span>right = <span class="macro">function!</span>(q, rq.to_symbolic([Atom::from(b)]));
-<a href=#2103 id=2103 data-nosnippet>2103</a>            <span class="kw">let </span>expected = Atom::add_many(vp.iter().zip(vq).map(|(p, q)| p * q));
+<a href=#2103 id=2103 data-nosnippet>2103</a>            <span class="kw">let </span>expected = Atom::sum(vp.iter().zip(vq).map(|(p, q)| p * q));
 <a href=#2104 id=2104 data-nosnippet>2104</a>            <span class="kw">let </span>wrong_partner = <span class="kw">if </span>rp == base { <span class="kw-2">&amp;</span>entries[<span class="number">2</span>] } <span class="kw">else </span>{ <span class="kw-2">&amp;</span>entries[<span class="number">3</span>] };
 <a href=#2105 id=2105 data-nosnippet>2105</a>            <span class="macro">assert_ne!</span>(
 <a href=#2106 id=2106 data-nosnippet>2106</a>                expected,
-<a href=#2107 id=2107 data-nosnippet>2107</a>                Atom::add_many(vp.iter().zip(wrong_partner).map(|(p, q)| p * q))
+<a href=#2107 id=2107 data-nosnippet>2107</a>                Atom::sum(vp.iter().zip(wrong_partner).map(|(p, q)| p * q))
 <a href=#2108 id=2108 data-nosnippet>2108</a>            );
 <a href=#2109 id=2109 data-nosnippet>2109</a>            <span class="kw">let </span>factors = [<span class="kw-2">&amp;</span>metric, <span class="kw-2">&amp;</span>left, <span class="kw-2">&amp;</span>right]
 <a href=#2110 id=2110 data-nosnippet>2110</a>                .map(|factor| SymbolicTensor::infer_indexed(factor.clone()).unwrap());
@@ -2216,7 +2216,7 @@
 <a href=#2215 id=2215 data-nosnippet>2215</a>                    * <span class="macro">function!</span>(denom, k).pow(-<span class="number">2</span>)
 <a href=#2216 id=2216 data-nosnippet>2216</a>            })
 <a href=#2217 id=2217 data-nosnippet>2217</a>            .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#2218 id=2218 data-nosnippet>2218</a>        <span class="kw">let </span>sum = SymbolicTensor::infer(Atom::add_many(terms)).unwrap();
+<a href=#2218 id=2218 data-nosnippet>2218</a>        <span class="kw">let </span>sum = SymbolicTensor::infer(Atom::sum(terms)).unwrap();
 <a href=#2219 id=2219 data-nosnippet>2219</a>        <span class="kw">let </span>contractor = SlotContraction::new().admitted(<span class="kw-2">&amp;</span>sum);
 <a href=#2220 id=2220 data-nosnippet>2220</a>        <span class="kw">let </span>rewritten = contractor.contract_ordered(
 <a href=#2221 id=2221 data-nosnippet>2221</a>            sum.expression().as_view(),

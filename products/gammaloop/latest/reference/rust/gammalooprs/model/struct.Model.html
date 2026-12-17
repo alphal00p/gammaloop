@@ -55,7 +55,9 @@ ordinary spelling. Existing user-declared symbol printers are preserved.</p>
     mathml: <a class="enum" href="https://doc.rust-lang.org/1.98.1/core/option/enum.Option.html" title="enum core::option::Option">Option</a>&lt;&amp;ParameterMathMl&gt;,
 ) -&gt; <a class="enum" href="https://doc.rust-lang.org/1.98.1/core/result/enum.Result.html" title="enum core::result::Result">Result</a>&lt;<a class="primitive" href="https://doc.rust-lang.org/1.98.1/std/primitive.unit.html">()</a>, ModelError&gt;</h4></section></summary><div class="docblock"><p>Register model-owned symbolic labels for LaTeX, Typst, and native MathML.</p>
 <p>The MathML label is a presentation fragment, without a wrapping <code>&lt;math&gt;</code>.
-Missing labels retain the ordinary symbol spelling in that format. Importers
+A missing MathML or Typst label is derived from the LaTeX name, if that uses only
+letters, text, accents and scripts as UFO names ordinarily do. Other missing
+labels retain the ordinary symbol spelling in that format. Importers
 validate every label in a model before calling this function.</p>
 <h5 id="errors"><a class="doc-anchor" href="#errors">§</a>Errors</h5>
 <p>Returns an error for a malformed symbol name.</p>

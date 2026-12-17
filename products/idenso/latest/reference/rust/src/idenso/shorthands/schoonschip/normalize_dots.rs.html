@@ -309,7 +309,7 @@
 <a href=#308 id=308 data-nosnippet>308</a>            }
 <a href=#309 id=309 data-nosnippet>309</a>        }
 <a href=#310 id=310 data-nosnippet>310</a>        scalar_factors.push(FunctionBuilder::new(T.dot).add_args(operands).finish());
-<a href=#311 id=311 data-nosnippet>311</a>        <span class="prelude-val">Some</span>(Atom::mul_many(scalar_factors))
+<a href=#311 id=311 data-nosnippet>311</a>        <span class="prelude-val">Some</span>(Atom::product(scalar_factors))
 <a href=#312 id=312 data-nosnippet>312</a>    }
 <a href=#313 id=313 data-nosnippet>313</a>
 <a href=#314 id=314 data-nosnippet>314</a>    <span class="kw">fn </span>normalize_nested_vector(<span class="kw-2">&amp;mut </span><span class="self">self</span>, function: FunView&lt;<span class="lifetime">'_</span>&gt;) -&gt; <span class="prelude-ty">Option</span>&lt;Atom&gt; {
@@ -795,9 +795,9 @@
 <a href=#794 id=794 data-nosnippet>794</a>            Atom::var(d).pow(<span class="number">3</span>)
 <a href=#795 id=795 data-nosnippet>795</a>        );
 <a href=#796 id=796 data-nosnippet>796</a>        <span class="macro">assert_eq!</span>(DotNormalizer::run(vector.pow(-<span class="number">3</span>).as_view()), vector.pow(-<span class="number">3</span>));
-<a href=#797 id=797 data-nosnippet>797</a>        <span class="kw">let </span>coefficient =
-<a href=#798 id=798 data-nosnippet>798</a>            Atom::add_many((<span class="number">0</span>..<span class="number">256</span>).map(|i| <span class="macro">function!</span>(opaque, i)).collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;()).pow(<span class="number">7</span>)
-<a href=#799 id=799 data-nosnippet>799</a>                * (Atom::var(x) + <span class="macro">function!</span>(opaque, x)).pow(<span class="number">5</span>);
+<a href=#797 id=797 data-nosnippet>797</a>        <span class="kw">let </span>coefficient = Atom::sum((<span class="number">0</span>..<span class="number">256</span>).map(|i| <span class="macro">function!</span>(opaque, i)).collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;())
+<a href=#798 id=798 data-nosnippet>798</a>            .pow(<span class="number">7</span>)
+<a href=#799 id=799 data-nosnippet>799</a>            * (Atom::var(x) + <span class="macro">function!</span>(opaque, x)).pow(<span class="number">5</span>);
 <a href=#800 id=800 data-nosnippet>800</a>        <span class="kw">let </span>expression = <span class="kw-2">&amp;</span>coefficient * (<span class="kw-2">&amp;</span>closed + <span class="kw-2">&amp;</span>nested);
 <a href=#801 id=801 data-nosnippet>801</a>        <span class="macro">assert_eq!</span>(
 <a href=#802 id=802 data-nosnippet>802</a>            DotNormalizer::run(expression.as_view()),

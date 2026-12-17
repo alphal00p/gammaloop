@@ -311,7 +311,7 @@
 <a href=#310 id=310 data-nosnippet>310</a>            <span class="prelude-val">Ok</span>(nested.root.expression)
 <a href=#311 id=311 data-nosnippet>311</a>        };
 <a href=#312 id=312 data-nosnippet>312</a>        <span class="kw">let </span>expression = <span class="kw">match </span><span class="self">self</span>.expression.as_view() {
-<a href=#313 id=313 data-nosnippet>313</a>            AtomView::Add(sum) =&gt; Atom::add_many(
+<a href=#313 id=313 data-nosnippet>313</a>            AtomView::Add(sum) =&gt; Atom::sum(
 <a href=#314 id=314 data-nosnippet>314</a>                sum.iter()
 <a href=#315 id=315 data-nosnippet>315</a>                    .map(|term| visit(term, <span class="prelude-val">Some</span>(<span class="self">self</span>.structure.clone())))
 <a href=#316 id=316 data-nosnippet>316</a>                    .collect::&lt;<span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw">_</span>&gt;, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>,
@@ -344,7 +344,7 @@
 <a href=#343 id=343 data-nosnippet>343</a>                        },
 <a href=#344 id=344 data-nosnippet>344</a>                    );
 <a href=#345 id=345 data-nosnippet>345</a>                }
-<a href=#346 id=346 data-nosnippet>346</a>                Atom::mul_many(factors)
+<a href=#346 id=346 data-nosnippet>346</a>                Atom::product(factors)
 <a href=#347 id=347 data-nosnippet>347</a>            }
 <a href=#348 id=348 data-nosnippet>348</a>            <span class="kw">_ </span>=&gt; <span class="self">self</span>.expression.clone(),
 <a href=#349 id=349 data-nosnippet>349</a>        };
@@ -438,7 +438,7 @@
 <a href=#437 id=437 data-nosnippet>437</a>        })<span class="question-mark">?</span>;
 <a href=#438 id=438 data-nosnippet>438</a>        result.status = result.status.max(contracted.status);
 <a href=#439 id=439 data-nosnippet>439</a>        spectators.push(contracted.root.expression);
-<a href=#440 id=440 data-nosnippet>440</a>        <span class="kw">let </span>expression = Atom::mul_many(spectators);
+<a href=#440 id=440 data-nosnippet>440</a>        <span class="kw">let </span>expression = Atom::product(spectators);
 <a href=#441 id=441 data-nosnippet>441</a>        <span class="kw">let </span><span class="kw-2">mut </span>proofs = <span class="self">self</span>.proofs.clone();
 <a href=#442 id=442 data-nosnippet>442</a>        proofs.publish_interfaces(
 <a href=#443 id=443 data-nosnippet>443</a>            expression.as_view(),

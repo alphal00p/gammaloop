@@ -2643,299 +2643,295 @@
 <a href=#2642 id=2642 data-nosnippet>2642</a><span class="attr">#[cfg(test)]
 <a href=#2643 id=2643 data-nosnippet>2643</a></span><span class="kw">mod </span>tests {
 <a href=#2644 id=2644 data-nosnippet>2644</a>    <span class="kw">use </span>linnet::half_edge::involution::EdgeIndex;
-<a href=#2645 id=2645 data-nosnippet>2645</a>    <span class="kw">use </span>symbolica::printer::PrintOptions;
-<a href=#2646 id=2646 data-nosnippet>2646</a>
-<a href=#2647 id=2647 data-nosnippet>2647</a>    <span class="kw">use </span><span class="kw">crate</span>::utils::GS;
-<a href=#2648 id=2648 data-nosnippet>2648</a>
-<a href=#2649 id=2649 data-nosnippet>2649</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#2650 id=2650 data-nosnippet>2650</a>
-<a href=#2651 id=2651 data-nosnippet>2651</a>    <span class="attr">#[test]
-<a href=#2652 id=2652 data-nosnippet>2652</a>    </span><span class="kw">fn </span>standalone_function_policy_roundtrip_preserves_shared_bodies_and_alias_scope() -&gt; <span class="prelude-ty">Result</span>&lt;()&gt;
-<a href=#2653 id=2653 data-nosnippet>2653</a>    {
-<a href=#2654 id=2654 data-nosnippet>2654</a>        <span class="kw">let </span>x = <span class="macro">symbolica::parse!</span>(<span class="string">"standalone_policy::x"</span>);
-<a href=#2655 id=2655 data-nosnippet>2655</a>        <span class="kw">let </span>global = <span class="macro">symbolica::parse!</span>(<span class="string">"standalone_policy::global"</span>);
-<a href=#2656 id=2656 data-nosnippet>2656</a>        <span class="kw">let </span>alias = <span class="macro">symbolica::parse!</span>(<span class="string">"standalone_policy::alias(0)"</span>);
-<a href=#2657 id=2657 data-nosnippet>2657</a>        <span class="kw">let </span>function = <span class="macro">symbol!</span>(<span class="string">"standalone_policy::function"</span>);
-<a href=#2658 id=2658 data-nosnippet>2658</a>        <span class="kw">let </span>print = |atom: <span class="kw-2">&amp;</span>Atom| {
-<a href=#2659 id=2659 data-nosnippet>2659</a>            atom.printer(symbolica::printer::PrintOptions::file())
-<a href=#2660 id=2660 data-nosnippet>2660</a>                .to_string()
-<a href=#2661 id=2661 data-nosnippet>2661</a>        };
-<a href=#2662 id=2662 data-nosnippet>2662</a>        <span class="kw">for </span>tags <span class="kw">in </span>[Vec::new(), <span class="macro">vec!</span>[Atom::num(<span class="number">7</span>)]] {
-<a href=#2663 id=2663 data-nosnippet>2663</a>            <span class="kw">let </span>call = |argument: Atom| {
-<a href=#2664 id=2664 data-nosnippet>2664</a>                FunctionBuilder::new(function)
-<a href=#2665 id=2665 data-nosnippet>2665</a>                    .add_args(<span class="kw-2">&amp;</span>tags)
-<a href=#2666 id=2666 data-nosnippet>2666</a>                    .add_arg(argument)
-<a href=#2667 id=2667 data-nosnippet>2667</a>                    .finish()
-<a href=#2668 id=2668 data-nosnippet>2668</a>            };
-<a href=#2669 id=2669 data-nosnippet>2669</a>            <span class="kw">for </span>inlining <span class="kw">in </span>[InliningPolicy::Always, InliningPolicy::Never] {
-<a href=#2670 id=2670 data-nosnippet>2670</a>                <span class="kw">let </span>entries: Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt; = <span class="macro">vec!</span>[
-<a href=#2671 id=2671 data-nosnippet>2671</a>                    (
-<a href=#2672 id=2672 data-nosnippet>2672</a>                        print(<span class="kw-2">&amp;</span>alias),
-<a href=#2673 id=2673 data-nosnippet>2673</a>                        print(<span class="kw-2">&amp;</span>x.pow(<span class="number">2</span>)),
-<a href=#2674 id=2674 data-nosnippet>2674</a>                        <span class="macro">vec!</span>[<span class="string">"0"</span>.into()],
-<a href=#2675 id=2675 data-nosnippet>2675</a>                        <span class="macro">vec!</span>[],
-<a href=#2676 id=2676 data-nosnippet>2676</a>                        InliningPolicy::Always,
-<a href=#2677 id=2677 data-nosnippet>2677</a>                        <span class="bool-val">true</span>,
-<a href=#2678 id=2678 data-nosnippet>2678</a>                    ),
-<a href=#2679 id=2679 data-nosnippet>2679</a>                    (
-<a href=#2680 id=2680 data-nosnippet>2680</a>                        print(<span class="kw-2">&amp;</span>call(x.clone())),
-<a href=#2681 id=2681 data-nosnippet>2681</a>                        print(<span class="kw-2">&amp;</span>(<span class="kw-2">&amp;</span>alias + <span class="kw-2">&amp;</span>global)),
-<a href=#2682 id=2682 data-nosnippet>2682</a>                        tags.iter().map(print).collect(),
-<a href=#2683 id=2683 data-nosnippet>2683</a>                        <span class="macro">vec!</span>[print(<span class="kw-2">&amp;</span>x)],
-<a href=#2684 id=2684 data-nosnippet>2684</a>                        inlining,
-<a href=#2685 id=2685 data-nosnippet>2685</a>                        <span class="bool-val">false</span>,
-<a href=#2686 id=2686 data-nosnippet>2686</a>                    ),
-<a href=#2687 id=2687 data-nosnippet>2687</a>                ];
-<a href=#2688 id=2688 data-nosnippet>2688</a>                <span class="kw">let </span>json = serde_json::to_vec(<span class="kw-2">&amp;</span>entries)<span class="question-mark">?</span>;
-<a href=#2689 id=2689 data-nosnippet>2689</a>                <span class="kw">let </span>parsed: Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt; = serde_json::from_slice(<span class="kw-2">&amp;</span>json)<span class="question-mark">?</span>;
-<a href=#2690 id=2690 data-nosnippet>2690</a>                <span class="kw">let </span>bytes = bincode::encode_to_vec(<span class="kw-2">&amp;</span>parsed, bincode::config::standard())<span class="question-mark">?</span>;
-<a href=#2691 id=2691 data-nosnippet>2691</a>                <span class="kw">let </span>(restored, consumed): (Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt;, <span class="kw">_</span>) =
-<a href=#2692 id=2692 data-nosnippet>2692</a>                    bincode::decode_from_slice(<span class="kw-2">&amp;</span>bytes, bincode::config::standard())<span class="question-mark">?</span>;
-<a href=#2693 id=2693 data-nosnippet>2693</a>                <span class="macro">assert_eq!</span>(consumed, bytes.len());
-<a href=#2694 id=2694 data-nosnippet>2694</a>                <span class="macro">assert_eq!</span>(restored, entries);
-<a href=#2695 id=2695 data-nosnippet>2695</a>                <span class="kw">let </span><span class="kw-2">mut </span>parsed = parse_fn_map_entries(<span class="kw-2">&amp;</span>restored, <span class="kw-2">&amp;</span>StateMap::default())<span class="question-mark">?</span>;
-<a href=#2696 id=2696 data-nosnippet>2696</a>                parsed.extend(parsed.clone()); <span class="comment">// Graph and evaluator metadata overlap.
-<a href=#2697 id=2697 data-nosnippet>2697</a>                </span><span class="kw">let </span>(replacements, all_replacements, fn_map) = apply_fn_map_entries(parsed)<span class="question-mark">?</span>;
-<a href=#2698 id=2698 data-nosnippet>2698</a>                <span class="kw">let </span>root = call(Atom::num(<span class="number">2</span>)) + call(Atom::num(<span class="number">3</span>));
-<a href=#2699 id=2699 data-nosnippet>2699</a>                <span class="macro">assert_eq!</span>(root.replace_multiple(<span class="kw-2">&amp;</span>replacements), root);
-<a href=#2700 id=2700 data-nosnippet>2700</a>                <span class="kw">if </span>inlining == InliningPolicy::Never {
-<a href=#2701 id=2701 data-nosnippet>2701</a>                    <span class="macro">assert_eq!</span>(root.replace_multiple(<span class="kw-2">&amp;</span>all_replacements), root);
-<a href=#2702 id=2702 data-nosnippet>2702</a>                }
-<a href=#2703 id=2703 data-nosnippet>2703</a>                <span class="kw">let </span><span class="kw-2">mut </span>evaluator = root
-<a href=#2704 id=2704 data-nosnippet>2704</a>                    .replace_multiple(<span class="kw-2">&amp;</span>replacements)
-<a href=#2705 id=2705 data-nosnippet>2705</a>                    .evaluator(<span class="kw-2">&amp;</span>[global.clone(), x.clone()])
-<a href=#2706 id=2706 data-nosnippet>2706</a>                    .function_map(fn_map)
-<a href=#2707 id=2707 data-nosnippet>2707</a>                    .horner_iterations(<span class="number">1</span>)
-<a href=#2708 id=2708 data-nosnippet>2708</a>                    .build()
-<a href=#2709 id=2709 data-nosnippet>2709</a>                    .map_err(|error| <span class="macro">eyre!</span>(error))<span class="question-mark">?
-<a href=#2710 id=2710 data-nosnippet>2710</a>                    </span>.map_coeff(<span class="kw-2">&amp;</span>|c| Complex::new(c.re.to_f64(), c.im.to_f64()));
+<a href=#2645 id=2645 data-nosnippet>2645</a>
+<a href=#2646 id=2646 data-nosnippet>2646</a>    <span class="kw">use </span><span class="kw">crate</span>::utils::GS;
+<a href=#2647 id=2647 data-nosnippet>2647</a>
+<a href=#2648 id=2648 data-nosnippet>2648</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#2649 id=2649 data-nosnippet>2649</a>
+<a href=#2650 id=2650 data-nosnippet>2650</a>    <span class="attr">#[test]
+<a href=#2651 id=2651 data-nosnippet>2651</a>    </span><span class="kw">fn </span>standalone_function_policy_roundtrip_preserves_shared_bodies_and_alias_scope() -&gt; <span class="prelude-ty">Result</span>&lt;()&gt;
+<a href=#2652 id=2652 data-nosnippet>2652</a>    {
+<a href=#2653 id=2653 data-nosnippet>2653</a>        <span class="kw">let </span>x = <span class="macro">symbolica::parse!</span>(<span class="string">"standalone_policy::x"</span>);
+<a href=#2654 id=2654 data-nosnippet>2654</a>        <span class="kw">let </span>global = <span class="macro">symbolica::parse!</span>(<span class="string">"standalone_policy::global"</span>);
+<a href=#2655 id=2655 data-nosnippet>2655</a>        <span class="kw">let </span>alias = <span class="macro">symbolica::parse!</span>(<span class="string">"standalone_policy::alias(0)"</span>);
+<a href=#2656 id=2656 data-nosnippet>2656</a>        <span class="kw">let </span>function = <span class="macro">symbol!</span>(<span class="string">"standalone_policy::function"</span>);
+<a href=#2657 id=2657 data-nosnippet>2657</a>        <span class="kw">let </span>print = |atom: <span class="kw-2">&amp;</span>Atom| atom.render().file().to_string();
+<a href=#2658 id=2658 data-nosnippet>2658</a>        <span class="kw">for </span>tags <span class="kw">in </span>[Vec::new(), <span class="macro">vec!</span>[Atom::num(<span class="number">7</span>)]] {
+<a href=#2659 id=2659 data-nosnippet>2659</a>            <span class="kw">let </span>call = |argument: Atom| {
+<a href=#2660 id=2660 data-nosnippet>2660</a>                FunctionBuilder::new(function)
+<a href=#2661 id=2661 data-nosnippet>2661</a>                    .add_args(<span class="kw-2">&amp;</span>tags)
+<a href=#2662 id=2662 data-nosnippet>2662</a>                    .add_arg(argument)
+<a href=#2663 id=2663 data-nosnippet>2663</a>                    .finish()
+<a href=#2664 id=2664 data-nosnippet>2664</a>            };
+<a href=#2665 id=2665 data-nosnippet>2665</a>            <span class="kw">for </span>inlining <span class="kw">in </span>[InliningPolicy::Always, InliningPolicy::Never] {
+<a href=#2666 id=2666 data-nosnippet>2666</a>                <span class="kw">let </span>entries: Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt; = <span class="macro">vec!</span>[
+<a href=#2667 id=2667 data-nosnippet>2667</a>                    (
+<a href=#2668 id=2668 data-nosnippet>2668</a>                        print(<span class="kw-2">&amp;</span>alias),
+<a href=#2669 id=2669 data-nosnippet>2669</a>                        print(<span class="kw-2">&amp;</span>x.pow(<span class="number">2</span>)),
+<a href=#2670 id=2670 data-nosnippet>2670</a>                        <span class="macro">vec!</span>[<span class="string">"0"</span>.into()],
+<a href=#2671 id=2671 data-nosnippet>2671</a>                        <span class="macro">vec!</span>[],
+<a href=#2672 id=2672 data-nosnippet>2672</a>                        InliningPolicy::Always,
+<a href=#2673 id=2673 data-nosnippet>2673</a>                        <span class="bool-val">true</span>,
+<a href=#2674 id=2674 data-nosnippet>2674</a>                    ),
+<a href=#2675 id=2675 data-nosnippet>2675</a>                    (
+<a href=#2676 id=2676 data-nosnippet>2676</a>                        print(<span class="kw-2">&amp;</span>call(x.clone())),
+<a href=#2677 id=2677 data-nosnippet>2677</a>                        print(<span class="kw-2">&amp;</span>(<span class="kw-2">&amp;</span>alias + <span class="kw-2">&amp;</span>global)),
+<a href=#2678 id=2678 data-nosnippet>2678</a>                        tags.iter().map(print).collect(),
+<a href=#2679 id=2679 data-nosnippet>2679</a>                        <span class="macro">vec!</span>[print(<span class="kw-2">&amp;</span>x)],
+<a href=#2680 id=2680 data-nosnippet>2680</a>                        inlining,
+<a href=#2681 id=2681 data-nosnippet>2681</a>                        <span class="bool-val">false</span>,
+<a href=#2682 id=2682 data-nosnippet>2682</a>                    ),
+<a href=#2683 id=2683 data-nosnippet>2683</a>                ];
+<a href=#2684 id=2684 data-nosnippet>2684</a>                <span class="kw">let </span>json = serde_json::to_vec(<span class="kw-2">&amp;</span>entries)<span class="question-mark">?</span>;
+<a href=#2685 id=2685 data-nosnippet>2685</a>                <span class="kw">let </span>parsed: Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt; = serde_json::from_slice(<span class="kw-2">&amp;</span>json)<span class="question-mark">?</span>;
+<a href=#2686 id=2686 data-nosnippet>2686</a>                <span class="kw">let </span>bytes = bincode::encode_to_vec(<span class="kw-2">&amp;</span>parsed, bincode::config::standard())<span class="question-mark">?</span>;
+<a href=#2687 id=2687 data-nosnippet>2687</a>                <span class="kw">let </span>(restored, consumed): (Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt;, <span class="kw">_</span>) =
+<a href=#2688 id=2688 data-nosnippet>2688</a>                    bincode::decode_from_slice(<span class="kw-2">&amp;</span>bytes, bincode::config::standard())<span class="question-mark">?</span>;
+<a href=#2689 id=2689 data-nosnippet>2689</a>                <span class="macro">assert_eq!</span>(consumed, bytes.len());
+<a href=#2690 id=2690 data-nosnippet>2690</a>                <span class="macro">assert_eq!</span>(restored, entries);
+<a href=#2691 id=2691 data-nosnippet>2691</a>                <span class="kw">let </span><span class="kw-2">mut </span>parsed = parse_fn_map_entries(<span class="kw-2">&amp;</span>restored, <span class="kw-2">&amp;</span>StateMap::default())<span class="question-mark">?</span>;
+<a href=#2692 id=2692 data-nosnippet>2692</a>                parsed.extend(parsed.clone()); <span class="comment">// Graph and evaluator metadata overlap.
+<a href=#2693 id=2693 data-nosnippet>2693</a>                </span><span class="kw">let </span>(replacements, all_replacements, fn_map) = apply_fn_map_entries(parsed)<span class="question-mark">?</span>;
+<a href=#2694 id=2694 data-nosnippet>2694</a>                <span class="kw">let </span>root = call(Atom::num(<span class="number">2</span>)) + call(Atom::num(<span class="number">3</span>));
+<a href=#2695 id=2695 data-nosnippet>2695</a>                <span class="macro">assert_eq!</span>(root.replace_multiple(<span class="kw-2">&amp;</span>replacements), root);
+<a href=#2696 id=2696 data-nosnippet>2696</a>                <span class="kw">if </span>inlining == InliningPolicy::Never {
+<a href=#2697 id=2697 data-nosnippet>2697</a>                    <span class="macro">assert_eq!</span>(root.replace_multiple(<span class="kw-2">&amp;</span>all_replacements), root);
+<a href=#2698 id=2698 data-nosnippet>2698</a>                }
+<a href=#2699 id=2699 data-nosnippet>2699</a>                <span class="kw">let </span><span class="kw-2">mut </span>evaluator = root
+<a href=#2700 id=2700 data-nosnippet>2700</a>                    .replace_multiple(<span class="kw-2">&amp;</span>replacements)
+<a href=#2701 id=2701 data-nosnippet>2701</a>                    .evaluator(<span class="kw-2">&amp;</span>[global.clone(), x.clone()])
+<a href=#2702 id=2702 data-nosnippet>2702</a>                    .function_map(fn_map)
+<a href=#2703 id=2703 data-nosnippet>2703</a>                    .horner_iterations(<span class="number">1</span>)
+<a href=#2704 id=2704 data-nosnippet>2704</a>                    .build()
+<a href=#2705 id=2705 data-nosnippet>2705</a>                    .map_err(|error| <span class="macro">eyre!</span>(error))<span class="question-mark">?
+<a href=#2706 id=2706 data-nosnippet>2706</a>                    </span>.map_coeff(<span class="kw-2">&amp;</span>|c| Complex::new(c.re.to_f64(), c.im.to_f64()));
+<a href=#2707 id=2707 data-nosnippet>2707</a>                <span class="macro">assert_eq!</span>(
+<a href=#2708 id=2708 data-nosnippet>2708</a>                    evaluator.export_instructions().sub_evaluators.len(),
+<a href=#2709 id=2709 data-nosnippet>2709</a>                    usize::from(inlining == InliningPolicy::Never)
+<a href=#2710 id=2710 data-nosnippet>2710</a>                );
 <a href=#2711 id=2711 data-nosnippet>2711</a>                <span class="macro">assert_eq!</span>(
-<a href=#2712 id=2712 data-nosnippet>2712</a>                    evaluator.export_instructions().sub_evaluators.len(),
-<a href=#2713 id=2713 data-nosnippet>2713</a>                    usize::from(inlining == InliningPolicy::Never)
+<a href=#2712 id=2712 data-nosnippet>2712</a>                    evaluator.evaluate_single(<span class="kw-2">&amp;</span>[Complex::new(<span class="number">10.0</span>, <span class="number">0.0</span>), Complex::new(<span class="number">11.0</span>, <span class="number">0.0</span>)]),
+<a href=#2713 id=2713 data-nosnippet>2713</a>                    Complex::new(<span class="number">33.0</span>, <span class="number">0.0</span>)
 <a href=#2714 id=2714 data-nosnippet>2714</a>                );
-<a href=#2715 id=2715 data-nosnippet>2715</a>                <span class="macro">assert_eq!</span>(
-<a href=#2716 id=2716 data-nosnippet>2716</a>                    evaluator.evaluate_single(<span class="kw-2">&amp;</span>[Complex::new(<span class="number">10.0</span>, <span class="number">0.0</span>), Complex::new(<span class="number">11.0</span>, <span class="number">0.0</span>)]),
-<a href=#2717 id=2717 data-nosnippet>2717</a>                    Complex::new(<span class="number">33.0</span>, <span class="number">0.0</span>)
-<a href=#2718 id=2718 data-nosnippet>2718</a>                );
-<a href=#2719 id=2719 data-nosnippet>2719</a>            }
-<a href=#2720 id=2720 data-nosnippet>2720</a>        }
-<a href=#2721 id=2721 data-nosnippet>2721</a>        <span class="prelude-val">Ok</span>(())
-<a href=#2722 id=2722 data-nosnippet>2722</a>    }
-<a href=#2723 id=2723 data-nosnippet>2723</a>
-<a href=#2724 id=2724 data-nosnippet>2724</a>    <span class="attr">#[test]
-<a href=#2725 id=2725 data-nosnippet>2725</a>    </span><span class="kw">fn </span>standalone_roundtrip_restores_non_dense_residue_map_keys() -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
-<a href=#2726 id=2726 data-nosnippet>2726</a>        <span class="kw">let </span>residue_map_id = Atom::var(GS.residue_map_id);
-<a href=#2727 id=2727 data-nosnippet>2727</a>        <span class="kw">let </span>selector = |id: i64, coefficient: i64| {
-<a href=#2728 id=2728 data-nosnippet>2728</a>            Symbol::IF.call_args([
-<a href=#2729 id=2729 data-nosnippet>2729</a>                residue_map_id.clone() - Atom::num(id),
-<a href=#2730 id=2730 data-nosnippet>2730</a>                Atom::Zero,
-<a href=#2731 id=2731 data-nosnippet>2731</a>                Atom::num(coefficient),
-<a href=#2732 id=2732 data-nosnippet>2732</a>            ])
-<a href=#2733 id=2733 data-nosnippet>2733</a>        };
-<a href=#2734 id=2734 data-nosnippet>2734</a>        <span class="kw">let </span>expression = selector(<span class="number">4</span>, <span class="number">2</span>) + selector(<span class="number">9</span>, <span class="number">3</span>);
-<a href=#2735 id=2735 data-nosnippet>2735</a>        <span class="kw">let </span>print = |atom: <span class="kw-2">&amp;</span>Atom| atom.printer(PrintOptions::file()).to_string();
-<a href=#2736 id=2736 data-nosnippet>2736</a>        <span class="kw">let </span>generic = StandaloneGenericEvaluatorArchive {
-<a href=#2737 id=2737 data-nosnippet>2737</a>            exprs: <span class="macro">vec!</span>[print(<span class="kw-2">&amp;</span>expression)],
-<a href=#2738 id=2738 data-nosnippet>2738</a>            additional_fn_map_entries: Vec::new(),
-<a href=#2739 id=2739 data-nosnippet>2739</a>            dual_shape: <span class="prelude-val">None</span>,
-<a href=#2740 id=2740 data-nosnippet>2740</a>        };
-<a href=#2741 id=2741 data-nosnippet>2741</a>        <span class="kw">let </span>archive = StandaloneEvaluatorArchive {
-<a href=#2742 id=2742 data-nosnippet>2742</a>            version: STANDALONE_EVALUATORS_VERSION,
-<a href=#2743 id=2743 data-nosnippet>2743</a>            three_d_representations: <span class="macro">vec!</span>[<span class="string">"cff"</span>.to_owned()],
-<a href=#2744 id=2744 data-nosnippet>2744</a>            numeric_target: StandaloneNumericTarget::Double,
-<a href=#2745 id=2745 data-nosnippet>2745</a>            symbolica_state: (),
-<a href=#2746 id=2746 data-nosnippet>2746</a>            graph_terms: <span class="macro">vec!</span>[StandaloneGraphTermArchive {
-<a href=#2747 id=2747 data-nosnippet>2747</a>                graph_name: <span class="string">"duplicate_orientations"</span>.to_string(),
-<a href=#2748 id=2748 data-nosnippet>2748</a>                orientations: <span class="macro">vec!</span>[<span class="macro">vec!</span>[<span class="number">1</span>], <span class="macro">vec!</span>[<span class="number">1</span>]],
-<a href=#2749 id=2749 data-nosnippet>2749</a>                param_builder_params: <span class="macro">vec!</span>[print(<span class="kw-2">&amp;</span>residue_map_id), print(<span class="kw-2">&amp;</span>GS.sign(EdgeIndex(<span class="number">0</span>)))],
-<a href=#2750 id=2750 data-nosnippet>2750</a>                fn_map_entries: Vec::new(),
-<a href=#2751 id=2751 data-nosnippet>2751</a>                original_integrand: BTreeMap::from([(
-<a href=#2752 id=2752 data-nosnippet>2752</a>                    <span class="string">"cff"</span>.to_owned(),
-<a href=#2753 id=2753 data-nosnippet>2753</a>                    StandaloneEvaluatorStackArchive {
-<a href=#2754 id=2754 data-nosnippet>2754</a>                        explicit_orientation_sum_only: <span class="bool-val">false</span>,
-<a href=#2755 id=2755 data-nosnippet>2755</a>                        production_orientation_ids: <span class="macro">vec!</span>[<span class="number">4</span>, <span class="number">9</span>],
-<a href=#2756 id=2756 data-nosnippet>2756</a>
-<a href=#2757 id=2757 data-nosnippet>2757</a>                        single_parametric: generic,
-<a href=#2758 id=2758 data-nosnippet>2758</a>                        iterative: <span class="prelude-val">None</span>,
-<a href=#2759 id=2759 data-nosnippet>2759</a>                        summed_function_map: <span class="prelude-val">None</span>,
-<a href=#2760 id=2760 data-nosnippet>2760</a>                        summed: <span class="prelude-val">None</span>,
-<a href=#2761 id=2761 data-nosnippet>2761</a>                        representative_input: <span class="macro">vec!</span>[
+<a href=#2715 id=2715 data-nosnippet>2715</a>            }
+<a href=#2716 id=2716 data-nosnippet>2716</a>        }
+<a href=#2717 id=2717 data-nosnippet>2717</a>        <span class="prelude-val">Ok</span>(())
+<a href=#2718 id=2718 data-nosnippet>2718</a>    }
+<a href=#2719 id=2719 data-nosnippet>2719</a>
+<a href=#2720 id=2720 data-nosnippet>2720</a>    <span class="attr">#[test]
+<a href=#2721 id=2721 data-nosnippet>2721</a>    </span><span class="kw">fn </span>standalone_roundtrip_restores_non_dense_residue_map_keys() -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#2722 id=2722 data-nosnippet>2722</a>        <span class="kw">let </span>residue_map_id = Atom::var(GS.residue_map_id);
+<a href=#2723 id=2723 data-nosnippet>2723</a>        <span class="kw">let </span>selector = |id: i64, coefficient: i64| {
+<a href=#2724 id=2724 data-nosnippet>2724</a>            Symbol::IF.call_args([
+<a href=#2725 id=2725 data-nosnippet>2725</a>                residue_map_id.clone() - Atom::num(id),
+<a href=#2726 id=2726 data-nosnippet>2726</a>                Atom::Zero,
+<a href=#2727 id=2727 data-nosnippet>2727</a>                Atom::num(coefficient),
+<a href=#2728 id=2728 data-nosnippet>2728</a>            ])
+<a href=#2729 id=2729 data-nosnippet>2729</a>        };
+<a href=#2730 id=2730 data-nosnippet>2730</a>        <span class="kw">let </span>expression = selector(<span class="number">4</span>, <span class="number">2</span>) + selector(<span class="number">9</span>, <span class="number">3</span>);
+<a href=#2731 id=2731 data-nosnippet>2731</a>        <span class="kw">let </span>print = |atom: <span class="kw-2">&amp;</span>Atom| atom.render().file().to_string();
+<a href=#2732 id=2732 data-nosnippet>2732</a>        <span class="kw">let </span>generic = StandaloneGenericEvaluatorArchive {
+<a href=#2733 id=2733 data-nosnippet>2733</a>            exprs: <span class="macro">vec!</span>[print(<span class="kw-2">&amp;</span>expression)],
+<a href=#2734 id=2734 data-nosnippet>2734</a>            additional_fn_map_entries: Vec::new(),
+<a href=#2735 id=2735 data-nosnippet>2735</a>            dual_shape: <span class="prelude-val">None</span>,
+<a href=#2736 id=2736 data-nosnippet>2736</a>        };
+<a href=#2737 id=2737 data-nosnippet>2737</a>        <span class="kw">let </span>archive = StandaloneEvaluatorArchive {
+<a href=#2738 id=2738 data-nosnippet>2738</a>            version: STANDALONE_EVALUATORS_VERSION,
+<a href=#2739 id=2739 data-nosnippet>2739</a>            three_d_representations: <span class="macro">vec!</span>[<span class="string">"cff"</span>.to_owned()],
+<a href=#2740 id=2740 data-nosnippet>2740</a>            numeric_target: StandaloneNumericTarget::Double,
+<a href=#2741 id=2741 data-nosnippet>2741</a>            symbolica_state: (),
+<a href=#2742 id=2742 data-nosnippet>2742</a>            graph_terms: <span class="macro">vec!</span>[StandaloneGraphTermArchive {
+<a href=#2743 id=2743 data-nosnippet>2743</a>                graph_name: <span class="string">"duplicate_orientations"</span>.to_string(),
+<a href=#2744 id=2744 data-nosnippet>2744</a>                orientations: <span class="macro">vec!</span>[<span class="macro">vec!</span>[<span class="number">1</span>], <span class="macro">vec!</span>[<span class="number">1</span>]],
+<a href=#2745 id=2745 data-nosnippet>2745</a>                param_builder_params: <span class="macro">vec!</span>[print(<span class="kw-2">&amp;</span>residue_map_id), print(<span class="kw-2">&amp;</span>GS.sign(EdgeIndex(<span class="number">0</span>)))],
+<a href=#2746 id=2746 data-nosnippet>2746</a>                fn_map_entries: Vec::new(),
+<a href=#2747 id=2747 data-nosnippet>2747</a>                original_integrand: BTreeMap::from([(
+<a href=#2748 id=2748 data-nosnippet>2748</a>                    <span class="string">"cff"</span>.to_owned(),
+<a href=#2749 id=2749 data-nosnippet>2749</a>                    StandaloneEvaluatorStackArchive {
+<a href=#2750 id=2750 data-nosnippet>2750</a>                        explicit_orientation_sum_only: <span class="bool-val">false</span>,
+<a href=#2751 id=2751 data-nosnippet>2751</a>                        production_orientation_ids: <span class="macro">vec!</span>[<span class="number">4</span>, <span class="number">9</span>],
+<a href=#2752 id=2752 data-nosnippet>2752</a>
+<a href=#2753 id=2753 data-nosnippet>2753</a>                        single_parametric: generic,
+<a href=#2754 id=2754 data-nosnippet>2754</a>                        iterative: <span class="prelude-val">None</span>,
+<a href=#2755 id=2755 data-nosnippet>2755</a>                        summed_function_map: <span class="prelude-val">None</span>,
+<a href=#2756 id=2756 data-nosnippet>2756</a>                        summed: <span class="prelude-val">None</span>,
+<a href=#2757 id=2757 data-nosnippet>2757</a>                        representative_input: <span class="macro">vec!</span>[
+<a href=#2758 id=2758 data-nosnippet>2758</a>                            StandaloneComplexInput {
+<a href=#2759 id=2759 data-nosnippet>2759</a>                                re: <span class="string">"0"</span>.to_string(),
+<a href=#2760 id=2760 data-nosnippet>2760</a>                                im: <span class="string">"0"</span>.to_string(),
+<a href=#2761 id=2761 data-nosnippet>2761</a>                            },
 <a href=#2762 id=2762 data-nosnippet>2762</a>                            StandaloneComplexInput {
 <a href=#2763 id=2763 data-nosnippet>2763</a>                                re: <span class="string">"0"</span>.to_string(),
 <a href=#2764 id=2764 data-nosnippet>2764</a>                                im: <span class="string">"0"</span>.to_string(),
 <a href=#2765 id=2765 data-nosnippet>2765</a>                            },
-<a href=#2766 id=2766 data-nosnippet>2766</a>                            StandaloneComplexInput {
-<a href=#2767 id=2767 data-nosnippet>2767</a>                                re: <span class="string">"0"</span>.to_string(),
-<a href=#2768 id=2768 data-nosnippet>2768</a>                                im: <span class="string">"0"</span>.to_string(),
-<a href=#2769 id=2769 data-nosnippet>2769</a>                            },
-<a href=#2770 id=2770 data-nosnippet>2770</a>                        ],
-<a href=#2771 id=2771 data-nosnippet>2771</a>                        start: <span class="number">1</span>,
-<a href=#2772 id=2772 data-nosnippet>2772</a>                        residue_map_id_start: <span class="number">0</span>,
-<a href=#2773 id=2773 data-nosnippet>2773</a>                        mult_offset: <span class="number">1</span>,
-<a href=#2774 id=2774 data-nosnippet>2774</a>                    },
-<a href=#2775 id=2775 data-nosnippet>2775</a>                )]),
-<a href=#2776 id=2776 data-nosnippet>2776</a>                threshold_counterterms: Vec::new(),
-<a href=#2777 id=2777 data-nosnippet>2777</a>                threshold_counterterms_are_variants: <span class="bool-val">false</span>,
-<a href=#2778 id=2778 data-nosnippet>2778</a>                threshold_variants: Vec::new(),
-<a href=#2779 id=2779 data-nosnippet>2779</a>                threshold_multipliers: <span class="prelude-val">None</span>,
-<a href=#2780 id=2780 data-nosnippet>2780</a>                metadata_registry: <span class="prelude-val">None</span>,
-<a href=#2781 id=2781 data-nosnippet>2781</a>            }],
-<a href=#2782 id=2782 data-nosnippet>2782</a>        };
-<a href=#2783 id=2783 data-nosnippet>2783</a>
-<a href=#2784 id=2784 data-nosnippet>2784</a>        <span class="kw">let </span>serialized = serde_json::to_vec(<span class="kw-2">&amp;</span>archive)<span class="question-mark">?</span>;
-<a href=#2785 id=2785 data-nosnippet>2785</a>        <span class="kw">let </span>roundtripped: StandaloneEvaluatorArchive&lt;(), String&gt; =
-<a href=#2786 id=2786 data-nosnippet>2786</a>            serde_json::from_slice(<span class="kw-2">&amp;</span>serialized)<span class="question-mark">?</span>;
-<a href=#2787 id=2787 data-nosnippet>2787</a>        <span class="kw">let </span><span class="kw-2">mut </span>loaded = roundtripped.load()<span class="question-mark">?</span>;
-<a href=#2788 id=2788 data-nosnippet>2788</a>        <span class="kw">let </span>orientations = loaded.graph_terms[<span class="number">0</span>].orientations.clone();
-<a href=#2789 id=2789 data-nosnippet>2789</a>        <span class="kw">let </span>stack = loaded.graph_terms[<span class="number">0</span>]
-<a href=#2790 id=2790 data-nosnippet>2790</a>            .original_integrand
-<a href=#2791 id=2791 data-nosnippet>2791</a>            .get_mut(<span class="string">"cff"</span>)
-<a href=#2792 id=2792 data-nosnippet>2792</a>            .unwrap();
-<a href=#2793 id=2793 data-nosnippet>2793</a>
-<a href=#2794 id=2794 data-nosnippet>2794</a>        <span class="kw">for </span>(orientation_index, expected) <span class="kw">in </span>[(<span class="prelude-val">Some</span>(<span class="number">0</span>), <span class="number">2.0</span>), (<span class="prelude-val">Some</span>(<span class="number">1</span>), <span class="number">3.0</span>), (<span class="prelude-val">None</span>, <span class="number">5.0</span>)] {
-<a href=#2795 id=2795 data-nosnippet>2795</a>            <span class="kw">let </span>result = stack.evaluate_with_backend(StandaloneEvaluationRequest {
-<a href=#2796 id=2796 data-nosnippet>2796</a>                backend: StandaloneBackend::Eager,
-<a href=#2797 id=2797 data-nosnippet>2797</a>                method: StandaloneMethod::SingleParametric,
-<a href=#2798 id=2798 data-nosnippet>2798</a>                orientations: <span class="kw-2">&amp;</span>orientations,
-<a href=#2799 id=2799 data-nosnippet>2799</a>                orientation_index,
-<a href=#2800 id=2800 data-nosnippet>2800</a>                custom_input: <span class="prelude-val">None</span>,
-<a href=#2801 id=2801 data-nosnippet>2801</a>                artifact_root: Path::new(<span class="string">"."</span>),
-<a href=#2802 id=2802 data-nosnippet>2802</a>                label: <span class="string">"standalone_residue_map_roundtrip"</span>,
-<a href=#2803 id=2803 data-nosnippet>2803</a>            })<span class="question-mark">?</span>;
-<a href=#2804 id=2804 data-nosnippet>2804</a>            <span class="macro">assert_eq!</span>(result, <span class="macro">vec!</span>[Complex::new(expected, <span class="number">0.0</span>)]);
-<a href=#2805 id=2805 data-nosnippet>2805</a>        }
-<a href=#2806 id=2806 data-nosnippet>2806</a>
-<a href=#2807 id=2807 data-nosnippet>2807</a>        <span class="prelude-val">Ok</span>(())
-<a href=#2808 id=2808 data-nosnippet>2808</a>    }
-<a href=#2809 id=2809 data-nosnippet>2809</a>
-<a href=#2810 id=2810 data-nosnippet>2810</a>    <span class="attr">#[test]
-<a href=#2811 id=2811 data-nosnippet>2811</a>    </span><span class="kw">fn </span>standalone_roundtrip_keeps_representation_order_and_selects_each_program() -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
-<a href=#2812 id=2812 data-nosnippet>2812</a>        <span class="comment">// Both representations retain independent programs and full jets.
-<a href=#2813 id=2813 data-nosnippet>2813</a>        // CFF keeps main's SP-only explicit sum; LTD also offers an alternate.
-<a href=#2814 id=2814 data-nosnippet>2814</a>        </span><span class="kw">let </span>stack = |value: i64| {
-<a href=#2815 id=2815 data-nosnippet>2815</a>            <span class="kw">let </span>parametric = StandaloneGenericEvaluatorArchive {
-<a href=#2816 id=2816 data-nosnippet>2816</a>                exprs: <span class="macro">vec!</span>[<span class="macro">format!</span>(
-<a href=#2817 id=2817 data-nosnippet>2817</a>                    <span class="string">"{value}*(standalone_joint_numerator(x+1)+standalone_joint_numerator(x+3))"
-<a href=#2818 id=2818 data-nosnippet>2818</a>                </span>)],
-<a href=#2819 id=2819 data-nosnippet>2819</a>                additional_fn_map_entries: <span class="macro">vec!</span>[(
-<a href=#2820 id=2820 data-nosnippet>2820</a>                    <span class="string">"standalone_joint_numerator(u)"</span>.to_owned(),
-<a href=#2821 id=2821 data-nosnippet>2821</a>                    <span class="string">"u^2"</span>.to_owned(),
-<a href=#2822 id=2822 data-nosnippet>2822</a>                    Vec::new(),
-<a href=#2823 id=2823 data-nosnippet>2823</a>                    <span class="macro">vec!</span>[<span class="string">"u"</span>.to_owned()],
-<a href=#2824 id=2824 data-nosnippet>2824</a>                    InliningPolicy::Never,
-<a href=#2825 id=2825 data-nosnippet>2825</a>                    <span class="bool-val">false</span>,
-<a href=#2826 id=2826 data-nosnippet>2826</a>                )],
-<a href=#2827 id=2827 data-nosnippet>2827</a>                dual_shape: <span class="prelude-val">Some</span>(<span class="macro">vec!</span>[<span class="macro">vec!</span>[<span class="number">0</span>], <span class="macro">vec!</span>[<span class="number">1</span>]]),
-<a href=#2828 id=2828 data-nosnippet>2828</a>            };
-<a href=#2829 id=2829 data-nosnippet>2829</a>            <span class="kw">let </span><span class="kw-2">mut </span>summed = parametric.clone();
-<a href=#2830 id=2830 data-nosnippet>2830</a>            summed.exprs = <span class="macro">vec!</span>[<span class="macro">format!</span>(
-<a href=#2831 id=2831 data-nosnippet>2831</a>                <span class="string">"{value}*(standalone_joint_numerator(x+1)+standalone_joint_numerator(x+3))"
-<a href=#2832 id=2832 data-nosnippet>2832</a>            </span>)];
-<a href=#2833 id=2833 data-nosnippet>2833</a>            StandaloneEvaluatorStackArchive {
-<a href=#2834 id=2834 data-nosnippet>2834</a>                explicit_orientation_sum_only: <span class="bool-val">true</span>,
-<a href=#2835 id=2835 data-nosnippet>2835</a>                production_orientation_ids: Vec::new(),
-<a href=#2836 id=2836 data-nosnippet>2836</a>                single_parametric: parametric,
-<a href=#2837 id=2837 data-nosnippet>2837</a>                iterative: <span class="prelude-val">None</span>,
-<a href=#2838 id=2838 data-nosnippet>2838</a>                summed_function_map: (value == <span class="number">7</span>).then_some(summed),
-<a href=#2839 id=2839 data-nosnippet>2839</a>                summed: <span class="prelude-val">None</span>,
-<a href=#2840 id=2840 data-nosnippet>2840</a>                representative_input: <span class="macro">vec!</span>[
+<a href=#2766 id=2766 data-nosnippet>2766</a>                        ],
+<a href=#2767 id=2767 data-nosnippet>2767</a>                        start: <span class="number">1</span>,
+<a href=#2768 id=2768 data-nosnippet>2768</a>                        residue_map_id_start: <span class="number">0</span>,
+<a href=#2769 id=2769 data-nosnippet>2769</a>                        mult_offset: <span class="number">1</span>,
+<a href=#2770 id=2770 data-nosnippet>2770</a>                    },
+<a href=#2771 id=2771 data-nosnippet>2771</a>                )]),
+<a href=#2772 id=2772 data-nosnippet>2772</a>                threshold_counterterms: Vec::new(),
+<a href=#2773 id=2773 data-nosnippet>2773</a>                threshold_counterterms_are_variants: <span class="bool-val">false</span>,
+<a href=#2774 id=2774 data-nosnippet>2774</a>                threshold_variants: Vec::new(),
+<a href=#2775 id=2775 data-nosnippet>2775</a>                threshold_multipliers: <span class="prelude-val">None</span>,
+<a href=#2776 id=2776 data-nosnippet>2776</a>                metadata_registry: <span class="prelude-val">None</span>,
+<a href=#2777 id=2777 data-nosnippet>2777</a>            }],
+<a href=#2778 id=2778 data-nosnippet>2778</a>        };
+<a href=#2779 id=2779 data-nosnippet>2779</a>
+<a href=#2780 id=2780 data-nosnippet>2780</a>        <span class="kw">let </span>serialized = serde_json::to_vec(<span class="kw-2">&amp;</span>archive)<span class="question-mark">?</span>;
+<a href=#2781 id=2781 data-nosnippet>2781</a>        <span class="kw">let </span>roundtripped: StandaloneEvaluatorArchive&lt;(), String&gt; =
+<a href=#2782 id=2782 data-nosnippet>2782</a>            serde_json::from_slice(<span class="kw-2">&amp;</span>serialized)<span class="question-mark">?</span>;
+<a href=#2783 id=2783 data-nosnippet>2783</a>        <span class="kw">let </span><span class="kw-2">mut </span>loaded = roundtripped.load()<span class="question-mark">?</span>;
+<a href=#2784 id=2784 data-nosnippet>2784</a>        <span class="kw">let </span>orientations = loaded.graph_terms[<span class="number">0</span>].orientations.clone();
+<a href=#2785 id=2785 data-nosnippet>2785</a>        <span class="kw">let </span>stack = loaded.graph_terms[<span class="number">0</span>]
+<a href=#2786 id=2786 data-nosnippet>2786</a>            .original_integrand
+<a href=#2787 id=2787 data-nosnippet>2787</a>            .get_mut(<span class="string">"cff"</span>)
+<a href=#2788 id=2788 data-nosnippet>2788</a>            .unwrap();
+<a href=#2789 id=2789 data-nosnippet>2789</a>
+<a href=#2790 id=2790 data-nosnippet>2790</a>        <span class="kw">for </span>(orientation_index, expected) <span class="kw">in </span>[(<span class="prelude-val">Some</span>(<span class="number">0</span>), <span class="number">2.0</span>), (<span class="prelude-val">Some</span>(<span class="number">1</span>), <span class="number">3.0</span>), (<span class="prelude-val">None</span>, <span class="number">5.0</span>)] {
+<a href=#2791 id=2791 data-nosnippet>2791</a>            <span class="kw">let </span>result = stack.evaluate_with_backend(StandaloneEvaluationRequest {
+<a href=#2792 id=2792 data-nosnippet>2792</a>                backend: StandaloneBackend::Eager,
+<a href=#2793 id=2793 data-nosnippet>2793</a>                method: StandaloneMethod::SingleParametric,
+<a href=#2794 id=2794 data-nosnippet>2794</a>                orientations: <span class="kw-2">&amp;</span>orientations,
+<a href=#2795 id=2795 data-nosnippet>2795</a>                orientation_index,
+<a href=#2796 id=2796 data-nosnippet>2796</a>                custom_input: <span class="prelude-val">None</span>,
+<a href=#2797 id=2797 data-nosnippet>2797</a>                artifact_root: Path::new(<span class="string">"."</span>),
+<a href=#2798 id=2798 data-nosnippet>2798</a>                label: <span class="string">"standalone_residue_map_roundtrip"</span>,
+<a href=#2799 id=2799 data-nosnippet>2799</a>            })<span class="question-mark">?</span>;
+<a href=#2800 id=2800 data-nosnippet>2800</a>            <span class="macro">assert_eq!</span>(result, <span class="macro">vec!</span>[Complex::new(expected, <span class="number">0.0</span>)]);
+<a href=#2801 id=2801 data-nosnippet>2801</a>        }
+<a href=#2802 id=2802 data-nosnippet>2802</a>
+<a href=#2803 id=2803 data-nosnippet>2803</a>        <span class="prelude-val">Ok</span>(())
+<a href=#2804 id=2804 data-nosnippet>2804</a>    }
+<a href=#2805 id=2805 data-nosnippet>2805</a>
+<a href=#2806 id=2806 data-nosnippet>2806</a>    <span class="attr">#[test]
+<a href=#2807 id=2807 data-nosnippet>2807</a>    </span><span class="kw">fn </span>standalone_roundtrip_keeps_representation_order_and_selects_each_program() -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+<a href=#2808 id=2808 data-nosnippet>2808</a>        <span class="comment">// Both representations retain independent programs and full jets.
+<a href=#2809 id=2809 data-nosnippet>2809</a>        // CFF keeps main's SP-only explicit sum; LTD also offers an alternate.
+<a href=#2810 id=2810 data-nosnippet>2810</a>        </span><span class="kw">let </span>stack = |value: i64| {
+<a href=#2811 id=2811 data-nosnippet>2811</a>            <span class="kw">let </span>parametric = StandaloneGenericEvaluatorArchive {
+<a href=#2812 id=2812 data-nosnippet>2812</a>                exprs: <span class="macro">vec!</span>[<span class="macro">format!</span>(
+<a href=#2813 id=2813 data-nosnippet>2813</a>                    <span class="string">"{value}*(standalone_joint_numerator(x+1)+standalone_joint_numerator(x+3))"
+<a href=#2814 id=2814 data-nosnippet>2814</a>                </span>)],
+<a href=#2815 id=2815 data-nosnippet>2815</a>                additional_fn_map_entries: <span class="macro">vec!</span>[(
+<a href=#2816 id=2816 data-nosnippet>2816</a>                    <span class="string">"standalone_joint_numerator(u)"</span>.to_owned(),
+<a href=#2817 id=2817 data-nosnippet>2817</a>                    <span class="string">"u^2"</span>.to_owned(),
+<a href=#2818 id=2818 data-nosnippet>2818</a>                    Vec::new(),
+<a href=#2819 id=2819 data-nosnippet>2819</a>                    <span class="macro">vec!</span>[<span class="string">"u"</span>.to_owned()],
+<a href=#2820 id=2820 data-nosnippet>2820</a>                    InliningPolicy::Never,
+<a href=#2821 id=2821 data-nosnippet>2821</a>                    <span class="bool-val">false</span>,
+<a href=#2822 id=2822 data-nosnippet>2822</a>                )],
+<a href=#2823 id=2823 data-nosnippet>2823</a>                dual_shape: <span class="prelude-val">Some</span>(<span class="macro">vec!</span>[<span class="macro">vec!</span>[<span class="number">0</span>], <span class="macro">vec!</span>[<span class="number">1</span>]]),
+<a href=#2824 id=2824 data-nosnippet>2824</a>            };
+<a href=#2825 id=2825 data-nosnippet>2825</a>            <span class="kw">let </span><span class="kw-2">mut </span>summed = parametric.clone();
+<a href=#2826 id=2826 data-nosnippet>2826</a>            summed.exprs = <span class="macro">vec!</span>[<span class="macro">format!</span>(
+<a href=#2827 id=2827 data-nosnippet>2827</a>                <span class="string">"{value}*(standalone_joint_numerator(x+1)+standalone_joint_numerator(x+3))"
+<a href=#2828 id=2828 data-nosnippet>2828</a>            </span>)];
+<a href=#2829 id=2829 data-nosnippet>2829</a>            StandaloneEvaluatorStackArchive {
+<a href=#2830 id=2830 data-nosnippet>2830</a>                explicit_orientation_sum_only: <span class="bool-val">true</span>,
+<a href=#2831 id=2831 data-nosnippet>2831</a>                production_orientation_ids: Vec::new(),
+<a href=#2832 id=2832 data-nosnippet>2832</a>                single_parametric: parametric,
+<a href=#2833 id=2833 data-nosnippet>2833</a>                iterative: <span class="prelude-val">None</span>,
+<a href=#2834 id=2834 data-nosnippet>2834</a>                summed_function_map: (value == <span class="number">7</span>).then_some(summed),
+<a href=#2835 id=2835 data-nosnippet>2835</a>                summed: <span class="prelude-val">None</span>,
+<a href=#2836 id=2836 data-nosnippet>2836</a>                representative_input: <span class="macro">vec!</span>[
+<a href=#2837 id=2837 data-nosnippet>2837</a>                    StandaloneComplexInput {
+<a href=#2838 id=2838 data-nosnippet>2838</a>                        re: <span class="string">"2"</span>.to_owned(),
+<a href=#2839 id=2839 data-nosnippet>2839</a>                        im: <span class="string">"0"</span>.to_owned(),
+<a href=#2840 id=2840 data-nosnippet>2840</a>                    },
 <a href=#2841 id=2841 data-nosnippet>2841</a>                    StandaloneComplexInput {
-<a href=#2842 id=2842 data-nosnippet>2842</a>                        re: <span class="string">"2"</span>.to_owned(),
+<a href=#2842 id=2842 data-nosnippet>2842</a>                        re: <span class="string">"1"</span>.to_owned(),
 <a href=#2843 id=2843 data-nosnippet>2843</a>                        im: <span class="string">"0"</span>.to_owned(),
 <a href=#2844 id=2844 data-nosnippet>2844</a>                    },
-<a href=#2845 id=2845 data-nosnippet>2845</a>                    StandaloneComplexInput {
-<a href=#2846 id=2846 data-nosnippet>2846</a>                        re: <span class="string">"1"</span>.to_owned(),
-<a href=#2847 id=2847 data-nosnippet>2847</a>                        im: <span class="string">"0"</span>.to_owned(),
-<a href=#2848 id=2848 data-nosnippet>2848</a>                    },
-<a href=#2849 id=2849 data-nosnippet>2849</a>                ],
-<a href=#2850 id=2850 data-nosnippet>2850</a>                start: <span class="number">0</span>,
-<a href=#2851 id=2851 data-nosnippet>2851</a>                residue_map_id_start: <span class="number">0</span>,
-<a href=#2852 id=2852 data-nosnippet>2852</a>                mult_offset: <span class="number">2</span>,
-<a href=#2853 id=2853 data-nosnippet>2853</a>            }
-<a href=#2854 id=2854 data-nosnippet>2854</a>        };
-<a href=#2855 id=2855 data-nosnippet>2855</a>        <span class="kw">let </span>archive = StandaloneEvaluatorArchive {
-<a href=#2856 id=2856 data-nosnippet>2856</a>            version: STANDALONE_EVALUATORS_VERSION,
-<a href=#2857 id=2857 data-nosnippet>2857</a>            three_d_representations: <span class="macro">vec!</span>[<span class="string">"ltd"</span>.to_owned(), <span class="string">"cff"</span>.to_owned()],
-<a href=#2858 id=2858 data-nosnippet>2858</a>            numeric_target: StandaloneNumericTarget::Double,
-<a href=#2859 id=2859 data-nosnippet>2859</a>            symbolica_state: (),
-<a href=#2860 id=2860 data-nosnippet>2860</a>            graph_terms: <span class="macro">vec!</span>[StandaloneGraphTermArchive {
-<a href=#2861 id=2861 data-nosnippet>2861</a>                graph_name: <span class="string">"representation_dispatch"</span>.to_owned(),
-<a href=#2862 id=2862 data-nosnippet>2862</a>                orientations: Vec::new(),
-<a href=#2863 id=2863 data-nosnippet>2863</a>                param_builder_params: <span class="macro">vec!</span>[<span class="string">"x"</span>.to_owned()],
-<a href=#2864 id=2864 data-nosnippet>2864</a>                fn_map_entries: Vec::new(),
-<a href=#2865 id=2865 data-nosnippet>2865</a>                original_integrand: BTreeMap::from([
-<a href=#2866 id=2866 data-nosnippet>2866</a>                    (<span class="string">"cff"</span>.to_owned(), stack(<span class="number">3</span>)),
-<a href=#2867 id=2867 data-nosnippet>2867</a>                    (<span class="string">"ltd"</span>.to_owned(), stack(<span class="number">7</span>)),
-<a href=#2868 id=2868 data-nosnippet>2868</a>                ]),
-<a href=#2869 id=2869 data-nosnippet>2869</a>                threshold_counterterms: Vec::new(),
-<a href=#2870 id=2870 data-nosnippet>2870</a>                threshold_counterterms_are_variants: <span class="bool-val">false</span>,
-<a href=#2871 id=2871 data-nosnippet>2871</a>                threshold_variants: Vec::new(),
-<a href=#2872 id=2872 data-nosnippet>2872</a>                threshold_multipliers: <span class="prelude-val">None</span>,
-<a href=#2873 id=2873 data-nosnippet>2873</a>                metadata_registry: <span class="prelude-val">None</span>,
-<a href=#2874 id=2874 data-nosnippet>2874</a>            }],
-<a href=#2875 id=2875 data-nosnippet>2875</a>        };
-<a href=#2876 id=2876 data-nosnippet>2876</a>        <span class="kw">let </span>encoded = bincode::encode_to_vec(<span class="kw-2">&amp;</span>archive, bincode::config::standard())<span class="question-mark">?</span>;
-<a href=#2877 id=2877 data-nosnippet>2877</a>        <span class="kw">let </span>(binary, <span class="kw">_</span>): (StandaloneEvaluatorArchive&lt;(), String&gt;, <span class="kw">_</span>) =
-<a href=#2878 id=2878 data-nosnippet>2878</a>            bincode::decode_from_slice(<span class="kw-2">&amp;</span>encoded, bincode::config::standard())<span class="question-mark">?</span>;
-<a href=#2879 id=2879 data-nosnippet>2879</a>        <span class="kw">let </span>json = serde_json::from_slice::&lt;StandaloneEvaluatorArchive&lt;(), String&gt;&gt;(
-<a href=#2880 id=2880 data-nosnippet>2880</a>            <span class="kw-2">&amp;</span>serde_json::to_vec(<span class="kw-2">&amp;</span>archive)<span class="question-mark">?</span>,
-<a href=#2881 id=2881 data-nosnippet>2881</a>        )<span class="question-mark">?</span>;
-<a href=#2882 id=2882 data-nosnippet>2882</a>        <span class="kw">for </span>restored <span class="kw">in </span>[binary, json] {
-<a href=#2883 id=2883 data-nosnippet>2883</a>            <span class="kw">let </span><span class="kw-2">mut </span>loaded = restored.load()<span class="question-mark">?</span>;
-<a href=#2884 id=2884 data-nosnippet>2884</a>            <span class="macro">assert_eq!</span>(loaded.three_d_representations, [<span class="string">"ltd"</span>, <span class="string">"cff"</span>]);
-<a href=#2885 id=2885 data-nosnippet>2885</a>            <span class="kw">for </span>(representation, coefficient) <span class="kw">in </span>[(<span class="string">"cff"</span>, <span class="number">3.0</span>), (<span class="string">"ltd"</span>, <span class="number">7.0</span>)] {
-<a href=#2886 id=2886 data-nosnippet>2886</a>                <span class="kw">let </span>stack = loaded.graph_terms[<span class="number">0</span>]
-<a href=#2887 id=2887 data-nosnippet>2887</a>                    .stack_mut(representation, <span class="kw-2">&amp;</span>StandaloneStackSelection::Original)<span class="question-mark">?</span>;
-<a href=#2888 id=2888 data-nosnippet>2888</a>                <span class="kw">for </span>method <span class="kw">in </span>[
-<a href=#2889 id=2889 data-nosnippet>2889</a>                    StandaloneMethod::SingleParametric,
-<a href=#2890 id=2890 data-nosnippet>2890</a>                    StandaloneMethod::SummedFunctionMap,
-<a href=#2891 id=2891 data-nosnippet>2891</a>                ] {
-<a href=#2892 id=2892 data-nosnippet>2892</a>                    <span class="kw">for </span>(custom_input, expected) <span class="kw">in </span>[
-<a href=#2893 id=2893 data-nosnippet>2893</a>                        (<span class="prelude-val">None</span>, [<span class="number">34.0</span>, <span class="number">16.0</span>]),
-<a href=#2894 id=2894 data-nosnippet>2894</a>                        (
-<a href=#2895 id=2895 data-nosnippet>2895</a>                            <span class="prelude-val">Some</span>([Complex::new(<span class="number">3.0</span>, <span class="number">0.0</span>), Complex::new(<span class="number">1.0</span>, <span class="number">0.0</span>)]),
-<a href=#2896 id=2896 data-nosnippet>2896</a>                            [<span class="number">52.0</span>, <span class="number">20.0</span>],
-<a href=#2897 id=2897 data-nosnippet>2897</a>                        ),
-<a href=#2898 id=2898 data-nosnippet>2898</a>                    ] {
-<a href=#2899 id=2899 data-nosnippet>2899</a>                        <span class="kw">let </span>result = stack.evaluate_with_backend(StandaloneEvaluationRequest {
-<a href=#2900 id=2900 data-nosnippet>2900</a>                            backend: StandaloneBackend::Eager,
-<a href=#2901 id=2901 data-nosnippet>2901</a>                            method,
-<a href=#2902 id=2902 data-nosnippet>2902</a>                            orientations: <span class="kw-2">&amp;</span>[],
-<a href=#2903 id=2903 data-nosnippet>2903</a>                            orientation_index: <span class="prelude-val">None</span>,
-<a href=#2904 id=2904 data-nosnippet>2904</a>                            custom_input: custom_input.as_ref().map(|input| input.as_slice()),
-<a href=#2905 id=2905 data-nosnippet>2905</a>                            artifact_root: Path::new(<span class="string">"."</span>),
-<a href=#2906 id=2906 data-nosnippet>2906</a>                            label: <span class="string">"representation_dispatch"</span>,
-<a href=#2907 id=2907 data-nosnippet>2907</a>                        })<span class="question-mark">?</span>;
-<a href=#2908 id=2908 data-nosnippet>2908</a>                        <span class="macro">assert_eq!</span>(
-<a href=#2909 id=2909 data-nosnippet>2909</a>                            result,
-<a href=#2910 id=2910 data-nosnippet>2910</a>                            expected.map(|value| Complex::new(coefficient * value, <span class="number">0.0</span>))
-<a href=#2911 id=2911 data-nosnippet>2911</a>                        );
-<a href=#2912 id=2912 data-nosnippet>2912</a>                    }
-<a href=#2913 id=2913 data-nosnippet>2913</a>                }
-<a href=#2914 id=2914 data-nosnippet>2914</a>            }
-<a href=#2915 id=2915 data-nosnippet>2915</a>            <span class="macro">assert!</span>(
-<a href=#2916 id=2916 data-nosnippet>2916</a>                loaded.graph_terms[<span class="number">0</span>]
-<a href=#2917 id=2917 data-nosnippet>2917</a>                    .stack_mut(<span class="string">"unavailable"</span>, <span class="kw-2">&amp;</span>StandaloneStackSelection::Original)
-<a href=#2918 id=2918 data-nosnippet>2918</a>                    .is_err()
-<a href=#2919 id=2919 data-nosnippet>2919</a>            );
-<a href=#2920 id=2920 data-nosnippet>2920</a>        }
-<a href=#2921 id=2921 data-nosnippet>2921</a>        <span class="kw">for </span>corrupt_shape <span class="kw">in </span>[<span class="bool-val">false</span>, <span class="bool-val">true</span>] {
-<a href=#2922 id=2922 data-nosnippet>2922</a>            <span class="kw">let </span><span class="kw-2">mut </span>malformed = archive.clone();
-<a href=#2923 id=2923 data-nosnippet>2923</a>            <span class="kw">let </span>stack = malformed.graph_terms[<span class="number">0</span>]
-<a href=#2924 id=2924 data-nosnippet>2924</a>                .original_integrand
-<a href=#2925 id=2925 data-nosnippet>2925</a>                .get_mut(<span class="string">"cff"</span>)
-<a href=#2926 id=2926 data-nosnippet>2926</a>                .unwrap();
-<a href=#2927 id=2927 data-nosnippet>2927</a>            <span class="kw">if </span>corrupt_shape {
-<a href=#2928 id=2928 data-nosnippet>2928</a>                stack.single_parametric.dual_shape = <span class="prelude-val">None</span>;
-<a href=#2929 id=2929 data-nosnippet>2929</a>            } <span class="kw">else </span>{
-<a href=#2930 id=2930 data-nosnippet>2930</a>                stack.mult_offset = <span class="number">1</span>;
-<a href=#2931 id=2931 data-nosnippet>2931</a>            }
-<a href=#2932 id=2932 data-nosnippet>2932</a>            <span class="macro">assert!</span>(malformed.load().is_err());
-<a href=#2933 id=2933 data-nosnippet>2933</a>        }
-<a href=#2934 id=2934 data-nosnippet>2934</a>        <span class="kw">let </span><span class="kw-2">mut </span>inconsistent = archive;
-<a href=#2935 id=2935 data-nosnippet>2935</a>        inconsistent.three_d_representations = <span class="macro">vec!</span>[<span class="string">"cff"</span>.to_owned()];
-<a href=#2936 id=2936 data-nosnippet>2936</a>        <span class="macro">assert!</span>(inconsistent.load().is_err());
-<a href=#2937 id=2937 data-nosnippet>2937</a>        <span class="prelude-val">Ok</span>(())
-<a href=#2938 id=2938 data-nosnippet>2938</a>    }
-<a href=#2939 id=2939 data-nosnippet>2939</a>}
+<a href=#2845 id=2845 data-nosnippet>2845</a>                ],
+<a href=#2846 id=2846 data-nosnippet>2846</a>                start: <span class="number">0</span>,
+<a href=#2847 id=2847 data-nosnippet>2847</a>                residue_map_id_start: <span class="number">0</span>,
+<a href=#2848 id=2848 data-nosnippet>2848</a>                mult_offset: <span class="number">2</span>,
+<a href=#2849 id=2849 data-nosnippet>2849</a>            }
+<a href=#2850 id=2850 data-nosnippet>2850</a>        };
+<a href=#2851 id=2851 data-nosnippet>2851</a>        <span class="kw">let </span>archive = StandaloneEvaluatorArchive {
+<a href=#2852 id=2852 data-nosnippet>2852</a>            version: STANDALONE_EVALUATORS_VERSION,
+<a href=#2853 id=2853 data-nosnippet>2853</a>            three_d_representations: <span class="macro">vec!</span>[<span class="string">"ltd"</span>.to_owned(), <span class="string">"cff"</span>.to_owned()],
+<a href=#2854 id=2854 data-nosnippet>2854</a>            numeric_target: StandaloneNumericTarget::Double,
+<a href=#2855 id=2855 data-nosnippet>2855</a>            symbolica_state: (),
+<a href=#2856 id=2856 data-nosnippet>2856</a>            graph_terms: <span class="macro">vec!</span>[StandaloneGraphTermArchive {
+<a href=#2857 id=2857 data-nosnippet>2857</a>                graph_name: <span class="string">"representation_dispatch"</span>.to_owned(),
+<a href=#2858 id=2858 data-nosnippet>2858</a>                orientations: Vec::new(),
+<a href=#2859 id=2859 data-nosnippet>2859</a>                param_builder_params: <span class="macro">vec!</span>[<span class="string">"x"</span>.to_owned()],
+<a href=#2860 id=2860 data-nosnippet>2860</a>                fn_map_entries: Vec::new(),
+<a href=#2861 id=2861 data-nosnippet>2861</a>                original_integrand: BTreeMap::from([
+<a href=#2862 id=2862 data-nosnippet>2862</a>                    (<span class="string">"cff"</span>.to_owned(), stack(<span class="number">3</span>)),
+<a href=#2863 id=2863 data-nosnippet>2863</a>                    (<span class="string">"ltd"</span>.to_owned(), stack(<span class="number">7</span>)),
+<a href=#2864 id=2864 data-nosnippet>2864</a>                ]),
+<a href=#2865 id=2865 data-nosnippet>2865</a>                threshold_counterterms: Vec::new(),
+<a href=#2866 id=2866 data-nosnippet>2866</a>                threshold_counterterms_are_variants: <span class="bool-val">false</span>,
+<a href=#2867 id=2867 data-nosnippet>2867</a>                threshold_variants: Vec::new(),
+<a href=#2868 id=2868 data-nosnippet>2868</a>                threshold_multipliers: <span class="prelude-val">None</span>,
+<a href=#2869 id=2869 data-nosnippet>2869</a>                metadata_registry: <span class="prelude-val">None</span>,
+<a href=#2870 id=2870 data-nosnippet>2870</a>            }],
+<a href=#2871 id=2871 data-nosnippet>2871</a>        };
+<a href=#2872 id=2872 data-nosnippet>2872</a>        <span class="kw">let </span>encoded = bincode::encode_to_vec(<span class="kw-2">&amp;</span>archive, bincode::config::standard())<span class="question-mark">?</span>;
+<a href=#2873 id=2873 data-nosnippet>2873</a>        <span class="kw">let </span>(binary, <span class="kw">_</span>): (StandaloneEvaluatorArchive&lt;(), String&gt;, <span class="kw">_</span>) =
+<a href=#2874 id=2874 data-nosnippet>2874</a>            bincode::decode_from_slice(<span class="kw-2">&amp;</span>encoded, bincode::config::standard())<span class="question-mark">?</span>;
+<a href=#2875 id=2875 data-nosnippet>2875</a>        <span class="kw">let </span>json = serde_json::from_slice::&lt;StandaloneEvaluatorArchive&lt;(), String&gt;&gt;(
+<a href=#2876 id=2876 data-nosnippet>2876</a>            <span class="kw-2">&amp;</span>serde_json::to_vec(<span class="kw-2">&amp;</span>archive)<span class="question-mark">?</span>,
+<a href=#2877 id=2877 data-nosnippet>2877</a>        )<span class="question-mark">?</span>;
+<a href=#2878 id=2878 data-nosnippet>2878</a>        <span class="kw">for </span>restored <span class="kw">in </span>[binary, json] {
+<a href=#2879 id=2879 data-nosnippet>2879</a>            <span class="kw">let </span><span class="kw-2">mut </span>loaded = restored.load()<span class="question-mark">?</span>;
+<a href=#2880 id=2880 data-nosnippet>2880</a>            <span class="macro">assert_eq!</span>(loaded.three_d_representations, [<span class="string">"ltd"</span>, <span class="string">"cff"</span>]);
+<a href=#2881 id=2881 data-nosnippet>2881</a>            <span class="kw">for </span>(representation, coefficient) <span class="kw">in </span>[(<span class="string">"cff"</span>, <span class="number">3.0</span>), (<span class="string">"ltd"</span>, <span class="number">7.0</span>)] {
+<a href=#2882 id=2882 data-nosnippet>2882</a>                <span class="kw">let </span>stack = loaded.graph_terms[<span class="number">0</span>]
+<a href=#2883 id=2883 data-nosnippet>2883</a>                    .stack_mut(representation, <span class="kw-2">&amp;</span>StandaloneStackSelection::Original)<span class="question-mark">?</span>;
+<a href=#2884 id=2884 data-nosnippet>2884</a>                <span class="kw">for </span>method <span class="kw">in </span>[
+<a href=#2885 id=2885 data-nosnippet>2885</a>                    StandaloneMethod::SingleParametric,
+<a href=#2886 id=2886 data-nosnippet>2886</a>                    StandaloneMethod::SummedFunctionMap,
+<a href=#2887 id=2887 data-nosnippet>2887</a>                ] {
+<a href=#2888 id=2888 data-nosnippet>2888</a>                    <span class="kw">for </span>(custom_input, expected) <span class="kw">in </span>[
+<a href=#2889 id=2889 data-nosnippet>2889</a>                        (<span class="prelude-val">None</span>, [<span class="number">34.0</span>, <span class="number">16.0</span>]),
+<a href=#2890 id=2890 data-nosnippet>2890</a>                        (
+<a href=#2891 id=2891 data-nosnippet>2891</a>                            <span class="prelude-val">Some</span>([Complex::new(<span class="number">3.0</span>, <span class="number">0.0</span>), Complex::new(<span class="number">1.0</span>, <span class="number">0.0</span>)]),
+<a href=#2892 id=2892 data-nosnippet>2892</a>                            [<span class="number">52.0</span>, <span class="number">20.0</span>],
+<a href=#2893 id=2893 data-nosnippet>2893</a>                        ),
+<a href=#2894 id=2894 data-nosnippet>2894</a>                    ] {
+<a href=#2895 id=2895 data-nosnippet>2895</a>                        <span class="kw">let </span>result = stack.evaluate_with_backend(StandaloneEvaluationRequest {
+<a href=#2896 id=2896 data-nosnippet>2896</a>                            backend: StandaloneBackend::Eager,
+<a href=#2897 id=2897 data-nosnippet>2897</a>                            method,
+<a href=#2898 id=2898 data-nosnippet>2898</a>                            orientations: <span class="kw-2">&amp;</span>[],
+<a href=#2899 id=2899 data-nosnippet>2899</a>                            orientation_index: <span class="prelude-val">None</span>,
+<a href=#2900 id=2900 data-nosnippet>2900</a>                            custom_input: custom_input.as_ref().map(|input| input.as_slice()),
+<a href=#2901 id=2901 data-nosnippet>2901</a>                            artifact_root: Path::new(<span class="string">"."</span>),
+<a href=#2902 id=2902 data-nosnippet>2902</a>                            label: <span class="string">"representation_dispatch"</span>,
+<a href=#2903 id=2903 data-nosnippet>2903</a>                        })<span class="question-mark">?</span>;
+<a href=#2904 id=2904 data-nosnippet>2904</a>                        <span class="macro">assert_eq!</span>(
+<a href=#2905 id=2905 data-nosnippet>2905</a>                            result,
+<a href=#2906 id=2906 data-nosnippet>2906</a>                            expected.map(|value| Complex::new(coefficient * value, <span class="number">0.0</span>))
+<a href=#2907 id=2907 data-nosnippet>2907</a>                        );
+<a href=#2908 id=2908 data-nosnippet>2908</a>                    }
+<a href=#2909 id=2909 data-nosnippet>2909</a>                }
+<a href=#2910 id=2910 data-nosnippet>2910</a>            }
+<a href=#2911 id=2911 data-nosnippet>2911</a>            <span class="macro">assert!</span>(
+<a href=#2912 id=2912 data-nosnippet>2912</a>                loaded.graph_terms[<span class="number">0</span>]
+<a href=#2913 id=2913 data-nosnippet>2913</a>                    .stack_mut(<span class="string">"unavailable"</span>, <span class="kw-2">&amp;</span>StandaloneStackSelection::Original)
+<a href=#2914 id=2914 data-nosnippet>2914</a>                    .is_err()
+<a href=#2915 id=2915 data-nosnippet>2915</a>            );
+<a href=#2916 id=2916 data-nosnippet>2916</a>        }
+<a href=#2917 id=2917 data-nosnippet>2917</a>        <span class="kw">for </span>corrupt_shape <span class="kw">in </span>[<span class="bool-val">false</span>, <span class="bool-val">true</span>] {
+<a href=#2918 id=2918 data-nosnippet>2918</a>            <span class="kw">let </span><span class="kw-2">mut </span>malformed = archive.clone();
+<a href=#2919 id=2919 data-nosnippet>2919</a>            <span class="kw">let </span>stack = malformed.graph_terms[<span class="number">0</span>]
+<a href=#2920 id=2920 data-nosnippet>2920</a>                .original_integrand
+<a href=#2921 id=2921 data-nosnippet>2921</a>                .get_mut(<span class="string">"cff"</span>)
+<a href=#2922 id=2922 data-nosnippet>2922</a>                .unwrap();
+<a href=#2923 id=2923 data-nosnippet>2923</a>            <span class="kw">if </span>corrupt_shape {
+<a href=#2924 id=2924 data-nosnippet>2924</a>                stack.single_parametric.dual_shape = <span class="prelude-val">None</span>;
+<a href=#2925 id=2925 data-nosnippet>2925</a>            } <span class="kw">else </span>{
+<a href=#2926 id=2926 data-nosnippet>2926</a>                stack.mult_offset = <span class="number">1</span>;
+<a href=#2927 id=2927 data-nosnippet>2927</a>            }
+<a href=#2928 id=2928 data-nosnippet>2928</a>            <span class="macro">assert!</span>(malformed.load().is_err());
+<a href=#2929 id=2929 data-nosnippet>2929</a>        }
+<a href=#2930 id=2930 data-nosnippet>2930</a>        <span class="kw">let </span><span class="kw-2">mut </span>inconsistent = archive;
+<a href=#2931 id=2931 data-nosnippet>2931</a>        inconsistent.three_d_representations = <span class="macro">vec!</span>[<span class="string">"cff"</span>.to_owned()];
+<a href=#2932 id=2932 data-nosnippet>2932</a>        <span class="macro">assert!</span>(inconsistent.load().is_err());
+<a href=#2933 id=2933 data-nosnippet>2933</a>        <span class="prelude-val">Ok</span>(())
+<a href=#2934 id=2934 data-nosnippet>2934</a>    }
+<a href=#2935 id=2935 data-nosnippet>2935</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

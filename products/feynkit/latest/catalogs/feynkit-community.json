@@ -112,7 +112,7 @@
                   "format": "python-docstring",
                   "body": "Sum weighted diagram operators with matching graph external indices.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> amplitude = hep.Amplitude(list(generated))\n\nParameters\n----------\ndiagrams : list[FeynmanDiagram]\n    Nonempty collection of complete, unsewn diagrams.\ndimension : int or Expression, optional\n    Lorentz dimension, default four. Bispinor spaces retain dimension four.\nreal : list[Expression] or None, optional\n    Additional scalar expressions assumed real under conjugation."
                 },
-                "signature": "def __new__(cls, diagrams: Sequence[FeynmanDiagram], *, dimension: Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> Amplitude:",
+                "signature": "def __new__(cls, diagrams: Sequence[FeynmanDiagram], *, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> Amplitude:",
                 "default": null,
                 "members": [
                   {
@@ -133,7 +133,7 @@
                       "format": "python-docstring",
                       "body": "Lorentz dimension, default four. Bispinor spaces retain dimension four."
                     },
-                    "signature": "Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]",
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
                     "members": []
                   },
@@ -157,7 +157,7 @@
                   "format": "python-docstring",
                   "body": "Construct an amplitude from one complete diagram.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> amplitude = hep.Amplitude.from_diagram(diagram)\n\nParameters\n----------\ndiagram : FeynmanDiagram\n    Complete, unsewn source diagram.\ndimension : int or Expression, optional\n    Lorentz dimension, default four.\nreal : list[Expression] or None, optional\n    Additional scalar reality assumptions."
                 },
-                "signature": "def from_diagram(diagram: FeynmanDiagram, *, dimension: Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> Amplitude:",
+                "signature": "def from_diagram(diagram: FeynmanDiagram, *, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> Amplitude:",
                 "default": null,
                 "members": [
                   {
@@ -178,7 +178,7 @@
                       "format": "python-docstring",
                       "body": "Lorentz dimension, default four."
                     },
-                    "signature": "Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]",
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
                     "members": []
                   },
@@ -573,7 +573,7 @@
                   "format": "python-docstring",
                   "body": "Set amplitude dimension and symbols treated as real.\n\nExamples\n--------\n>>> from symbolica import S\n>>> mass = S(\"mass\")\n>>> options = hep.AmplitudeOptions(dimension=4, real=[mass])\n>>> assert options.real == [mass]\n\nParameters\n----------\ndimension : int | Expression | None\n    Positive integer or symbol used as the Lorentz dimension; None uses the native default.\nreal : sequence[Expression] | None\n    Additional expressions treated as real under conjugation."
                 },
-                "signature": "def __new__(cls, *, dimension: Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> AmplitudeOptions:",
+                "signature": "def __new__(cls, *, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> AmplitudeOptions:",
                 "default": null,
                 "members": [
                   {
@@ -583,7 +583,7 @@
                       "format": "python-docstring",
                       "body": "Positive integer or symbol used as the Lorentz dimension; None uses the native default."
                     },
-                    "signature": "Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]",
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
                     "members": []
                   },
@@ -1706,7 +1706,7 @@
                   "format": "python-docstring",
                   "body": "Evaluate all pole-order contributions to a residue in an explicit variable.\n``surface`` must be the group's energy surface expressed in that variable;\n``coefficient`` is the complete remaining coefficient, including any factors\nwhose derivatives must act. The supplied root is assumed to be a simple zero.\n\nExamples\n--------\nUsing the setup in ``CffRepresentation``, illustrate a simple pole locally\nparameterized by ``surface=t`` with constant remaining coefficient:\n\n>>> from symbolica import E, S\n>>> t = S(\"t\")\n>>> group = result.raised_surface_groups()[0]\n>>> residue = result.residue(group, variable=t, root=E(\"0\"), surface=t, coefficient=E(\"1\"))\n\nParameters\n----------\ngroup : CffSurfaceGroup\n    A raised-surface group belonging to this result.\nvariable : Expression\n    Independent integration variable.\nroot : Expression\n    Simple zero of the surface, independent of variable.\nsurface : Expression\n    Energy surface expressed in the integration variable.\ncoefficient : Expression\n    Complete remaining coefficient to differentiate.\nreplacements : list[tuple[Expression, Expression]], optional\n    Route all energy dependence to the integration variable before differentiating."
                 },
-                "signature": "def residue(self, group: CffSurfaceGroup, *, variable: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], root: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], surface: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], coefficient: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], replacements: Optional[Sequence[tuple[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]]] = None) -> TensorExpression:",
+                "signature": "def residue(self, group: CffSurfaceGroup, *, variable: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], root: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], surface: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], coefficient: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], replacements: Optional[Sequence[tuple[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]]] = None) -> TensorExpression:",
                 "default": null,
                 "members": [
                   {
@@ -1727,7 +1727,7 @@
                       "format": "python-docstring",
                       "body": "Independent integration variable."
                     },
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                     "default": null,
                     "members": []
                   },
@@ -1738,7 +1738,7 @@
                       "format": "python-docstring",
                       "body": "Simple zero of the surface, independent of variable."
                     },
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                     "default": null,
                     "members": []
                   },
@@ -1749,7 +1749,7 @@
                       "format": "python-docstring",
                       "body": "Energy surface expressed in the integration variable."
                     },
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                     "default": null,
                     "members": []
                   },
@@ -1760,7 +1760,7 @@
                       "format": "python-docstring",
                       "body": "Complete remaining coefficient to differentiate."
                     },
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                     "default": null,
                     "members": []
                   },
@@ -1771,7 +1771,7 @@
                       "format": "python-docstring",
                       "body": "Route all energy dependence to the integration variable before differentiating."
                     },
-                    "signature": "Optional[Sequence[tuple[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]]]",
+                    "signature": "Optional[Sequence[tuple[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]]]",
                     "default": "None",
                     "members": []
                   }
@@ -2788,7 +2788,7 @@
                   "format": "python-docstring",
                   "body": "Construct a reciprocal-propagator cut with explicit orientation and i0 sign.\n\nExamples\n--------\nUsing the setup in the ``CutPropagator`` class example:\n\n>>> cut = hep.CutPropagator(q0, energy, power=3, orientation=-1)\n>>> residue = cut.apply(q0**3, q0)\n\nParameters\n----------\nenergy : Expression\n    Time component of the propagator momentum.\non_shell_energy : Expression\n    Positive square root of spatial momentum squared plus mass squared.\npower : int\n    Positive propagator power.\norientation : int\n    Select the positive (+1) or negative (-1) energy root.\nprescription : int\n    Sign of the imaginary infinitesimal, +1 or -1.\nnormalization : Expression, optional\n    Replacement prefactor, default -2 pi i."
                 },
-                "signature": "def __new__(cls, energy: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], on_shell_energy: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], *, power: int = 1, orientation: int = 1, prescription: int = 1, normalization: Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]] = None) -> CutPropagator:",
+                "signature": "def __new__(cls, energy: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], on_shell_energy: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], *, power: int = 1, orientation: int = 1, prescription: int = 1, normalization: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None) -> CutPropagator:",
                 "default": null,
                 "members": [
                   {
@@ -2798,7 +2798,7 @@
                       "format": "python-docstring",
                       "body": "Time component of the propagator momentum."
                     },
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                     "default": null,
                     "members": []
                   },
@@ -2809,7 +2809,7 @@
                       "format": "python-docstring",
                       "body": "Positive square root of spatial momentum squared plus mass squared."
                     },
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                     "default": null,
                     "members": []
                   },
@@ -2853,7 +2853,7 @@
                       "format": "python-docstring",
                       "body": "Replacement prefactor, default -2 pi i."
                     },
-                    "signature": "Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]",
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
                     "members": []
                   }
@@ -2889,7 +2889,7 @@
                   "format": "python-docstring",
                   "body": "Apply the complete derivative action and then set the energy on shell.\nRoute the integrand to this independent energy variable before applying.\n\nExamples\n--------\nUsing the setup in the ``CutPropagator`` class example:\n\n>>> cut.apply(q0**2, q0)\n\nParameters\n----------\ncoefficient : Expression\n    All remaining factors of the integrand.\nvariable : Expression\n    Independent energy symbol, equal to this cut's energy."
                 },
-                "signature": "def apply(self, coefficient: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], variable: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]) -> Expression:",
+                "signature": "def apply(self, coefficient: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], variable: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]) -> Expression:",
                 "default": null,
                 "members": [
                   {
@@ -2899,7 +2899,7 @@
                       "format": "python-docstring",
                       "body": "All remaining factors of the integrand."
                     },
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                     "default": null,
                     "members": []
                   },
@@ -2910,7 +2910,7 @@
                       "format": "python-docstring",
                       "body": "Independent energy symbol, equal to this cut's energy."
                     },
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                     "default": null,
                     "members": []
                   }
@@ -3195,7 +3195,7 @@
                   "format": "python-docstring",
                   "body": "Construct the oriented cut-propagator distributions, separately from\nthe remaining numerator, uncut propagators, and global factors.\n\nExamples\n--------\nUsing the setup in the ``DiagramCut`` class example:\n\n>>> factors = diagram.cuts[0].propagators(edge_powers={2: 2})\n>>> distributions = [factor.to_expression() for factor in factors]\n\nParameters\n----------\nedge_powers : mapping[int, int] or None, optional\n    Positive propagator powers by diagram edge ID; omitted edges have power one.\nprescription : int, optional\n    Sign of the imaginary prescription, either +1 or -1.\nnormalization : Expression or None, optional\n    Explicit replacement normalization; defaults to -2*pi*i."
                 },
-                "signature": "def propagators(self, *, edge_powers: Optional[Mapping[int, int]] = None, prescription: int = 1, normalization: Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]] = None) -> list[CutPropagator]:",
+                "signature": "def propagators(self, *, edge_powers: Optional[Mapping[int, int]] = None, prescription: int = 1, normalization: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None) -> list[CutPropagator]:",
                 "default": null,
                 "members": [
                   {
@@ -3227,7 +3227,7 @@
                       "format": "python-docstring",
                       "body": "Explicit replacement normalization; defaults to -2*pi*i."
                     },
-                    "signature": "Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]",
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
                     "members": []
                   }
@@ -3511,7 +3511,7 @@
                   "format": "python-docstring",
                   "body": "Return this edge's tagged q² - m² denominator as a scalar TensorExpression.\n\nUses the shared diagram denominator builder, excluding widths, iε and custom\nUFO formulas. External, dummy and dangling lines raise DiagramError.\nSigned power and dimension follow FeynmanDiagram.denominator_expression().\n``in_lmb=True`` uses the stored basis; an explicit ``lmb`` takes precedence.\n\nExamples\n--------\nUsing the setup in the ``DiagramEdge`` class example:\n\n>>> edge = diagram.internal_edges[0]\n>>> denominator = edge.denominator_expression(in_lmb=True)\n\nParameters\n----------\npower : int, optional\n    Signed propagator power; defaults to one.\ndimension : Expression or int or None, optional\n    Lorentz dimension; defaults to the shared symbolic dimension.\nin_lmb : bool, optional\n    Route through the diagram's stored loop-momentum basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit basis from this diagram, overriding ``in_lmb``."
                 },
-                "signature": "def denominator_expression(self, *, power: int = 1, dimension: Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]] = None, in_lmb: bool = False, lmb: Optional[LoopMomentumBasis] = None) -> TensorExpression:",
+                "signature": "def denominator_expression(self, *, power: int = 1, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, in_lmb: bool = False, lmb: Optional[LoopMomentumBasis] = None) -> TensorExpression:",
                 "default": null,
                 "members": [
                   {
@@ -3532,7 +3532,7 @@
                       "format": "python-docstring",
                       "body": "Lorentz dimension; defaults to the shared symbolic dimension."
                     },
-                    "signature": "Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]",
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
                     "members": []
                   },
@@ -3578,7 +3578,7 @@
                   "format": "python-docstring",
                   "body": "Return the oriented edge momentum as a rank-one Minkowski TensorExpression.\n\nThe default is Q(edge, mink(D)). With ``in_lmb=True``, return its linear\ncombination of loop and external momenta. An explicit ``lmb`` from this\ndiagram takes precedence. Dummy edges have no momentum and raise DiagramError.\n\nExamples\n--------\nUsing the setup in the ``DiagramEdge`` class example:\n\n>>> momentum = edge.momentum_expression(dimension=4, in_lmb=True)\n\nParameters\n----------\ndimension : Expression or int or None, optional\n    Lorentz dimension; defaults to the shared symbolic dimension.\nin_lmb : bool, optional\n    Route through the diagram's stored loop-momentum basis.\nlmb : LoopMomentumBasis or None, optional\n    Explicit basis from this diagram, overriding ``in_lmb``."
                 },
-                "signature": "def momentum_expression(self, *, dimension: Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]] = None, in_lmb: bool = False, lmb: Optional[LoopMomentumBasis] = None) -> TensorExpression:",
+                "signature": "def momentum_expression(self, *, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, in_lmb: bool = False, lmb: Optional[LoopMomentumBasis] = None) -> TensorExpression:",
                 "default": null,
                 "members": [
                   {
@@ -3588,7 +3588,7 @@
                       "format": "python-docstring",
                       "body": "Lorentz dimension; defaults to the shared symbolic dimension."
                     },
-                    "signature": "Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]",
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
                     "members": []
                   },
@@ -5860,7 +5860,7 @@
                   "format": "python-docstring",
                   "body": "Return the product of internal propagator denominators as a scalar TensorExpression.\n\nEach factor retains GammaLoop's four-argument ``denom`` annotation around\nq_e² - m_e², with matching momentum labels and symbolic masses. Dimension\ndefaults to GammaLoop's symbolic dimension; powers may be signed.\nThe default region excludes external carriers and dummy edges. An explicit\nregion follows GammaLoop and includes every complete selected edge. Widths,\nan imaginary prescription, and custom UFO denominator formulas are excluded.\nA selection without internal edges returns one.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> denominator = diagram.denominator_expression(in_lmb=True)\n>>> integrand = diagram.numerator_expression(in_lmb=True) / denominator\n>>> basis = diagram.loop_momentum_bases()[0]\n>>> denominator = diagram.denominator_expression(lmb=basis)\n\nParameters\n----------\nA complete diagram defaults to internal propagators; a Subgraph uses its region.\nedge_powers : mapping[int, int] or None, optional\n    Signed propagator powers by diagram edge ID; omitted edges have power one.\ndimension : Expression or int or None, optional\n    Lorentz dimension; defaults to the shared symbolic dimension.\nin_lmb : bool, optional\n    Express edge momenta in the diagram's stored loop-momentum basis.\nlmb : LoopMomentumBasis or None, optional\n    Basis from this diagram instance. Supplying it enables routing and\n    takes precedence over ``in_lmb``, including for a selected region."
                 },
-                "signature": "def denominator_expression(self, *, edge_powers: Optional[Mapping[int, int]] = None, dimension: Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]] = None, in_lmb: bool = False, lmb: Optional[LoopMomentumBasis] = None) -> TensorExpression:",
+                "signature": "def denominator_expression(self, *, edge_powers: Optional[Mapping[int, int]] = None, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, in_lmb: bool = False, lmb: Optional[LoopMomentumBasis] = None) -> TensorExpression:",
                 "default": null,
                 "members": [
                   {
@@ -5881,7 +5881,7 @@
                       "format": "python-docstring",
                       "body": "Lorentz dimension; defaults to the shared symbolic dimension."
                     },
-                    "signature": "Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]",
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
                     "members": []
                   },
@@ -6018,7 +6018,7 @@
                   "format": "python-docstring",
                   "body": "Expand the local integrand through its UV degree of divergence.\n\nThe selected region's loop momenta are scaled together. Propagators are\nexpanded about the auxiliary mass ``uv_mass``, retaining every power\nthrough logarithmic divergence in ``dimension`` spacetime dimensions.\nThe result uses edge momenta and the same tagged ``denom`` convention as\n:meth:`denominator_expression`; the diagram is unchanged.\n\n``numerator`` optionally replaces the local numerator (in edge momenta),\nfor example after contracting a projector. Overall factors, numerator\nprefactors and projectors remain separate unless supplied in it.\n``edge_powers`` uses the signed powers of :meth:`denominator_expression`.\nMove rational propagator factors out of a prepared numerator into these\npowers so they receive the same auxiliary-mass expansion. Powers do not\nchange the selected region or its loop integration measure.\nEmpty, tree and UV-convergent regions return zero. This performs one UV\nlimit; it does not enumerate forests or integrate the counterterm.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> expanded = diagram.uv_expansion(0)\n>>> expansion = expanded  # symbolic Taylor-expanded integrand\n\nParameters\n----------\nuv_mass : Expression or int\n    Auxiliary mass used for the propagator expansion.\ndimension : int, optional\n    Positive spacetime dimension for UV power counting; defaults to four.\nnumerator : Expression or TensorExpression or None, optional\n    Prepared numerator in edge momenta; None uses the selected local numerator.\nedge_powers : mapping[int, int] or None, optional\n    Signed propagator powers by diagram edge ID; omitted edges have power one.\n    Zero omits the denominator; negative powers put it in the numerator.\n    Entries outside the selected internal edges are ignored."
                 },
-                "signature": "def uv_expansion(self, uv_mass: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], *, dimension: int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: Optional[Mapping[int, int]] = None) -> TensorExpression:",
+                "signature": "def uv_expansion(self, uv_mass: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], *, dimension: int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: Optional[Mapping[int, int]] = None) -> TensorExpression:",
                 "default": null,
                 "members": [
                   {
@@ -6028,7 +6028,7 @@
                       "format": "python-docstring",
                       "body": "Auxiliary mass used for the propagator expansion."
                     },
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                     "default": null,
                     "members": []
                   },
@@ -6074,7 +6074,7 @@
                   "format": "python-docstring",
                   "body": "Return the additive local UV counterterm, the negative of ``uv_expansion``.\n\nArguments and selection semantics are those of :meth:`uv_expansion`.\nAdd this unintegrated expression to the selected integrand to subtract\nits simultaneous UV limit. Subdivergences require separate forest terms.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> from symbolica import S\n>>> mass = S(\"mUV\", is_scalar=True)\n>>> counterterm = diagram.uv_counterterm(mass)\n\nParameters\n----------\nuv_mass : Expression or int\n    Auxiliary mass used for the propagator expansion.\ndimension : int, optional\n    Positive spacetime dimension for UV power counting; defaults to four.\nnumerator : Expression or TensorExpression or None, optional\n    Prepared numerator in edge momenta; None uses the selected local numerator.\nedge_powers : mapping[int, int] or None, optional\n    Signed propagator powers by diagram edge ID; omitted edges have power one.\n    Zero omits the denominator; negative powers put it in the numerator.\n    Entries outside the selected internal edges are ignored."
                 },
-                "signature": "def uv_counterterm(self, uv_mass: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], *, dimension: int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: Optional[Mapping[int, int]] = None) -> TensorExpression:",
+                "signature": "def uv_counterterm(self, uv_mass: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], *, dimension: int = 4, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: Optional[Mapping[int, int]] = None) -> TensorExpression:",
                 "default": null,
                 "members": [
                   {
@@ -6084,7 +6084,7 @@
                       "format": "python-docstring",
                       "body": "Auxiliary mass used for the propagator expansion."
                     },
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                     "default": null,
                     "members": []
                   },
@@ -6152,7 +6152,7 @@
                   "format": "python-docstring",
                   "body": "Reduce the numerator and projector using the diagram's internal edge momenta.\n\nFour-dimensional Lorentz slots are promoted to `D` before reduction.\nExternal momenta remain projector vectors, and the scalar numerator\nprefactor remains separate. Requires at least one internal edge.\nA supplied expression replaces the numerator and projector, for example\nafter a UV expansion; it must use the diagram's edge momentum names.\n\nExamples\n--------\nUsing the setup in the ``FeynmanDiagram`` class example:\n\n>>> from symbolica import E\n>>> reduced = diagram.tensor_reduce(E(\"D\"))\n\nParameters\n----------\ndimension : Expression or int\n    Lorentz dimension used for the reduction and four-dimensional input slots.\nexpression : Expression or TensorExpression, optional\n    Complete prepared input to reduce instead of the numerator and projector.\n    Cannot be combined with an explicit projector.\nprojector : Expression or TensorExpression or None, optional\n    Explicit external tensor projector, required for partial regions unless expression is supplied."
                 },
-                "signature": "def tensor_reduce(self, dimension: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], *, expression: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, projector: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None) -> TensorExpression:",
+                "signature": "def tensor_reduce(self, dimension: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], *, expression: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, projector: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None) -> TensorExpression:",
                 "default": null,
                 "members": [
                   {
@@ -6162,7 +6162,7 @@
                       "format": "python-docstring",
                       "body": "Lorentz dimension used for the reduction and four-dimensional input slots."
                     },
-                    "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                    "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                     "default": null,
                     "members": []
                   },
@@ -9777,7 +9777,7 @@
                       "format": "python-docstring",
                       "body": "Substitute scalar products without mutating global assumptions.\n\nAccepts a scalar Expression or a tensor expression. Tensor results retain\nthe ordered open slots, including when the result is zero.\n\nExamples\n--------\nUsing the setup in the ``Kinematics`` class example:\n\n>>> p1, p2, p3, p4, s, t, u = S(\"p1\", \"p2\", \"p3\", \"p4\", \"s\", \"t\", \"u\")\n>>> free = hep.Kinematics(momenta=[p1, p2, p3, p4])\n>>> kin = hep.Kinematics.mandelstam([p1, p2, p3, p4], [E(\"0\")]*4, [s, t, u])\n>>> contracted_expression = free.scalar_product(p1, p2)\n>>> assert kin.apply(contracted_expression) == s/2\n\nParameters\n----------\nexpression : Expression\n    Expression with compact scalar products."
                     },
-                    "signature": "def apply(self, expression: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]) -> Expression:",
+                    "signature": "def apply(self, expression: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]) -> Expression:",
                     "default": null,
                     "members": [
                       {
@@ -9787,7 +9787,7 @@
                           "format": "python-docstring",
                           "body": "Expression with compact scalar products."
                         },
-                        "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                        "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                         "default": null,
                         "members": []
                       }
@@ -10265,7 +10265,7 @@
                       "format": "python-docstring",
                       "body": "Express edge momenta in this basis while retaining tensor index arguments.\n\nExamples\n--------\nUsing the setup in the ``LoopMomentumBasis`` class example:\n\n>>> routed = basis.route_expression(diagram.numerator_expression().to_expression())\n\nParameters\n----------\nexpression : Expression or number\n    Expression with canonical edge momenta to route, or a scalar constant.\nloop_momenta : sequence[TensorName] or None, optional\n    Vector names in ``loop_edges`` order. None retains indexed ``K`` calls.\nexternal_momenta : sequence[TensorName] or None, optional\n    Vector names in ``external_edges`` order, excluding ``dependent_externals``.\n    None retains indexed ``P`` calls. Naming also applies to already routed vectors."
                     },
-                    "signature": "def route_expression(self, expression: Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal], *, loop_momenta: Optional[Sequence[TensorName]] = None, external_momenta: Optional[Sequence[TensorName]] = None) -> Expression:",
+                    "signature": "def route_expression(self, expression: Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal], *, loop_momenta: Optional[Sequence[TensorName]] = None, external_momenta: Optional[Sequence[TensorName]] = None) -> Expression:",
                     "default": null,
                     "members": [
                       {
@@ -10275,7 +10275,7 @@
                           "format": "python-docstring",
                           "body": "Expression with canonical edge momenta to route, or a scalar constant."
                         },
-                        "signature": "Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]",
+                        "signature": "Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]",
                         "default": null,
                         "members": []
                       },
@@ -15045,7 +15045,7 @@
                   "format": "python-docstring",
                   "body": "Construct this particle's external-state spin or polarization sum.\n\nReturn an ordinary Symbolica expression using Spenso gamma matrices\nand metrics. Indices are bare symbols; momentum and reference are\nunindexed symbols or labeled calls such as ``Q(1)``. The calculation\ndefaults to four-dimensional external states. ``dimension`` changes the\nLorentz dimension while Dirac spinor slots retain dimension four.\nMassive vectors use the Proca\nprojector. For massless vectors, supply a reference for a physical\naxial sum, or omit it for the covariant sum of a gauge-invariant\namplitude. Subsequent kinematic substitutions must enforce on-shell\nconditions and a nonzero momentum-reference scalar product.\n\nFor a massive Dirac particle, ``spin_vector`` selects one physical spin\nstate instead of summing states. Supply a dimensionless unindexed vector\nsatisfying ``p.s = 0`` and ``s.s = -1``: the rest-frame spin direction,\nboosted with the particle. The same projector sign applies to fermions\nand antifermions; do not reverse this vector for an antiparticle.\nThis option requires ``average=False`` and four Lorentz dimensions.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> from symbolica import S\n>>> p, i, j = S(\"p\", \"i\", \"j\")\n>>> projector = model.particle(\"e-\").spin_sum(p, i, j, average=True)\n>>> polarized = model.particle(\"ta-\").spin_sum(p, i, j, spin_vector=S(\"s\"))\n>>> dimensional = model.particle(\"g\").spin_sum(p, i, j, dimension=S(\"D\"))\n>>> six_dimensional = model.particle(\"g\").spin_sum(p, i, j, dimension=6)\n\nParameters\n----------\nmomentum : Expression\n    Unindexed external momentum.\nleft : Expression\n    Open index on the amplitude.\nright : Expression\n    Open index on the conjugate amplitude.\naverage : bool\n    Divide by two for Dirac fermions, D-2 for massless vectors, or D-1\n    for massive vectors. Scalars have one state.\ndimension : Expression | int | None\n    Integer or symbolic Lorentz dimension; defaults to four. Dirac\n    spinor slots and their trace dimension stay four. To use a fixed\n    two-state vector average at symbolic D, leave average=False and\n    divide the result by two.\nreference : Expression | None\n    Axial reference momentum for a massless vector; need not be null.\ncovariant : bool\n    Use the Feynman-gauge vector numerator even for a massive vector.\nspin_vector : Expression | None\n    Physical spin vector of a massive Dirac state, with ``p.s = 0`` and\n    ``s.s = -1``. Requires ``average=False``; ``None`` sums both states.\n\nRaises\n------\nValueError\n    If ``spin_vector`` is used with averaging, a massless particle, or\n    a particle other than a Dirac fermion, non-four-dimensional Lorentz\n    slots, or is not an unindexed name. Also raised for an invalid\n    dimension or a concrete dimension with no physical vector states."
                 },
-                "signature": "def spin_sum(self, momentum: Expression, left: Expression, right: Expression, *, average: bool = False, reference: Optional[Expression] = None, covariant: bool = False, spin_vector: Optional[Expression] = None, dimension: Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]] = None) -> Expression:",
+                "signature": "def spin_sum(self, momentum: Expression, left: Expression, right: Expression, *, average: bool = False, reference: Optional[Expression] = None, covariant: bool = False, spin_vector: Optional[Expression] = None, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None) -> Expression:",
                 "default": null,
                 "members": [
                   {
@@ -15132,7 +15132,7 @@
                       "format": "python-docstring",
                       "body": "Integer or symbolic Lorentz dimension; defaults to four. Dirac spinor slots and their trace dimension stay four. To use a fixed two-state vector average at symbolic D, leave average=False and divide the result by two."
                     },
-                    "signature": "Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]",
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
                     "members": []
                   }
@@ -15145,7 +15145,7 @@
                   "format": "python-docstring",
                   "body": "Sum paired generated external wavefunctions for one edge.\n\nReplace this particle's wavefunction and its adjoint using the same\ncompleteness relation as ``spin_sum``. The expression may be a sewn\ndiagram's ``projector_expression()`` or a squared amplitude. Only pairs\nwith the supplied edge label are replaced; unpaired wavefunctions stay\nunchanged. Scalar particles have no external wavefunction factors.\nVector wavefunction slots must use the requested Lorentz dimension.\nExternal states default to four dimensions; reference and gauge conventions\nare those of ``spin_sum``. For a massive Dirac particle, ``spin_vector``\nselects the same physical spin state as in ``spin_sum``, including for\nantiparticles. This does not sum color, conjugate amplitudes, or apply\ngraph symmetry factors.\n\nExamples\n--------\nUsing the setup in the ``Particle`` class example:\n\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.standard_model()\n>>> diagram = model.process([\"e-\", \"e+\"], [\"mu-\", \"mu+\"]).amplitude(loops=hep.Loops.total(0)).generate().build(hep.NumeratorOptions(naming=hep.Naming.named(\"D\"))).diagrams[0]\n>>> electron = model.particle(\"e-\")\n>>> projector = diagram.projector_expression()\n>>> spin_summed = electron.sum_spins(projector, S(\"gammalooprs::P\")(1), edge=1)\n\nParameters\n----------\nexpression : Expression\n    Projector or squared expression containing paired wavefunctions.\nmomentum : Expression\n    Unindexed external momentum in the physical particle direction.\nedge : int\n    Generated edge label of the pair to replace.\naverage : bool\n    Divide by two for Dirac fermions, D-2 for massless vectors, or D-1\n    for massive vectors. Scalars have one state.\ndimension : Expression | int | None\n    Integer or symbolic Lorentz dimension; defaults to four. Dirac\n    spinor slots and their trace dimension stay four. To use a fixed\n    two-state vector average at symbolic D, leave average=False and\n    divide the result by two.\nreference : Expression | None\n    Axial reference for a massless vector; need not be null.\ncovariant : bool\n    Use the Feynman-gauge vector numerator even for a massive vector.\nspin_vector : Expression | None\n    Physical spin vector of a massive Dirac state, with ``p.s = 0`` and\n    ``s.s = -1``. Requires ``average=False``; ``None`` sums both states.\n\nRaises\n------\nValueError\n    If ``spin_vector`` is used with averaging, a massless particle, or\n    a particle other than a Dirac fermion, non-four-dimensional Lorentz\n    slots, or is not an unindexed name. Also raised for an invalid\n    dimension or a concrete dimension with no physical vector states."
                 },
-                "signature": "def sum_spins(self, expression: Expression, momentum: Expression, *, edge: int, average: bool = False, reference: Optional[Expression] = None, covariant: bool = False, spin_vector: Optional[Expression] = None, dimension: Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]] = None) -> Expression:",
+                "signature": "def sum_spins(self, expression: Expression, momentum: Expression, *, edge: int, average: bool = False, reference: Optional[Expression] = None, covariant: bool = False, spin_vector: Optional[Expression] = None, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None) -> Expression:",
                 "default": null,
                 "members": [
                   {
@@ -15232,7 +15232,7 @@
                       "format": "python-docstring",
                       "body": "Integer or symbolic Lorentz dimension; defaults to four. Dirac spinor slots and their trace dimension stay four. To use a fixed two-state vector average at symbolic D, leave average=False and divide the result by two."
                     },
-                    "signature": "Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]",
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
                     "members": []
                   }
@@ -18713,7 +18713,7 @@
                   "format": "python-docstring",
                   "body": "Construct the coherent square of a single unsewn diagram.\n\nExamples\n--------\nUsing the setup in the ``SquaredAmplitude`` class example:\n\n>>> squared = hep.SquaredAmplitude.from_diagram(diagram)\n\nParameters\n----------\ndiagram : FeynmanDiagram\n    Complete, unsewn source diagram.\ndimension : int or Expression, optional\n    Lorentz dimension, default four.\nreal : list[Expression] or None, optional\n    Additional scalar reality assumptions."
                 },
-                "signature": "def from_diagram(diagram: FeynmanDiagram, *, dimension: Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> SquaredAmplitude:",
+                "signature": "def from_diagram(diagram: FeynmanDiagram, *, dimension: Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]] = None, real: Optional[Sequence[Expression]] = None) -> SquaredAmplitude:",
                 "default": null,
                 "members": [
                   {
@@ -18734,7 +18734,7 @@
                       "format": "python-docstring",
                       "body": "Lorentz dimension, default four."
                     },
-                    "signature": "Optional[Expression | int | Float | int | float | str | decimal.Decimal | ComplexFloat | Float | int | float | str | decimal.Decimal | complex | tuple[Float | int | float | str | decimal.Decimal, Float | int | float | str | decimal.Decimal]]",
+                    "signature": "Optional[Expression | int | Float | int | float | decimal.Decimal | ComplexFloat | Float | int | float | decimal.Decimal | complex | tuple[Float | int | float | decimal.Decimal, Float | int | float | decimal.Decimal]]",
                     "default": "None",
                     "members": []
                   },

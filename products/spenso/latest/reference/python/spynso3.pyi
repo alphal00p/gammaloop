@@ -598,8 +598,10 @@ class DisplaySettings:
         index_gap : str, default "0.08em"
             Spacing between rendered indices, as a finite length using
             pt, mm, cm, in, em, or %.
+            Tensor notation in HTML uses Symbolica's own spacing.
         factor_gap : str, default "0.12em"
             Spacing between rendered factors, using the same length units as index_gap.
+            Tensor notation in HTML uses Symbolica's own spacing.
         index_style : str, default "alphabet"
             "alphabet" assigns representation-specific letters to generated indices;
             "graph" shows graph identities; "raw" retains the original labels.
@@ -7738,7 +7740,7 @@ class TensorName:
     """
     def _repr_html_(self) -> typing.Optional[builtins.str]: ...
     def _repr_latex_(self) -> builtins.str: ...
-    def __new__(cls, name: builtins.str, *, rank: typing.Optional[builtins.int] = None, is_symmetric: typing.Optional[builtins.bool] = None, is_antisymmetric: typing.Optional[builtins.bool] = None, is_cyclesymmetric: typing.Optional[builtins.bool] = None, is_linear: typing.Optional[builtins.bool] = None, is_flat: typing.Optional[builtins.bool] = None, is_scalar: typing.Optional[builtins.bool] = None, is_real: typing.Optional[builtins.bool] = None, is_integer: typing.Optional[builtins.bool] = None, is_positive: typing.Optional[builtins.bool] = None, tags: typing.Optional[typing.Sequence[builtins.str]] = None, aliases: typing.Optional[typing.Sequence[builtins.str]] = None, normalization: typing.Optional[symbolica.core.Transformer | typing.Callable[[symbolica.core.Expression], symbolica.core.Expression]] = None, print: typing.Optional[dict[str, str] | typing.Callable[..., str | None]] = None, derivative: typing.Optional[typing.Any] = None, series: typing.Optional[typing.Any] = None, eval: typing.Optional[typing.Any] = None, data: typing.Optional[_ScalarInput | str | dict | list | bytes] = None) -> TensorName:
+    def __new__(cls, name: builtins.str, *, rank: typing.Optional[builtins.int] = None, is_symmetric: typing.Optional[builtins.bool] = None, is_antisymmetric: typing.Optional[builtins.bool] = None, is_cyclesymmetric: typing.Optional[builtins.bool] = None, is_linear: typing.Optional[builtins.bool] = None, is_flat: typing.Optional[builtins.bool] = None, is_scalar: typing.Optional[builtins.bool] = None, is_real: typing.Optional[builtins.bool] = None, is_integer: typing.Optional[builtins.bool] = None, is_positive: typing.Optional[builtins.bool] = None, tags: typing.Optional[typing.Sequence[builtins.str]] = None, aliases: typing.Optional[typing.Sequence[builtins.str]] = None, normalization: typing.Optional[symbolica.core.Transformer | typing.Callable[[symbolica.core.Expression], symbolica.core.Expression]] = None, print: typing.Optional[dict[str, str] | symbolica.core.Print | typing.Callable[..., symbolica.core.Print | str | None]] = None, derivative: typing.Optional[typing.Any] = None, series: typing.Optional[typing.Any] = None, eval: typing.Optional[typing.Any] = None, data: typing.Optional[_ScalarInput | str | dict | list | bytes] = None) -> TensorName:
         r"""
         Register a tensor function name.
 
@@ -7771,7 +7773,7 @@ class TensorName:
         normalization : Transformer or callable, optional
             Normalize a newly constructed call. A callable receives an Expression
             and returns its normalized Expression; tensor interfaces must remain valid.
-        print : dict of str to str or callable, optional
+        print : dict of str to str, Print, or callable, optional
             A mapping with keys "plain", "latex", "typst", or "mathml" changes just the
             displayed tensor name. Plain, LaTeX and Typst values are bounded display
             text without math delimiters, for example {"typst": "overline(J)"}.
@@ -7780,8 +7782,17 @@ class TensorName:
             Notation is process-local and is not saved with expressions. Equal
             re-registration succeeds; conflicting notation raises ValueError.
             Spenso adds arguments and indices.
+            A ``symbolica.Print`` template replaces the complete display in every
+            output mode. Its argument numbers address the arguments of the call; a
+            call without a selected argument uses Symbolica's ordinary notation.
             A callable uses Symbolica's print callback convention and replaces
-            the complete display; returning None selects the standard display.
+            the complete display. It may return a ``Print`` template or a string;
+            returning None selects the standard display. It receives
+            ``(expression, **settings)``, or ``(expression, ctx)`` with a
+            ``symbolica.PrintContext`` when its second parameter is named ``ctx`` or
+            ``context``. ``ctx.has_role(name)`` tells whether the tensor is shown inside
+            "spenso::trace", "spenso::chain", "spenso::dot", "spenso::slash" or
+            "spenso::braket" notation.
         derivative, series, eval : callable, optional
             Symbolica callbacks for differentiation, series expansion, and numerical
             evaluation. Their arguments and results follow ``symbolica.S``.
@@ -7802,7 +7813,7 @@ class TensorName:
         1
         """
     @staticmethod
-    def vector(name: builtins.str, *, is_symmetric: typing.Optional[builtins.bool] = None, is_antisymmetric: typing.Optional[builtins.bool] = None, is_cyclesymmetric: typing.Optional[builtins.bool] = None, is_linear: typing.Optional[builtins.bool] = None, is_flat: typing.Optional[builtins.bool] = None, is_scalar: typing.Optional[builtins.bool] = None, is_real: typing.Optional[builtins.bool] = None, is_integer: typing.Optional[builtins.bool] = None, is_positive: typing.Optional[builtins.bool] = None, tags: typing.Optional[typing.Sequence[builtins.str]] = None, aliases: typing.Optional[typing.Sequence[builtins.str]] = None, normalization: typing.Optional[symbolica.core.Transformer | typing.Callable[[symbolica.core.Expression], symbolica.core.Expression]] = None, print: typing.Optional[dict[str, str] | typing.Callable[..., str | None]] = None, derivative: typing.Optional[typing.Any] = None, series: typing.Optional[typing.Any] = None, eval: typing.Optional[typing.Any] = None, data: typing.Optional[_ScalarInput | str | dict | list | bytes] = None) -> TensorName:
+    def vector(name: builtins.str, *, is_symmetric: typing.Optional[builtins.bool] = None, is_antisymmetric: typing.Optional[builtins.bool] = None, is_cyclesymmetric: typing.Optional[builtins.bool] = None, is_linear: typing.Optional[builtins.bool] = None, is_flat: typing.Optional[builtins.bool] = None, is_scalar: typing.Optional[builtins.bool] = None, is_real: typing.Optional[builtins.bool] = None, is_integer: typing.Optional[builtins.bool] = None, is_positive: typing.Optional[builtins.bool] = None, tags: typing.Optional[typing.Sequence[builtins.str]] = None, aliases: typing.Optional[typing.Sequence[builtins.str]] = None, normalization: typing.Optional[symbolica.core.Transformer | typing.Callable[[symbolica.core.Expression], symbolica.core.Expression]] = None, print: typing.Optional[dict[str, str] | symbolica.core.Print | typing.Callable[..., symbolica.core.Print | str | None]] = None, derivative: typing.Optional[typing.Any] = None, series: typing.Optional[typing.Any] = None, eval: typing.Optional[typing.Any] = None, data: typing.Optional[_ScalarInput | str | dict | list | bytes] = None) -> TensorName:
         r"""
         Register a tensor function with exactly one axis.
 
@@ -7832,7 +7843,7 @@ class TensorName:
         normalization : Transformer or callable, optional
             Normalize a newly constructed call. A callable receives an Expression
             and returns its normalized Expression; tensor interfaces must remain valid.
-        print : dict of str to str or callable, optional
+        print : dict of str to str, Print, or callable, optional
             A mapping with keys "plain", "latex", "typst", or "mathml" changes just the
             displayed tensor name. Plain, LaTeX and Typst values are bounded display
             text without math delimiters, for example {"typst": "overline(J)"}.
@@ -7841,8 +7852,17 @@ class TensorName:
             Notation is process-local and is not saved with expressions. Equal
             re-registration succeeds; conflicting notation raises ValueError.
             Spenso adds arguments and indices.
+            A ``symbolica.Print`` template replaces the complete display in every
+            output mode. Its argument numbers address the arguments of the call; a
+            call without a selected argument uses Symbolica's ordinary notation.
             A callable uses Symbolica's print callback convention and replaces
-            the complete display; returning None selects the standard display.
+            the complete display. It may return a ``Print`` template or a string;
+            returning None selects the standard display. It receives
+            ``(expression, **settings)``, or ``(expression, ctx)`` with a
+            ``symbolica.PrintContext`` when its second parameter is named ``ctx`` or
+            ``context``. ``ctx.has_role(name)`` tells whether the tensor is shown inside
+            "spenso::trace", "spenso::chain", "spenso::dot", "spenso::slash" or
+            "spenso::braket" notation.
         derivative, series, eval : callable, optional
             Symbolica callbacks for differentiation, series expansion, and numerical
             evaluation. Their arguments and results follow ``symbolica.S``.

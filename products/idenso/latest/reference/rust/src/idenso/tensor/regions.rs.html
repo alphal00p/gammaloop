@@ -269,8 +269,8 @@
 <a href=#268 id=268 data-nosnippet>268</a>                                mapped_arguments = <span class="prelude-val">Some</span>(children);
 <a href=#269 id=269 data-nosnippet>269</a>                                expression
 <a href=#270 id=270 data-nosnippet>270</a>                            }
-<a href=#271 id=271 data-nosnippet>271</a>                            AtomView::Add(<span class="kw">_</span>) =&gt; Atom::add_many(children),
-<a href=#272 id=272 data-nosnippet>272</a>                            AtomView::Mul(<span class="kw">_</span>) =&gt; Atom::mul_many(children),
+<a href=#271 id=271 data-nosnippet>271</a>                            AtomView::Add(<span class="kw">_</span>) =&gt; Atom::sum(children),
+<a href=#272 id=272 data-nosnippet>272</a>                            AtomView::Mul(<span class="kw">_</span>) =&gt; Atom::product(children),
 <a href=#273 id=273 data-nosnippet>273</a>                            AtomView::Pow(<span class="kw">_</span>) =&gt; {
 <a href=#274 id=274 data-nosnippet>274</a>                                <span class="kw">let </span><span class="kw-2">mut </span>children = children.into_iter();
 <a href=#275 id=275 data-nosnippet>275</a>                                <span class="kw">let </span>base = children.next().expect(<span class="string">"a power has a base"</span>);
@@ -2281,7 +2281,7 @@
 <a href=#2280 id=2280 data-nosnippet>2280</a>            })
 <a href=#2281 id=2281 data-nosnippet>2281</a>            .collect();
 <a href=#2282 id=2282 data-nosnippet>2282</a>        <span class="kw">let </span>first_boundary = Arc::clone(sources[<span class="number">0</span>].interface.as_ref().unwrap());
-<a href=#2283 id=2283 data-nosnippet>2283</a>        <span class="kw">let </span>input = Atom::mul_many(<span class="kw-2">&amp;</span>factors);
+<a href=#2283 id=2283 data-nosnippet>2283</a>        <span class="kw">let </span>input = Atom::product(<span class="kw-2">&amp;</span>factors);
 <a href=#2284 id=2284 data-nosnippet>2284</a>        INDEXED_KEYS.with(|count| count.set(<span class="number">0</span>));
 <a href=#2285 id=2285 data-nosnippet>2285</a>        REGION_PROBES.with(|count| count.set(<span class="number">0</span>));
 <a href=#2286 id=2286 data-nosnippet>2286</a>        <span class="kw">let </span><span class="kw-2">mut </span>product = AdmittedInterfaces::from_region(input.as_view(), scalar);
@@ -2322,7 +2322,7 @@
 <a href=#2321 id=2321 data-nosnippet>2321</a>                ))
 <a href=#2322 id=2322 data-nosnippet>2322</a>            })
 <a href=#2323 id=2323 data-nosnippet>2323</a>            .collect();
-<a href=#2324 id=2324 data-nosnippet>2324</a>        <span class="kw">let </span>large_input = Atom::mul_many(<span class="kw-2">&amp;</span>large_factors);
+<a href=#2324 id=2324 data-nosnippet>2324</a>        <span class="kw">let </span>large_input = Atom::product(<span class="kw-2">&amp;</span>large_factors);
 <a href=#2325 id=2325 data-nosnippet>2325</a>        INDEXED_KEYS.with(|count| count.set(<span class="number">0</span>));
 <a href=#2326 id=2326 data-nosnippet>2326</a>        REGION_PROBES.with(|count| count.set(<span class="number">0</span>));
 <a href=#2327 id=2327 data-nosnippet>2327</a>        <span class="kw">let </span><span class="kw-2">mut </span>large_product =
@@ -2487,7 +2487,7 @@
 <a href=#2486 id=2486 data-nosnippet>2486</a>    </span><span class="kw">fn </span>successive_producer_roots_share_a_large_scalar_spectator() {
 <a href=#2487 id=2487 data-nosnippet>2487</a>        test_support::test_initialize();
 <a href=#2488 id=2488 data-nosnippet>2488</a>        <span class="kw">let </span>head = <span class="macro">symbol!</span>(<span class="string">"regional_key_large_scalar"</span>; Scalar);
-<a href=#2489 id=2489 data-nosnippet>2489</a>        <span class="kw">let </span>spectator = Atom::add_many((<span class="number">0</span>..<span class="number">2048</span>).map(|index| <span class="macro">function!</span>(head, index)));
+<a href=#2489 id=2489 data-nosnippet>2489</a>        <span class="kw">let </span>spectator = Atom::sum((<span class="number">0</span>..<span class="number">2048</span>).map(|index| <span class="macro">function!</span>(head, index)));
 <a href=#2490 id=2490 data-nosnippet>2490</a>        <span class="kw">let </span><span class="kw-2">mut </span>tensor = SymbolicTensor::infer(spectator.clone()).unwrap();
 <a href=#2491 id=2491 data-nosnippet>2491</a>        <span class="kw">let </span>initial = tensor.proofs.admitted_interfaces.get().unwrap().storage();
 <a href=#2492 id=2492 data-nosnippet>2492</a>        <span class="kw">let </span>repetitions = <span class="number">48</span>;
@@ -3085,127 +3085,126 @@
 <a href=#3084 id=3084 data-nosnippet>3084</a>        </span>);
 <a href=#3085 id=3085 data-nosnippet>3085</a>        <span class="kw">let </span>contracted = routed.contract(Default::default()).unwrap();
 <a href=#3086 id=3086 data-nosnippet>3086</a>        <span class="macro">assert!</span>(contracted.is_scalar());
-<a href=#3087 id=3087 data-nosnippet>3087</a>        <span class="kw">let </span>expected = Atom::add_many(
-<a href=#3088 id=3088 data-nosnippet>3088</a>            [q, r, s].map(|head| <span class="macro">g!</span>(<span class="macro">function!</span>(head, <span class="macro">mink!</span>(<span class="number">4</span>)), <span class="macro">function!</span>(p, <span class="macro">mink!</span>(<span class="number">4</span>)))),
-<a href=#3089 id=3089 data-nosnippet>3089</a>        );
-<a href=#3090 id=3090 data-nosnippet>3090</a>        <span class="macro">assert_eq!</span>(contracted.expression(), <span class="kw-2">&amp;</span>expected);
-<a href=#3091 id=3091 data-nosnippet>3091</a>        <span class="macro">assert_eq!</span>(contracted.contract(Default::default()).unwrap(), contracted);
-<a href=#3092 id=3092 data-nosnippet>3092</a>    }
-<a href=#3093 id=3093 data-nosnippet>3093</a>
-<a href=#3094 id=3094 data-nosnippet>3094</a>    <span class="attr">#[test]
-<a href=#3095 id=3095 data-nosnippet>3095</a>    </span><span class="kw">fn </span>mapped_regions_follow_the_single_payload_normalization() {
-<a href=#3096 id=3096 data-nosnippet>3096</a>        test_support::test_initialize();
-<a href=#3097 id=3097 data-nosnippet>3097</a>        <span class="kw">let </span>calls = Arc::new(AtomicUsize::new(<span class="number">0</span>));
-<a href=#3098 id=3098 data-nosnippet>3098</a>        <span class="kw">let </span>observed = Arc::clone(<span class="kw-2">&amp;</span>calls);
-<a href=#3099 id=3099 data-nosnippet>3099</a>        <span class="kw">let </span>head = <span class="macro">tensor_symbol!</span>(
-<a href=#3100 id=3100 data-nosnippet>3100</a>            <span class="string">"regional_map_callback"</span>,
-<a href=#3101 id=3101 data-nosnippet>3101</a>            norm = <span class="kw">move </span>|<span class="kw">_</span>, <span class="kw">_</span>| {
-<a href=#3102 id=3102 data-nosnippet>3102</a>                observed.fetch_add(<span class="number">1</span>, Ordering::Relaxed);
-<a href=#3103 id=3103 data-nosnippet>3103</a>            }
-<a href=#3104 id=3104 data-nosnippet>3104</a>        );
-<a href=#3105 id=3105 data-nosnippet>3105</a>        <span class="kw">let </span>x = <span class="macro">symbol!</span>(<span class="string">"regional_map_x"</span>);
-<a href=#3106 id=3106 data-nosnippet>3106</a>        <span class="kw">let </span>y = <span class="macro">symbol!</span>(<span class="string">"regional_map_y"</span>);
-<a href=#3107 id=3107 data-nosnippet>3107</a>        <span class="kw">let </span>source =
-<a href=#3108 id=3108 data-nosnippet>3108</a>            SymbolicTensor::infer(Atom::num(<span class="number">2</span>) * <span class="macro">function!</span>(head, Atom::var(x), <span class="macro">mink!</span>(<span class="number">4</span>, <span class="number">71807</span>)))
-<a href=#3109 id=3109 data-nosnippet>3109</a>                .unwrap();
-<a href=#3110 id=3110 data-nosnippet>3110</a>        calls.store(<span class="number">0</span>, Ordering::Relaxed);
-<a href=#3111 id=3111 data-nosnippet>3111</a>        <span class="kw">let </span>expected = source.expression.replace_map(|node, <span class="kw">_</span>, output| {
-<a href=#3112 id=3112 data-nosnippet>3112</a>            <span class="kw">if </span><span class="macro">matches!</span>(node, AtomView::Var(variable) <span class="kw">if </span>variable.get_symbol() == x) {
-<a href=#3113 id=3113 data-nosnippet>3113</a>                <span class="kw-2">**</span>output = Atom::var(y);
-<a href=#3114 id=3114 data-nosnippet>3114</a>            }
-<a href=#3115 id=3115 data-nosnippet>3115</a>        });
-<a href=#3116 id=3116 data-nosnippet>3116</a>        <span class="kw">let </span>expected_calls = calls.load(Ordering::Relaxed);
-<a href=#3117 id=3117 data-nosnippet>3117</a>        <span class="macro">assert_eq!</span>(expected_calls, <span class="number">1</span>);
-<a href=#3118 id=3118 data-nosnippet>3118</a>        calls.store(<span class="number">0</span>, Ordering::Relaxed);
-<a href=#3119 id=3119 data-nosnippet>3119</a>        <span class="kw">let </span>(expression, proofs) = source
-<a href=#3120 id=3120 data-nosnippet>3120</a>            .map_admitted_expression(
-<a href=#3121 id=3121 data-nosnippet>3121</a>                |node| {
-<a href=#3122 id=3122 data-nosnippet>3122</a>                    <span class="prelude-val">Ok</span>(
-<a href=#3123 id=3123 data-nosnippet>3123</a>                        <span class="macro">matches!</span>(node, AtomView::Var(variable) <span class="kw">if </span>variable.get_symbol() == x)
-<a href=#3124 id=3124 data-nosnippet>3124</a>                            .then(|| Atom::var(y)),
-<a href=#3125 id=3125 data-nosnippet>3125</a>                    )
-<a href=#3126 id=3126 data-nosnippet>3126</a>                },
-<a href=#3127 id=3127 data-nosnippet>3127</a>                |interface| <span class="prelude-val">Ok</span>(interface.clone()),
-<a href=#3128 id=3128 data-nosnippet>3128</a>            )
-<a href=#3129 id=3129 data-nosnippet>3129</a>            .unwrap();
-<a href=#3130 id=3130 data-nosnippet>3130</a>        <span class="macro">assert_eq!</span>(expression, expected);
-<a href=#3131 id=3131 data-nosnippet>3131</a>        <span class="macro">assert_eq!</span>(calls.load(Ordering::Relaxed), expected_calls);
-<a href=#3132 id=3132 data-nosnippet>3132</a>        <span class="macro">assert_eq!</span>(
-<a href=#3133 id=3133 data-nosnippet>3133</a>            proofs.admitted_interface(expression.as_view()),
-<a href=#3134 id=3134 data-nosnippet>3134</a>            <span class="prelude-val">Some</span>(source.structure.clone())
-<a href=#3135 id=3135 data-nosnippet>3135</a>        );
-<a href=#3136 id=3136 data-nosnippet>3136</a>    }
-<a href=#3137 id=3137 data-nosnippet>3137</a>
-<a href=#3138 id=3138 data-nosnippet>3138</a>    <span class="attr">#[test]
-<a href=#3139 id=3139 data-nosnippet>3139</a>    </span><span class="kw">fn </span>bottom_up_sign_flip_collapse_does_not_remap_child_twice() {
-<a href=#3140 id=3140 data-nosnippet>3140</a>        test_support::test_initialize();
-<a href=#3141 id=3141 data-nosnippet>3141</a>        <span class="kw">let </span>q = SPENSO_TAG.rank_one_tensor_symbol(<span class="string">"regional_sign_flip_q"</span>);
-<a href=#3142 id=3142 data-nosnippet>3142</a>        <span class="kw">let </span>port = <span class="macro">mink!</span>(<span class="number">4</span>, <span class="number">71808</span>);
-<a href=#3143 id=3143 data-nosnippet>3143</a>        <span class="kw">let </span>source = SymbolicTensor::infer(-<span class="macro">function!</span>(q, Atom::num(<span class="number">0</span>), <span class="kw-2">&amp;</span>port)).unwrap();
-<a href=#3144 id=3144 data-nosnippet>3144</a>        <span class="kw">let </span><span class="kw-2">mut </span>calls = <span class="number">0usize</span>;
-<a href=#3145 id=3145 data-nosnippet>3145</a>        <span class="kw">let </span>mapped = source
-<a href=#3146 id=3146 data-nosnippet>3146</a>            .map_produced_expression(<span class="kw-2">&amp;</span>HashMap::new(), |node| {
-<a href=#3147 id=3147 data-nosnippet>3147</a>                <span class="kw">let </span>AtomView::Fun(function) = node <span class="kw">else </span>{
-<a href=#3148 id=3148 data-nosnippet>3148</a>                    <span class="kw">return </span><span class="prelude-val">Ok</span>::&lt;<span class="kw">_</span>, TensorInferenceError&gt;(<span class="prelude-val">None</span>);
-<a href=#3149 id=3149 data-nosnippet>3149</a>                };
-<a href=#3150 id=3150 data-nosnippet>3150</a>                <span class="kw">if </span>function.get_symbol() != q {
-<a href=#3151 id=3151 data-nosnippet>3151</a>                    <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
-<a href=#3152 id=3152 data-nosnippet>3152</a>                }
-<a href=#3153 id=3153 data-nosnippet>3153</a>                calls += <span class="number">1</span>;
-<a href=#3154 id=3154 data-nosnippet>3154</a>                <span class="kw">let </span><span class="kw-2">mut </span>args = function.iter();
-<a href=#3155 id=3155 data-nosnippet>3155</a>                <span class="kw">let </span>id = usize::try_from(args.next().unwrap()).unwrap();
-<a href=#3156 id=3156 data-nosnippet>3156</a>                <span class="kw">let </span>rest = args.collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
-<a href=#3157 id=3157 data-nosnippet>3157</a>                <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(
-<a href=#3158 id=3158 data-nosnippet>3158</a>                    -FunctionBuilder::new(q)
-<a href=#3159 id=3159 data-nosnippet>3159</a>                        .add_arg((id + <span class="number">1</span>) <span class="kw">as </span>i64)
-<a href=#3160 id=3160 data-nosnippet>3160</a>                        .add_args(rest)
-<a href=#3161 id=3161 data-nosnippet>3161</a>                        .finish(),
-<a href=#3162 id=3162 data-nosnippet>3162</a>                ))
-<a href=#3163 id=3163 data-nosnippet>3163</a>            })
-<a href=#3164 id=3164 data-nosnippet>3164</a>            .unwrap();
-<a href=#3165 id=3165 data-nosnippet>3165</a>        <span class="macro">assert_eq!</span>(calls, <span class="number">1</span>);
-<a href=#3166 id=3166 data-nosnippet>3166</a>        <span class="macro">assert_eq!</span>(mapped.expression(), <span class="kw-2">&amp;</span><span class="macro">function!</span>(q, Atom::num(<span class="number">1</span>), <span class="kw-2">&amp;</span>port));
-<a href=#3167 id=3167 data-nosnippet>3167</a>        <span class="macro">assert_eq!</span>(mapped.structure(), source.structure());
-<a href=#3168 id=3168 data-nosnippet>3168</a>
-<a href=#3169 id=3169 data-nosnippet>3169</a>        <span class="comment">// Newly computed scalar results from arithmetic still invoke the
-<a href=#3170 id=3170 data-nosnippet>3170</a>        // bottom-up callback once at the rebuilt root.
-<a href=#3171 id=3171 data-nosnippet>3171</a>        </span><span class="kw">let </span>x = <span class="macro">symbol!</span>(<span class="string">"regional_sum_scalar_x"</span>);
-<a href=#3172 id=3172 data-nosnippet>3172</a>        <span class="kw">let </span>y = <span class="macro">symbol!</span>(<span class="string">"regional_sum_scalar_y"</span>);
-<a href=#3173 id=3173 data-nosnippet>3173</a>        <span class="kw">let </span>sum = SymbolicTensor::infer(Atom::var(x) + Atom::var(y)).unwrap();
-<a href=#3174 id=3174 data-nosnippet>3174</a>        <span class="kw">let </span>mapped_sum = sum
-<a href=#3175 id=3175 data-nosnippet>3175</a>            .map_produced_expression(<span class="kw-2">&amp;</span>HashMap::new(), |node| <span class="kw">match </span>node {
-<a href=#3176 id=3176 data-nosnippet>3176</a>                AtomView::Var(variable) <span class="kw">if </span>variable.get_symbol() == x =&gt; {
-<a href=#3177 id=3177 data-nosnippet>3177</a>                    <span class="prelude-val">Ok</span>::&lt;<span class="kw">_</span>, TensorInferenceError&gt;(<span class="prelude-val">Some</span>(Atom::num(<span class="number">2</span>)))
-<a href=#3178 id=3178 data-nosnippet>3178</a>                }
-<a href=#3179 id=3179 data-nosnippet>3179</a>                AtomView::Var(variable) <span class="kw">if </span>variable.get_symbol() == y =&gt; <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(Atom::num(<span class="number">3</span>))),
-<a href=#3180 id=3180 data-nosnippet>3180</a>                node <span class="kw">if </span>node == Atom::num(<span class="number">5</span>).as_view() =&gt; <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(Atom::num(<span class="number">7</span>))),
-<a href=#3181 id=3181 data-nosnippet>3181</a>                <span class="kw">_ </span>=&gt; <span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>),
-<a href=#3182 id=3182 data-nosnippet>3182</a>            })
-<a href=#3183 id=3183 data-nosnippet>3183</a>            .unwrap();
-<a href=#3184 id=3184 data-nosnippet>3184</a>        <span class="macro">assert_eq!</span>(mapped_sum.expression(), <span class="kw-2">&amp;</span>Atom::num(<span class="number">7</span>));
-<a href=#3185 id=3185 data-nosnippet>3185</a>    }
-<a href=#3186 id=3186 data-nosnippet>3186</a>
-<a href=#3187 id=3187 data-nosnippet>3187</a>    <span class="attr">#[test]
-<a href=#3188 id=3188 data-nosnippet>3188</a>    </span><span class="kw">fn </span>small_source_projection_preserves_precedence_and_numeric_exponents() {
-<a href=#3189 id=3189 data-nosnippet>3189</a>        <span class="kw">let </span>a = Atom::var(<span class="macro">symbol!</span>(<span class="string">"small_proj_a"</span>));
-<a href=#3190 id=3190 data-nosnippet>3190</a>        <span class="kw">let </span>b = Atom::var(<span class="macro">symbol!</span>(<span class="string">"small_proj_b"</span>));
-<a href=#3191 id=3191 data-nosnippet>3191</a>        <span class="kw">let </span>square = a.pow(Atom::num(<span class="number">2</span>));
-<a href=#3192 id=3192 data-nosnippet>3192</a>        <span class="kw">let </span>product = <span class="kw-2">&amp;</span>square * <span class="kw-2">&amp;</span>b;
-<a href=#3193 id=3193 data-nosnippet>3193</a>        <span class="kw">let </span>scalar = PartialStructure::from_logical_slots([]);
-<a href=#3194 id=3194 data-nosnippet>3194</a>        <span class="kw">let </span>alt = PartialStructure::from_logical_slots([ExtendibleReps::MINKOWSKI
-<a href=#3195 id=3195 data-nosnippet>3195</a>            .new_rep(<span class="number">4</span>)
-<a href=#3196 id=3196 data-nosnippet>3196</a>            .cast()
-<a href=#3197 id=3197 data-nosnippet>3197</a>            .slot(PartialIndex::Explicit(AbstractIndex::Normal(<span class="number">71809</span>)))]);
-<a href=#3198 id=3198 data-nosnippet>3198</a>        <span class="kw">let </span><span class="kw-2">mut </span>first = AdmittedInterfaces::from_region(square.as_view(), scalar.clone());
-<a href=#3199 id=3199 data-nosnippet>3199</a>        first.insert(Atom::num(<span class="number">2</span>).as_view(), scalar.clone());
-<a href=#3200 id=3200 data-nosnippet>3200</a>        <span class="kw">let </span><span class="kw-2">mut </span>second = AdmittedInterfaces::from_region(b.as_view(), scalar.clone());
-<a href=#3201 id=3201 data-nosnippet>3201</a>        second.insert(square.as_view(), alt.clone());
-<a href=#3202 id=3202 data-nosnippet>3202</a>        second.insert(Atom::num(<span class="number">2</span>).as_view(), alt);
-<a href=#3203 id=3203 data-nosnippet>3203</a>        <span class="kw">let </span><span class="kw-2">mut </span>projected = AdmittedInterfaces::from_region(product.as_view(), scalar.clone());
-<a href=#3204 id=3204 data-nosnippet>3204</a>        projected.project(<span class="kw-2">&amp;</span>[Arc::new(first), Arc::new(second)], <span class="kw-2">&amp;</span>[]);
-<a href=#3205 id=3205 data-nosnippet>3205</a>        <span class="macro">assert_eq!</span>(projected.get(square.as_view()), <span class="prelude-val">Some</span>(scalar.clone()));
-<a href=#3206 id=3206 data-nosnippet>3206</a>        <span class="macro">assert_eq!</span>(projected.get(b.as_view()), <span class="prelude-val">Some</span>(scalar.clone()));
-<a href=#3207 id=3207 data-nosnippet>3207</a>        <span class="macro">assert_eq!</span>(projected.get(Atom::num(<span class="number">2</span>).as_view()), <span class="prelude-val">Some</span>(scalar));
-<a href=#3208 id=3208 data-nosnippet>3208</a>    }
-<a href=#3209 id=3209 data-nosnippet>3209</a>}
+<a href=#3087 id=3087 data-nosnippet>3087</a>        <span class="kw">let </span>expected =
+<a href=#3088 id=3088 data-nosnippet>3088</a>            Atom::sum([q, r, s].map(|head| <span class="macro">g!</span>(<span class="macro">function!</span>(head, <span class="macro">mink!</span>(<span class="number">4</span>)), <span class="macro">function!</span>(p, <span class="macro">mink!</span>(<span class="number">4</span>)))));
+<a href=#3089 id=3089 data-nosnippet>3089</a>        <span class="macro">assert_eq!</span>(contracted.expression(), <span class="kw-2">&amp;</span>expected);
+<a href=#3090 id=3090 data-nosnippet>3090</a>        <span class="macro">assert_eq!</span>(contracted.contract(Default::default()).unwrap(), contracted);
+<a href=#3091 id=3091 data-nosnippet>3091</a>    }
+<a href=#3092 id=3092 data-nosnippet>3092</a>
+<a href=#3093 id=3093 data-nosnippet>3093</a>    <span class="attr">#[test]
+<a href=#3094 id=3094 data-nosnippet>3094</a>    </span><span class="kw">fn </span>mapped_regions_follow_the_single_payload_normalization() {
+<a href=#3095 id=3095 data-nosnippet>3095</a>        test_support::test_initialize();
+<a href=#3096 id=3096 data-nosnippet>3096</a>        <span class="kw">let </span>calls = Arc::new(AtomicUsize::new(<span class="number">0</span>));
+<a href=#3097 id=3097 data-nosnippet>3097</a>        <span class="kw">let </span>observed = Arc::clone(<span class="kw-2">&amp;</span>calls);
+<a href=#3098 id=3098 data-nosnippet>3098</a>        <span class="kw">let </span>head = <span class="macro">tensor_symbol!</span>(
+<a href=#3099 id=3099 data-nosnippet>3099</a>            <span class="string">"regional_map_callback"</span>,
+<a href=#3100 id=3100 data-nosnippet>3100</a>            norm = <span class="kw">move </span>|<span class="kw">_</span>, <span class="kw">_</span>| {
+<a href=#3101 id=3101 data-nosnippet>3101</a>                observed.fetch_add(<span class="number">1</span>, Ordering::Relaxed);
+<a href=#3102 id=3102 data-nosnippet>3102</a>            }
+<a href=#3103 id=3103 data-nosnippet>3103</a>        );
+<a href=#3104 id=3104 data-nosnippet>3104</a>        <span class="kw">let </span>x = <span class="macro">symbol!</span>(<span class="string">"regional_map_x"</span>);
+<a href=#3105 id=3105 data-nosnippet>3105</a>        <span class="kw">let </span>y = <span class="macro">symbol!</span>(<span class="string">"regional_map_y"</span>);
+<a href=#3106 id=3106 data-nosnippet>3106</a>        <span class="kw">let </span>source =
+<a href=#3107 id=3107 data-nosnippet>3107</a>            SymbolicTensor::infer(Atom::num(<span class="number">2</span>) * <span class="macro">function!</span>(head, Atom::var(x), <span class="macro">mink!</span>(<span class="number">4</span>, <span class="number">71807</span>)))
+<a href=#3108 id=3108 data-nosnippet>3108</a>                .unwrap();
+<a href=#3109 id=3109 data-nosnippet>3109</a>        calls.store(<span class="number">0</span>, Ordering::Relaxed);
+<a href=#3110 id=3110 data-nosnippet>3110</a>        <span class="kw">let </span>expected = source.expression.replace_map(|node, <span class="kw">_</span>, output| {
+<a href=#3111 id=3111 data-nosnippet>3111</a>            <span class="kw">if </span><span class="macro">matches!</span>(node, AtomView::Var(variable) <span class="kw">if </span>variable.get_symbol() == x) {
+<a href=#3112 id=3112 data-nosnippet>3112</a>                <span class="kw-2">**</span>output = Atom::var(y);
+<a href=#3113 id=3113 data-nosnippet>3113</a>            }
+<a href=#3114 id=3114 data-nosnippet>3114</a>        });
+<a href=#3115 id=3115 data-nosnippet>3115</a>        <span class="kw">let </span>expected_calls = calls.load(Ordering::Relaxed);
+<a href=#3116 id=3116 data-nosnippet>3116</a>        <span class="macro">assert_eq!</span>(expected_calls, <span class="number">1</span>);
+<a href=#3117 id=3117 data-nosnippet>3117</a>        calls.store(<span class="number">0</span>, Ordering::Relaxed);
+<a href=#3118 id=3118 data-nosnippet>3118</a>        <span class="kw">let </span>(expression, proofs) = source
+<a href=#3119 id=3119 data-nosnippet>3119</a>            .map_admitted_expression(
+<a href=#3120 id=3120 data-nosnippet>3120</a>                |node| {
+<a href=#3121 id=3121 data-nosnippet>3121</a>                    <span class="prelude-val">Ok</span>(
+<a href=#3122 id=3122 data-nosnippet>3122</a>                        <span class="macro">matches!</span>(node, AtomView::Var(variable) <span class="kw">if </span>variable.get_symbol() == x)
+<a href=#3123 id=3123 data-nosnippet>3123</a>                            .then(|| Atom::var(y)),
+<a href=#3124 id=3124 data-nosnippet>3124</a>                    )
+<a href=#3125 id=3125 data-nosnippet>3125</a>                },
+<a href=#3126 id=3126 data-nosnippet>3126</a>                |interface| <span class="prelude-val">Ok</span>(interface.clone()),
+<a href=#3127 id=3127 data-nosnippet>3127</a>            )
+<a href=#3128 id=3128 data-nosnippet>3128</a>            .unwrap();
+<a href=#3129 id=3129 data-nosnippet>3129</a>        <span class="macro">assert_eq!</span>(expression, expected);
+<a href=#3130 id=3130 data-nosnippet>3130</a>        <span class="macro">assert_eq!</span>(calls.load(Ordering::Relaxed), expected_calls);
+<a href=#3131 id=3131 data-nosnippet>3131</a>        <span class="macro">assert_eq!</span>(
+<a href=#3132 id=3132 data-nosnippet>3132</a>            proofs.admitted_interface(expression.as_view()),
+<a href=#3133 id=3133 data-nosnippet>3133</a>            <span class="prelude-val">Some</span>(source.structure.clone())
+<a href=#3134 id=3134 data-nosnippet>3134</a>        );
+<a href=#3135 id=3135 data-nosnippet>3135</a>    }
+<a href=#3136 id=3136 data-nosnippet>3136</a>
+<a href=#3137 id=3137 data-nosnippet>3137</a>    <span class="attr">#[test]
+<a href=#3138 id=3138 data-nosnippet>3138</a>    </span><span class="kw">fn </span>bottom_up_sign_flip_collapse_does_not_remap_child_twice() {
+<a href=#3139 id=3139 data-nosnippet>3139</a>        test_support::test_initialize();
+<a href=#3140 id=3140 data-nosnippet>3140</a>        <span class="kw">let </span>q = SPENSO_TAG.rank_one_tensor_symbol(<span class="string">"regional_sign_flip_q"</span>);
+<a href=#3141 id=3141 data-nosnippet>3141</a>        <span class="kw">let </span>port = <span class="macro">mink!</span>(<span class="number">4</span>, <span class="number">71808</span>);
+<a href=#3142 id=3142 data-nosnippet>3142</a>        <span class="kw">let </span>source = SymbolicTensor::infer(-<span class="macro">function!</span>(q, Atom::num(<span class="number">0</span>), <span class="kw-2">&amp;</span>port)).unwrap();
+<a href=#3143 id=3143 data-nosnippet>3143</a>        <span class="kw">let </span><span class="kw-2">mut </span>calls = <span class="number">0usize</span>;
+<a href=#3144 id=3144 data-nosnippet>3144</a>        <span class="kw">let </span>mapped = source
+<a href=#3145 id=3145 data-nosnippet>3145</a>            .map_produced_expression(<span class="kw-2">&amp;</span>HashMap::new(), |node| {
+<a href=#3146 id=3146 data-nosnippet>3146</a>                <span class="kw">let </span>AtomView::Fun(function) = node <span class="kw">else </span>{
+<a href=#3147 id=3147 data-nosnippet>3147</a>                    <span class="kw">return </span><span class="prelude-val">Ok</span>::&lt;<span class="kw">_</span>, TensorInferenceError&gt;(<span class="prelude-val">None</span>);
+<a href=#3148 id=3148 data-nosnippet>3148</a>                };
+<a href=#3149 id=3149 data-nosnippet>3149</a>                <span class="kw">if </span>function.get_symbol() != q {
+<a href=#3150 id=3150 data-nosnippet>3150</a>                    <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>);
+<a href=#3151 id=3151 data-nosnippet>3151</a>                }
+<a href=#3152 id=3152 data-nosnippet>3152</a>                calls += <span class="number">1</span>;
+<a href=#3153 id=3153 data-nosnippet>3153</a>                <span class="kw">let </span><span class="kw-2">mut </span>args = function.iter();
+<a href=#3154 id=3154 data-nosnippet>3154</a>                <span class="kw">let </span>id = usize::try_from(args.next().unwrap()).unwrap();
+<a href=#3155 id=3155 data-nosnippet>3155</a>                <span class="kw">let </span>rest = args.collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;();
+<a href=#3156 id=3156 data-nosnippet>3156</a>                <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(
+<a href=#3157 id=3157 data-nosnippet>3157</a>                    -FunctionBuilder::new(q)
+<a href=#3158 id=3158 data-nosnippet>3158</a>                        .add_arg((id + <span class="number">1</span>) <span class="kw">as </span>i64)
+<a href=#3159 id=3159 data-nosnippet>3159</a>                        .add_args(rest)
+<a href=#3160 id=3160 data-nosnippet>3160</a>                        .finish(),
+<a href=#3161 id=3161 data-nosnippet>3161</a>                ))
+<a href=#3162 id=3162 data-nosnippet>3162</a>            })
+<a href=#3163 id=3163 data-nosnippet>3163</a>            .unwrap();
+<a href=#3164 id=3164 data-nosnippet>3164</a>        <span class="macro">assert_eq!</span>(calls, <span class="number">1</span>);
+<a href=#3165 id=3165 data-nosnippet>3165</a>        <span class="macro">assert_eq!</span>(mapped.expression(), <span class="kw-2">&amp;</span><span class="macro">function!</span>(q, Atom::num(<span class="number">1</span>), <span class="kw-2">&amp;</span>port));
+<a href=#3166 id=3166 data-nosnippet>3166</a>        <span class="macro">assert_eq!</span>(mapped.structure(), source.structure());
+<a href=#3167 id=3167 data-nosnippet>3167</a>
+<a href=#3168 id=3168 data-nosnippet>3168</a>        <span class="comment">// Newly computed scalar results from arithmetic still invoke the
+<a href=#3169 id=3169 data-nosnippet>3169</a>        // bottom-up callback once at the rebuilt root.
+<a href=#3170 id=3170 data-nosnippet>3170</a>        </span><span class="kw">let </span>x = <span class="macro">symbol!</span>(<span class="string">"regional_sum_scalar_x"</span>);
+<a href=#3171 id=3171 data-nosnippet>3171</a>        <span class="kw">let </span>y = <span class="macro">symbol!</span>(<span class="string">"regional_sum_scalar_y"</span>);
+<a href=#3172 id=3172 data-nosnippet>3172</a>        <span class="kw">let </span>sum = SymbolicTensor::infer(Atom::var(x) + Atom::var(y)).unwrap();
+<a href=#3173 id=3173 data-nosnippet>3173</a>        <span class="kw">let </span>mapped_sum = sum
+<a href=#3174 id=3174 data-nosnippet>3174</a>            .map_produced_expression(<span class="kw-2">&amp;</span>HashMap::new(), |node| <span class="kw">match </span>node {
+<a href=#3175 id=3175 data-nosnippet>3175</a>                AtomView::Var(variable) <span class="kw">if </span>variable.get_symbol() == x =&gt; {
+<a href=#3176 id=3176 data-nosnippet>3176</a>                    <span class="prelude-val">Ok</span>::&lt;<span class="kw">_</span>, TensorInferenceError&gt;(<span class="prelude-val">Some</span>(Atom::num(<span class="number">2</span>)))
+<a href=#3177 id=3177 data-nosnippet>3177</a>                }
+<a href=#3178 id=3178 data-nosnippet>3178</a>                AtomView::Var(variable) <span class="kw">if </span>variable.get_symbol() == y =&gt; <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(Atom::num(<span class="number">3</span>))),
+<a href=#3179 id=3179 data-nosnippet>3179</a>                node <span class="kw">if </span>node == Atom::num(<span class="number">5</span>).as_view() =&gt; <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(Atom::num(<span class="number">7</span>))),
+<a href=#3180 id=3180 data-nosnippet>3180</a>                <span class="kw">_ </span>=&gt; <span class="prelude-val">Ok</span>(<span class="prelude-val">None</span>),
+<a href=#3181 id=3181 data-nosnippet>3181</a>            })
+<a href=#3182 id=3182 data-nosnippet>3182</a>            .unwrap();
+<a href=#3183 id=3183 data-nosnippet>3183</a>        <span class="macro">assert_eq!</span>(mapped_sum.expression(), <span class="kw-2">&amp;</span>Atom::num(<span class="number">7</span>));
+<a href=#3184 id=3184 data-nosnippet>3184</a>    }
+<a href=#3185 id=3185 data-nosnippet>3185</a>
+<a href=#3186 id=3186 data-nosnippet>3186</a>    <span class="attr">#[test]
+<a href=#3187 id=3187 data-nosnippet>3187</a>    </span><span class="kw">fn </span>small_source_projection_preserves_precedence_and_numeric_exponents() {
+<a href=#3188 id=3188 data-nosnippet>3188</a>        <span class="kw">let </span>a = Atom::var(<span class="macro">symbol!</span>(<span class="string">"small_proj_a"</span>));
+<a href=#3189 id=3189 data-nosnippet>3189</a>        <span class="kw">let </span>b = Atom::var(<span class="macro">symbol!</span>(<span class="string">"small_proj_b"</span>));
+<a href=#3190 id=3190 data-nosnippet>3190</a>        <span class="kw">let </span>square = a.pow(Atom::num(<span class="number">2</span>));
+<a href=#3191 id=3191 data-nosnippet>3191</a>        <span class="kw">let </span>product = <span class="kw-2">&amp;</span>square * <span class="kw-2">&amp;</span>b;
+<a href=#3192 id=3192 data-nosnippet>3192</a>        <span class="kw">let </span>scalar = PartialStructure::from_logical_slots([]);
+<a href=#3193 id=3193 data-nosnippet>3193</a>        <span class="kw">let </span>alt = PartialStructure::from_logical_slots([ExtendibleReps::MINKOWSKI
+<a href=#3194 id=3194 data-nosnippet>3194</a>            .new_rep(<span class="number">4</span>)
+<a href=#3195 id=3195 data-nosnippet>3195</a>            .cast()
+<a href=#3196 id=3196 data-nosnippet>3196</a>            .slot(PartialIndex::Explicit(AbstractIndex::Normal(<span class="number">71809</span>)))]);
+<a href=#3197 id=3197 data-nosnippet>3197</a>        <span class="kw">let </span><span class="kw-2">mut </span>first = AdmittedInterfaces::from_region(square.as_view(), scalar.clone());
+<a href=#3198 id=3198 data-nosnippet>3198</a>        first.insert(Atom::num(<span class="number">2</span>).as_view(), scalar.clone());
+<a href=#3199 id=3199 data-nosnippet>3199</a>        <span class="kw">let </span><span class="kw-2">mut </span>second = AdmittedInterfaces::from_region(b.as_view(), scalar.clone());
+<a href=#3200 id=3200 data-nosnippet>3200</a>        second.insert(square.as_view(), alt.clone());
+<a href=#3201 id=3201 data-nosnippet>3201</a>        second.insert(Atom::num(<span class="number">2</span>).as_view(), alt);
+<a href=#3202 id=3202 data-nosnippet>3202</a>        <span class="kw">let </span><span class="kw-2">mut </span>projected = AdmittedInterfaces::from_region(product.as_view(), scalar.clone());
+<a href=#3203 id=3203 data-nosnippet>3203</a>        projected.project(<span class="kw-2">&amp;</span>[Arc::new(first), Arc::new(second)], <span class="kw-2">&amp;</span>[]);
+<a href=#3204 id=3204 data-nosnippet>3204</a>        <span class="macro">assert_eq!</span>(projected.get(square.as_view()), <span class="prelude-val">Some</span>(scalar.clone()));
+<a href=#3205 id=3205 data-nosnippet>3205</a>        <span class="macro">assert_eq!</span>(projected.get(b.as_view()), <span class="prelude-val">Some</span>(scalar.clone()));
+<a href=#3206 id=3206 data-nosnippet>3206</a>        <span class="macro">assert_eq!</span>(projected.get(Atom::num(<span class="number">2</span>).as_view()), <span class="prelude-val">Some</span>(scalar));
+<a href=#3207 id=3207 data-nosnippet>3207</a>    }
+<a href=#3208 id=3208 data-nosnippet>3208</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

@@ -1989,70 +1989,67 @@
 <a href=#1988 id=1988 data-nosnippet>1988</a>        <span class="kw">let </span>global = <span class="macro">symbolica::parse!</span>(<span class="string">"standalone_policy::global"</span>);
 <a href=#1989 id=1989 data-nosnippet>1989</a>        <span class="kw">let </span>alias = <span class="macro">symbolica::parse!</span>(<span class="string">"standalone_policy::alias(0)"</span>);
 <a href=#1990 id=1990 data-nosnippet>1990</a>        <span class="kw">let </span>function = <span class="macro">symbol!</span>(<span class="string">"standalone_policy::function"</span>);
-<a href=#1991 id=1991 data-nosnippet>1991</a>        <span class="kw">let </span>print = |atom: <span class="kw-2">&amp;</span>Atom| {
-<a href=#1992 id=1992 data-nosnippet>1992</a>            atom.printer(symbolica::printer::PrintOptions::file())
-<a href=#1993 id=1993 data-nosnippet>1993</a>                .to_string()
-<a href=#1994 id=1994 data-nosnippet>1994</a>        };
-<a href=#1995 id=1995 data-nosnippet>1995</a>        <span class="kw">for </span>tags <span class="kw">in </span>[Vec::new(), <span class="macro">vec!</span>[Atom::num(<span class="number">7</span>)]] {
-<a href=#1996 id=1996 data-nosnippet>1996</a>            <span class="kw">let </span>call = |argument: Atom| {
-<a href=#1997 id=1997 data-nosnippet>1997</a>                FunctionBuilder::new(function)
-<a href=#1998 id=1998 data-nosnippet>1998</a>                    .add_args(<span class="kw-2">&amp;</span>tags)
-<a href=#1999 id=1999 data-nosnippet>1999</a>                    .add_arg(argument)
-<a href=#2000 id=2000 data-nosnippet>2000</a>                    .finish()
-<a href=#2001 id=2001 data-nosnippet>2001</a>            };
-<a href=#2002 id=2002 data-nosnippet>2002</a>            <span class="kw">for </span>inlining <span class="kw">in </span>[InliningPolicy::Always, InliningPolicy::Never] {
-<a href=#2003 id=2003 data-nosnippet>2003</a>                <span class="kw">let </span>entries: Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt; = <span class="macro">vec!</span>[
-<a href=#2004 id=2004 data-nosnippet>2004</a>                    (
-<a href=#2005 id=2005 data-nosnippet>2005</a>                        print(<span class="kw-2">&amp;</span>alias),
-<a href=#2006 id=2006 data-nosnippet>2006</a>                        print(<span class="kw-2">&amp;</span>x.pow(<span class="number">2</span>)),
-<a href=#2007 id=2007 data-nosnippet>2007</a>                        <span class="macro">vec!</span>[<span class="string">"0"</span>.into()],
-<a href=#2008 id=2008 data-nosnippet>2008</a>                        <span class="macro">vec!</span>[],
-<a href=#2009 id=2009 data-nosnippet>2009</a>                        InliningPolicy::Always,
-<a href=#2010 id=2010 data-nosnippet>2010</a>                        <span class="bool-val">true</span>,
-<a href=#2011 id=2011 data-nosnippet>2011</a>                    ),
-<a href=#2012 id=2012 data-nosnippet>2012</a>                    (
-<a href=#2013 id=2013 data-nosnippet>2013</a>                        print(<span class="kw-2">&amp;</span>call(x.clone())),
-<a href=#2014 id=2014 data-nosnippet>2014</a>                        print(<span class="kw-2">&amp;</span>(<span class="kw-2">&amp;</span>alias + <span class="kw-2">&amp;</span>global)),
-<a href=#2015 id=2015 data-nosnippet>2015</a>                        tags.iter().map(print).collect(),
-<a href=#2016 id=2016 data-nosnippet>2016</a>                        <span class="macro">vec!</span>[print(<span class="kw-2">&amp;</span>x)],
-<a href=#2017 id=2017 data-nosnippet>2017</a>                        inlining,
-<a href=#2018 id=2018 data-nosnippet>2018</a>                        <span class="bool-val">false</span>,
-<a href=#2019 id=2019 data-nosnippet>2019</a>                    ),
-<a href=#2020 id=2020 data-nosnippet>2020</a>                ];
-<a href=#2021 id=2021 data-nosnippet>2021</a>                <span class="kw">let </span>json = serde_json::to_vec(<span class="kw-2">&amp;</span>entries)<span class="question-mark">?</span>;
-<a href=#2022 id=2022 data-nosnippet>2022</a>                <span class="kw">let </span>parsed: Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt; = serde_json::from_slice(<span class="kw-2">&amp;</span>json)<span class="question-mark">?</span>;
-<a href=#2023 id=2023 data-nosnippet>2023</a>                <span class="kw">let </span>bytes = bincode::encode_to_vec(<span class="kw-2">&amp;</span>parsed, bincode::config::standard())<span class="question-mark">?</span>;
-<a href=#2024 id=2024 data-nosnippet>2024</a>                <span class="kw">let </span>(restored, consumed): (Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt;, <span class="kw">_</span>) =
-<a href=#2025 id=2025 data-nosnippet>2025</a>                    bincode::decode_from_slice(<span class="kw-2">&amp;</span>bytes, bincode::config::standard())<span class="question-mark">?</span>;
-<a href=#2026 id=2026 data-nosnippet>2026</a>                <span class="macro">assert_eq!</span>(consumed, bytes.len());
-<a href=#2027 id=2027 data-nosnippet>2027</a>                <span class="macro">assert_eq!</span>(restored, entries);
-<a href=#2028 id=2028 data-nosnippet>2028</a>                <span class="kw">let </span><span class="kw-2">mut </span>parsed = parse_fn_map_entries(<span class="kw-2">&amp;</span>restored, <span class="kw-2">&amp;</span>StateMap::default())<span class="question-mark">?</span>;
-<a href=#2029 id=2029 data-nosnippet>2029</a>                parsed.extend(parsed.clone()); <span class="comment">// Graph and evaluator metadata overlap.
-<a href=#2030 id=2030 data-nosnippet>2030</a>                </span><span class="kw">let </span>(replacements, all_replacements, fn_map) = apply_fn_map_entries(parsed)<span class="question-mark">?</span>;
-<a href=#2031 id=2031 data-nosnippet>2031</a>                <span class="kw">let </span>root = call(Atom::num(<span class="number">2</span>)) + call(Atom::num(<span class="number">3</span>));
-<a href=#2032 id=2032 data-nosnippet>2032</a>                <span class="macro">assert_eq!</span>(root.replace_multiple(<span class="kw-2">&amp;</span>replacements), root);
-<a href=#2033 id=2033 data-nosnippet>2033</a>                <span class="kw">if </span>inlining == InliningPolicy::Never {
-<a href=#2034 id=2034 data-nosnippet>2034</a>                    <span class="macro">assert_eq!</span>(root.replace_multiple(<span class="kw-2">&amp;</span>all_replacements), root);
-<a href=#2035 id=2035 data-nosnippet>2035</a>                }
-<a href=#2036 id=2036 data-nosnippet>2036</a>                <span class="kw">let </span><span class="kw-2">mut </span>evaluator = root
-<a href=#2037 id=2037 data-nosnippet>2037</a>                    .replace_multiple(<span class="kw-2">&amp;</span>replacements)
-<a href=#2038 id=2038 data-nosnippet>2038</a>                    .evaluator(<span class="kw-2">&amp;</span>[global.clone(), x.clone()])
-<a href=#2039 id=2039 data-nosnippet>2039</a>                    .function_map(fn_map)
-<a href=#2040 id=2040 data-nosnippet>2040</a>                    .horner_iterations(<span class="number">1</span>)
-<a href=#2041 id=2041 data-nosnippet>2041</a>                    .build()
-<a href=#2042 id=2042 data-nosnippet>2042</a>                    .map_err(|error| <span class="macro">eyre!</span>(error))<span class="question-mark">?
-<a href=#2043 id=2043 data-nosnippet>2043</a>                    </span>.map_coeff(<span class="kw-2">&amp;</span>|c| Complex::new(c.re.to_f64(), c.im.to_f64()));
-<a href=#2044 id=2044 data-nosnippet>2044</a>                <span class="macro">assert_eq!</span>(
-<a href=#2045 id=2045 data-nosnippet>2045</a>                    evaluator.export_instructions().sub_evaluators.len(),
-<a href=#2046 id=2046 data-nosnippet>2046</a>                    usize::from(inlining == InliningPolicy::Never)
-<a href=#2047 id=2047 data-nosnippet>2047</a>                );
-<a href=#2048 id=2048 data-nosnippet>2048</a>                <span class="macro">assert_eq!</span>(
-<a href=#2049 id=2049 data-nosnippet>2049</a>                    evaluator.evaluate_single(<span class="kw-2">&amp;</span>[Complex::new(<span class="number">10.0</span>, <span class="number">0.0</span>), Complex::new(<span class="number">11.0</span>, <span class="number">0.0</span>)]),
-<a href=#2050 id=2050 data-nosnippet>2050</a>                    Complex::new(<span class="number">33.0</span>, <span class="number">0.0</span>)
-<a href=#2051 id=2051 data-nosnippet>2051</a>                );
-<a href=#2052 id=2052 data-nosnippet>2052</a>            }
-<a href=#2053 id=2053 data-nosnippet>2053</a>        }
-<a href=#2054 id=2054 data-nosnippet>2054</a>        <span class="prelude-val">Ok</span>(())
-<a href=#2055 id=2055 data-nosnippet>2055</a>    }
-<a href=#2056 id=2056 data-nosnippet>2056</a>}
+<a href=#1991 id=1991 data-nosnippet>1991</a>        <span class="kw">let </span>print = |atom: <span class="kw-2">&amp;</span>Atom| atom.render().file().to_string();
+<a href=#1992 id=1992 data-nosnippet>1992</a>        <span class="kw">for </span>tags <span class="kw">in </span>[Vec::new(), <span class="macro">vec!</span>[Atom::num(<span class="number">7</span>)]] {
+<a href=#1993 id=1993 data-nosnippet>1993</a>            <span class="kw">let </span>call = |argument: Atom| {
+<a href=#1994 id=1994 data-nosnippet>1994</a>                FunctionBuilder::new(function)
+<a href=#1995 id=1995 data-nosnippet>1995</a>                    .add_args(<span class="kw-2">&amp;</span>tags)
+<a href=#1996 id=1996 data-nosnippet>1996</a>                    .add_arg(argument)
+<a href=#1997 id=1997 data-nosnippet>1997</a>                    .finish()
+<a href=#1998 id=1998 data-nosnippet>1998</a>            };
+<a href=#1999 id=1999 data-nosnippet>1999</a>            <span class="kw">for </span>inlining <span class="kw">in </span>[InliningPolicy::Always, InliningPolicy::Never] {
+<a href=#2000 id=2000 data-nosnippet>2000</a>                <span class="kw">let </span>entries: Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt; = <span class="macro">vec!</span>[
+<a href=#2001 id=2001 data-nosnippet>2001</a>                    (
+<a href=#2002 id=2002 data-nosnippet>2002</a>                        print(<span class="kw-2">&amp;</span>alias),
+<a href=#2003 id=2003 data-nosnippet>2003</a>                        print(<span class="kw-2">&amp;</span>x.pow(<span class="number">2</span>)),
+<a href=#2004 id=2004 data-nosnippet>2004</a>                        <span class="macro">vec!</span>[<span class="string">"0"</span>.into()],
+<a href=#2005 id=2005 data-nosnippet>2005</a>                        <span class="macro">vec!</span>[],
+<a href=#2006 id=2006 data-nosnippet>2006</a>                        InliningPolicy::Always,
+<a href=#2007 id=2007 data-nosnippet>2007</a>                        <span class="bool-val">true</span>,
+<a href=#2008 id=2008 data-nosnippet>2008</a>                    ),
+<a href=#2009 id=2009 data-nosnippet>2009</a>                    (
+<a href=#2010 id=2010 data-nosnippet>2010</a>                        print(<span class="kw-2">&amp;</span>call(x.clone())),
+<a href=#2011 id=2011 data-nosnippet>2011</a>                        print(<span class="kw-2">&amp;</span>(<span class="kw-2">&amp;</span>alias + <span class="kw-2">&amp;</span>global)),
+<a href=#2012 id=2012 data-nosnippet>2012</a>                        tags.iter().map(print).collect(),
+<a href=#2013 id=2013 data-nosnippet>2013</a>                        <span class="macro">vec!</span>[print(<span class="kw-2">&amp;</span>x)],
+<a href=#2014 id=2014 data-nosnippet>2014</a>                        inlining,
+<a href=#2015 id=2015 data-nosnippet>2015</a>                        <span class="bool-val">false</span>,
+<a href=#2016 id=2016 data-nosnippet>2016</a>                    ),
+<a href=#2017 id=2017 data-nosnippet>2017</a>                ];
+<a href=#2018 id=2018 data-nosnippet>2018</a>                <span class="kw">let </span>json = serde_json::to_vec(<span class="kw-2">&amp;</span>entries)<span class="question-mark">?</span>;
+<a href=#2019 id=2019 data-nosnippet>2019</a>                <span class="kw">let </span>parsed: Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt; = serde_json::from_slice(<span class="kw-2">&amp;</span>json)<span class="question-mark">?</span>;
+<a href=#2020 id=2020 data-nosnippet>2020</a>                <span class="kw">let </span>bytes = bincode::encode_to_vec(<span class="kw-2">&amp;</span>parsed, bincode::config::standard())<span class="question-mark">?</span>;
+<a href=#2021 id=2021 data-nosnippet>2021</a>                <span class="kw">let </span>(restored, consumed): (Vec&lt;SerializedFnMapEntry&lt;String&gt;&gt;, <span class="kw">_</span>) =
+<a href=#2022 id=2022 data-nosnippet>2022</a>                    bincode::decode_from_slice(<span class="kw-2">&amp;</span>bytes, bincode::config::standard())<span class="question-mark">?</span>;
+<a href=#2023 id=2023 data-nosnippet>2023</a>                <span class="macro">assert_eq!</span>(consumed, bytes.len());
+<a href=#2024 id=2024 data-nosnippet>2024</a>                <span class="macro">assert_eq!</span>(restored, entries);
+<a href=#2025 id=2025 data-nosnippet>2025</a>                <span class="kw">let </span><span class="kw-2">mut </span>parsed = parse_fn_map_entries(<span class="kw-2">&amp;</span>restored, <span class="kw-2">&amp;</span>StateMap::default())<span class="question-mark">?</span>;
+<a href=#2026 id=2026 data-nosnippet>2026</a>                parsed.extend(parsed.clone()); <span class="comment">// Graph and evaluator metadata overlap.
+<a href=#2027 id=2027 data-nosnippet>2027</a>                </span><span class="kw">let </span>(replacements, all_replacements, fn_map) = apply_fn_map_entries(parsed)<span class="question-mark">?</span>;
+<a href=#2028 id=2028 data-nosnippet>2028</a>                <span class="kw">let </span>root = call(Atom::num(<span class="number">2</span>)) + call(Atom::num(<span class="number">3</span>));
+<a href=#2029 id=2029 data-nosnippet>2029</a>                <span class="macro">assert_eq!</span>(root.replace_multiple(<span class="kw-2">&amp;</span>replacements), root);
+<a href=#2030 id=2030 data-nosnippet>2030</a>                <span class="kw">if </span>inlining == InliningPolicy::Never {
+<a href=#2031 id=2031 data-nosnippet>2031</a>                    <span class="macro">assert_eq!</span>(root.replace_multiple(<span class="kw-2">&amp;</span>all_replacements), root);
+<a href=#2032 id=2032 data-nosnippet>2032</a>                }
+<a href=#2033 id=2033 data-nosnippet>2033</a>                <span class="kw">let </span><span class="kw-2">mut </span>evaluator = root
+<a href=#2034 id=2034 data-nosnippet>2034</a>                    .replace_multiple(<span class="kw-2">&amp;</span>replacements)
+<a href=#2035 id=2035 data-nosnippet>2035</a>                    .evaluator(<span class="kw-2">&amp;</span>[global.clone(), x.clone()])
+<a href=#2036 id=2036 data-nosnippet>2036</a>                    .function_map(fn_map)
+<a href=#2037 id=2037 data-nosnippet>2037</a>                    .horner_iterations(<span class="number">1</span>)
+<a href=#2038 id=2038 data-nosnippet>2038</a>                    .build()
+<a href=#2039 id=2039 data-nosnippet>2039</a>                    .map_err(|error| <span class="macro">eyre!</span>(error))<span class="question-mark">?
+<a href=#2040 id=2040 data-nosnippet>2040</a>                    </span>.map_coeff(<span class="kw-2">&amp;</span>|c| Complex::new(c.re.to_f64(), c.im.to_f64()));
+<a href=#2041 id=2041 data-nosnippet>2041</a>                <span class="macro">assert_eq!</span>(
+<a href=#2042 id=2042 data-nosnippet>2042</a>                    evaluator.export_instructions().sub_evaluators.len(),
+<a href=#2043 id=2043 data-nosnippet>2043</a>                    usize::from(inlining == InliningPolicy::Never)
+<a href=#2044 id=2044 data-nosnippet>2044</a>                );
+<a href=#2045 id=2045 data-nosnippet>2045</a>                <span class="macro">assert_eq!</span>(
+<a href=#2046 id=2046 data-nosnippet>2046</a>                    evaluator.evaluate_single(<span class="kw-2">&amp;</span>[Complex::new(<span class="number">10.0</span>, <span class="number">0.0</span>), Complex::new(<span class="number">11.0</span>, <span class="number">0.0</span>)]),
+<a href=#2047 id=2047 data-nosnippet>2047</a>                    Complex::new(<span class="number">33.0</span>, <span class="number">0.0</span>)
+<a href=#2048 id=2048 data-nosnippet>2048</a>                );
+<a href=#2049 id=2049 data-nosnippet>2049</a>            }
+<a href=#2050 id=2050 data-nosnippet>2050</a>        }
+<a href=#2051 id=2051 data-nosnippet>2051</a>        <span class="prelude-val">Ok</span>(())
+<a href=#2052 id=2052 data-nosnippet>2052</a>    }
+<a href=#2053 id=2053 data-nosnippet>2053</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

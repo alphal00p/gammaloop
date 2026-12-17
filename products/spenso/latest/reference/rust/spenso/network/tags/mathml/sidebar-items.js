@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["ExportError"],"fn":["expression","fragment","render","scalar_label","set_scalar_label","validate_options"]};
+window.SIDEBAR_ITEMS = {"enum":["ExportError"],"fn":["expression","fragment","render","scalar_label_fragment","set_scalar_label","validate_options"]};

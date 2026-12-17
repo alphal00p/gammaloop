@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["external_momentum","loop_momentum","momentum"]};
+window.SIDEBAR_ITEMS = {"fn":["external_momentum","labelled_tensor_print","labelled_tensor_print_without_open_ports","loop_momentum","momentum"]};

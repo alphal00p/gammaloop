@@ -392,7 +392,7 @@
 <a href=#391 id=391 data-nosnippet>391</a>                    .next()
 <a href=#392 id=392 data-nosnippet>392</a>                    .expect(<span class="string">"single atom exists"</span>)
 <a href=#393 id=393 data-nosnippet>393</a>                    .to_owned(),
-<a href=#394 id=394 data-nosnippet>394</a>                <span class="kw">_ </span>=&gt; Atom::add_many(<span class="kw-2">&amp;</span>atoms),
+<a href=#394 id=394 data-nosnippet>394</a>                <span class="kw">_ </span>=&gt; Atom::sum(<span class="kw-2">&amp;</span>atoms),
 <a href=#395 id=395 data-nosnippet>395</a>            };
 <a href=#396 id=396 data-nosnippet>396</a>            (!atom.as_view().is_zero()).then_some((index, atom))
 <a href=#397 id=397 data-nosnippet>397</a>        };
@@ -1345,7 +1345,7 @@
 <a href=#1344 id=1344 data-nosnippet>1344</a>                    .next()
 <a href=#1345 id=1345 data-nosnippet>1345</a>                    .expect(<span class="string">"single grouped atom exists"</span>)
 <a href=#1346 id=1346 data-nosnippet>1346</a>                    .to_owned(),
-<a href=#1347 id=1347 data-nosnippet>1347</a>                <span class="kw">_ </span>=&gt; Atom::add_many(<span class="kw-2">&amp;</span>atoms),
+<a href=#1347 id=1347 data-nosnippet>1347</a>                <span class="kw">_ </span>=&gt; Atom::sum(<span class="kw-2">&amp;</span>atoms),
 <a href=#1348 id=1348 data-nosnippet>1348</a>            };
 <a href=#1349 id=1349 data-nosnippet>1349</a>            <span class="kw">if </span>left_negative {
 <a href=#1350 id=1350 data-nosnippet>1350</a>                contribution = -contribution;
@@ -1390,7 +1390,7 @@
 <a href=#1389 id=1389 data-nosnippet>1389</a>                    .into_iter()
 <a href=#1390 id=1390 data-nosnippet>1390</a>                    .next()
 <a href=#1391 id=1391 data-nosnippet>1391</a>                    .expect(<span class="string">"single grouped atom exists"</span>),
-<a href=#1392 id=1392 data-nosnippet>1392</a>                <span class="kw">_ </span>=&gt; Atom::add_many(<span class="kw-2">&amp;</span>atoms),
+<a href=#1392 id=1392 data-nosnippet>1392</a>                <span class="kw">_ </span>=&gt; Atom::sum(<span class="kw-2">&amp;</span>atoms),
 <a href=#1393 id=1393 data-nosnippet>1393</a>            };
 <a href=#1394 id=1394 data-nosnippet>1394</a>            <span class="kw">if </span>left_negative {
 <a href=#1395 id=1395 data-nosnippet>1395</a>                contribution = -contribution;
@@ -1437,7 +1437,7 @@
 <a href=#1436 id=1436 data-nosnippet>1436</a>            <span class="kw">let </span>atom = <span class="kw">match </span>atoms.len() {
 <a href=#1437 id=1437 data-nosnippet>1437</a>                <span class="number">0 </span>=&gt; Atom::Zero,
 <a href=#1438 id=1438 data-nosnippet>1438</a>                <span class="number">1 </span>=&gt; atoms.into_iter().next().expect(<span class="string">"single output atom exists"</span>),
-<a href=#1439 id=1439 data-nosnippet>1439</a>                <span class="kw">_ </span>=&gt; Atom::add_many(<span class="kw-2">&amp;</span>atoms),
+<a href=#1439 id=1439 data-nosnippet>1439</a>                <span class="kw">_ </span>=&gt; Atom::sum(<span class="kw-2">&amp;</span>atoms),
 <a href=#1440 id=1440 data-nosnippet>1440</a>            };
 <a href=#1441 id=1441 data-nosnippet>1441</a>            (!atom.as_view().is_zero()).then_some((flat_index, atom))
 <a href=#1442 id=1442 data-nosnippet>1442</a>        };
@@ -4316,7 +4316,7 @@
 <a href=#4315 id=4315 data-nosnippet>4315</a>            );
 <a href=#4316 id=4316 data-nosnippet>4316</a>        }
 <a href=#4317 id=4317 data-nosnippet>4317</a>
-<a href=#4318 id=4318 data-nosnippet>4318</a>        <span class="kw">let </span>result = Atom::add_many(atoms);
+<a href=#4318 id=4318 data-nosnippet>4318</a>        <span class="kw">let </span>result = Atom::sum(atoms);
 <a href=#4319 id=4319 data-nosnippet>4319</a>        <span class="kw">if </span>profile::verbose()
 <a href=#4320 id=4320 data-nosnippet>4320</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(start) = start
 <a href=#4321 id=4321 data-nosnippet>4321</a>        {

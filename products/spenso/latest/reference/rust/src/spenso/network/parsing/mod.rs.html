@@ -1677,7 +1677,7 @@
 <a href=#1676 id=1676 data-nosnippet>1676</a>                    <span class="kw">let </span>_span = profile::span(Timer::ScalarAddAccum);
 <a href=#1677 id=1677 data-nosnippet>1677</a>                    <span class="comment">// Count admitted terms, even though the batch sums them once.
 <a href=#1678 id=1678 data-nosnippet>1678</a>                    </span>profile::bump(Counter::ScalarAddAccum, scalar_terms.len() <span class="kw">as </span>u64);
-<a href=#1679 id=1679 data-nosnippet>1679</a>                    Atom::add_many(scalar_terms)
+<a href=#1679 id=1679 data-nosnippet>1679</a>                    Atom::sum(scalar_terms)
 <a href=#1680 id=1680 data-nosnippet>1680</a>                } <span class="kw">else </span>{
 <a href=#1681 id=1681 data-nosnippet>1681</a>                    <span class="kw">let </span><span class="kw-2">mut </span>scalars = Atom::Zero;
 <a href=#1682 id=1682 data-nosnippet>1682</a>                    <span class="kw">for </span>term <span class="kw">in </span>scalar_terms {

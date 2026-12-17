@@ -777,7 +777,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Choose tensor notation, index labels, and component presentation.\n\nParameters\n----------\ntensor_layout : str, default \"ports\"\n    Rich layout: \"ports\" places indices by tensor axes; \"schoonschip\"\n    uses compact contracted-vector notation; \"call\" uses function-call notation.\nshow_dimensions : bool, default False\n    Include representation dimensions in index notation and scalar invariants.\n    Invariants then show their degree and representation, such as C_2(F_3).\nparentheses : bool, default True\n    Include the optional grouping parentheses used by tensor notation.\ncommas : bool or None, default None\n    Show comma separators. None follows the layout: enabled for \"call\",\n    disabled otherwise.\nsymbol_scripts : bool, default True\n    Render index and component information using symbol scripts where supported.\nindex_gap : str, default \"0.08em\"\n    Spacing between rendered indices, as a finite length using\n    pt, mm, cm, in, em, or %.\nfactor_gap : str, default \"0.12em\"\n    Spacing between rendered factors, using the same length units as index_gap.\nindex_style : str, default \"alphabet\"\n    \"alphabet\" assigns representation-specific letters to generated indices;\n    \"graph\" shows graph identities; \"raw\" retains the original labels.\ncomponent_style : str, default \"superscript\"\n    Concrete component labels: \"superscript\" for A(x,7)^{0,1},\n    or \"array\" for A(x,7)[0,1]. Scalar arguments stay in parentheses.\ntensor_view : str, default \"interactive\"\n    Concrete-tensor HTML: \"interactive\" provides a component explorer with\n    a Memory grid / Matrix toggle; \"matrix\" selects static mathematical output.\n\ninvariant_style : {\"compact\", \"explicit\"}, default \"compact\"\n    Compact quadratic color notation uses C_F, C_A and T_R. Explicit\n    notation uses C_2(F), C_2(A) and I_2(F). Both use C_k(R), I_k(R)\n    and G_k(R, S) for higher invariants. show_dimensions adds the\n    dimension to each representation label and disables quadratic aliases.\n    Older scalar symbols have no representation dimension to display.\n\nReturns\n-------\nDisplaySettings\n    Immutable settings to pass to formatting methods.\n\nNotes\n-----\nThe tensor_view option affects concrete tensor HTML, not symbolic\nTensorExpression algebra or TensorNetwork graph rendering.\n\nExamples\n--------\n>>> from symbolica.community.tensor import DisplaySettings\n>>> settings = DisplaySettings(component_style=\"array\", tensor_view=\"matrix\")"
+                  "body": "Choose tensor notation, index labels, and component presentation.\n\nParameters\n----------\ntensor_layout : str, default \"ports\"\n    Rich layout: \"ports\" places indices by tensor axes; \"schoonschip\"\n    uses compact contracted-vector notation; \"call\" uses function-call notation.\nshow_dimensions : bool, default False\n    Include representation dimensions in index notation and scalar invariants.\n    Invariants then show their degree and representation, such as C_2(F_3).\nparentheses : bool, default True\n    Include the optional grouping parentheses used by tensor notation.\ncommas : bool or None, default None\n    Show comma separators. None follows the layout: enabled for \"call\",\n    disabled otherwise.\nsymbol_scripts : bool, default True\n    Render index and component information using symbol scripts where supported.\nindex_gap : str, default \"0.08em\"\n    Spacing between rendered indices, as a finite length using\n    pt, mm, cm, in, em, or %.\n    Tensor notation in HTML uses Symbolica's own spacing.\nfactor_gap : str, default \"0.12em\"\n    Spacing between rendered factors, using the same length units as index_gap.\n    Tensor notation in HTML uses Symbolica's own spacing.\nindex_style : str, default \"alphabet\"\n    \"alphabet\" assigns representation-specific letters to generated indices;\n    \"graph\" shows graph identities; \"raw\" retains the original labels.\ncomponent_style : str, default \"superscript\"\n    Concrete component labels: \"superscript\" for A(x,7)^{0,1},\n    or \"array\" for A(x,7)[0,1]. Scalar arguments stay in parentheses.\ntensor_view : str, default \"interactive\"\n    Concrete-tensor HTML: \"interactive\" provides a component explorer with\n    a Memory grid / Matrix toggle; \"matrix\" selects static mathematical output.\n\ninvariant_style : {\"compact\", \"explicit\"}, default \"compact\"\n    Compact quadratic color notation uses C_F, C_A and T_R. Explicit\n    notation uses C_2(F), C_2(A) and I_2(F). Both use C_k(R), I_k(R)\n    and G_k(R, S) for higher invariants. show_dimensions adds the\n    dimension to each representation label and disables quadratic aliases.\n    Older scalar symbols have no representation dimension to display.\n\nReturns\n-------\nDisplaySettings\n    Immutable settings to pass to formatting methods.\n\nNotes\n-----\nThe tensor_view option affects concrete tensor HTML, not symbolic\nTensorExpression algebra or TensorNetwork graph rendering.\n\nExamples\n--------\n>>> from symbolica.community.tensor import DisplaySettings\n>>> settings = DisplaySettings(component_style=\"array\", tensor_view=\"matrix\")"
                 },
                 "signature": "def __new__(cls, tensor_layout: Literal['ports', 'schoonschip', 'call'] = 'ports', show_dimensions: bool = False, parentheses: bool = True, commas: Optional[bool] = None, symbol_scripts: bool = True, index_gap: str = '0.08em', factor_gap: str = '0.12em', index_style: Literal['alphabet', 'graph', 'raw'] = 'alphabet', component_style: Literal['superscript', 'array'] = 'superscript', tensor_view: Literal['interactive', 'matrix'] = 'interactive', invariant_style: Literal['compact', 'explicit'] = 'compact') -> DisplaySettings:",
                 "default": null,
@@ -842,7 +842,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Spacing between rendered indices, as a finite length using pt, mm, cm, in, em, or %."
+                      "body": "Spacing between rendered indices, as a finite length using pt, mm, cm, in, em, or %. Tensor notation in HTML uses Symbolica's own spacing."
                     },
                     "signature": "str",
                     "default": "'0.08em'",
@@ -853,7 +853,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Spacing between rendered factors, using the same length units as index_gap."
+                      "body": "Spacing between rendered factors, using the same length units as index_gap. Tensor notation in HTML uses Symbolica's own spacing."
                     },
                     "signature": "str",
                     "default": "'0.12em'",
@@ -1026,7 +1026,7 @@
             "source": {
               "identifier": "spynso3::ExecutionMode",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 705,
+              "line": 707,
               "column": 1
             }
           },
@@ -1121,7 +1121,7 @@
             "source": {
               "identifier": "spynso3::ExecutionStatus",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 744,
+              "line": 746,
               "column": 1
             }
           },
@@ -1439,7 +1439,7 @@
             "source": {
               "identifier": "spynso3::FactorProjector",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 887,
+              "line": 889,
               "column": 1
             }
           },
@@ -1467,7 +1467,7 @@
             "source": {
               "identifier": "spynso3::NetworkToolingError",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1243,
+              "line": 1245,
               "column": 1
             }
           },
@@ -1698,7 +1698,7 @@
             "source": {
               "identifier": "spynso3::PortPattern",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1261,
+              "line": 1263,
               "column": 1
             }
           },
@@ -1771,7 +1771,7 @@
             "source": {
               "identifier": "spynso3::ReductionStatus",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1435,
+              "line": 1437,
               "column": 1
             }
           },
@@ -2330,7 +2330,7 @@
             "source": {
               "identifier": "spynso3::Representation",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1469,
+              "line": 1471,
               "column": 1
             }
           },
@@ -2473,7 +2473,7 @@
             "source": {
               "identifier": "spynso3::RepresentationName",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1978,
+              "line": 1980,
               "column": 1
             }
           },
@@ -2691,7 +2691,7 @@
             "source": {
               "identifier": "spynso3::Slot",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2102,
+              "line": 2104,
               "column": 1
             }
           },
@@ -2764,7 +2764,7 @@
             "source": {
               "identifier": "spynso3::SymbolicParallelism",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2267,
+              "line": 2269,
               "column": 1
             }
           },
@@ -4178,7 +4178,7 @@
             "source": {
               "identifier": "spynso3::Tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2299,
+              "line": 2301,
               "column": 1
             }
           },
@@ -4525,7 +4525,7 @@
             "source": {
               "identifier": "spynso3::TensorEvaluator",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 3778,
+              "line": 3780,
               "column": 1
             }
           },
@@ -7769,7 +7769,7 @@
             "source": {
               "identifier": "spynso3::TensorExpression",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 3846,
+              "line": 3848,
               "column": 1
             }
           },
@@ -7854,7 +7854,7 @@
             "source": {
               "identifier": "spynso3::TensorFunctionLibrary",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7167,
+              "line": 7169,
               "column": 1
             }
           },
@@ -8170,7 +8170,7 @@
             "source": {
               "identifier": "spynso3::TensorLibrary",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7238,
+              "line": 7240,
               "column": 1
             }
           },
@@ -8216,9 +8216,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Register a tensor function name.\n\nParameters\n----------\nname : str\n    Symbolica function name. Passing only a previously registered name\n    reuses its attributes and printers.\nrank : int, optional\n    None permits arbitrary rank. Only rank=1 is supported as a fixed rank;\n    it requires exactly one structural axis in each call.\nis_symmetric, is_antisymmetric, is_cyclesymmetric : bool, optional\n    Symmetry of the function arguments under all permutations, signed\n    permutations, or cyclic rotations. These affect scalar arguments as\n    well as index arguments. Repeated arguments in an antisymmetric call\n    make that call zero.\nis_linear : bool, optional\n    Distribute the function over sums in its arguments.\nis_flat : bool, optional\n    Flatten nested calls with the same head.\nis_scalar : bool, optional\n    Declare calls scalar for Symbolica's algebra. Do not use True for a\n    tensor head with free indices.\nis_real, is_integer, is_positive : bool, optional\n    Assumptions used by Symbolica for the registered symbol.\ntags : sequence of str, optional\n    Additional Symbolica tags; Spenso's required tags are included automatically.\naliases : sequence of str, optional\n    Additional names for the same Symbolica symbol.\nnormalization : Transformer or callable, optional\n    Normalize a newly constructed call. A callable receives an Expression\n    and returns its normalized Expression; tensor interfaces must remain valid.\nprint : dict of str to str or callable, optional\n    A mapping with keys \"plain\", \"latex\", \"typst\", or \"mathml\" changes just the\n    displayed tensor name. Plain, LaTeX and Typst values are bounded display\n    text without math delimiters, for example {\"typst\": \"overline(J)\"}.\n    MathML accepts a bounded presentation subset with validated attributes;\n    executable markup, namespaces and unknown entities raise ValueError.\n    Notation is process-local and is not saved with expressions. Equal\n    re-registration succeeds; conflicting notation raises ValueError.\n    Spenso adds arguments and indices.\n    A callable uses Symbolica's print callback convention and replaces\n    the complete display; returning None selects the standard display.\nderivative, series, eval : callable, optional\n    Symbolica callbacks for differentiation, series expansion, and numerical\n    evaluation. Their arguments and results follow ``symbolica.S``.\ndata : object, optional\n    Symbolica user data attached to the symbol, such as a dict, list, or bytes.\n\nReturns\n-------\nTensorName\n    A callable name for constructing symbolic tensors.\n\nExamples\n--------\n>>> from symbolica.community.tensor import TensorName, Representation\n>>> J = TensorName(\"Jbar\", print={\"typst\": \"overline(J)\"})\n>>> vector = J(Representation.euc(3))\n>>> vector.rank\n1"
+                  "body": "Register a tensor function name.\n\nParameters\n----------\nname : str\n    Symbolica function name. Passing only a previously registered name\n    reuses its attributes and printers.\nrank : int, optional\n    None permits arbitrary rank. Only rank=1 is supported as a fixed rank;\n    it requires exactly one structural axis in each call.\nis_symmetric, is_antisymmetric, is_cyclesymmetric : bool, optional\n    Symmetry of the function arguments under all permutations, signed\n    permutations, or cyclic rotations. These affect scalar arguments as\n    well as index arguments. Repeated arguments in an antisymmetric call\n    make that call zero.\nis_linear : bool, optional\n    Distribute the function over sums in its arguments.\nis_flat : bool, optional\n    Flatten nested calls with the same head.\nis_scalar : bool, optional\n    Declare calls scalar for Symbolica's algebra. Do not use True for a\n    tensor head with free indices.\nis_real, is_integer, is_positive : bool, optional\n    Assumptions used by Symbolica for the registered symbol.\ntags : sequence of str, optional\n    Additional Symbolica tags; Spenso's required tags are included automatically.\naliases : sequence of str, optional\n    Additional names for the same Symbolica symbol.\nnormalization : Transformer or callable, optional\n    Normalize a newly constructed call. A callable receives an Expression\n    and returns its normalized Expression; tensor interfaces must remain valid.\nprint : dict of str to str, Print, or callable, optional\n    A mapping with keys \"plain\", \"latex\", \"typst\", or \"mathml\" changes just the\n    displayed tensor name. Plain, LaTeX and Typst values are bounded display\n    text without math delimiters, for example {\"typst\": \"overline(J)\"}.\n    MathML accepts a bounded presentation subset with validated attributes;\n    executable markup, namespaces and unknown entities raise ValueError.\n    Notation is process-local and is not saved with expressions. Equal\n    re-registration succeeds; conflicting notation raises ValueError.\n    Spenso adds arguments and indices.\n    A ``symbolica.Print`` template replaces the complete display in every\n    output mode. Its argument numbers address the arguments of the call; a\n    call without a selected argument uses Symbolica's ordinary notation.\n    A callable uses Symbolica's print callback convention and replaces\n    the complete display. It may return a ``Print`` template or a string;\n    returning None selects the standard display. It receives\n    ``(expression, **settings)``, or ``(expression, ctx)`` with a\n    ``symbolica.PrintContext`` when its second parameter is named ``ctx`` or\n    ``context``. ``ctx.has_role(name)`` tells whether the tensor is shown inside\n    \"spenso::trace\", \"spenso::chain\", \"spenso::dot\", \"spenso::slash\" or\n    \"spenso::braket\" notation.\nderivative, series, eval : callable, optional\n    Symbolica callbacks for differentiation, series expansion, and numerical\n    evaluation. Their arguments and results follow ``symbolica.S``.\ndata : object, optional\n    Symbolica user data attached to the symbol, such as a dict, list, or bytes.\n\nReturns\n-------\nTensorName\n    A callable name for constructing symbolic tensors.\n\nExamples\n--------\n>>> from symbolica.community.tensor import TensorName, Representation\n>>> J = TensorName(\"Jbar\", print={\"typst\": \"overline(J)\"})\n>>> vector = J(Representation.euc(3))\n>>> vector.rank\n1"
                 },
-                "signature": "def __new__(cls, name: str, *, rank: Optional[int] = None, is_symmetric: Optional[bool] = None, is_antisymmetric: Optional[bool] = None, is_cyclesymmetric: Optional[bool] = None, is_linear: Optional[bool] = None, is_flat: Optional[bool] = None, is_scalar: Optional[bool] = None, is_real: Optional[bool] = None, is_integer: Optional[bool] = None, is_positive: Optional[bool] = None, tags: Optional[Sequence[str]] = None, aliases: Optional[Sequence[str]] = None, normalization: Optional[symbolica.core.Transformer | Callable[[symbolica.core.Expression], symbolica.core.Expression]] = None, print: Optional[dict[str, str] | Callable[..., str | None]] = None, derivative: Optional[Any] = None, series: Optional[Any] = None, eval: Optional[Any] = None, data: Optional[_ScalarInput | str | dict | list | bytes] = None) -> TensorName:",
+                "signature": "def __new__(cls, name: str, *, rank: Optional[int] = None, is_symmetric: Optional[bool] = None, is_antisymmetric: Optional[bool] = None, is_cyclesymmetric: Optional[bool] = None, is_linear: Optional[bool] = None, is_flat: Optional[bool] = None, is_scalar: Optional[bool] = None, is_real: Optional[bool] = None, is_integer: Optional[bool] = None, is_positive: Optional[bool] = None, tags: Optional[Sequence[str]] = None, aliases: Optional[Sequence[str]] = None, normalization: Optional[symbolica.core.Transformer | Callable[[symbolica.core.Expression], symbolica.core.Expression]] = None, print: Optional[dict[str, str] | symbolica.core.Print | Callable[..., symbolica.core.Print | str | None]] = None, derivative: Optional[Any] = None, series: Optional[Any] = None, eval: Optional[Any] = None, data: Optional[_ScalarInput | str | dict | list | bytes] = None) -> TensorName:",
                 "default": null,
                 "members": [
                   {
@@ -8380,9 +8380,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "A mapping with keys \"plain\", \"latex\", \"typst\", or \"mathml\" changes just the displayed tensor name. Plain, LaTeX and Typst values are bounded display text without math delimiters, for example {\"typst\": \"overline(J)\"}. MathML accepts a bounded presentation subset with validated attributes; executable markup, namespaces and unknown entities raise ValueError. Notation is process-local and is not saved with expressions. Equal re-registration succeeds; conflicting notation raises ValueError. Spenso adds arguments and indices. A callable uses Symbolica's print callback convention and replaces the complete display; returning None selects the standard display."
+                      "body": "A mapping with keys \"plain\", \"latex\", \"typst\", or \"mathml\" changes just the displayed tensor name. Plain, LaTeX and Typst values are bounded display text without math delimiters, for example {\"typst\": \"overline(J)\"}. MathML accepts a bounded presentation subset with validated attributes; executable markup, namespaces and unknown entities raise ValueError. Notation is process-local and is not saved with expressions. Equal re-registration succeeds; conflicting notation raises ValueError. Spenso adds arguments and indices. A ``symbolica.Print`` template replaces the complete display in every output mode. Its argument numbers address the arguments of the call; a call without a selected argument uses Symbolica's ordinary notation. A callable uses Symbolica's print callback convention and replaces the complete display. It may return a ``Print`` template or a string; returning None selects the standard display. It receives ``(expression, **settings)``, or ``(expression, ctx)`` with a ``symbolica.PrintContext`` when its second parameter is named ``ctx`` or ``context``. ``ctx.has_role(name)`` tells whether the tensor is shown inside \"spenso::trace\", \"spenso::chain\", \"spenso::dot\", \"spenso::slash\" or \"spenso::braket\" notation."
                     },
-                    "signature": "Optional[dict[str, str] | Callable[..., str | None]]",
+                    "signature": "Optional[dict[str, str] | symbolica.core.Print | Callable[..., symbolica.core.Print | str | None]]",
                     "default": "None",
                     "members": []
                   },
@@ -8437,9 +8437,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Register a tensor function with exactly one axis.\n\nParameters\n----------\nname : str\n    Symbolica function name. Passing only a previously registered name\n    reuses its attributes and printers.\nis_symmetric, is_antisymmetric, is_cyclesymmetric : bool, optional\n    Symmetry of the function arguments under all permutations, signed\n    permutations, or cyclic rotations. These affect scalar arguments as\n    well as index arguments. Repeated arguments in an antisymmetric call\n    make that call zero.\nis_linear : bool, optional\n    Distribute the function over sums in its arguments.\nis_flat : bool, optional\n    Flatten nested calls with the same head.\nis_scalar : bool, optional\n    Declare calls scalar for Symbolica's algebra. Do not use True for a\n    tensor head with free indices.\nis_real, is_integer, is_positive : bool, optional\n    Assumptions used by Symbolica for the registered symbol.\ntags : sequence of str, optional\n    Additional Symbolica tags; Spenso's required tags are included automatically.\naliases : sequence of str, optional\n    Additional names for the same Symbolica symbol.\nnormalization : Transformer or callable, optional\n    Normalize a newly constructed call. A callable receives an Expression\n    and returns its normalized Expression; tensor interfaces must remain valid.\nprint : dict of str to str or callable, optional\n    A mapping with keys \"plain\", \"latex\", \"typst\", or \"mathml\" changes just the\n    displayed tensor name. Plain, LaTeX and Typst values are bounded display\n    text without math delimiters, for example {\"typst\": \"overline(J)\"}.\n    MathML accepts a bounded presentation subset with validated attributes;\n    executable markup, namespaces and unknown entities raise ValueError.\n    Notation is process-local and is not saved with expressions. Equal\n    re-registration succeeds; conflicting notation raises ValueError.\n    Spenso adds arguments and indices.\n    A callable uses Symbolica's print callback convention and replaces\n    the complete display; returning None selects the standard display.\nderivative, series, eval : callable, optional\n    Symbolica callbacks for differentiation, series expansion, and numerical\n    evaluation. Their arguments and results follow ``symbolica.S``.\ndata : object, optional\n    Symbolica user data attached to the symbol, such as a dict, list, or bytes.\n\nReturns\n-------\nTensorName\n    A callable name for constructing symbolic tensors. Call it with typed slots to\n    build a TensorExpression. Calling to_expression() on the name gives a raw\n    Symbolica expression.\n\nExamples\n--------\n>>> from symbolica.community.tensor import TensorName, Representation\n>>> J = TensorName.vector(\"Jbar_vector\", print={\"typst\": \"overline(J)\"})\n>>> vector = J(Representation.euc(3))\n>>> vector.rank\n1\n>>> i = Representation.euc(3)(\"i\")\n>>> (J(i) * J(i)).contract().to_dots().rank\n0"
+                  "body": "Register a tensor function with exactly one axis.\n\nParameters\n----------\nname : str\n    Symbolica function name. Passing only a previously registered name\n    reuses its attributes and printers.\nis_symmetric, is_antisymmetric, is_cyclesymmetric : bool, optional\n    Symmetry of the function arguments under all permutations, signed\n    permutations, or cyclic rotations. These affect scalar arguments as\n    well as index arguments. Repeated arguments in an antisymmetric call\n    make that call zero.\nis_linear : bool, optional\n    Distribute the function over sums in its arguments.\nis_flat : bool, optional\n    Flatten nested calls with the same head.\nis_scalar : bool, optional\n    Declare calls scalar for Symbolica's algebra. Do not use True for a\n    tensor head with free indices.\nis_real, is_integer, is_positive : bool, optional\n    Assumptions used by Symbolica for the registered symbol.\ntags : sequence of str, optional\n    Additional Symbolica tags; Spenso's required tags are included automatically.\naliases : sequence of str, optional\n    Additional names for the same Symbolica symbol.\nnormalization : Transformer or callable, optional\n    Normalize a newly constructed call. A callable receives an Expression\n    and returns its normalized Expression; tensor interfaces must remain valid.\nprint : dict of str to str, Print, or callable, optional\n    A mapping with keys \"plain\", \"latex\", \"typst\", or \"mathml\" changes just the\n    displayed tensor name. Plain, LaTeX and Typst values are bounded display\n    text without math delimiters, for example {\"typst\": \"overline(J)\"}.\n    MathML accepts a bounded presentation subset with validated attributes;\n    executable markup, namespaces and unknown entities raise ValueError.\n    Notation is process-local and is not saved with expressions. Equal\n    re-registration succeeds; conflicting notation raises ValueError.\n    Spenso adds arguments and indices.\n    A ``symbolica.Print`` template replaces the complete display in every\n    output mode. Its argument numbers address the arguments of the call; a\n    call without a selected argument uses Symbolica's ordinary notation.\n    A callable uses Symbolica's print callback convention and replaces\n    the complete display. It may return a ``Print`` template or a string;\n    returning None selects the standard display. It receives\n    ``(expression, **settings)``, or ``(expression, ctx)`` with a\n    ``symbolica.PrintContext`` when its second parameter is named ``ctx`` or\n    ``context``. ``ctx.has_role(name)`` tells whether the tensor is shown inside\n    \"spenso::trace\", \"spenso::chain\", \"spenso::dot\", \"spenso::slash\" or\n    \"spenso::braket\" notation.\nderivative, series, eval : callable, optional\n    Symbolica callbacks for differentiation, series expansion, and numerical\n    evaluation. Their arguments and results follow ``symbolica.S``.\ndata : object, optional\n    Symbolica user data attached to the symbol, such as a dict, list, or bytes.\n\nReturns\n-------\nTensorName\n    A callable name for constructing symbolic tensors. Call it with typed slots to\n    build a TensorExpression. Calling to_expression() on the name gives a raw\n    Symbolica expression.\n\nExamples\n--------\n>>> from symbolica.community.tensor import TensorName, Representation\n>>> J = TensorName.vector(\"Jbar_vector\", print={\"typst\": \"overline(J)\"})\n>>> vector = J(Representation.euc(3))\n>>> vector.rank\n1\n>>> i = Representation.euc(3)(\"i\")\n>>> (J(i) * J(i)).contract().to_dots().rank\n0"
                 },
-                "signature": "def vector(name: str, *, is_symmetric: Optional[bool] = None, is_antisymmetric: Optional[bool] = None, is_cyclesymmetric: Optional[bool] = None, is_linear: Optional[bool] = None, is_flat: Optional[bool] = None, is_scalar: Optional[bool] = None, is_real: Optional[bool] = None, is_integer: Optional[bool] = None, is_positive: Optional[bool] = None, tags: Optional[Sequence[str]] = None, aliases: Optional[Sequence[str]] = None, normalization: Optional[symbolica.core.Transformer | Callable[[symbolica.core.Expression], symbolica.core.Expression]] = None, print: Optional[dict[str, str] | Callable[..., str | None]] = None, derivative: Optional[Any] = None, series: Optional[Any] = None, eval: Optional[Any] = None, data: Optional[_ScalarInput | str | dict | list | bytes] = None) -> TensorName:",
+                "signature": "def vector(name: str, *, is_symmetric: Optional[bool] = None, is_antisymmetric: Optional[bool] = None, is_cyclesymmetric: Optional[bool] = None, is_linear: Optional[bool] = None, is_flat: Optional[bool] = None, is_scalar: Optional[bool] = None, is_real: Optional[bool] = None, is_integer: Optional[bool] = None, is_positive: Optional[bool] = None, tags: Optional[Sequence[str]] = None, aliases: Optional[Sequence[str]] = None, normalization: Optional[symbolica.core.Transformer | Callable[[symbolica.core.Expression], symbolica.core.Expression]] = None, print: Optional[dict[str, str] | symbolica.core.Print | Callable[..., symbolica.core.Print | str | None]] = None, derivative: Optional[Any] = None, series: Optional[Any] = None, eval: Optional[Any] = None, data: Optional[_ScalarInput | str | dict | list | bytes] = None) -> TensorName:",
                 "default": null,
                 "members": [
                   {
@@ -8590,9 +8590,9 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "A mapping with keys \"plain\", \"latex\", \"typst\", or \"mathml\" changes just the displayed tensor name. Plain, LaTeX and Typst values are bounded display text without math delimiters, for example {\"typst\": \"overline(J)\"}. MathML accepts a bounded presentation subset with validated attributes; executable markup, namespaces and unknown entities raise ValueError. Notation is process-local and is not saved with expressions. Equal re-registration succeeds; conflicting notation raises ValueError. Spenso adds arguments and indices. A callable uses Symbolica's print callback convention and replaces the complete display; returning None selects the standard display."
+                      "body": "A mapping with keys \"plain\", \"latex\", \"typst\", or \"mathml\" changes just the displayed tensor name. Plain, LaTeX and Typst values are bounded display text without math delimiters, for example {\"typst\": \"overline(J)\"}. MathML accepts a bounded presentation subset with validated attributes; executable markup, namespaces and unknown entities raise ValueError. Notation is process-local and is not saved with expressions. Equal re-registration succeeds; conflicting notation raises ValueError. Spenso adds arguments and indices. A ``symbolica.Print`` template replaces the complete display in every output mode. Its argument numbers address the arguments of the call; a call without a selected argument uses Symbolica's ordinary notation. A callable uses Symbolica's print callback convention and replaces the complete display. It may return a ``Print`` template or a string; returning None selects the standard display. It receives ``(expression, **settings)``, or ``(expression, ctx)`` with a ``symbolica.PrintContext`` when its second parameter is named ``ctx`` or ``context``. ``ctx.has_role(name)`` tells whether the tensor is shown inside \"spenso::trace\", \"spenso::chain\", \"spenso::dot\", \"spenso::slash\" or \"spenso::braket\" notation."
                     },
-                    "signature": "Optional[dict[str, str] | Callable[..., str | None]]",
+                    "signature": "Optional[dict[str, str] | symbolica.core.Print | Callable[..., symbolica.core.Print | str | None]]",
                     "default": "None",
                     "members": []
                   },
@@ -8865,7 +8865,7 @@
             "source": {
               "identifier": "spynso3::TensorName",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7721,
+              "line": 7723,
               "column": 1
             }
           },
@@ -10224,7 +10224,7 @@
             "source": {
               "identifier": "spynso3::TensorNetwork",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 8235,
+              "line": 8255,
               "column": 1
             }
           },
@@ -11215,7 +11215,7 @@
             "source": {
               "identifier": "spynso3::TensorPattern",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 9743,
+              "line": 9763,
               "column": 1
             }
           },
@@ -11311,7 +11311,7 @@
             "source": {
               "identifier": "spynso3::TensorRule",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10345,
+              "line": 10365,
               "column": 1
             }
           },
@@ -11488,7 +11488,7 @@
             "source": {
               "identifier": "spynso3::TensorStructure",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10417,
+              "line": 10437,
               "column": 1
             }
           },
@@ -11516,7 +11516,7 @@
             "source": {
               "identifier": "spynso3::_AutoIndex",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10623,
+              "line": 10643,
               "column": 1
             }
           },
@@ -11544,7 +11544,7 @@
             "source": {
               "identifier": "spynso3::Nc",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10647,
+              "line": 10667,
               "column": 1
             }
           },
@@ -11572,7 +11572,7 @@
             "source": {
               "identifier": "spynso3::as_tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10662,
+              "line": 10682,
               "column": 1
             }
           },
@@ -11793,7 +11793,7 @@
             "source": {
               "identifier": "spynso3::chain",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10690,
+              "line": 10710,
               "column": 1
             }
           },
@@ -11924,7 +11924,7 @@
             "source": {
               "identifier": "spynso3::dot",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10826,
+              "line": 10846,
               "column": 1
             }
           },
@@ -11952,7 +11952,7 @@
             "source": {
               "identifier": "spynso3::format_tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10918,
+              "line": 10938,
               "column": 1
             }
           },
@@ -11980,7 +11980,7 @@
             "source": {
               "identifier": "spynso3::formatted",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10951,
+              "line": 10971,
               "column": 1
             }
           },
@@ -12008,7 +12008,7 @@
             "source": {
               "identifier": "spynso3::load_math_font",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10992,
+              "line": 11012,
               "column": 1
             }
           },
@@ -12036,7 +12036,7 @@
             "source": {
               "identifier": "spynso3::set_symbolica_rayon_enabled",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11016,
+              "line": 11036,
               "column": 1
             }
           },
@@ -12064,7 +12064,7 @@
             "source": {
               "identifier": "spynso3::to_html",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11042,
+              "line": 11062,
               "column": 1
             }
           },
@@ -12092,7 +12092,7 @@
             "source": {
               "identifier": "spynso3::to_svg",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11084,
+              "line": 11104,
               "column": 1
             }
           },
@@ -12120,7 +12120,7 @@
             "source": {
               "identifier": "spynso3::to_typst",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11126,
+              "line": 11146,
               "column": 1
             }
           },
@@ -12148,7 +12148,7 @@
             "source": {
               "identifier": "spynso3::to_typst_project",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11161,
+              "line": 11181,
               "column": 1
             }
           },
@@ -12325,7 +12325,7 @@
             "source": {
               "identifier": "spynso3::trace",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11202,
+              "line": 11222,
               "column": 1
             }
           }

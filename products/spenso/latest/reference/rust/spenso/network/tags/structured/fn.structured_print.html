@@ -1,0 +1,69 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Describe the tensor notation of one variable or call."><title>structured_print in spenso::network::tags::structured - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" crossorigin as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-1ed95124.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="spenso" data-themes="" data-resource-suffix="" data-rustdoc-version="1.98.1 (48a229cea 2026-09-01)" data-channel="1.98.1" data-search-js="search-9944d736.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer src="sidebar-items.js"></script><script defer src="../../../../static.files/main-417ebf0a.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-f7c3ffd8.css"></noscript><link rel="stylesheet" href="../../../../theme.css"><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc fn"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><div class="alphal00p-rustdoc-bar"><header class="portal-header site-header"><a class="portal-brand" href="../../../../../../../../../" aria-label="αLoop home"><img class="site-brand-logo site-brand-logo-light" src="../../../../../../assets/alphalooplogo-light.svg" alt="" aria-hidden="true"><img class="site-brand-logo site-brand-logo-dark" src="../../../../../../assets/alphalooplogo-dark.svg" alt="" aria-hidden="true"></a><nav class="portal-nav" id="portal-navigation" aria-label="Primary"><a href="../../../../../../../../../libraries/" aria-current="page">Documentation</a><a href="https://alphal00p.github.io/gammabench/ci-history/">Benchmarks</a><a href="../../../../../../../../../about/">About</a><a href="../../../../../../../../../people/">People</a><a href="../../../../../../../../../talks/">Talks</a><a href="../../../../../../../../../publications/">Publications</a></nav><div class="portal-header-actions"><button class="portal-search-button" type="button" data-search-open aria-label="Search all documentation" title="Search (⌘/Ctrl+K)"><span class="header-search-icon" aria-hidden="true"></span></button><button class="portal-theme-button" type="button" data-theme-toggle aria-label="Toggle color theme">◐</button><button class="portal-menu-button" type="button" data-portal-menu-toggle aria-controls="portal-navigation" aria-expanded="false" aria-label="Open site navigation"><span aria-hidden="true">☰</span></button></div></header></div>
+<rustdoc-topbar><h2><a href="#">structured_print</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../../../spenso/index.html">spenso</a><span class="version">0.6.0</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">structured_<wbr>print</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#limits" title="Limits">Limits</a></li><li><a href="#examples" title="Examples">Examples</a></li></ul></section><div id="rustdoc-modnav"><h2><a href="index.html">In spenso::<wbr>network::<wbr>tags::<wbr>structured</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../../index.html">spenso</a>::<wbr><a href="../../index.html">network</a>::<wbr><a href="../index.html">tags</a>::<wbr><a href="index.html">structured</a></div><h1>Function <span class="fn">structured_<wbr>print</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../../../src/spenso/network/tags/structured.rs.html#377-397">Source</a> </span></div><pre class="rust item-decl"><code>pub fn structured_print(
+    atom: AtomView&lt;'_&gt;,
+    options: &amp;RenderOptions,
+    context: &amp;<a class="struct" href="struct.StructuredPrintContext.html" title="struct spenso::network::tags::structured::StructuredPrintContext">StructuredPrintContext</a>&lt;'_&gt;,
+) -&gt; <a class="enum" href="https://doc.rust-lang.org/1.98.1/core/option/enum.Option.html" title="enum core::option::Option">Option</a>&lt;PrintOutput&gt;</code></pre><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Describe the tensor notation of one variable or call.</p>
+<p>Supports tensors and their component form, metrics, gamma matrices, vectors,
+dot products, chains, traces, ordered products, representations, slots and
+tagged indices. Vectors supplied to a port follow the <code>spenso.tensor_layout</code>
+option. Grouping within the surrounding expression is left to Symbolica, which
+knows the binding strength of the returned layout.</p>
+<p><code>None</code> keeps the ordinary printer, so this can be returned directly from
+<a><code>SymbolBuilder::with_print_output</code></a>
+or offered to a scoped MathML printer. It is returned for</p>
+<ul>
+<li>atoms without tensor notation, such as sums and ordinary functions,</li>
+<li>symbols whose own callback or static template owns their display, see
+<a href="../fn.tensor_has_custom_print.html" title="fn spenso::network::tags::tensor_has_custom_print"><code>tensor_has_custom_print</code></a>. With
+<a href="fn.scoped_options.html" title="fn spenso::network::tags::structured::scoped_options"><code>scoped_options</code></a>, Symbolica already asked that printer, so the atom is described,</li>
+<li>plain and LaTeX output without Spenso presentation settings, output that
+requests lossless floats, and an unknown <code>spenso.tensor_layout</code>, and</li>
+<li>calls that do not have the shape of their notation, such as a dot product
+of unrelated spaces.</li>
+</ul>
+<h2 id="limits"><a class="doc-anchor" href="#limits">§</a>Limits</h2>
+<p>Symbolica accepts up to 1024 nodes per template, which holds a few hundred
+indices. A larger tensor is shown as a call of its head, with its arguments in
+the requested order. When that does not fit either, or would drop index aliases
+or chain markers, the returned layout is one that Symbolica rejects. Ordinary
+output then falls back to the native call, while strict output such as
+[<code>Render::strict</code>] and
+<a><code>MathMlPage::check_prints</code></a>
+reports the <a><code>PrintRejection</code></a>.</p>
+<p>An interactive MathML page additionally limits the fixed markup of one template
+to 4096 bytes, which a complete export does not. Indices that print themselves
+cost little, but labels from a palette, a resolver or a registration are part of
+the template, so a tensor with a hundred of them exceeds that limit. The page then
+shows the native call, whose arguments can be paged. Set
+<a href="struct.StructuredPrintContext.html#structfield.page" title="field spenso::network::tags::structured::StructuredPrintContext::page"><code>StructuredPrintContext::page</code></a> to keep a requested argument order there.</p>
+<h2 id="examples"><a class="doc-anchor" href="#examples">§</a>Examples</h2>
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>spenso::mink;
+<span class="kw">use </span>spenso::network::tags::SPENSO_TAG;
+<span class="kw">use </span>spenso::network::tags::structured;
+<span class="kw">use </span>spenso::network::tags::structured::StructuredPrintContext;
+<span class="kw">use </span>spenso::shadowing::symbolica_utils::SpensoPrintSettings;
+<span class="kw">use </span>symbolica::atom::SymbolBuilder;
+<span class="kw">use </span>symbolica::prelude::<span class="kw-2">*</span>;
+<span class="kw">use </span>symbolica::wrap_symbol;
+
+<span class="kw">let </span>tensor = SymbolBuilder::new(<span class="macro">wrap_symbol!</span>(<span class="string">"structured_print::T"</span>))
+    .with_tags([<span class="kw-2">&amp;</span>SPENSO_TAG.tensor])
+    .with_print_output(|atom, ctx| {
+        structured::structured_print(
+            atom, ctx.options(), <span class="kw-2">&amp;</span>StructuredPrintContext::default(),
+        )
+    })
+    .build()
+    .expect(<span class="string">"a new symbol"</span>);
+<span class="kw">let </span>tensor = <span class="macro">function!</span>(tensor, <span class="number">3</span>, <span class="macro">mink!</span>(<span class="number">4</span>, <span class="number">1</span>), <span class="macro">mink!</span>(<span class="number">4</span>, <span class="number">2</span>));
+<span class="kw">let </span>latex = RenderOptions::latex()
+    .custom_print_mode(SpensoPrintSettings::typst().print_mode());
+<span class="macro">assert_eq!</span>(
+    tensor.render().with(<span class="kw-2">&amp;</span>latex).to_string(),
+    <span class="string">r"T_{3}{}^{\mathit{\mu}\,\mathit{\nu}}"</span>,
+);
+<span class="macro">assert_eq!</span>(
+    tensor.render().typst().to_string(),
+    <span class="string">r#"T_(3)""^(italic(μ) thin italic(ν))"#</span>,
+);</code></pre></div></div></details></section></div></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

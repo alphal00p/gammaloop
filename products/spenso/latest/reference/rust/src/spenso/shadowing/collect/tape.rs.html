@@ -402,9 +402,9 @@
 <a href=#401 id=401 data-nosnippet>401</a>        <span class="kw">let </span>atoms = [<span class="kw-2">&amp;</span>x, <span class="kw-2">&amp;</span>y];
 <a href=#402 id=402 data-nosnippet>402</a>        <span class="kw">let </span>rows = tape.take_terms();
 <a href=#403 id=403 data-nosnippet>403</a>        <span class="macro">assert_eq!</span>(rows.len(), <span class="number">4</span>);
-<a href=#404 id=404 data-nosnippet>404</a>        <span class="kw">let </span>actual = Atom::add_many(rows.into_iter().map(|(factors, coefficient)| {
+<a href=#404 id=404 data-nosnippet>404</a>        <span class="kw">let </span>actual = Atom::sum(rows.into_iter().map(|(factors, coefficient)| {
 <a href=#405 id=405 data-nosnippet>405</a>            Atom::num(coefficient)
-<a href=#406 id=406 data-nosnippet>406</a>                * Atom::mul_many(
+<a href=#406 id=406 data-nosnippet>406</a>                * Atom::product(
 <a href=#407 id=407 data-nosnippet>407</a>                    factors
 <a href=#408 id=408 data-nosnippet>408</a>                        .into_iter()
 <a href=#409 id=409 data-nosnippet>409</a>                        .map(|(factor, power)| atoms[tape.leaves()[factor]].pow(Atom::num(power))),

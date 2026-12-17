@@ -40,7 +40,7 @@
 <a href=#39 id=39 data-nosnippet>39</a>        <span class="kw">let </span>distributed = <span class="kw">if </span>common.is_empty() {
 <a href=#40 id=40 data-nosnippet>40</a>            term
 <a href=#41 id=41 data-nosnippet>41</a>        } <span class="kw">else </span>{
-<a href=#42 id=42 data-nosnippet>42</a>            core = Atom::mul_many(distributed);
+<a href=#42 id=42 data-nosnippet>42</a>            core = Atom::product(distributed);
 <a href=#43 id=43 data-nosnippet>43</a>            core.as_view()
 <a href=#44 id=44 data-nosnippet>44</a>        };
 <a href=#45 id=45 data-nosnippet>45</a>        <span class="comment">// Common factors and those beside the term keep their labels: the
@@ -53,18 +53,18 @@
 <a href=#52 id=52 data-nosnippet>52</a>        <span class="kw">let </span><span class="kw-2">mut </span>renamed = <span class="bool-val">false</span>;
 <a href=#53 id=53 data-nosnippet>53</a>        <span class="kw">let </span><span class="kw-2">mut </span>canonical = Vec::with_capacity(count);
 <a href=#54 id=54 data-nosnippet>54</a>        <span class="kw">for </span>factors <span class="kw">in </span>states {
-<a href=#55 id=55 data-nosnippet>55</a>            <span class="kw">let </span>state = Atom::mul_many(factors);
+<a href=#55 id=55 data-nosnippet>55</a>            <span class="kw">let </span>state = Atom::product(factors);
 <a href=#56 id=56 data-nosnippet>56</a>            <span class="kw">let </span>relabelled = <span class="self">self</span>.canonical_state(<span class="kw-2">&amp;</span>state, <span class="kw-2">&amp;</span>blocked)<span class="question-mark">?</span>;
 <a href=#57 id=57 data-nosnippet>57</a>            renamed |= relabelled != state;
 <a href=#58 id=58 data-nosnippet>58</a>            canonical.push(relabelled);
 <a href=#59 id=59 data-nosnippet>59</a>        }
-<a href=#60 id=60 data-nosnippet>60</a>        <span class="kw">let </span>merged = Atom::add_many(canonical);
+<a href=#60 id=60 data-nosnippet>60</a>        <span class="kw">let </span>merged = Atom::sum(canonical);
 <a href=#61 id=61 data-nosnippet>61</a>        <span class="kw">let </span>merged_count = <span class="kw">match </span>merged.as_view() {
 <a href=#62 id=62 data-nosnippet>62</a>            AtomView::Add(sum) =&gt; sum.get_nargs(),
 <a href=#63 id=63 data-nosnippet>63</a>            <span class="kw">_ </span>=&gt; <span class="number">1</span>,
 <a href=#64 id=64 data-nosnippet>64</a>        };
 <a href=#65 id=65 data-nosnippet>65</a>        (renamed || merged_count &lt; count)
-<a href=#66 id=66 data-nosnippet>66</a>            .then(|| Atom::mul_many(common.into_iter().chain([merged.as_view()])))
+<a href=#66 id=66 data-nosnippet>66</a>            .then(|| Atom::product(common.into_iter().chain([merged.as_view()])))
 <a href=#67 id=67 data-nosnippet>67</a>    }
 <a href=#68 id=68 data-nosnippet>68</a>}
 <a href=#69 id=69 data-nosnippet>69</a>
@@ -121,7 +121,7 @@
 <a href=#120 id=120 data-nosnippet>120</a>    <span class="kw">if </span>metrics.is_empty() {
 <a href=#121 id=121 data-nosnippet>121</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
 <a href=#122 id=122 data-nosnippet>122</a>    }
-<a href=#123 id=123 data-nosnippet>123</a>    ProductView::eliminating_emitted_metrics(<span class="kw-2">&amp;</span>Atom::mul_many(metrics), rest.into_iter())
+<a href=#123 id=123 data-nosnippet>123</a>    ProductView::eliminating_emitted_metrics(<span class="kw-2">&amp;</span>Atom::product(metrics), rest.into_iter())
 <a href=#124 id=124 data-nosnippet>124</a>}
 <a href=#125 id=125 data-nosnippet>125</a>
 <a href=#126 id=126 data-nosnippet>126</a><span class="doccomment">/// One walk over a monomial: its adjoint slots with their numbers of
@@ -446,7 +446,7 @@
 <a href=#445 id=445 data-nosnippet>445</a>    <span class="kw">let </span>simplifier = ColorAlgebraSimplifier::new(Default::default(), ParseState::default());
 <a href=#446 id=446 data-nosnippet>446</a>    states
 <a href=#447 id=447 data-nosnippet>447</a>        .into_iter()
-<a href=#448 id=448 data-nosnippet>448</a>        .map(|factors| simplifier.canonical_state(<span class="kw-2">&amp;</span>Atom::mul_many(factors), <span class="kw-2">&amp;</span>[]))
+<a href=#448 id=448 data-nosnippet>448</a>        .map(|factors| simplifier.canonical_state(<span class="kw-2">&amp;</span>Atom::product(factors), <span class="kw-2">&amp;</span>[]))
 <a href=#449 id=449 data-nosnippet>449</a>        .collect::&lt;<span class="prelude-ty">Option</span>&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;&gt;()
 <a href=#450 id=450 data-nosnippet>450</a>        .map(|states| states.len())
 <a href=#451 id=451 data-nosnippet>451</a>}

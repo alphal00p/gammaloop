@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SCOPED_OPTION"],"fn":["scoped_options","structured_print","unscoped_options"],"struct":["StructuredPrintContext"],"type":["IndexResolver"]};

@@ -150,7 +150,7 @@
 <a href=#149 id=149 data-nosnippet>149</a>            }
 <a href=#150 id=150 data-nosnippet>150</a>        };
 <a href=#151 id=151 data-nosnippet>151</a>        <span class="kw">let </span>rewritten = <span class="kw">if let </span>AtomView::Add(terms) = expanded.expression().as_view() {
-<a href=#152 id=152 data-nosnippet>152</a>            Atom::add_many(terms.iter().map(<span class="kw-2">&amp;mut </span>rewrite_term))
+<a href=#152 id=152 data-nosnippet>152</a>            Atom::sum(terms.iter().map(<span class="kw-2">&amp;mut </span>rewrite_term))
 <a href=#153 id=153 data-nosnippet>153</a>        } <span class="kw">else </span>{
 <a href=#154 id=154 data-nosnippet>154</a>            rewrite_term(expanded.expression().as_view())
 <a href=#155 id=155 data-nosnippet>155</a>        };

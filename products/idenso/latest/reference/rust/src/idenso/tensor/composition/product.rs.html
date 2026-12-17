@@ -334,7 +334,7 @@
 <a href=#333 id=333 data-nosnippet>333</a>                </span>&amp;&amp; <span class="macro">matches!</span>(source.expression.as_view(), AtomView::Fun(vector)
 <a href=#334 id=334 data-nosnippet>334</a>                    <span class="kw">if </span>vector.get_symbol().has_tag(<span class="kw-2">&amp;</span>SPENSO_TAG.rank1))
 <a href=#335 id=335 data-nosnippet>335</a>            {
-<a href=#336 id=336 data-nosnippet>336</a>                expression = Atom::mul_many(
+<a href=#336 id=336 data-nosnippet>336</a>                expression = Atom::product(
 <a href=#337 id=337 data-nosnippet>337</a>                    iter::once(<span class="kw-2">&amp;</span>expression).chain(
 <a href=#338 id=338 data-nosnippet>338</a>                        sources[pending..factor]
 <a href=#339 id=339 data-nosnippet>339</a>                            .iter()
@@ -366,11 +366,11 @@
 <a href=#365 id=365 data-nosnippet>365</a>            <span class="kw">if </span>sources.len() == <span class="number">1 </span>{
 <a href=#366 id=366 data-nosnippet>366</a>                <span class="kw">return </span><span class="prelude-val">Ok</span>(sources[<span class="number">0</span>].expression.clone());
 <a href=#367 id=367 data-nosnippet>367</a>            }
-<a href=#368 id=368 data-nosnippet>368</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(Atom::mul_many(
+<a href=#368 id=368 data-nosnippet>368</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(Atom::product(
 <a href=#369 id=369 data-nosnippet>369</a>                sources.iter().map(|source| <span class="kw-2">&amp;</span>source.expression),
 <a href=#370 id=370 data-nosnippet>370</a>            ));
 <a href=#371 id=371 data-nosnippet>371</a>        }
-<a href=#372 id=372 data-nosnippet>372</a>        <span class="prelude-val">Ok</span>(Atom::mul_many(iter::once(<span class="kw-2">&amp;</span>expression).chain(
+<a href=#372 id=372 data-nosnippet>372</a>        <span class="prelude-val">Ok</span>(Atom::product(iter::once(<span class="kw-2">&amp;</span>expression).chain(
 <a href=#373 id=373 data-nosnippet>373</a>            sources[pending..].iter().map(|source| <span class="kw-2">&amp;</span>source.expression),
 <a href=#374 id=374 data-nosnippet>374</a>        )))
 <a href=#375 id=375 data-nosnippet>375</a>    }

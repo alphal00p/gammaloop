@@ -111,7 +111,7 @@
 <a href=#110 id=110 data-nosnippet>110</a>                !<span class="macro">matches!</span>(term.as_view(), AtomView::Add(<span class="kw">_</span>))
 <a href=#111 id=111 data-nosnippet>111</a>                    &amp;&amp; PortRewriteState::exact_arithmetic(term.as_view())
 <a href=#112 id=112 data-nosnippet>112</a>            }) {
-<a href=#113 id=113 data-nosnippet>113</a>                Atom::add_many(terms)
+<a href=#113 id=113 data-nosnippet>113</a>                Atom::sum(terms)
 <a href=#114 id=114 data-nosnippet>114</a>            } <span class="kw">else </span>{
 <a href=#115 id=115 data-nosnippet>115</a>                terms
 <a href=#116 id=116 data-nosnippet>116</a>                    .iter()
@@ -378,7 +378,7 @@
 <a href=#377 id=377 data-nosnippet>377</a>        terms: <span class="kw">impl </span>Iterator&lt;Item = AtomView&lt;<span class="lifetime">'a</span>&gt;&gt; + Clone,
 <a href=#378 id=378 data-nosnippet>378</a>        separate: <span class="kw">impl </span>FnMut(AtomView&lt;<span class="lifetime">'a</span>&gt;) -&gt; <span class="prelude-ty">Option</span>&lt;Atom&gt;,
 <a href=#379 id=379 data-nosnippet>379</a>    ) -&gt; <span class="prelude-ty">Option</span>&lt;Atom&gt; {
-<a href=#380 id=380 data-nosnippet>380</a>        <span class="self">Self</span>::renamed_children(terms, separate).map(Atom::add_many)
+<a href=#380 id=380 data-nosnippet>380</a>        <span class="self">Self</span>::renamed_children(terms, separate).map(Atom::sum)
 <a href=#381 id=381 data-nosnippet>381</a>    }
 <a href=#382 id=382 data-nosnippet>382</a>
 <a href=#383 id=383 data-nosnippet>383</a>    <span class="doccomment">/// Whether expansion in `var` visits `value`, as the backend decides.
@@ -450,7 +450,7 @@
 <a href=#449 id=449 data-nosnippet>449</a>                    <span class="kw">if </span>!closed.is_empty() &amp;&amp; closed != <span class="self">Self</span>::written_slots(base_view, slots) {
 <a href=#450 id=450 data-nosnippet>450</a>                        <span class="kw">let </span>left = <span class="self">Self</span>::renamed(base_view, <span class="kw-2">&amp;</span>closed, slots, dummies);
 <a href=#451 id=451 data-nosnippet>451</a>                        <span class="kw">let </span>right = <span class="self">Self</span>::renamed(base_view, <span class="kw-2">&amp;</span>closed, slots, dummies);
-<a href=#452 id=452 data-nosnippet>452</a>                        <span class="kw">return </span><span class="prelude-val">Some</span>(Atom::mul_many([left, right]));
+<a href=#452 id=452 data-nosnippet>452</a>                        <span class="kw">return </span><span class="prelude-val">Some</span>(Atom::product([left, right]));
 <a href=#453 id=453 data-nosnippet>453</a>                    }
 <a href=#454 id=454 data-nosnippet>454</a>                }
 <a href=#455 id=455 data-nosnippet>455</a>                <span class="kw">let </span>raised = <span class="kw">match </span>(base_view, <span class="self">Self</span>::expanded_power(exponent_view)) {
@@ -487,7 +487,7 @@
 <a href=#486 id=486 data-nosnippet>486</a>                    <span class="prelude-val">None </span>=&gt; product.iter().any(|factor| <span class="self">Self</span>::distributes(factor, var)),
 <a href=#487 id=487 data-nosnippet>487</a>                };
 <a href=#488 id=488 data-nosnippet>488</a>                <span class="kw">if </span>!any_distributes {
-<a href=#489 id=489 data-nosnippet>489</a>                    <span class="kw">return </span>rewritten.map(Atom::mul_many);
+<a href=#489 id=489 data-nosnippet>489</a>                    <span class="kw">return </span>rewritten.map(Atom::product);
 <a href=#490 id=490 data-nosnippet>490</a>                }
 <a href=#491 id=491 data-nosnippet>491</a>                <span class="kw">let </span>views: Vec&lt;AtomView&lt;<span class="lifetime">'_</span>&gt;&gt; = <span class="kw">match </span><span class="kw-2">&amp;</span>rewritten {
 <a href=#492 id=492 data-nosnippet>492</a>                    <span class="prelude-val">Some</span>(factors) =&gt; factors.iter().map(Atom::as_view).collect(),
@@ -511,7 +511,7 @@
 <a href=#510 id=510 data-nosnippet>510</a>                        }
 <a href=#511 id=511 data-nosnippet>511</a>                    }
 <a href=#512 id=512 data-nosnippet>512</a>                    <span class="kw">if </span>sibling_slots.is_empty() {
-<a href=#513 id=513 data-nosnippet>513</a>                        <span class="kw">return </span>rewritten.map(Atom::mul_many);
+<a href=#513 id=513 data-nosnippet>513</a>                        <span class="kw">return </span>rewritten.map(Atom::product);
 <a href=#514 id=514 data-nosnippet>514</a>                    }
 <a href=#515 id=515 data-nosnippet>515</a>                    <span class="kw">let </span>sole_view = views[sole];
 <a href=#516 id=516 data-nosnippet>516</a>                    <span class="kw">let </span><span class="kw-2">mut </span>shared = HashSet::new();
@@ -521,19 +521,19 @@
 <a href=#520 id=520 data-nosnippet>520</a>                        }
 <a href=#521 id=521 data-nosnippet>521</a>                    });
 <a href=#522 id=522 data-nosnippet>522</a>                    <span class="kw">if </span>shared.is_empty() {
-<a href=#523 id=523 data-nosnippet>523</a>                        <span class="kw">return </span>rewritten.map(Atom::mul_many);
+<a href=#523 id=523 data-nosnippet>523</a>                        <span class="kw">return </span>rewritten.map(Atom::product);
 <a href=#524 id=524 data-nosnippet>524</a>                    }
 <a href=#525 id=525 data-nosnippet>525</a>                    <span class="kw">let </span>closed = <span class="self">Self</span>::closed_slots(sole_view, slots);
 <a href=#526 id=526 data-nosnippet>526</a>                    shared.retain(|slot| closed.contains(slot));
 <a href=#527 id=527 data-nosnippet>527</a>                    <span class="kw">if </span>shared.is_empty() {
-<a href=#528 id=528 data-nosnippet>528</a>                        <span class="kw">return </span>rewritten.map(Atom::mul_many);
+<a href=#528 id=528 data-nosnippet>528</a>                        <span class="kw">return </span>rewritten.map(Atom::product);
 <a href=#529 id=529 data-nosnippet>529</a>                    }
 <a href=#530 id=530 data-nosnippet>530</a>                    <span class="kw">let </span>renamed_sole = <span class="self">Self</span>::renamed(sole_view, <span class="kw-2">&amp;</span>shared, slots, dummies);
 <a href=#531 id=531 data-nosnippet>531</a>                    <span class="kw">let </span><span class="kw-2">mut </span>factors = rewritten.unwrap_or_else(|| {
 <a href=#532 id=532 data-nosnippet>532</a>                        product.iter().map(|factor| factor.to_owned()).collect()
 <a href=#533 id=533 data-nosnippet>533</a>                    });
 <a href=#534 id=534 data-nosnippet>534</a>                    factors[sole] = renamed_sole;
-<a href=#535 id=535 data-nosnippet>535</a>                    <span class="kw">return </span><span class="prelude-val">Some</span>(Atom::mul_many(factors));
+<a href=#535 id=535 data-nosnippet>535</a>                    <span class="kw">return </span><span class="prelude-val">Some</span>(Atom::product(factors));
 <a href=#536 id=536 data-nosnippet>536</a>                }
 <a href=#537 id=537 data-nosnippet>537</a>                <span class="kw">let </span><span class="kw-2">mut </span>written: Vec&lt;HashSet&lt;Slot&lt;LibraryRep, AbstractIndex&gt;&gt;&gt; = views
 <a href=#538 id=538 data-nosnippet>538</a>                    .iter()
@@ -576,7 +576,7 @@
 <a href=#575 id=575 data-nosnippet>575</a>                    });
 <a href=#576 id=576 data-nosnippet>576</a>                    factors[position] = renamed_factor;
 <a href=#577 id=577 data-nosnippet>577</a>                }
-<a href=#578 id=578 data-nosnippet>578</a>                rewritten.map(Atom::mul_many)
+<a href=#578 id=578 data-nosnippet>578</a>                rewritten.map(Atom::product)
 <a href=#579 id=579 data-nosnippet>579</a>            }
 <a href=#580 id=580 data-nosnippet>580</a>            <span class="kw">_ </span>=&gt; <span class="prelude-val">None</span>,
 <a href=#581 id=581 data-nosnippet>581</a>        }
@@ -625,7 +625,7 @@
 <a href=#624 id=624 data-nosnippet>624</a>            changed |= renamed.is_some() || scalar.as_view() != term;
 <a href=#625 id=625 data-nosnippet>625</a>            terms.push(scalar);
 <a href=#626 id=626 data-nosnippet>626</a>        }
-<a href=#627 id=627 data-nosnippet>627</a>        changed.then(|| Atom::add_many(<span class="kw-2">&amp;</span>terms))
+<a href=#627 id=627 data-nosnippet>627</a>        changed.then(|| Atom::sum(<span class="kw-2">&amp;</span>terms))
 <a href=#628 id=628 data-nosnippet>628</a>    }
 <a href=#629 id=629 data-nosnippet>629</a>
 <a href=#630 id=630 data-nosnippet>630</a>    <span class="doccomment">/// Bracket indexed factors together while keeping the selected scalar
@@ -677,11 +677,11 @@
 <a href=#676 id=676 data-nosnippet>676</a>            <span class="kw">if </span>!coefficients.is_empty() {
 <a href=#677 id=677 data-nosnippet>677</a>                <span class="kw">if </span>!indexed.is_empty() {
 <a href=#678 id=678 data-nosnippet>678</a>                    coefficients.push(SymbolicTensor::&lt;PartialStructure&gt;::scalar_power_expression(
-<a href=#679 id=679 data-nosnippet>679</a>                        Atom::mul_many(indexed),
+<a href=#679 id=679 data-nosnippet>679</a>                        Atom::product(indexed),
 <a href=#680 id=680 data-nosnippet>680</a>                        <span class="prelude-val">Some</span>(<span class="bool-val">true</span>),
 <a href=#681 id=681 data-nosnippet>681</a>                    ));
 <a href=#682 id=682 data-nosnippet>682</a>                }
-<a href=#683 id=683 data-nosnippet>683</a>                <span class="kw">return </span>Atom::mul_many(coefficients);
+<a href=#683 id=683 data-nosnippet>683</a>                <span class="kw">return </span>Atom::product(coefficients);
 <a href=#684 id=684 data-nosnippet>684</a>            }
 <a href=#685 id=685 data-nosnippet>685</a>        }
 <a href=#686 id=686 data-nosnippet>686</a>        SymbolicTensor::&lt;PartialStructure&gt;::scalar_power_expression(term.to_owned(), <span class="prelude-val">Some</span>(<span class="bool-val">true</span>))
@@ -868,9 +868,9 @@
 <a href=#867 id=867 data-nosnippet>867</a>                }
 <a href=#868 id=868 data-nosnippet>868</a>                <span class="prelude-val">Some</span>(rebuilt)
 <a href=#869 id=869 data-nosnippet>869</a>            }
-<a href=#870 id=870 data-nosnippet>870</a>            AtomView::Add(sum) =&gt; <span class="self">Self</span>::renamed_children(sum.iter(), rename).map(Atom::add_many),
+<a href=#870 id=870 data-nosnippet>870</a>            AtomView::Add(sum) =&gt; <span class="self">Self</span>::renamed_children(sum.iter(), rename).map(Atom::sum),
 <a href=#871 id=871 data-nosnippet>871</a>            AtomView::Mul(product) =&gt; {
-<a href=#872 id=872 data-nosnippet>872</a>                <span class="self">Self</span>::renamed_children(product.iter(), rename).map(Atom::mul_many)
+<a href=#872 id=872 data-nosnippet>872</a>                <span class="self">Self</span>::renamed_children(product.iter(), rename).map(Atom::product)
 <a href=#873 id=873 data-nosnippet>873</a>            }
 <a href=#874 id=874 data-nosnippet>874</a>            AtomView::Pow(power) =&gt; {
 <a href=#875 id=875 data-nosnippet>875</a>                <span class="kw">let </span>(base, exponent) = power.get_base_exp();

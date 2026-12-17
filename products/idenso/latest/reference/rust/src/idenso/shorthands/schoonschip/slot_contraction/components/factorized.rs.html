@@ -1267,7 +1267,7 @@
 <a href=#1266 id=1266 data-nosnippet>1266</a>            <span class="kw">let </span><span class="kw-2">mut </span>expression = <span class="kw">if </span>factors.len() == <span class="number">1 </span>{
 <a href=#1267 id=1267 data-nosnippet>1267</a>                factors[<span class="number">0</span>].to_owned()
 <a href=#1268 id=1268 data-nosnippet>1268</a>            } <span class="kw">else </span>{
-<a href=#1269 id=1269 data-nosnippet>1269</a>                Atom::mul_many(factors.iter())
+<a href=#1269 id=1269 data-nosnippet>1269</a>                Atom::product(factors.iter())
 <a href=#1270 id=1270 data-nosnippet>1270</a>            };
 <a href=#1271 id=1271 data-nosnippet>1271</a>            <span class="kw">let </span><span class="kw-2">mut </span>component_value = <span class="prelude-val">None</span>;
 <a href=#1272 id=1272 data-nosnippet>1272</a>            <span class="kw">for </span><span class="kw-2">&amp;</span>representation <span class="kw">in </span>representations {
@@ -1336,7 +1336,7 @@
 <a href=#1335 id=1335 data-nosnippet>1335</a>            output.push(expression);
 <a href=#1336 id=1336 data-nosnippet>1336</a>        }
 <a href=#1337 id=1337 data-nosnippet>1337</a>        <span class="prelude-val">Ok</span>(<span class="prelude-val">Some</span>(<span class="kw">if </span>changed {
-<a href=#1338 id=1338 data-nosnippet>1338</a>            Atom::mul_many(output)
+<a href=#1338 id=1338 data-nosnippet>1338</a>            Atom::product(output)
 <a href=#1339 id=1339 data-nosnippet>1339</a>        } <span class="kw">else </span>{
 <a href=#1340 id=1340 data-nosnippet>1340</a>            source.to_owned()
 <a href=#1341 id=1341 data-nosnippet>1341</a>        }))
@@ -1429,7 +1429,7 @@
 <a href=#1428 id=1428 data-nosnippet>1428</a>            }
 <a href=#1429 id=1429 data-nosnippet>1429</a>        }
 <a href=#1430 id=1430 data-nosnippet>1430</a>        <span class="kw">let </span>interface = InterfaceInference::merge_explicit_interface_sequence(<span class="kw-2">&amp;</span>interfaces).ok()<span class="question-mark">?</span>;
-<a href=#1431 id=1431 data-nosnippet>1431</a>        <span class="prelude-val">Some</span>((Atom::mul_many(factors), interface, spectators))
+<a href=#1431 id=1431 data-nosnippet>1431</a>        <span class="prelude-val">Some</span>((Atom::product(factors), interface, spectators))
 <a href=#1432 id=1432 data-nosnippet>1432</a>    }
 <a href=#1433 id=1433 data-nosnippet>1433</a>
 <a href=#1434 id=1434 data-nosnippet>1434</a>    <span class="doccomment">/// Plan an admitted interface. Raw Atom adapters enter admission here once;
@@ -1901,7 +1901,7 @@
 <a href=#1900 id=1900 data-nosnippet>1900</a>            }
 <a href=#1901 id=1901 data-nosnippet>1901</a>            <span class="kw">return </span><span class="prelude-val">Some</span>(FactorizedContraction {
 <a href=#1902 id=1902 data-nosnippet>1902</a>                proofs: Default::default(),
-<a href=#1903 id=1903 data-nosnippet>1903</a>                root: Atom::add_many(terms),
+<a href=#1903 id=1903 data-nosnippet>1903</a>                root: Atom::sum(terms),
 <a href=#1904 id=1904 data-nosnippet>1904</a>                status,
 <a href=#1905 id=1905 data-nosnippet>1905</a>                observations: scalar_form
 <a href=#1906 id=1906 data-nosnippet>1906</a>                    .filter(|<span class="kw">_</span>| status == ReductionStatus::Complete)
@@ -1986,7 +1986,7 @@
 <a href=#1985 id=1985 data-nosnippet>1985</a>                    <span class="comment">// A refusal can follow tentative port substitutions or
 <a href=#1986 id=1986 data-nosnippet>1986</a>                    // coefficient emission. Retain the exact source, discarding
 <a href=#1987 id=1987 data-nosnippet>1987</a>                    // this component's scratch and tentative observations.
-<a href=#1988 id=1988 data-nosnippet>1988</a>                    </span><span class="kw">let </span>root = Atom::mul_many(
+<a href=#1988 id=1988 data-nosnippet>1988</a>                    </span><span class="kw">let </span>root = Atom::product(
 <a href=#1989 id=1989 data-nosnippet>1989</a>                        component
 <a href=#1990 id=1990 data-nosnippet>1990</a>                            .iter()
 <a href=#1991 id=1991 data-nosnippet>1991</a>                            .map(|<span class="kw-2">&amp;</span>node| scope.literal(node).map(|value| value.to_owned()))
@@ -2056,7 +2056,7 @@
 <a href=#2055 id=2055 data-nosnippet>2055</a>                source.to_owned()
 <a href=#2056 id=2056 data-nosnippet>2056</a>            }
 <a href=#2057 id=2057 data-nosnippet>2057</a>        } <span class="kw">else </span>{
-<a href=#2058 id=2058 data-nosnippet>2058</a>            Atom::mul_many(roots)
+<a href=#2058 id=2058 data-nosnippet>2058</a>            Atom::product(roots)
 <a href=#2059 id=2059 data-nosnippet>2059</a>        };
 <a href=#2060 id=2060 data-nosnippet>2060</a>        <span class="kw">let </span>observations = <span class="kw">if </span>retained_source {
 <a href=#2061 id=2061 data-nosnippet>2061</a>            <span class="comment">// Keeping the source's factorization also keeps its syntax facts.
@@ -2153,7 +2153,7 @@
 <a href=#2152 id=2152 data-nosnippet>2152</a>            <span class="kw">return </span><span class="prelude-val">Some</span>((
 <a href=#2153 id=2153 data-nosnippet>2153</a>                FactorizedContraction {
 <a href=#2154 id=2154 data-nosnippet>2154</a>                    proofs: Default::default(),
-<a href=#2155 id=2155 data-nosnippet>2155</a>                    root: Atom::mul_many(factors),
+<a href=#2155 id=2155 data-nosnippet>2155</a>                    root: Atom::product(factors),
 <a href=#2156 id=2156 data-nosnippet>2156</a>                    status: ReductionStatus::Complete,
 <a href=#2157 id=2157 data-nosnippet>2157</a>                    observations: scalar_form.map(DomainObservations::closed_scalar),
 <a href=#2158 id=2158 data-nosnippet>2158</a>                },
@@ -2217,7 +2217,7 @@
 <a href=#2216 id=2216 data-nosnippet>2216</a>            rewrite.run_observed(prepared.as_atom_view(), observed, <span class="self">self</span>)
 <a href=#2217 id=2217 data-nosnippet>2217</a>        };
 <a href=#2218 id=2218 data-nosnippet>2218</a>        <span class="kw">match </span>source {
-<a href=#2219 id=2219 data-nosnippet>2219</a>            AtomView::Add(sum) =&gt; Atom::add_many(sum.iter().map(rewrite_term)),
+<a href=#2219 id=2219 data-nosnippet>2219</a>            AtomView::Add(sum) =&gt; Atom::sum(sum.iter().map(rewrite_term)),
 <a href=#2220 id=2220 data-nosnippet>2220</a>            <span class="kw">_ </span>=&gt; rewrite_term(source),
 <a href=#2221 id=2221 data-nosnippet>2221</a>        }
 <a href=#2222 id=2222 data-nosnippet>2222</a>    }
@@ -2895,7 +2895,7 @@
 <a href=#2894 id=2894 data-nosnippet>2894</a>                <span class="prelude-val">None </span>=&gt; open_slots = <span class="prelude-val">Some</span>(state_slots),
 <a href=#2895 id=2895 data-nosnippet>2895</a>                <span class="prelude-val">Some</span>(slots) =&gt; terminal &amp;= <span class="kw-2">*</span>slots == state_slots,
 <a href=#2896 id=2896 data-nosnippet>2896</a>            }
-<a href=#2897 id=2897 data-nosnippet>2897</a>            terms.push(Atom::mul_many(factors));
+<a href=#2897 id=2897 data-nosnippet>2897</a>            terms.push(Atom::product(factors));
 <a href=#2898 id=2898 data-nosnippet>2898</a>        }
 <a href=#2899 id=2899 data-nosnippet>2899</a>        <span class="self">self</span>.terminal_slots = <span class="kw">match </span>(open_slots, scalar_form) {
 <a href=#2900 id=2900 data-nosnippet>2900</a>            (<span class="prelude-val">Some</span>(slots), <span class="prelude-val">Some</span>(needs_dots)) <span class="kw">if </span>any_open &amp;&amp; terminal =&gt; {
@@ -2905,7 +2905,7 @@
 <a href=#2904 id=2904 data-nosnippet>2904</a>        };
 <a href=#2905 id=2905 data-nosnippet>2905</a>        <span class="prelude-val">Some</span>(FactorizedContraction {
 <a href=#2906 id=2906 data-nosnippet>2906</a>            proofs: Default::default(),
-<a href=#2907 id=2907 data-nosnippet>2907</a>            root: Atom::add_many(terms),
+<a href=#2907 id=2907 data-nosnippet>2907</a>            root: Atom::sum(terms),
 <a href=#2908 id=2908 data-nosnippet>2908</a>            status: ReductionStatus::Complete,
 <a href=#2909 id=2909 data-nosnippet>2909</a>            <span class="comment">// Open slots leave a tensor, never a closed scalar.
 <a href=#2910 id=2910 data-nosnippet>2910</a>            </span>observations: scalar_form
@@ -3546,7 +3546,7 @@
 <a href=#3545 id=3545 data-nosnippet>3545</a>            * symmetric(<span class="kw-2">&amp;</span>e)
 <a href=#3546 id=3546 data-nosnippet>3546</a>            * <span class="macro">crate::color_f!</span>(<span class="kw-2">&amp;</span>a, <span class="kw-2">&amp;</span>b, <span class="kw-2">&amp;</span>f)
 <a href=#3547 id=3547 data-nosnippet>3547</a>            * symmetric(<span class="kw-2">&amp;</span>f);
-<a href=#3548 id=3548 data-nosnippet>3548</a>        <span class="kw">let </span>spectator = Atom::mul_many((<span class="number">0</span>..<span class="number">32</span>).map(|index| {
+<a href=#3548 id=3548 data-nosnippet>3548</a>        <span class="kw">let </span>spectator = Atom::product((<span class="number">0</span>..<span class="number">32</span>).map(|index| {
 <a href=#3549 id=3549 data-nosnippet>3549</a>            <span class="kw">let </span>coefficient =
 <a href=#3550 id=3550 data-nosnippet>3550</a>                Atom::var(<span class="macro">symbolica::symbol!</span>(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"opaque_color_scope::x{index}"</span>)));
 <a href=#3551 id=3551 data-nosnippet>3551</a>            (coefficient + <span class="kw-2">&amp;</span>invariant).pow(<span class="number">2</span>)
@@ -3711,12 +3711,12 @@
 <a href=#3710 id=3710 data-nosnippet>3710</a>        <span class="kw">let </span>spectator = input(<span class="string">"(1+x)*(t(mink(4,c))+routing(z)*u(mink(4,c)))"</span>);
 <a href=#3711 id=3711 data-nosnippet>3711</a>        <span class="kw">let </span>first = input(<span class="string">"(p(mink(4,a))+q(mink(4,a)))*r(mink(4,a))"</span>);
 <a href=#3712 id=3712 data-nosnippet>3712</a>        <span class="kw">let </span>second = input(<span class="string">"(p(mink(4,b))+s(mink(4,b)))*q(mink(4,b))"</span>);
-<a href=#3713 id=3713 data-nosnippet>3713</a>        <span class="kw">let </span>source = Atom::mul_many([<span class="kw-2">&amp;</span>spectator, <span class="kw-2">&amp;</span>first, <span class="kw-2">&amp;</span>second]);
+<a href=#3713 id=3713 data-nosnippet>3713</a>        <span class="kw">let </span>source = Atom::product([<span class="kw-2">&amp;</span>spectator, <span class="kw-2">&amp;</span>first, <span class="kw-2">&amp;</span>second]);
 <a href=#3714 id=3714 data-nosnippet>3714</a>        <span class="kw">let </span>contracted = contractor
 <a href=#3715 id=3715 data-nosnippet>3715</a>            .contract_factorized(source.as_view(), <span class="prelude-val">None</span>, <span class="bool-val">true</span>)
 <a href=#3716 id=3716 data-nosnippet>3716</a>            .unwrap();
 <a href=#3717 id=3717 data-nosnippet>3717</a>        <span class="kw">let </span>result = contracted.root;
-<a href=#3718 id=3718 data-nosnippet>3718</a>        <span class="kw">let </span>expected = Atom::mul_many([
+<a href=#3718 id=3718 data-nosnippet>3718</a>        <span class="kw">let </span>expected = Atom::product([
 <a href=#3719 id=3719 data-nosnippet>3719</a>            spectator,
 <a href=#3720 id=3720 data-nosnippet>3720</a>            first.expand().schoonschip(),
 <a href=#3721 id=3721 data-nosnippet>3721</a>            second.expand().schoonschip(),
@@ -3791,7 +3791,7 @@
 <a href=#3790 id=3790 data-nosnippet>3790</a>    <span class="attr">#[test]
 <a href=#3791 id=3791 data-nosnippet>3791</a>    </span><span class="kw">fn </span>skewed_frontier_counts_each_opaque_coefficient_once() {
 <a href=#3792 id=3792 data-nosnippet>3792</a>        <span class="kw">let </span>contractor = setup();
-<a href=#3793 id=3793 data-nosnippet>3793</a>        <span class="kw">let </span>scalar = Atom::add_many(
+<a href=#3793 id=3793 data-nosnippet>3793</a>        <span class="kw">let </span>scalar = Atom::sum(
 <a href=#3794 id=3794 data-nosnippet>3794</a>            (<span class="number">0</span>..<span class="number">512</span>).map(|i| Atom::var(<span class="macro">symbolica::symbol!</span>(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"skewed_frontier::s{i}"</span>)))),
 <a href=#3795 id=3795 data-nosnippet>3795</a>        );
 <a href=#3796 id=3796 data-nosnippet>3796</a>        <span class="kw">let </span>source = (<span class="kw-2">&amp;</span>scalar * input(<span class="string">"p(mink(4,a))"</span>) + input(<span class="string">"q(mink(4,a))"</span>))
@@ -3811,7 +3811,7 @@
 <a href=#3810 id=3810 data-nosnippet>3810</a>                }
 <a href=#3811 id=3811 data-nosnippet>3811</a>            }
 <a href=#3812 id=3812 data-nosnippet>3812</a>        }
-<a href=#3813 id=3813 data-nosnippet>3813</a>        <span class="macro">assert_eq!</span>(result.root, Atom::add_many(expected));
+<a href=#3813 id=3813 data-nosnippet>3813</a>        <span class="macro">assert_eq!</span>(result.root, Atom::sum(expected));
 <a href=#3814 id=3814 data-nosnippet>3814</a>    }
 <a href=#3815 id=3815 data-nosnippet>3815</a>
 <a href=#3816 id=3816 data-nosnippet>3816</a>    <span class="attr">#[test]
@@ -4002,7 +4002,7 @@
 <a href=#4001 id=4001 data-nosnippet>4001</a>        <span class="kw">let </span>setup = component_tests::setup();
 <a href=#4002 id=4002 data-nosnippet>4002</a>        <span class="kw">let </span>input = component_tests::input;
 <a href=#4003 id=4003 data-nosnippet>4003</a>        <span class="kw">let </span>scalar =
-<a href=#4004 id=4004 data-nosnippet>4004</a>            Atom::add_many((<span class="number">0</span>..<span class="number">512</span>).map(|i| Atom::var(<span class="macro">symbol!</span>(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"selected_tape::s{i}"</span>)))));
+<a href=#4004 id=4004 data-nosnippet>4004</a>            Atom::sum((<span class="number">0</span>..<span class="number">512</span>).map(|i| Atom::var(<span class="macro">symbol!</span>(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"selected_tape::s{i}"</span>)))));
 <a href=#4005 id=4005 data-nosnippet>4005</a>        <span class="kw">let </span>source = (<span class="kw-2">&amp;</span>scalar * input(<span class="string">"p(mink(4,a))"</span>) + input(<span class="string">"q(mink(4,a))"</span>))
 <a href=#4006 id=4006 data-nosnippet>4006</a>            * input(<span class="string">"t(mink(4,a),mink(4,b))"</span>);
 <a href=#4007 id=4007 data-nosnippet>4007</a>        <span class="kw">let </span>tensor = SymbolicTensor::infer(source.clone()).unwrap();
@@ -4223,14 +4223,14 @@
 <a href=#4222 id=4222 data-nosnippet>4222</a>            .unwrap()
 <a href=#4223 id=4223 data-nosnippet>4223</a>        };
 <a href=#4224 id=4224 data-nosnippet>4224</a>        <span class="kw">for </span>foreign <span class="kw">in </span>[<span class="bool-val">false</span>, <span class="bool-val">true</span>] {
-<a href=#4225 id=4225 data-nosnippet>4225</a>            <span class="kw">let </span>first = Atom::add_many((<span class="number">0</span>..<span class="number">1000</span>).map(|i| {
+<a href=#4225 id=4225 data-nosnippet>4225</a>            <span class="kw">let </span>first = Atom::sum((<span class="number">0</span>..<span class="number">1000</span>).map(|i| {
 <a href=#4226 id=4226 data-nosnippet>4226</a>                parse(<span class="kw-2">&amp;</span><span class="kw">if </span>foreign {
 <a href=#4227 id=4227 data-nosnippet>4227</a>                    <span class="macro">format!</span>(<span class="string">"t({i},spenso::mink(4,c))"</span>)
 <a href=#4228 id=4228 data-nosnippet>4228</a>                } <span class="kw">else </span>{
 <a href=#4229 id=4229 data-nosnippet>4229</a>                    <span class="macro">format!</span>(<span class="string">"x({i})"</span>)
 <a href=#4230 id=4230 data-nosnippet>4230</a>                })
 <a href=#4231 id=4231 data-nosnippet>4231</a>            }));
-<a href=#4232 id=4232 data-nosnippet>4232</a>            <span class="kw">let </span>second = Atom::add_many((<span class="number">0</span>..<span class="number">1000</span>).map(|i| {
+<a href=#4232 id=4232 data-nosnippet>4232</a>            <span class="kw">let </span>second = Atom::sum((<span class="number">0</span>..<span class="number">1000</span>).map(|i| {
 <a href=#4233 id=4233 data-nosnippet>4233</a>                parse(<span class="kw-2">&amp;</span><span class="kw">if </span>foreign {
 <a href=#4234 id=4234 data-nosnippet>4234</a>                    <span class="macro">format!</span>(<span class="string">"u({i},spenso::mink(4,d))"</span>)
 <a href=#4235 id=4235 data-nosnippet>4235</a>                } <span class="kw">else </span>{
@@ -4238,7 +4238,7 @@
 <a href=#4237 id=4237 data-nosnippet>4237</a>                })
 <a href=#4238 id=4238 data-nosnippet>4238</a>            }));
 <a href=#4239 id=4239 data-nosnippet>4239</a>            <span class="kw">let </span>core = parse(<span class="string">"spenso::g(spenso::mink(4,a),spenso::mink(4,b))*p(spenso::mink(4,a))"</span>);
-<a href=#4240 id=4240 data-nosnippet>4240</a>            <span class="kw">let </span>source = Atom::mul_many([core, first.clone(), second.clone()]);
+<a href=#4240 id=4240 data-nosnippet>4240</a>            <span class="kw">let </span>source = Atom::product([core, first.clone(), second.clone()]);
 <a href=#4241 id=4241 data-nosnippet>4241</a>            <span class="kw">let </span>scope = ContractionScope::parse(source.as_view()).unwrap();
 <a href=#4242 id=4242 data-nosnippet>4242</a>            <span class="macro">assert_eq!</span>(scope.ports.len(), <span class="number">5</span>, <span class="string">"one product and four factor leaves"</span>);
 <a href=#4243 id=4243 data-nosnippet>4243</a>            <span class="macro">assert_eq!</span>(scope.network.graph.graph.n_live(), <span class="number">5</span>);
@@ -4257,7 +4257,7 @@
 <a href=#4256 id=4256 data-nosnippet>4256</a>            <span class="macro">assert!</span>(result.status == ReductionStatus::Complete);
 <a href=#4257 id=4257 data-nosnippet>4257</a>            <span class="macro">assert_eq!</span>(
 <a href=#4258 id=4258 data-nosnippet>4258</a>                result.root,
-<a href=#4259 id=4259 data-nosnippet>4259</a>                Atom::mul_many([parse(<span class="string">"p(spenso::mink(4,b))"</span>), first, second])
+<a href=#4259 id=4259 data-nosnippet>4259</a>                Atom::product([parse(<span class="string">"p(spenso::mink(4,b))"</span>), first, second])
 <a href=#4260 id=4260 data-nosnippet>4260</a>            );
 <a href=#4261 id=4261 data-nosnippet>4261</a>            <span class="kw">for </span>node <span class="kw">in </span>protected {
 <a href=#4262 id=4262 data-nosnippet>4262</a>                <span class="macro">assert!</span>(

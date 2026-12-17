@@ -463,8 +463,8 @@
 <a href=#462 id=462 data-nosnippet>462</a>    <span class="doccomment">/// Restore a selection's display symbol without reconstructing its topology.
 <a href=#463 id=463 data-nosnippet>463</a>    </span><span class="attr">#[cfg(feature = <span class="string">"symbolica"</span>)]
 <a href=#464 id=464 data-nosnippet>464</a>    </span><span class="kw">fn </span>symbol_from_label(label: String) -&gt; symbolica::atom::Symbol {
-<a href=#465 id=465 data-nosnippet>465</a>        <span class="kw">use </span>symbolica::atom::{AtomCore, AtomView};
-<a href=#466 id=466 data-nosnippet>466</a>        <span class="kw">use </span>symbolica::printer::PrintState;
+<a href=#465 id=465 data-nosnippet>465</a>        <span class="kw">use </span>symbolica::atom::AtomView;
+<a href=#466 id=466 data-nosnippet>466</a>        <span class="kw">use </span>symbolica::printer::{Precedence, PrintFragment, RenderExt};
 <a href=#467 id=467 data-nosnippet>467</a>        <span class="kw">use </span>symbolica::{get_symbol, try_symbol};
 <a href=#468 id=468 data-nosnippet>468</a>        <span class="kw">use </span>symbolica_utils::{PrintSettingsExt, TypstMode};
 <a href=#469 id=469 data-nosnippet>469</a>
@@ -488,13 +488,13 @@
 <a href=#487 id=487 data-nosnippet>487</a>
 <a href=#488 id=488 data-nosnippet>488</a>            <span class="macro">try_symbol!</span>(
 <a href=#489 id=489 data-nosnippet>489</a>                <span class="kw-2">&amp;</span>name,
-<a href=#490 id=490 data-nosnippet>490</a>                print = <span class="kw">move </span>|a, opt, _state| {
-<a href=#491 id=491 data-nosnippet>491</a>                    <span class="kw">let </span><span class="kw-2">mut </span>out = <span class="kw">match </span>opt.typst_mode()<span class="question-mark">? </span>{
+<a href=#490 id=490 data-nosnippet>490</a>                print = <span class="kw">move </span>|a, context| {
+<a href=#491 id=491 data-nosnippet>491</a>                    <span class="kw">let </span><span class="kw-2">mut </span>out = <span class="kw">match </span>context.options().typst_mode()<span class="question-mark">? </span>{
 <a href=#492 id=492 data-nosnippet>492</a>                        TypstMode::Math | TypstMode::Markup =&gt; <span class="string">"#S"</span>.to_string(),
 <a href=#493 id=493 data-nosnippet>493</a>                        TypstMode::Code =&gt; <span class="string">"S"</span>.to_string(),
 <a href=#494 id=494 data-nosnippet>494</a>                    };
 <a href=#495 id=495 data-nosnippet>495</a>
-<a href=#496 id=496 data-nosnippet>496</a>                    <span class="kw">let </span><span class="kw-2">mut </span>opt = opt.clone();
+<a href=#496 id=496 data-nosnippet>496</a>                    <span class="kw">let </span><span class="kw-2">mut </span>opt = context.options().clone();
 <a href=#497 id=497 data-nosnippet>497</a>                    opt.set_typst_mode(TypstMode::Code);
 <a href=#498 id=498 data-nosnippet>498</a>
 <a href=#499 id=499 data-nosnippet>499</a>                    out.push(<span class="string">'('</span>);
@@ -505,60 +505,63 @@
 <a href=#504 id=504 data-nosnippet>504</a>                    <span class="kw">if let </span>AtomView::Fun(f) = a {
 <a href=#505 id=505 data-nosnippet>505</a>                        <span class="kw">for </span>arg <span class="kw">in </span>f.iter() {
 <a href=#506 id=506 data-nosnippet>506</a>                            out.push(<span class="string">','</span>);
-<a href=#507 id=507 data-nosnippet>507</a>                            arg.format(<span class="kw-2">&amp;mut </span>out, <span class="kw-2">&amp;</span>opt, PrintState::new()).ok()<span class="question-mark">?</span>;
+<a href=#507 id=507 data-nosnippet>507</a>                            out.push_str(<span class="kw-2">&amp;</span>arg.render().with(<span class="kw-2">&amp;</span>opt).to_string());
 <a href=#508 id=508 data-nosnippet>508</a>                        }
 <a href=#509 id=509 data-nosnippet>509</a>                    }
 <a href=#510 id=510 data-nosnippet>510</a>                    out.push(<span class="string">')'</span>);
 <a href=#511 id=511 data-nosnippet>511</a>
-<a href=#512 id=512 data-nosnippet>512</a>                    <span class="prelude-val">Some</span>(out)
-<a href=#513 id=513 data-nosnippet>513</a>                }
-<a href=#514 id=514 data-nosnippet>514</a>            )
-<a href=#515 id=515 data-nosnippet>515</a>        };
-<a href=#516 id=516 data-nosnippet>516</a>        <span class="comment">// An invalid label must not poison subsequent symbol registration.
-<a href=#517 id=517 data-nosnippet>517</a>        </span>registration.unwrap_or_else(|error| <span class="macro">panic!</span>(<span class="string">"{error}"</span>))
-<a href=#518 id=518 data-nosnippet>518</a>    }
-<a href=#519 id=519 data-nosnippet>519</a>
-<a href=#520 id=520 data-nosnippet>520</a>    <span class="doccomment">/// Attempts to decode an implementation-specific compact label for a universe
-<a href=#521 id=521 data-nosnippet>521</a>    /// of `size` IDs.
-<a href=#522 id=522 data-nosnippet>522</a>    ///
-<a href=#523 id=523 data-nosnippet>523</a>    /// Returns `None` when decoding is unsupported or the label cannot represent that universe.
-<a href=#524 id=524 data-nosnippet>524</a>    </span><span class="kw">fn </span>from_base62(label: <span class="kw-2">&amp;</span>str, size: usize) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>&gt;;
-<a href=#525 id=525 data-nosnippet>525</a>    <span class="doccomment">/// Iterates over every ID included in the selection.
-<a href=#526 id=526 data-nosnippet>526</a>    </span><span class="kw">fn </span>included_iter(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self</span>::BaseIter&lt;<span class="lifetime">'_</span>&gt;;
-<a href=#527 id=527 data-nosnippet>527</a>    <span class="comment">// fn included_iter_(&amp;self) -&gt; Self::BaseIter&lt;'_&gt;;
-<a href=#528 id=528 data-nosnippet>528</a>    // SubGraphHedgeIter {
-<a href=#529 id=529 data-nosnippet>529</a>    //     SubGraphHedgeIter {
-<a href=#530 id=530 data-nosnippet>530</a>    //         iter: self.included().iter_ones().map(Hedge),
-<a href=#531 id=531 data-nosnippet>531</a>    //     }
-<a href=#532 id=532 data-nosnippet>532</a>    // }
-<a href=#533 id=533 data-nosnippet>533</a>    </span><span class="doccomment">/// Returns a simple Self::Base of all included hedges
-<a href=#534 id=534 data-nosnippet>534</a>    </span><span class="kw">fn </span>included(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span><span class="self">Self</span>::Base;
-<a href=#535 id=535 data-nosnippet>535</a>
-<a href=#536 id=536 data-nosnippet>536</a>    <span class="doccomment">/// Number of half-edges in the graph this is a subgraph of
-<a href=#537 id=537 data-nosnippet>537</a>    </span><span class="kw">fn </span>size(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize;
-<a href=#538 id=538 data-nosnippet>538</a>    <span class="doccomment">/// Number of half-edges included in the subgraph
-<a href=#539 id=539 data-nosnippet>539</a>    </span><span class="kw">fn </span>n_included(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize;
-<a href=#540 id=540 data-nosnippet>540</a>
-<a href=#541 id=541 data-nosnippet>541</a>    <span class="doccomment">/// Creates a selection containing no IDs in a universe of `size` IDs.
-<a href=#542 id=542 data-nosnippet>542</a>    </span><span class="kw">fn </span>empty(size: usize) -&gt; <span class="self">Self</span>;
-<a href=#543 id=543 data-nosnippet>543</a>    <span class="doccomment">/// Returns whether the selection contains no IDs.
-<a href=#544 id=544 data-nosnippet>544</a>    </span><span class="kw">fn </span>is_empty(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool;
-<a href=#545 id=545 data-nosnippet>545</a>}
-<a href=#546 id=546 data-nosnippet>546</a>
-<a href=#547 id=547 data-nosnippet>547</a><span class="kw">pub mod </span>contracted;
-<a href=#548 id=548 data-nosnippet>548</a><span class="kw">pub use </span>contracted::ContractedSubGraph;
-<a href=#549 id=549 data-nosnippet>549</a><span class="kw">pub mod </span>cut;
-<a href=#550 id=550 data-nosnippet>550</a><span class="kw">pub use </span>cut::OrientedCut;
-<a href=#551 id=551 data-nosnippet>551</a><span class="kw">pub mod </span>cycle;
-<a href=#552 id=552 data-nosnippet>552</a><span class="kw">pub use </span>cycle::Cycle;
-<a href=#553 id=553 data-nosnippet>553</a><span class="kw">pub mod </span>internal;
-<a href=#554 id=554 data-nosnippet>554</a><span class="kw">pub use </span>internal::InternalSubGraph;
-<a href=#555 id=555 data-nosnippet>555</a><span class="kw">pub mod </span>node;
-<a href=#556 id=556 data-nosnippet>556</a><span class="kw">pub use </span>node::HedgeNode;
-<a href=#557 id=557 data-nosnippet>557</a><span class="kw">pub mod </span>empty;
-<a href=#558 id=558 data-nosnippet>558</a><span class="kw">pub use </span>empty::Empty;
-<a href=#559 id=559 data-nosnippet>559</a><span class="kw">pub mod </span>full;
-<a href=#560 id=560 data-nosnippet>560</a><span class="kw">pub use </span>full::FullOrEmpty;
-<a href=#561 id=561 data-nosnippet>561</a><span class="kw">pub mod </span>subset;
-<a href=#562 id=562 data-nosnippet>562</a><span class="kw">pub use </span>subset::{SuBitGraph, SubSetIter};
+<a href=#512 id=512 data-nosnippet>512</a>                    <span class="comment">// The call is self-contained Typst source. Arguments are
+<a href=#513 id=513 data-nosnippet>513</a>                    // formatted above because fragments cannot switch children
+<a href=#514 id=514 data-nosnippet>514</a>                    // to code mode.
+<a href=#515 id=515 data-nosnippet>515</a>                    </span><span class="prelude-val">Some</span>(PrintFragment::raw(out).with_precedence(Precedence::Atom))
+<a href=#516 id=516 data-nosnippet>516</a>                }
+<a href=#517 id=517 data-nosnippet>517</a>            )
+<a href=#518 id=518 data-nosnippet>518</a>        };
+<a href=#519 id=519 data-nosnippet>519</a>        <span class="comment">// An invalid label must not poison subsequent symbol registration.
+<a href=#520 id=520 data-nosnippet>520</a>        </span>registration.unwrap_or_else(|error| <span class="macro">panic!</span>(<span class="string">"{error}"</span>))
+<a href=#521 id=521 data-nosnippet>521</a>    }
+<a href=#522 id=522 data-nosnippet>522</a>
+<a href=#523 id=523 data-nosnippet>523</a>    <span class="doccomment">/// Attempts to decode an implementation-specific compact label for a universe
+<a href=#524 id=524 data-nosnippet>524</a>    /// of `size` IDs.
+<a href=#525 id=525 data-nosnippet>525</a>    ///
+<a href=#526 id=526 data-nosnippet>526</a>    /// Returns `None` when decoding is unsupported or the label cannot represent that universe.
+<a href=#527 id=527 data-nosnippet>527</a>    </span><span class="kw">fn </span>from_base62(label: <span class="kw-2">&amp;</span>str, size: usize) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>&gt;;
+<a href=#528 id=528 data-nosnippet>528</a>    <span class="doccomment">/// Iterates over every ID included in the selection.
+<a href=#529 id=529 data-nosnippet>529</a>    </span><span class="kw">fn </span>included_iter(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self</span>::BaseIter&lt;<span class="lifetime">'_</span>&gt;;
+<a href=#530 id=530 data-nosnippet>530</a>    <span class="comment">// fn included_iter_(&amp;self) -&gt; Self::BaseIter&lt;'_&gt;;
+<a href=#531 id=531 data-nosnippet>531</a>    // SubGraphHedgeIter {
+<a href=#532 id=532 data-nosnippet>532</a>    //     SubGraphHedgeIter {
+<a href=#533 id=533 data-nosnippet>533</a>    //         iter: self.included().iter_ones().map(Hedge),
+<a href=#534 id=534 data-nosnippet>534</a>    //     }
+<a href=#535 id=535 data-nosnippet>535</a>    // }
+<a href=#536 id=536 data-nosnippet>536</a>    </span><span class="doccomment">/// Returns a simple Self::Base of all included hedges
+<a href=#537 id=537 data-nosnippet>537</a>    </span><span class="kw">fn </span>included(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span><span class="self">Self</span>::Base;
+<a href=#538 id=538 data-nosnippet>538</a>
+<a href=#539 id=539 data-nosnippet>539</a>    <span class="doccomment">/// Number of half-edges in the graph this is a subgraph of
+<a href=#540 id=540 data-nosnippet>540</a>    </span><span class="kw">fn </span>size(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize;
+<a href=#541 id=541 data-nosnippet>541</a>    <span class="doccomment">/// Number of half-edges included in the subgraph
+<a href=#542 id=542 data-nosnippet>542</a>    </span><span class="kw">fn </span>n_included(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize;
+<a href=#543 id=543 data-nosnippet>543</a>
+<a href=#544 id=544 data-nosnippet>544</a>    <span class="doccomment">/// Creates a selection containing no IDs in a universe of `size` IDs.
+<a href=#545 id=545 data-nosnippet>545</a>    </span><span class="kw">fn </span>empty(size: usize) -&gt; <span class="self">Self</span>;
+<a href=#546 id=546 data-nosnippet>546</a>    <span class="doccomment">/// Returns whether the selection contains no IDs.
+<a href=#547 id=547 data-nosnippet>547</a>    </span><span class="kw">fn </span>is_empty(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool;
+<a href=#548 id=548 data-nosnippet>548</a>}
+<a href=#549 id=549 data-nosnippet>549</a>
+<a href=#550 id=550 data-nosnippet>550</a><span class="kw">pub mod </span>contracted;
+<a href=#551 id=551 data-nosnippet>551</a><span class="kw">pub use </span>contracted::ContractedSubGraph;
+<a href=#552 id=552 data-nosnippet>552</a><span class="kw">pub mod </span>cut;
+<a href=#553 id=553 data-nosnippet>553</a><span class="kw">pub use </span>cut::OrientedCut;
+<a href=#554 id=554 data-nosnippet>554</a><span class="kw">pub mod </span>cycle;
+<a href=#555 id=555 data-nosnippet>555</a><span class="kw">pub use </span>cycle::Cycle;
+<a href=#556 id=556 data-nosnippet>556</a><span class="kw">pub mod </span>internal;
+<a href=#557 id=557 data-nosnippet>557</a><span class="kw">pub use </span>internal::InternalSubGraph;
+<a href=#558 id=558 data-nosnippet>558</a><span class="kw">pub mod </span>node;
+<a href=#559 id=559 data-nosnippet>559</a><span class="kw">pub use </span>node::HedgeNode;
+<a href=#560 id=560 data-nosnippet>560</a><span class="kw">pub mod </span>empty;
+<a href=#561 id=561 data-nosnippet>561</a><span class="kw">pub use </span>empty::Empty;
+<a href=#562 id=562 data-nosnippet>562</a><span class="kw">pub mod </span>full;
+<a href=#563 id=563 data-nosnippet>563</a><span class="kw">pub use </span>full::FullOrEmpty;
+<a href=#564 id=564 data-nosnippet>564</a><span class="kw">pub mod </span>subset;
+<a href=#565 id=565 data-nosnippet>565</a><span class="kw">pub use </span>subset::{SuBitGraph, SubSetIter};
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

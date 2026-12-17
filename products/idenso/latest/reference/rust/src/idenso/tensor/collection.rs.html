@@ -1096,7 +1096,7 @@
 <a href=#1095 id=1095 data-nosnippet>1095</a>            }
 <a href=#1096 id=1096 data-nosnippet>1096</a>            history.validate()<span class="question-mark">?</span>;
 <a href=#1097 id=1097 data-nosnippet>1097</a>            <span class="kw">let </span><span class="kw-2">mut </span>value = SymbolicTensor::from_validated_parts(
-<a href=#1098 id=1098 data-nosnippet>1098</a>                Atom::add_many(<span class="kw-2">&amp;</span>operands),
+<a href=#1098 id=1098 data-nosnippet>1098</a>                Atom::sum(<span class="kw-2">&amp;</span>operands),
 <a href=#1099 id=1099 data-nosnippet>1099</a>                interface,
 <a href=#1100 id=1100 data-nosnippet>1100</a>                Arc::new(history),
 <a href=#1101 id=1101 data-nosnippet>1101</a>            );
@@ -1819,7 +1819,7 @@
 <a href=#1818 id=1818 data-nosnippet>1818</a>                        ));
 <a href=#1819 id=1819 data-nosnippet>1819</a>                    }
 <a href=#1820 id=1820 data-nosnippet>1820</a>                    <span class="kw">let </span>body = first.with_identity_result(
-<a href=#1821 id=1821 data-nosnippet>1821</a>                        Atom::add_many(coefficients.iter().map(|value| <span class="kw-2">&amp;</span>value.expression)),
+<a href=#1821 id=1821 data-nosnippet>1821</a>                        Atom::sum(coefficients.iter().map(|value| <span class="kw-2">&amp;</span>value.expression)),
 <a href=#1822 id=1822 data-nosnippet>1822</a>                        <span class="self">Self</span>::collection_observations(<span class="kw-2">&amp;</span>coefficients, <span class="kw-2">&amp;</span>first.structure, <span class="bool-val">true</span>),
 <a href=#1823 id=1823 data-nosnippet>1823</a>                    )<span class="question-mark">?</span>;
 <a href=#1824 id=1824 data-nosnippet>1824</a>                    <span class="prelude-val">Ok</span>((selected, body))
@@ -1886,7 +1886,7 @@
 <a href=#1885 id=1885 data-nosnippet>1885</a>        <span class="kw">let </span>selected_interface = terms.first().map(|term| <span class="kw-2">&amp;</span>term.structure);
 <a href=#1886 id=1886 data-nosnippet>1886</a>        <span class="kw">let </span><span class="kw-2">mut </span>facts = selected_interface
 <a href=#1887 id=1887 data-nosnippet>1887</a>            .and_then(|interface| <span class="self">Self</span>::collection_observations(<span class="kw-2">&amp;</span>terms, interface, <span class="bool-val">true</span>));
-<a href=#1888 id=1888 data-nosnippet>1888</a>        <span class="kw">let </span>selected_expression = Atom::add_many(terms.iter().map(|value| <span class="kw-2">&amp;</span>value.expression));
+<a href=#1888 id=1888 data-nosnippet>1888</a>        <span class="kw">let </span>selected_expression = Atom::sum(terms.iter().map(|value| <span class="kw-2">&amp;</span>value.expression));
 <a href=#1889 id=1889 data-nosnippet>1889</a>        <span class="kw">let </span>selected_facts = facts.clone();
 <a href=#1890 id=1890 data-nosnippet>1890</a>        <span class="kw">let </span>complete = remaining.is_empty();
 <a href=#1891 id=1891 data-nosnippet>1891</a>        <span class="kw">let </span><span class="kw-2">mut </span>output = <span class="macro">vec!</span>[selected_expression.clone()];
@@ -1939,7 +1939,7 @@
 <a href=#1938 id=1938 data-nosnippet>1938</a>                .then(|| DomainObservations::terminal_polynomial(<span class="kw-2">&amp;</span><span class="self">self</span>.structure, needs_dots))
 <a href=#1939 id=1939 data-nosnippet>1939</a>        });
 <a href=#1940 id=1940 data-nosnippet>1940</a>        output.extend(spectators.iter().map(|value| value.expression.clone()));
-<a href=#1941 id=1941 data-nosnippet>1941</a>        <span class="kw">let </span>expression = Atom::mul_many(output);
+<a href=#1941 id=1941 data-nosnippet>1941</a>        <span class="kw">let </span>expression = Atom::product(output);
 <a href=#1942 id=1942 data-nosnippet>1942</a>        <span class="kw">if </span>facts.is_none()
 <a href=#1943 id=1943 data-nosnippet>1943</a>            &amp;&amp; complete
 <a href=#1944 id=1944 data-nosnippet>1944</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(selected_facts) = selected_facts
@@ -2208,7 +2208,7 @@
 <a href=#2207 id=2207 data-nosnippet>2207</a>            }),
 <a href=#2208 id=2208 data-nosnippet>2208</a>        );
 <a href=#2209 id=2209 data-nosnippet>2209</a>        <span class="kw">let </span>occurrences = ExplicitIndexOccurrences::product(<span class="kw-2">&amp;</span>values.iter().collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;())<span class="question-mark">?</span>;
-<a href=#2210 id=2210 data-nosnippet>2210</a>        <span class="kw">let </span>expression = Atom::mul_many(values.iter().map(|value| <span class="kw-2">&amp;</span>value.expression));
+<a href=#2210 id=2210 data-nosnippet>2210</a>        <span class="kw">let </span>expression = Atom::product(values.iter().map(|value| <span class="kw-2">&amp;</span>value.expression));
 <a href=#2211 id=2211 data-nosnippet>2211</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(value) = values.iter().find(|value| {
 <a href=#2212 id=2212 data-nosnippet>2212</a>            value.proofs.is_admitted()
 <a href=#2213 id=2213 data-nosnippet>2213</a>                &amp;&amp; value.expression == expression
@@ -2326,7 +2326,7 @@
 <a href=#2325 id=2325 data-nosnippet>2325</a>        <span class="comment">// Every term contracts across a product using the same written dummy.
 <a href=#2326 id=2326 data-nosnippet>2326</a>        // The free slot survives into each collected row.
 <a href=#2327 id=2327 data-nosnippet>2327</a>        </span><span class="kw">let </span>tail = tensor(right, <span class="kw-2">&amp;</span>[dummy.clone(), slot]);
-<a href=#2328 id=2328 data-nosnippet>2328</a>        <span class="kw">let </span>sum = Atom::add_many(
+<a href=#2328 id=2328 data-nosnippet>2328</a>        <span class="kw">let </span>sum = Atom::sum(
 <a href=#2329 id=2329 data-nosnippet>2329</a>            (<span class="number">0</span>..<span class="number">96</span>)
 <a href=#2330 id=2330 data-nosnippet>2330</a>                .map(|i| tensor(left, <span class="kw-2">&amp;</span>[Atom::num(i), dummy.clone()]) * <span class="kw-2">&amp;</span>tail)
 <a href=#2331 id=2331 data-nosnippet>2331</a>                .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;(),
@@ -2841,7 +2841,7 @@
 <a href=#2840 id=2840 data-nosnippet>2840</a>        <span class="kw">let </span>spectators = SymbolicTensor::infer(leaf * c.dot(<span class="number">2</span>, <span class="number">3</span>, i)).unwrap();
 <a href=#2841 id=2841 data-nosnippet>2841</a>        <span class="kw">let </span>rows = spectators.coefficient_list_with(select).unwrap();
 <a href=#2842 id=2842 data-nosnippet>2842</a>        <span class="macro">assert_eq!</span>(rows.len(), <span class="number">2</span>);
-<a href=#2843 id=2843 data-nosnippet>2843</a>        <span class="kw">let </span>expression = Atom::add_many(
+<a href=#2843 id=2843 data-nosnippet>2843</a>        <span class="kw">let </span>expression = Atom::sum(
 <a href=#2844 id=2844 data-nosnippet>2844</a>            rows.iter()
 <a href=#2845 id=2845 data-nosnippet>2845</a>                .map(|(selected, coefficient)| selected.multiply(coefficient).unwrap().expression),
 <a href=#2846 id=2846 data-nosnippet>2846</a>        );
@@ -3541,7 +3541,7 @@
 <a href=#3540 id=3540 data-nosnippet>3540</a>                    SymbolicTensor::collection_product(<span class="kw-2">&amp;</span>[selected.clone(), coefficient.clone()])
 <a href=#3541 id=3541 data-nosnippet>3541</a>                }).collect::&lt;<span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;&gt;()<span class="question-mark">?</span>;
 <a href=#3542 id=3542 data-nosnippet>3542</a>                <span class="kw">let </span>combined = terms[<span class="number">0</span>].with_identity_result(
-<a href=#3543 id=3543 data-nosnippet>3543</a>                    Atom::add_many(terms.iter().map(|term| <span class="kw-2">&amp;</span>term.expression)), <span class="prelude-val">None</span>,
+<a href=#3543 id=3543 data-nosnippet>3543</a>                    Atom::sum(terms.iter().map(|term| <span class="kw-2">&amp;</span>term.expression)), <span class="prelude-val">None</span>,
 <a href=#3544 id=3544 data-nosnippet>3544</a>                )<span class="question-mark">?</span>;
 <a href=#3545 id=3545 data-nosnippet>3545</a>                <span class="kw-2">*</span>states = <span class="macro">vec!</span>[(combined, SymbolicTensor::from_validated_parts(
 <a href=#3546 id=3546 data-nosnippet>3546</a>                    Atom::one(), PartialStructure::from_logical_slots([]), Arc::default()))];
@@ -4078,7 +4078,7 @@
 <a href=#4077 id=4077 data-nosnippet>4077</a>                }
 <a href=#4078 id=4078 data-nosnippet>4078</a>                <span class="macro">assert_eq!</span>(
 <a href=#4079 id=4079 data-nosnippet>4079</a>                    value.expression,
-<a href=#4080 id=4080 data-nosnippet>4080</a>                    Atom::mul_many(internals.iter().map(|slot| body(<span class="kw-2">&amp;</span>slot.to_atom())))
+<a href=#4080 id=4080 data-nosnippet>4080</a>                    Atom::product(internals.iter().map(|slot| body(<span class="kw-2">&amp;</span>slot.to_atom())))
 <a href=#4081 id=4081 data-nosnippet>4081</a>                );
 <a href=#4082 id=4082 data-nosnippet>4082</a>                <span class="kw">let </span>expected_interface = <span class="kw">if </span>internals.len() == <span class="number">1 </span>{
 <a href=#4083 id=4083 data-nosnippet>4083</a>                    one_copy.structure.clone()
@@ -4274,7 +4274,7 @@
 <a href=#4273 id=4273 data-nosnippet>4273</a>                }
 <a href=#4274 id=4274 data-nosnippet>4274</a>                <span class="macro">assert_eq!</span>(
 <a href=#4275 id=4275 data-nosnippet>4275</a>                    value.expression,
-<a href=#4276 id=4276 data-nosnippet>4276</a>                    Atom::mul_many(copies.iter().map(|(a, c)| body(<span class="kw-2">&amp;</span>a.to_atom(), <span class="kw-2">&amp;</span>c.to_atom())))
+<a href=#4276 id=4276 data-nosnippet>4276</a>                    Atom::product(copies.iter().map(|(a, c)| body(<span class="kw-2">&amp;</span>a.to_atom(), <span class="kw-2">&amp;</span>c.to_atom())))
 <a href=#4277 id=4277 data-nosnippet>4277</a>                );
 <a href=#4278 id=4278 data-nosnippet>4278</a>                <span class="kw">let </span>expected_interface = <span class="kw">if </span>copies.len() == <span class="number">1 </span>{
 <a href=#4279 id=4279 data-nosnippet>4279</a>                    one_copy.structure.clone()
@@ -4527,7 +4527,7 @@
 <a href=#4526 id=4526 data-nosnippet>4526</a>    </span><span class="kw">fn </span>coefficient_zero_proof_preserves_large_foreign_factors() {
 <a href=#4527 id=4527 data-nosnippet>4527</a>        <span class="kw">crate</span>::test_support::test_initialize();
 <a href=#4528 id=4528 data-nosnippet>4528</a>        <span class="kw">let </span>t = tensor(<span class="macro">spenso::tensor_symbol!</span>(<span class="string">"opaque_proof_t"</span>), <span class="kw-2">&amp;</span>[]);
-<a href=#4529 id=4529 data-nosnippet>4529</a>        <span class="kw">let </span>spectator = Atom::mul_many((<span class="number">0</span>..<span class="number">30</span>).map(|index| {
+<a href=#4529 id=4529 data-nosnippet>4529</a>        <span class="kw">let </span>spectator = Atom::product((<span class="number">0</span>..<span class="number">30</span>).map(|index| {
 <a href=#4530 id=4530 data-nosnippet>4530</a>            Atom::var(<span class="macro">symbolica::symbol!</span>(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"zero_spectator_{index}"</span>))) + Atom::one()
 <a href=#4531 id=4531 data-nosnippet>4531</a>        }));
 <a href=#4532 id=4532 data-nosnippet>4532</a>        <span class="kw">let </span>source = SymbolicTensor::infer(<span class="kw-2">&amp;</span>spectator * <span class="kw-2">&amp;</span>t).unwrap();
@@ -4538,7 +4538,7 @@
 <a href=#4537 id=4537 data-nosnippet>4537</a>                <span class="prelude-val">Some</span>(<span class="kw-2">&amp;mut </span>|<span class="kw">_</span>, spectators| {
 <a href=#4538 id=4538 data-nosnippet>4538</a>                    <span class="macro">assert_eq!</span>(spectators.len(), <span class="number">30</span>);
 <a href=#4539 id=4539 data-nosnippet>4539</a>                    <span class="macro">assert_eq!</span>(
-<a href=#4540 id=4540 data-nosnippet>4540</a>                        Atom::mul_many(spectators.iter().map(|value| <span class="kw-2">&amp;</span>value.expression)),
+<a href=#4540 id=4540 data-nosnippet>4540</a>                        Atom::product(spectators.iter().map(|value| <span class="kw-2">&amp;</span>value.expression)),
 <a href=#4541 id=4541 data-nosnippet>4541</a>                        spectator,
 <a href=#4542 id=4542 data-nosnippet>4542</a>                    );
 <a href=#4543 id=4543 data-nosnippet>4543</a>                    observed = <span class="bool-val">true</span>;
@@ -4714,7 +4714,7 @@
 <a href=#4713 id=4713 data-nosnippet>4713</a>            <span class="macro">assert_eq!</span>(coefficient.expression, spectator);
 <a href=#4714 id=4714 data-nosnippet>4714</a>            <span class="macro">assert_eq!</span>(coefficient.structure.canonical().order(), <span class="number">1</span>);
 <a href=#4715 id=4715 data-nosnippet>4715</a>        }
-<a href=#4716 id=4716 data-nosnippet>4716</a>        <span class="kw">let </span>rebuilt = Atom::add_many(
+<a href=#4716 id=4716 data-nosnippet>4716</a>        <span class="kw">let </span>rebuilt = Atom::sum(
 <a href=#4717 id=4717 data-nosnippet>4717</a>            rows.iter()
 <a href=#4718 id=4718 data-nosnippet>4718</a>                .map(|(selected, coefficient)| <span class="kw-2">&amp;</span>selected.expression * <span class="kw-2">&amp;</span>coefficient.expression),
 <a href=#4719 id=4719 data-nosnippet>4719</a>        );
@@ -5610,7 +5610,7 @@
 <a href=#5609 id=5609 data-nosnippet>5609</a>                    .all(|(<span class="kw">_</span>, coefficient)| coefficient.expression() == <span class="kw-2">&amp;</span>scalar)
 <a href=#5610 id=5610 data-nosnippet>5610</a>            );
 <a href=#5611 id=5611 data-nosnippet>5611</a>            <span class="kw">let </span>recomposed = source
-<a href=#5612 id=5612 data-nosnippet>5612</a>                .with_checked_expression(Atom::add_many(
+<a href=#5612 id=5612 data-nosnippet>5612</a>                .with_checked_expression(Atom::sum(
 <a href=#5613 id=5613 data-nosnippet>5613</a>                    rows.iter()
 <a href=#5614 id=5614 data-nosnippet>5614</a>                        .map(|(word, coefficient)| word.expression() * coefficient.expression()),
 <a href=#5615 id=5615 data-nosnippet>5615</a>                ))

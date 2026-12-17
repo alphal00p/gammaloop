@@ -755,8 +755,8 @@
 <a href=#754 id=754 data-nosnippet>754</a>    };
 <a href=#755 id=755 data-nosnippet>755</a>    <span class="kw">let </span>all = |<span class="kw">_</span>: AtomView&lt;<span class="lifetime">'_</span>&gt;, <span class="kw">_</span>: <span class="kw-2">&amp;mut </span>SlotMatcher| <span class="bool-val">true</span>;
 <a href=#756 id=756 data-nosnippet>756</a>    <span class="kw">match </span>expression {
-<a href=#757 id=757 data-nosnippet>757</a>        AtomView::Add(sum) =&gt; <span class="prelude-val">Ok</span>(children(sum.iter().collect(), <span class="kw-2">&amp;</span>all)<span class="question-mark">?</span>.map(Atom::add_many)),
-<a href=#758 id=758 data-nosnippet>758</a>        AtomView::Mul(product) =&gt; <span class="prelude-val">Ok</span>(children(product.iter().collect(), <span class="kw-2">&amp;</span>all)<span class="question-mark">?</span>.map(Atom::mul_many)),
+<a href=#757 id=757 data-nosnippet>757</a>        AtomView::Add(sum) =&gt; <span class="prelude-val">Ok</span>(children(sum.iter().collect(), <span class="kw-2">&amp;</span>all)<span class="question-mark">?</span>.map(Atom::sum)),
+<a href=#758 id=758 data-nosnippet>758</a>        AtomView::Mul(product) =&gt; <span class="prelude-val">Ok</span>(children(product.iter().collect(), <span class="kw-2">&amp;</span>all)<span class="question-mark">?</span>.map(Atom::product)),
 <a href=#759 id=759 data-nosnippet>759</a>        AtomView::Pow(power) =&gt; {
 <a href=#760 id=760 data-nosnippet>760</a>            <span class="kw">let </span>(base, exponent) = power.get_base_exp();
 <a href=#761 id=761 data-nosnippet>761</a>            <span class="prelude-val">Ok</span>(children(<span class="macro">vec!</span>[base, exponent], <span class="kw-2">&amp;</span>all)<span class="question-mark">?</span>.map(|parts| parts[<span class="number">0</span>].pow(<span class="kw-2">&amp;</span>parts[<span class="number">1</span>])))

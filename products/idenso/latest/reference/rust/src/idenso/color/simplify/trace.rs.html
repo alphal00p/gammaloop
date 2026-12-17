@@ -288,7 +288,7 @@
 <a href=#287 id=287 data-nosnippet>287</a>                );
 <a href=#288 id=288 data-nosnippet>288</a>            }
 <a href=#289 id=289 data-nosnippet>289</a>        }
-<a href=#290 id=290 data-nosnippet>290</a>        <span class="prelude-val">Some</span>(Atom::add_many(terms))
+<a href=#290 id=290 data-nosnippet>290</a>        <span class="prelude-val">Some</span>(Atom::sum(terms))
 <a href=#291 id=291 data-nosnippet>291</a>    }
 <a href=#292 id=292 data-nosnippet>292</a>
 <a href=#293 id=293 data-nosnippet>293</a>    <span class="doccomment">/// color.h's two-block identity: a repeated ordered pair a b becomes
@@ -503,7 +503,7 @@
 <a href=#502 id=502 data-nosnippet>502</a>                terms.push(Atom::num(coefficient.clone()) * term);
 <a href=#503 id=503 data-nosnippet>503</a>            }
 <a href=#504 id=504 data-nosnippet>504</a>        }
-<a href=#505 id=505 data-nosnippet>505</a>        <span class="prelude-val">Some</span>(Atom::add_many(terms))
+<a href=#505 id=505 data-nosnippet>505</a>        <span class="prelude-val">Some</span>(Atom::sum(terms))
 <a href=#506 id=506 data-nosnippet>506</a>    }
 <a href=#507 id=507 data-nosnippet>507</a>
 <a href=#508 id=508 data-nosnippet>508</a>    <span class="kw">fn </span>trace_prefix_commutators(
@@ -566,7 +566,7 @@
 <a href=#565 id=565 data-nosnippet>565</a>                );
 <a href=#566 id=566 data-nosnippet>566</a>            }
 <a href=#567 id=567 data-nosnippet>567</a>        }
-<a href=#568 id=568 data-nosnippet>568</a>        <span class="prelude-val">Some</span>(Atom::add_many(terms))
+<a href=#568 id=568 data-nosnippet>568</a>        <span class="prelude-val">Some</span>(Atom::sum(terms))
 <a href=#569 id=569 data-nosnippet>569</a>    }
 <a href=#570 id=570 data-nosnippet>570</a>
 <a href=#571 id=571 data-nosnippet>571</a>    <span class="doccomment">/// `term` as `rest * g(dummy, partner)`, with no other occurrence of
@@ -592,7 +592,7 @@
 <a href=#591 id=591 data-nosnippet>591</a>        <span class="kw">if </span>rest.iter().any(|factor| factor.contains(dummy.as_view())) {
 <a href=#592 id=592 data-nosnippet>592</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
 <a href=#593 id=593 data-nosnippet>593</a>        }
-<a href=#594 id=594 data-nosnippet>594</a>        <span class="prelude-val">Some</span>((Atom::mul_many(rest), partner))
+<a href=#594 id=594 data-nosnippet>594</a>        <span class="prelude-val">Some</span>((Atom::product(rest), partner))
 <a href=#595 id=595 data-nosnippet>595</a>    }
 <a href=#596 id=596 data-nosnippet>596</a>
 <a href=#597 id=597 data-nosnippet>597</a>    <span class="kw">fn </span>trace_symmetric_terminal(rep: <span class="kw-2">&amp;</span>Atom, adjoint: bool, generators: Vec&lt;Atom&gt;) -&gt; Atom {

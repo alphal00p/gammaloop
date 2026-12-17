@@ -244,7 +244,7 @@
 <a href=#243 id=243 data-nosnippet>243</a>
 <a href=#244 id=244 data-nosnippet>244</a>                <span class="kw">let </span>determinant = <span class="self">Self</span>::metric_determinant(<span class="kw-2">&amp;</span>left_args, <span class="kw-2">&amp;</span>right_args);
 <a href=#245 id=245 data-nosnippet>245</a>                <span class="kw">let </span>spectators =
-<a href=#246 id=246 data-nosnippet>246</a>                    Atom::mul_many(product.iter().enumerate().filter_map(|(index, factor)| {
+<a href=#246 id=246 data-nosnippet>246</a>                    Atom::product(product.iter().enumerate().filter_map(|(index, factor)| {
 <a href=#247 id=247 data-nosnippet>247</a>                        (index != left_index &amp;&amp; index != right_index).then_some(factor)
 <a href=#248 id=248 data-nosnippet>248</a>                    }));
 <a href=#249 id=249 data-nosnippet>249</a>                <span class="kw">return </span><span class="prelude-val">Some</span>(spectators * determinant);

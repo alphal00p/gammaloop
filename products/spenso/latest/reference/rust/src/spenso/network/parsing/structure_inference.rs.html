@@ -1321,7 +1321,7 @@
 <a href=#1320 id=1320 data-nosnippet>1320</a>            .finish();
 <a href=#1321 id=1321 data-nosnippet>1321</a>        <span class="kw">let </span>scalar = <span class="macro">symbol!</span>(<span class="string">"cached_boundary_coefficient"</span>; Scalar);
 <a href=#1322 id=1322 data-nosnippet>1322</a>        <span class="kw">let </span>source =
-<a href=#1323 id=1323 data-nosnippet>1323</a>            Atom::mul_many(iter::once(tensor).chain((<span class="number">0</span>..<span class="number">512</span>).map(|i| <span class="macro">function!</span>(scalar, i))));
+<a href=#1323 id=1323 data-nosnippet>1323</a>            Atom::product(iter::once(tensor).chain((<span class="number">0</span>..<span class="number">512</span>).map(|i| <span class="macro">function!</span>(scalar, i))));
 <a href=#1324 id=1324 data-nosnippet>1324</a>        <span class="kw">let </span>state = ParseState::&lt;AbstractIndex&gt; {
 <a href=#1325 id=1325 data-nosnippet>1325</a>            chain_scope_validated: <span class="bool-val">true</span>,
 <a href=#1326 id=1326 data-nosnippet>1326</a>            leaf_interfaces: <span class="prelude-val">Some</span>(cache.clone()),

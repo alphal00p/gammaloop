@@ -716,7 +716,7 @@
 <a href=#715 id=715 data-nosnippet>715</a>        }
 <a href=#716 id=716 data-nosnippet>716</a>
 <a href=#717 id=717 data-nosnippet>717</a>        <span class="kw">let </span>structure = OrderedStructure::&lt;LibraryRep, Aind&gt;::syntactic_structure_from_atom(
-<a href=#718 id=718 data-nosnippet>718</a>            Atom::mul_many(coefficient).as_view(),
+<a href=#718 id=718 data-nosnippet>718</a>            Atom::product(coefficient).as_view(),
 <a href=#719 id=719 data-nosnippet>719</a>            <span class="self">self</span>,
 <a href=#720 id=720 data-nosnippet>720</a>        )
 <a href=#721 id=721 data-nosnippet>721</a>        .ok()<span class="question-mark">?</span>;
@@ -1000,7 +1000,7 @@
 <a href=#999 id=999 data-nosnippet>999</a>                <span class="kw-2">&amp;</span>arguments,
 <a href=#1000 id=1000 data-nosnippet>1000</a>                (<span class="bool-val">true</span>, arguments.to_vec()),
 <a href=#1001 id=1001 data-nosnippet>1001</a>            );
-<a href=#1002 id=1002 data-nosnippet>1002</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(Atom::mul_many(endpoints.chain([metric])));
+<a href=#1002 id=1002 data-nosnippet>1002</a>            <span class="kw">return </span><span class="prelude-val">Ok</span>(Atom::product(endpoints.chain([metric])));
 <a href=#1003 id=1003 data-nosnippet>1003</a>        }
 <a href=#1004 id=1004 data-nosnippet>1004</a>        <span class="kw">let </span>count = arguments.len();
 <a href=#1005 id=1005 data-nosnippet>1005</a>        <span class="kw">let </span>factors = arguments.enumerate().map(|(position, factor)| {
@@ -1026,7 +1026,7 @@
 <a href=#1025 id=1025 data-nosnippet>1025</a>            left = right;
 <a href=#1026 id=1026 data-nosnippet>1026</a>            factor
 <a href=#1027 id=1027 data-nosnippet>1027</a>        });
-<a href=#1028 id=1028 data-nosnippet>1028</a>        <span class="prelude-val">Ok</span>(Atom::mul_many(endpoints.chain(factors)))
+<a href=#1028 id=1028 data-nosnippet>1028</a>        <span class="prelude-val">Ok</span>(Atom::product(endpoints.chain(factors)))
 <a href=#1029 id=1029 data-nosnippet>1029</a>    }
 <a href=#1030 id=1030 data-nosnippet>1030</a>
 <a href=#1031 id=1031 data-nosnippet>1031</a>    <span class="doccomment">/// Transpose a chain factor: exchange the two channel placeholders and

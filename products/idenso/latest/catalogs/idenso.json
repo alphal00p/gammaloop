@@ -100,8 +100,11 @@
               {
                 "name": "spenso_print",
                 "kind": "method",
-                "docs": null,
-                "signature": "fn spenso_print < 'a > (& 'a self, settings : & SpensoPrintSettings) ->\nAtomPrinter < 'a >;",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Format the expression in Symbolica notation with these tensor presentation settings."
+                },
+                "signature": "fn spenso_print(& self, settings : & SpensoPrintSettings) -> String;",
                 "default": null,
                 "members": []
               },

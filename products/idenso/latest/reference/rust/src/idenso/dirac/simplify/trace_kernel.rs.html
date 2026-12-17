@@ -173,7 +173,7 @@
 <a href=#172 id=172 data-nosnippet>172</a>            .collect();
 <a href=#173 id=173 data-nosnippet>173</a>        <span class="kw">let </span><span class="kw-2">mut </span>last_epsilon_key = [u8::MAX; <span class="number">4</span>];
 <a href=#174 id=174 data-nosnippet>174</a>        <span class="kw">let </span><span class="kw-2">mut </span>last_epsilon = Atom::Zero;
-<a href=#175 id=175 data-nosnippet>175</a>        Atom::add_many(<span class="self">self</span>.terms.iter().map(|(indices_recipe, coefficient)| {
+<a href=#175 id=175 data-nosnippet>175</a>        Atom::sum(<span class="self">self</span>.terms.iter().map(|(indices_recipe, coefficient)| {
 <a href=#176 id=176 data-nosnippet>176</a>            <span class="kw">let </span>epsilon = <span class="kw">if </span>axial {
 <a href=#177 id=177 data-nosnippet>177</a>                <span class="kw">let </span>key: [u8; <span class="number">4</span>] = indices_recipe[..<span class="number">4</span>].try_into().unwrap();
 <a href=#178 id=178 data-nosnippet>178</a>                <span class="kw">if </span>key != last_epsilon_key {
@@ -191,7 +191,7 @@
 <a href=#190 id=190 data-nosnippet>190</a>                <span class="prelude-val">None
 <a href=#191 id=191 data-nosnippet>191</a>            </span>};
 <a href=#192 id=192 data-nosnippet>192</a>            <span class="kw">let </span>pairs = <span class="kw-2">&amp;</span>indices_recipe[<span class="kw">if </span>axial { <span class="number">4 </span>} <span class="kw">else </span>{ <span class="number">0 </span>}..];
-<a href=#193 id=193 data-nosnippet>193</a>            Atom::mul_many(
+<a href=#193 id=193 data-nosnippet>193</a>            Atom::product(
 <a href=#194 id=194 data-nosnippet>194</a>                std::iter::once(coefficients[(<span class="kw-2">*</span>coefficient + max_coefficient) <span class="kw">as </span>usize].as_view())
 <a href=#195 id=195 data-nosnippet>195</a>                    .chain(epsilon)
 <a href=#196 id=196 data-nosnippet>196</a>                    .chain(
@@ -302,7 +302,7 @@
 <a href=#301 id=301 data-nosnippet>301</a>        left - right
 <a href=#302 id=302 data-nosnippet>302</a>    }
 <a href=#303 id=303 data-nosnippet>303</a>    <span class="kw">fn </span>sum(<span class="kw-2">&amp;mut </span><span class="self">self</span>, values: Vec&lt;Atom&gt;) -&gt; Atom {
-<a href=#304 id=304 data-nosnippet>304</a>        Atom::add_many(values)
+<a href=#304 id=304 data-nosnippet>304</a>        Atom::sum(values)
 <a href=#305 id=305 data-nosnippet>305</a>    }
 <a href=#306 id=306 data-nosnippet>306</a>    <span class="attr">#[cfg(test)]
 <a href=#307 id=307 data-nosnippet>307</a>    </span><span class="kw">fn </span>finish(<span class="self">self</span>, value: Atom) -&gt; Atom {

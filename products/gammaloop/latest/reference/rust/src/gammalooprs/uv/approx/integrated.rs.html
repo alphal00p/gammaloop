@@ -3002,7 +3002,7 @@
 <a href=#3001 id=3001 data-nosnippet>3001</a>            ),
 <a href=#3002 id=3002 data-nosnippet>3002</a>        ] {
 <a href=#3003 id=3003 data-nosnippet>3003</a>            <span class="kw">let </span>source = <span class="kw-2">&amp;</span>spectator
-<a href=#3004 id=3004 data-nosnippet>3004</a>                * Atom::mul_many(
+<a href=#3004 id=3004 data-nosnippet>3004</a>                * Atom::product(
 <a href=#3005 id=3005 data-nosnippet>3005</a>                    axes.iter()
 <a href=#3006 id=3006 data-nosnippet>3006</a>                        .map(|axis| <span class="macro">function!</span>(GS.loop_mom, <span class="number">1</span>, GS.cind(<span class="kw-2">*</span>axis))),
 <a href=#3007 id=3007 data-nosnippet>3007</a>                );
@@ -3025,7 +3025,7 @@
 <a href=#3024 id=3024 data-nosnippet>3024</a>            <span class="macro">assert_eq!</span>(
 <a href=#3025 id=3025 data-nosnippet>3025</a>                source,
 <a href=#3026 id=3026 data-nosnippet>3026</a>                <span class="kw-2">&amp;</span>spectator
-<a href=#3027 id=3027 data-nosnippet>3027</a>                    * Atom::mul_many(axes.iter().map(|axis| <span class="macro">function!</span>(
+<a href=#3027 id=3027 data-nosnippet>3027</a>                    * Atom::product(axes.iter().map(|axis| <span class="macro">function!</span>(
 <a href=#3028 id=3028 data-nosnippet>3028</a>                        GS.loop_mom,
 <a href=#3029 id=3029 data-nosnippet>3029</a>                        <span class="number">1</span>,
 <a href=#3030 id=3030 data-nosnippet>3030</a>                        GS.cind(<span class="kw-2">*</span>axis)
@@ -3053,7 +3053,7 @@
 <a href=#3052 id=3052 data-nosnippet>3052</a>        <span class="kw">let </span>spectator = <span class="macro">parse!</span>(<span class="string">"(angular_lift_spectator_a+angular_lift_spectator_b)^11"</span>);
 <a href=#3053 id=3053 data-nosnippet>3053</a>        <span class="kw">let </span>component = |loop_id, axis| <span class="macro">function!</span>(GS.loop_mom, loop_id, GS.cind(axis));
 <a href=#3054 id=3054 data-nosnippet>3054</a>        <span class="kw">let </span>physical_pair = |left, right| {
-<a href=#3055 id=3055 data-nosnippet>3055</a>            Atom::add_many((<span class="number">0</span>..<span class="number">4</span>).map(|axis| {
+<a href=#3055 id=3055 data-nosnippet>3055</a>            Atom::sum((<span class="number">0</span>..<span class="number">4</span>).map(|axis| {
 <a href=#3056 id=3056 data-nosnippet>3056</a>                <span class="kw">let </span>sign = <span class="kw">if </span>(Minkowski {}).is_neg(axis) { -<span class="number">1 </span>} <span class="kw">else </span>{ <span class="number">1 </span>};
 <a href=#3057 id=3057 data-nosnippet>3057</a>                Atom::num(sign) * component(left, axis) * component(right, axis)
 <a href=#3058 id=3058 data-nosnippet>3058</a>            }))
@@ -3959,7 +3959,7 @@
 <a href=#3958 id=3958 data-nosnippet>3958</a>        ];
 <a href=#3959 id=3959 data-nosnippet>3959</a>        <span class="kw">let </span>slash = |left: <span class="kw-2">&amp;</span>Atom, right: <span class="kw-2">&amp;</span>Atom, slot: <span class="kw-2">&amp;</span>Atom| {
 <a href=#3960 id=3960 data-nosnippet>3960</a>            <span class="kw-2">&amp;</span>velocity[<span class="number">0</span>] * <span class="macro">function!</span>(AGS.gamma0, left, right)
-<a href=#3961 id=3961 data-nosnippet>3961</a>                + Atom::add_many(
+<a href=#3961 id=3961 data-nosnippet>3961</a>                + Atom::sum(
 <a href=#3962 id=3962 data-nosnippet>3962</a>                    (<span class="number">1</span>..<span class="number">4</span>)
 <a href=#3963 id=3963 data-nosnippet>3963</a>                        .map(|axis| <span class="kw-2">&amp;</span>velocity[axis] * <span class="macro">function!</span>(GS.delta_vec, GS.cind(axis), slot)),
 <a href=#3964 id=3964 data-nosnippet>3964</a>                ) * <span class="macro">function!</span>(AGS.gamma, left, right, slot)

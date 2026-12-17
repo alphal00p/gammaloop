@@ -3122,7 +3122,7 @@
 <a href=#3121 id=3121 data-nosnippet>3121</a>                        <span class="self">Self</span>::substitute_propagator_mass(term, model_mass, new_mass, particle)
 <a href=#3122 id=3122 data-nosnippet>3122</a>                    })
 <a href=#3123 id=3123 data-nosnippet>3123</a>                    .collect::&lt;<span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw">_</span>&gt;, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
-<a href=#3124 id=3124 data-nosnippet>3124</a>                <span class="prelude-val">Ok</span>(Atom::add_many(terms))
+<a href=#3124 id=3124 data-nosnippet>3124</a>                <span class="prelude-val">Ok</span>(Atom::sum(terms))
 <a href=#3125 id=3125 data-nosnippet>3125</a>            }
 <a href=#3126 id=3126 data-nosnippet>3126</a>            AtomView::Mul(mul) =&gt; {
 <a href=#3127 id=3127 data-nosnippet>3127</a>                <span class="kw">let </span>factors = mul
@@ -3131,7 +3131,7 @@
 <a href=#3130 id=3130 data-nosnippet>3130</a>                        <span class="self">Self</span>::substitute_propagator_mass(factor, model_mass, new_mass, particle)
 <a href=#3131 id=3131 data-nosnippet>3131</a>                    })
 <a href=#3132 id=3132 data-nosnippet>3132</a>                    .collect::&lt;<span class="prelude-ty">Result</span>&lt;Vec&lt;<span class="kw">_</span>&gt;, <span class="kw">_</span>&gt;&gt;()<span class="question-mark">?</span>;
-<a href=#3133 id=3133 data-nosnippet>3133</a>                <span class="prelude-val">Ok</span>(Atom::mul_many(factors))
+<a href=#3133 id=3133 data-nosnippet>3133</a>                <span class="prelude-val">Ok</span>(Atom::product(factors))
 <a href=#3134 id=3134 data-nosnippet>3134</a>            }
 <a href=#3135 id=3135 data-nosnippet>3135</a>            AtomView::Pow(pow) =&gt; {
 <a href=#3136 id=3136 data-nosnippet>3136</a>                <span class="kw">let </span>(base, exp) = pow.get_base_exp();
@@ -3418,7 +3418,7 @@
 <a href=#3417 id=3417 data-nosnippet>3417</a>        <span class="prelude-val">Ok</span>(<span class="kw">if </span>terms.is_empty() {
 <a href=#3418 id=3418 data-nosnippet>3418</a>            Atom::Zero
 <a href=#3419 id=3419 data-nosnippet>3419</a>        } <span class="kw">else </span>{
-<a href=#3420 id=3420 data-nosnippet>3420</a>            Atom::add_many(terms)
+<a href=#3420 id=3420 data-nosnippet>3420</a>            Atom::sum(terms)
 <a href=#3421 id=3421 data-nosnippet>3421</a>        })
 <a href=#3422 id=3422 data-nosnippet>3422</a>    }
 <a href=#3423 id=3423 data-nosnippet>3423</a>
@@ -3855,7 +3855,7 @@
 <a href=#3854 id=3854 data-nosnippet>3854</a>            </span>};
 <a href=#3855 id=3855 data-nosnippet>3855</a>            factors.push(heads.antifermion_spin_sum_sign.call(sign));
 <a href=#3856 id=3856 data-nosnippet>3856</a>        }
-<a href=#3857 id=3857 data-nosnippet>3857</a>        Atom::mul_many(factors)
+<a href=#3857 id=3857 data-nosnippet>3857</a>        Atom::product(factors)
 <a href=#3858 id=3858 data-nosnippet>3858</a>    }
 <a href=#3859 id=3859 data-nosnippet>3859</a>}
 <a href=#3860 id=3860 data-nosnippet>3860</a>
@@ -11200,7 +11200,7 @@
 <a href=#11199 id=11199 data-nosnippet>11199</a>                .iter()
 <a href=#11200 id=11200 data-nosnippet>11200</a>                .map(|diagram| diagram.id().unwrap())
 <a href=#11201 id=11201 data-nosnippet>11201</a>                .collect(),
-<a href=#11202 id=11202 data-nosnippet>11202</a>            Atom::add_many(result.diagrams().iter().map(evaluated_overall_factor)),
+<a href=#11202 id=11202 data-nosnippet>11202</a>            Atom::sum(result.diagrams().iter().map(evaluated_overall_factor)),
 <a href=#11203 id=11203 data-nosnippet>11203</a>            boxes,
 <a href=#11204 id=11204 data-nosnippet>11204</a>        )
 <a href=#11205 id=11205 data-nosnippet>11205</a>    }
@@ -11581,8 +11581,8 @@
 <a href=#11580 id=11580 data-nosnippet>11580</a>        <span class="macro">assert_eq!</span>(ids.len(), symmetrized.len());
 <a href=#11581 id=11581 data-nosnippet>11581</a>        <span class="macro">assert!</span>(symmetrized.len() &lt; exact.len());
 <a href=#11582 id=11582 data-nosnippet>11582</a>        <span class="macro">assert_eq!</span>(
-<a href=#11583 id=11583 data-nosnippet>11583</a>            Atom::add_many(symmetrized.iter().map(evaluated_overall_factor)),
-<a href=#11584 id=11584 data-nosnippet>11584</a>            Atom::add_many(exact.iter().map(evaluated_overall_factor))
+<a href=#11583 id=11583 data-nosnippet>11583</a>            Atom::sum(symmetrized.iter().map(evaluated_overall_factor)),
+<a href=#11584 id=11584 data-nosnippet>11584</a>            Atom::sum(exact.iter().map(evaluated_overall_factor))
 <a href=#11585 id=11585 data-nosnippet>11585</a>        );
 <a href=#11586 id=11586 data-nosnippet>11586</a>    }
 <a href=#11587 id=11587 data-nosnippet>11587</a>

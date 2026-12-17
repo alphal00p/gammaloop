@@ -1799,7 +1799,7 @@
 <a href=#1798 id=1798 data-nosnippet>1798</a>    // Opposite members can cancel even though neither numerator is zero. Keep
 <a href=#1799 id=1799 data-nosnippet>1799</a>    // the graph numerators and retained provenance of surviving groups intact.
 <a href=#1800 id=1800 data-nosnippet>1800</a>    </span>groups.retain(|group| {
-<a href=#1801 id=1801 data-nosnippet>1801</a>        <span class="kw">let </span>weight = Atom::add_many(group.members.iter().map(|member| {
+<a href=#1801 id=1801 data-nosnippet>1801</a>        <span class="kw">let </span>weight = Atom::sum(group.members.iter().map(|member| {
 <a href=#1802 id=1802 data-nosnippet>1802</a>            <span class="kw-2">&amp;</span>member.ratio * expressions::evaluate_overall_factor(member.overall_factor.as_view())
 <a href=#1803 id=1803 data-nosnippet>1803</a>        }));
 <a href=#1804 id=1804 data-nosnippet>1804</a>        <span class="comment">// These are scalar normalization weights, not graph numerators.
@@ -6995,7 +6995,7 @@
 <a href=#6994 id=6994 data-nosnippet>6994</a>                                    <span class="kw">let </span>numerator =
 <a href=#6995 id=6995 data-nosnippet>6995</a>                                        <span class="kw-2">&amp;</span>spectator * <span class="kw-2">&amp;</span>projector * <span class="macro">spenso::g!</span>(<span class="kw-2">&amp;</span>ports[<span class="number">0</span>], <span class="kw-2">&amp;</span>ports[<span class="number">1</span>]);
 <a href=#6996 id=6996 data-nosnippet>6996</a>                                    <span class="kw">let </span>routed = normalize_momentum_routing(<span class="kw-2">&amp;</span>diagram, numerator);
-<a href=#6997 id=6997 data-nosnippet>6997</a>                                    <span class="kw">let </span>scalar = Atom::add_many((<span class="number">0</span>..<span class="number">4</span>).map(|i| {
+<a href=#6997 id=6997 data-nosnippet>6997</a>                                    <span class="kw">let </span>scalar = Atom::sum((<span class="number">0</span>..<span class="number">4</span>).map(|i| {
 <a href=#6998 id=6998 data-nosnippet>6998</a>                                        <span class="kw">let </span>product = <span class="kw-2">&amp;</span>values[<span class="number">0</span>][i] * <span class="kw-2">&amp;</span>values[<span class="number">1</span>][i];
 <a href=#6999 id=6999 data-nosnippet>6999</a>                                        <span class="kw">if </span>pdg == <span class="number">22 </span>&amp;&amp; i != <span class="number">0 </span>{
 <a href=#7000 id=7000 data-nosnippet>7000</a>                                            -product
@@ -9104,7 +9104,7 @@
 <a href=#9103 id=9103 data-nosnippet>9103</a>        });
 <a href=#9104 id=9104 data-nosnippet>9104</a>        <span class="kw">let </span>candidate = amplitude_bubble(<span class="kw-2">&amp;</span>model, <span class="string">"g0"</span>, [<span class="number">25</span>, <span class="number">45</span>], <span class="number">0</span>, <span class="bool-val">false</span>, |lines, index| {
 <a href=#9105 id=9105 data-nosnippet>9105</a>            <span class="kw">let </span>x = square(lines, index);
-<a href=#9106 id=9106 data-nosnippet>9106</a>            Atom::mul_many(roots.iter().map(|root| <span class="kw-2">&amp;</span>x - root))
+<a href=#9106 id=9106 data-nosnippet>9106</a>            Atom::product(roots.iter().map(|root| <span class="kw-2">&amp;</span>x - root))
 <a href=#9107 id=9107 data-nosnippet>9107</a>        });
 <a href=#9108 id=9108 data-nosnippet>9108</a>        <span class="comment">// The master orders first, so the candidate is compared at the master's points.
 <a href=#9109 id=9109 data-nosnippet>9109</a>        </span><span class="macro">assert!</span>(
@@ -12184,7 +12184,7 @@
 <a href=#12183 id=12183 data-nosnippet>12183</a>        <span class="kw">for </span>row <span class="kw">in </span><span class="number">0</span>..<span class="number">4 </span>{
 <a href=#12184 id=12184 data-nosnippet>12184</a>            <span class="kw">for </span>column <span class="kw">in </span><span class="number">0</span>..<span class="number">4 </span>{
 <a href=#12185 id=12185 data-nosnippet>12185</a>                <span class="macro">assert_eq!</span>(charge(row, column), -charge(column, row));
-<a href=#12186 id=12186 data-nosnippet>12186</a>                <span class="kw">let </span>square = Atom::add_many((<span class="number">0</span>..<span class="number">4</span>).map(|a| charge(row, a) * charge(a, column)));
+<a href=#12186 id=12186 data-nosnippet>12186</a>                <span class="kw">let </span>square = Atom::sum((<span class="number">0</span>..<span class="number">4</span>).map(|a| charge(row, a) * charge(a, column)));
 <a href=#12187 id=12187 data-nosnippet>12187</a>                <span class="macro">assert_eq!</span>(
 <a href=#12188 id=12188 data-nosnippet>12188</a>                    square,
 <a href=#12189 id=12189 data-nosnippet>12189</a>                    <span class="kw">if </span>row == column {
@@ -12194,7 +12194,7 @@
 <a href=#12193 id=12193 data-nosnippet>12193</a>                    }
 <a href=#12194 id=12194 data-nosnippet>12194</a>                );
 <a href=#12195 id=12195 data-nosnippet>12195</a>                <span class="kw">for </span>mu <span class="kw">in </span><span class="number">0</span>..<span class="number">4 </span>{
-<a href=#12196 id=12196 data-nosnippet>12196</a>                    <span class="kw">let </span>sandwich = Atom::add_many((<span class="number">0</span>..<span class="number">4</span>).flat_map(|a| {
+<a href=#12196 id=12196 data-nosnippet>12196</a>                    <span class="kw">let </span>sandwich = Atom::sum((<span class="number">0</span>..<span class="number">4</span>).flat_map(|a| {
 <a href=#12197 id=12197 data-nosnippet>12197</a>                        (<span class="number">0</span>..<span class="number">4</span>)
 <a href=#12198 id=12198 data-nosnippet>12198</a>                            .map(<span class="kw">move </span>|b| charge(row, a) * component(b, a, mu) * charge(b, column))
 <a href=#12199 id=12199 data-nosnippet>12199</a>                    }));

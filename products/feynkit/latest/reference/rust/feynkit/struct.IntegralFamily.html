@@ -130,12 +130,10 @@ The identity is algebraic: no loop shifts or scaleless-term removal are
 performed. Generic nonzero external invariants may appear in coefficients;
 specialize kinematics before constructing the family for degenerate cases.</p>
 <p><code>max_states</code> bounds processed exponent vectors, including intermediate
-states. Exceeding the budget returns an error rather than a partial result.
-Active Symbolica resource budgets are checked between states and while
-searching for denominator relations.</p>
+states. Exceeding the budget returns an error rather than a partial result.</p>
 <h5 id="errors"><a class="doc-anchor" href="#errors">§</a>Errors</h5>
 <p>Returns an error for invalid powers or denominators, power overflow, or
-an exhausted state or Symbolica resource budget.</p>
+an exhausted state budget.</p>
 </div></details></div></details><details class="toggle implementors-toggle" open><summary><section id="impl-IntegralFamily-4" class="impl"><a href="#impl-IntegralFamily-4" class="anchor">§</a><h3 class="code-header">impl <a class="struct" href="struct.IntegralFamily.html" title="struct feynkit::IntegralFamily">IntegralFamily</a></h3></section></summary><div class="impl-items"><details class="toggle method-toggle" open><summary><section id="method.new" class="method"><h4 class="code-header">pub fn <a href="#method.new" class="fn">new</a>(
     loop_momenta: <a class="struct" href="https://doc.rust-lang.org/1.98.1/alloc/vec/struct.Vec.html" title="struct alloc::vec::Vec">Vec</a>&lt;Atom&gt;,
     external_momenta: <a class="struct" href="https://doc.rust-lang.org/1.98.1/alloc/vec/struct.Vec.html" title="struct alloc::vec::Vec">Vec</a>&lt;Atom&gt;,

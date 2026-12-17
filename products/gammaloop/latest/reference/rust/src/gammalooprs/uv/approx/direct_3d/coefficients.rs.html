@@ -128,10 +128,10 @@
 <a href=#127 id=127 data-nosnippet>127</a>            } <span class="kw">else if let </span>AtomView::Mul(product) = view {
 <a href=#128 id=128 data-nosnippet>128</a>                <span class="kw">let </span>(scalar, other): (Vec&lt;<span class="kw">_</span>&gt;, Vec&lt;<span class="kw">_</span>&gt;) =
 <a href=#129 id=129 data-nosnippet>129</a>                    product.iter().partition(|factor| <span class="self">self</span>.scalar(<span class="kw-2">*</span>factor));
-<a href=#130 id=130 data-nosnippet>130</a>                <span class="kw">let </span>scalar = Atom::mul_many(scalar);
+<a href=#130 id=130 data-nosnippet>130</a>                <span class="kw">let </span>scalar = Atom::product(scalar);
 <a href=#131 id=131 data-nosnippet>131</a>                <span class="kw">let </span>retained = <span class="self">self</span>.call(scalar.clone());
 <a href=#132 id=132 data-nosnippet>132</a>                <span class="kw">if </span>retained != scalar {
-<a href=#133 id=133 data-nosnippet>133</a>                    <span class="kw-2">**</span>out = retained * Atom::mul_many(other);
+<a href=#133 id=133 data-nosnippet>133</a>                    <span class="kw-2">**</span>out = retained * Atom::product(other);
 <a href=#134 id=134 data-nosnippet>134</a>                }
 <a href=#135 id=135 data-nosnippet>135</a>            }
 <a href=#136 id=136 data-nosnippet>136</a>        })
@@ -172,7 +172,7 @@
 <a href=#171 id=171 data-nosnippet>171</a>        <span class="kw">let </span>mass = <span class="macro">parse_lit!</span>(mass);
 <a href=#172 id=172 data-nosnippet>172</a>        <span class="kw">let </span>energy = <span class="macro">function!</span>(GS.on_shell_energy, <span class="number">7</span>, q.pow(<span class="number">2</span>) + mass.pow(<span class="number">2</span>));
 <a href=#173 id=173 data-nosnippet>173</a>        <span class="kw">let </span>surface = GS.wrap_esurface(<span class="kw-2">&amp;</span>(<span class="kw-2">&amp;</span>energy + <span class="macro">parse_lit!</span>(shift)));
-<a href=#174 id=174 data-nosnippet>174</a>        Atom::add_many((<span class="number">1</span>..=<span class="number">12</span>).map(|power| energy.pow(-power) * surface.pow(-power - <span class="number">1</span>)))
+<a href=#174 id=174 data-nosnippet>174</a>        Atom::sum((<span class="number">1</span>..=<span class="number">12</span>).map(|power| energy.pow(-power) * surface.pow(-power - <span class="number">1</span>)))
 <a href=#175 id=175 data-nosnippet>175</a>    }
 <a href=#176 id=176 data-nosnippet>176</a>
 <a href=#177 id=177 data-nosnippet>177</a>    <span class="attr">#[test]

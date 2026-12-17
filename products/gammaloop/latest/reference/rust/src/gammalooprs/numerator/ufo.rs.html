@@ -241,7 +241,7 @@
 <a href=#240 id=240 data-nosnippet>240</a>                    .with(r.to_atom())
 <a href=#241 id=241 data-nosnippet>241</a>            }
 <a href=#242 id=242 data-nosnippet>242</a>        }
-<a href=#243 id=243 data-nosnippet>243</a>        <span class="comment">// debug!(in = atom.printer(LOGPRINTOPTS).to_string());
+<a href=#243 id=243 data-nosnippet>243</a>        <span class="comment">// debug!(in = atom.render().with(&amp;LOGPRINTOPTS).to_string());
 <a href=#244 id=244 data-nosnippet>244</a>
 <a href=#245 id=245 data-nosnippet>245</a>        // Handle dummies:
 <a href=#246 id=246 data-nosnippet>246</a>
@@ -293,7 +293,7 @@
 <a href=#292 id=292 data-nosnippet>292</a>
 <a href=#293 id=293 data-nosnippet>293</a>        <span class="kw">let </span>mink = Minkowski {}.new_rep(<span class="number">4</span>);
 <a href=#294 id=294 data-nosnippet>294</a>        <span class="kw">let </span>bis = Bispinor {}.new_rep(<span class="number">4</span>);
-<a href=#295 id=295 data-nosnippet>295</a>        <span class="comment">// debug!(after_dummies = atom.printer(LOGPRINTOPTS).to_string());
+<a href=#295 id=295 data-nosnippet>295</a>        <span class="comment">// debug!(after_dummies = atom.render().with(&amp;LOGPRINTOPTS).to_string());
 <a href=#296 id=296 data-nosnippet>296</a>        // debug!("After dummies{}", atom);
 <a href=#297 id=297 data-nosnippet>297</a>
 <a href=#298 id=298 data-nosnippet>298</a>        </span><span class="kw">let </span>reps: Vec&lt;<span class="kw">_</span>&gt; = [
@@ -413,7 +413,7 @@
 <a href=#412 id=412 data-nosnippet>412</a>            .replace(<span class="macro">function!</span>(UFO.momentum, W_.a_))
 <a href=#413 id=413 data-nosnippet>413</a>            .with(GS.emr_mom(momenta[<span class="number">0</span>].<span class="number">1</span>, W_.a_));
 <a href=#414 id=414 data-nosnippet>414</a>
-<a href=#415 id=415 data-nosnippet>415</a>        <span class="comment">// debug!(out = atom.printer(LOGPRINTOPTS).to_string());
+<a href=#415 id=415 data-nosnippet>415</a>        <span class="comment">// debug!(out = atom.render().with(&amp;LOGPRINTOPTS).to_string());
 <a href=#416 id=416 data-nosnippet>416</a>        // println!("out:{atom:#}");
 <a href=#417 id=417 data-nosnippet>417</a>
 <a href=#418 id=418 data-nosnippet>418</a>        </span><span class="kw">if </span>atom

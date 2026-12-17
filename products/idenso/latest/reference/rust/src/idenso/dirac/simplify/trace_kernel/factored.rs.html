@@ -341,19 +341,19 @@
 <a href=#340 id=340 data-nosnippet>340</a>                    child,
 <a href=#341 id=341 data-nosnippet>341</a>                } =&gt; {
 <a href=#342 id=342 data-nosnippet>342</a>                    <span class="kw">let </span>coefficient_atom = Atom::num(<span class="kw-2">*</span>coefficient);
-<a href=#343 id=343 data-nosnippet>343</a>                    Atom::mul_many(
+<a href=#343 id=343 data-nosnippet>343</a>                    Atom::product(
 <a href=#344 id=344 data-nosnippet>344</a>                        std::iter::once(values[<span class="kw-2">*</span>child].as_view())
 <a href=#345 id=345 data-nosnippet>345</a>                            .chain((<span class="kw-2">*</span>coefficient != <span class="number">1</span>).then_some(coefficient_atom.as_view()))
 <a href=#346 id=346 data-nosnippet>346</a>                            .chain(ids.iter().map(|<span class="kw-2">&amp;</span>id| factors[id].as_view())),
 <a href=#347 id=347 data-nosnippet>347</a>                    )
 <a href=#348 id=348 data-nosnippet>348</a>                }
 <a href=#349 id=349 data-nosnippet>349</a>                Node::Sum(children) =&gt; {
-<a href=#350 id=350 data-nosnippet>350</a>                    Atom::add_many(children.iter().map(|<span class="kw-2">&amp;</span>child| values[child].as_view()))
+<a href=#350 id=350 data-nosnippet>350</a>                    Atom::sum(children.iter().map(|<span class="kw-2">&amp;</span>child| values[child].as_view()))
 <a href=#351 id=351 data-nosnippet>351</a>                }
 <a href=#352 id=352 data-nosnippet>352</a>            };
 <a href=#353 id=353 data-nosnippet>353</a>            values.push(value);
 <a href=#354 id=354 data-nosnippet>354</a>        }
-<a href=#355 id=355 data-nosnippet>355</a>        Atom::mul_many([unit, values[root].as_view()])
+<a href=#355 id=355 data-nosnippet>355</a>        Atom::product([unit, values[root].as_view()])
 <a href=#356 id=356 data-nosnippet>356</a>    }
 <a href=#357 id=357 data-nosnippet>357</a>
 <a href=#358 id=358 data-nosnippet>358</a>    <span class="doccomment">/// Reconstruct formal integer coefficients for proof tests without expanding
@@ -440,8 +440,8 @@
 <a href=#439 id=439 data-nosnippet>439</a>            ];
 <a href=#440 id=440 data-nosnippet>440</a>            <span class="kw">for </span>unit <span class="kw">in </span>[Atom::num(<span class="number">4</span>), Atom::var(<span class="macro">symbolica::symbol!</span>(<span class="string">"trace_unit"</span>))] {
 <a href=#441 id=441 data-nosnippet>441</a>                <span class="kw">let </span>expected = <span class="kw-2">&amp;</span>unit
-<a href=#442 id=442 data-nosnippet>442</a>                    * Atom::add_many(terms.iter().map(|(ids, coefficient)| {
-<a href=#443 id=443 data-nosnippet>443</a>                        Atom::mul_many(
+<a href=#442 id=442 data-nosnippet>442</a>                    * Atom::sum(terms.iter().map(|(ids, coefficient)| {
+<a href=#443 id=443 data-nosnippet>443</a>                        Atom::product(
 <a href=#444 id=444 data-nosnippet>444</a>                            std::iter::once(Atom::num(<span class="kw-2">*</span>coefficient))
 <a href=#445 id=445 data-nosnippet>445</a>                                .chain(ids.iter().map(|<span class="kw-2">&amp;</span>id| factors[id].clone())),
 <a href=#446 id=446 data-nosnippet>446</a>                        )

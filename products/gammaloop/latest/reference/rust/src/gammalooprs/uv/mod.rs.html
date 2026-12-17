@@ -593,7 +593,7 @@
 <a href=#592 id=592 data-nosnippet>592</a>        <span class="self">Self </span>{
 <a href=#593 id=593 data-nosnippet>593</a>            atoms: terms
 <a href=#594 id=594 data-nosnippet>594</a>                .into_iter()
-<a href=#595 id=595 data-nosnippet>595</a>                .map(|(key, terms)| (key, Atom::add_many(terms)))
+<a href=#595 id=595 data-nosnippet>595</a>                .map(|(key, terms)| (key, Atom::sum(terms)))
 <a href=#596 id=596 data-nosnippet>596</a>                .collect(),
 <a href=#597 id=597 data-nosnippet>597</a>            numerators: Vec::new(),
 <a href=#598 id=598 data-nosnippet>598</a>            scalars: Vec::new(),

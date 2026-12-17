@@ -1690,66 +1690,66 @@
 <a href=#1689 id=1689 data-nosnippet>1689</a>    <span class="kw">fn </span>fixed_precision(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
 <a href=#1690 id=1690 data-nosnippet>1690</a>        <span class="bool-val">true
 <a href=#1691 id=1691 data-nosnippet>1691</a>    </span>}
-<a href=#1692 id=1692 data-nosnippet>1692</a>}
-<a href=#1693 id=1693 data-nosnippet>1693</a>
-<a href=#1694 id=1694 data-nosnippet>1694</a><span class="kw">impl</span>&lt;<span class="kw">const </span>N: u32&gt; SingleFloat <span class="kw">for </span>VarFloat&lt;N&gt; {
-<a href=#1695 id=1695 data-nosnippet>1695</a>    <span class="kw">fn </span>is_finite(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#1696 id=1696 data-nosnippet>1696</a>        <span class="self">self</span>.float.is_finite()
-<a href=#1697 id=1697 data-nosnippet>1697</a>    }
-<a href=#1698 id=1698 data-nosnippet>1698</a>
-<a href=#1699 id=1699 data-nosnippet>1699</a>    <span class="kw">fn </span>is_one(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#1700 id=1700 data-nosnippet>1700</a>        <span class="self">self</span>.float == <span class="number">1.
-<a href=#1701 id=1701 data-nosnippet>1701</a>    </span>}
+<a href=#1692 id=1692 data-nosnippet>1692</a>
+<a href=#1693 id=1693 data-nosnippet>1693</a>    <span class="kw">fn </span>conj(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self </span>{
+<a href=#1694 id=1694 data-nosnippet>1694</a>        <span class="self">self</span>.clone()
+<a href=#1695 id=1695 data-nosnippet>1695</a>    }
+<a href=#1696 id=1696 data-nosnippet>1696</a>}
+<a href=#1697 id=1697 data-nosnippet>1697</a>
+<a href=#1698 id=1698 data-nosnippet>1698</a><span class="kw">impl</span>&lt;<span class="kw">const </span>N: u32&gt; SingleFloat <span class="kw">for </span>VarFloat&lt;N&gt; {
+<a href=#1699 id=1699 data-nosnippet>1699</a>    <span class="kw">fn </span>is_finite(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#1700 id=1700 data-nosnippet>1700</a>        <span class="self">self</span>.float.is_finite()
+<a href=#1701 id=1701 data-nosnippet>1701</a>    }
 <a href=#1702 id=1702 data-nosnippet>1702</a>
-<a href=#1703 id=1703 data-nosnippet>1703</a>    <span class="kw">fn </span>is_zero(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#1704 id=1704 data-nosnippet>1704</a>        <span class="self">self</span>.float == <span class="number">0.
+<a href=#1703 id=1703 data-nosnippet>1703</a>    <span class="kw">fn </span>is_one(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#1704 id=1704 data-nosnippet>1704</a>        <span class="self">self</span>.float == <span class="number">1.
 <a href=#1705 id=1705 data-nosnippet>1705</a>    </span>}
 <a href=#1706 id=1706 data-nosnippet>1706</a>
-<a href=#1707 id=1707 data-nosnippet>1707</a>    <span class="kw">fn </span>from_rational(<span class="kw-2">&amp;</span><span class="self">self</span>, rat: <span class="kw-2">&amp;</span>Rational) -&gt; <span class="self">Self </span>{
-<a href=#1708 id=1708 data-nosnippet>1708</a>        rat.into()
-<a href=#1709 id=1709 data-nosnippet>1709</a>    }
-<a href=#1710 id=1710 data-nosnippet>1710</a>}
-<a href=#1711 id=1711 data-nosnippet>1711</a><span class="kw">impl</span>&lt;<span class="kw">const </span>N: u32&gt; RealLike <span class="kw">for </span>VarFloat&lt;N&gt; {
-<a href=#1712 id=1712 data-nosnippet>1712</a>    <span class="kw">fn </span>absolute_magnitude(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Magnitude {
-<a href=#1713 id=1713 data-nosnippet>1713</a>        <span class="comment">// Preserve the MPFR exponent while rounding the magnitude away from
-<a href=#1714 id=1714 data-nosnippet>1714</a>        // zero. This bound never replaces the full-precision source value.
-<a href=#1715 id=1715 data-nosnippet>1715</a>        </span><span class="kw">let </span>rounding = <span class="kw">if </span><span class="self">self</span>.float.is_sign_negative() {
-<a href=#1716 id=1716 data-nosnippet>1716</a>            Round::Down
-<a href=#1717 id=1717 data-nosnippet>1717</a>        } <span class="kw">else </span>{
-<a href=#1718 id=1718 data-nosnippet>1718</a>            Round::Up
-<a href=#1719 id=1719 data-nosnippet>1719</a>        };
-<a href=#1720 id=1720 data-nosnippet>1720</a>        <span class="kw">let </span>(mantissa, exponent) = <span class="self">self</span>.float.to_f64_exp_round(rounding);
-<a href=#1721 id=1721 data-nosnippet>1721</a>        Magnitude::from_f64_exp(mantissa, i64::from(exponent))
-<a href=#1722 id=1722 data-nosnippet>1722</a>    }
-<a href=#1723 id=1723 data-nosnippet>1723</a>
-<a href=#1724 id=1724 data-nosnippet>1724</a>    <span class="kw">fn </span>to_f64(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; f64 {
-<a href=#1725 id=1725 data-nosnippet>1725</a>        <span class="self">self</span>.float.to_f64()
+<a href=#1707 id=1707 data-nosnippet>1707</a>    <span class="kw">fn </span>is_zero(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#1708 id=1708 data-nosnippet>1708</a>        <span class="self">self</span>.float == <span class="number">0.
+<a href=#1709 id=1709 data-nosnippet>1709</a>    </span>}
+<a href=#1710 id=1710 data-nosnippet>1710</a>
+<a href=#1711 id=1711 data-nosnippet>1711</a>    <span class="kw">fn </span>from_rational(<span class="kw-2">&amp;</span><span class="self">self</span>, rat: <span class="kw-2">&amp;</span>Rational) -&gt; <span class="self">Self </span>{
+<a href=#1712 id=1712 data-nosnippet>1712</a>        rat.into()
+<a href=#1713 id=1713 data-nosnippet>1713</a>    }
+<a href=#1714 id=1714 data-nosnippet>1714</a>}
+<a href=#1715 id=1715 data-nosnippet>1715</a><span class="kw">impl</span>&lt;<span class="kw">const </span>N: u32&gt; RealLike <span class="kw">for </span>VarFloat&lt;N&gt; {
+<a href=#1716 id=1716 data-nosnippet>1716</a>    <span class="kw">fn </span>absolute_magnitude(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Magnitude {
+<a href=#1717 id=1717 data-nosnippet>1717</a>        <span class="comment">// Preserve the MPFR exponent while rounding the magnitude away from
+<a href=#1718 id=1718 data-nosnippet>1718</a>        // zero. This bound never replaces the full-precision source value.
+<a href=#1719 id=1719 data-nosnippet>1719</a>        </span><span class="kw">let </span>rounding = <span class="kw">if </span><span class="self">self</span>.float.is_sign_negative() {
+<a href=#1720 id=1720 data-nosnippet>1720</a>            Round::Down
+<a href=#1721 id=1721 data-nosnippet>1721</a>        } <span class="kw">else </span>{
+<a href=#1722 id=1722 data-nosnippet>1722</a>            Round::Up
+<a href=#1723 id=1723 data-nosnippet>1723</a>        };
+<a href=#1724 id=1724 data-nosnippet>1724</a>        <span class="kw">let </span>(mantissa, exponent) = <span class="self">self</span>.float.to_f64_exp_round(rounding);
+<a href=#1725 id=1725 data-nosnippet>1725</a>        Magnitude::from_f64_exp(mantissa, i64::from(exponent))
 <a href=#1726 id=1726 data-nosnippet>1726</a>    }
 <a href=#1727 id=1727 data-nosnippet>1727</a>
-<a href=#1728 id=1728 data-nosnippet>1728</a>    <span class="kw">fn </span>round_to_nearest_integer(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Integer {
-<a href=#1729 id=1729 data-nosnippet>1729</a>        symbolica::domains::integer::MultiPrecisionInteger::from_raw(
-<a href=#1730 id=1730 data-nosnippet>1730</a>            <span class="self">self</span>.float.clone().round().to_integer().unwrap(),
-<a href=#1731 id=1731 data-nosnippet>1731</a>        )
-<a href=#1732 id=1732 data-nosnippet>1732</a>        .into()
-<a href=#1733 id=1733 data-nosnippet>1733</a>    }
-<a href=#1734 id=1734 data-nosnippet>1734</a>
-<a href=#1735 id=1735 data-nosnippet>1735</a>    <span class="kw">fn </span>to_usize_clamped(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
-<a href=#1736 id=1736 data-nosnippet>1736</a>        <span class="self">self</span>.float
-<a href=#1737 id=1737 data-nosnippet>1737</a>            .to_integer()
-<a href=#1738 id=1738 data-nosnippet>1738</a>            .unwrap()
-<a href=#1739 id=1739 data-nosnippet>1739</a>            .to_usize()
-<a href=#1740 id=1740 data-nosnippet>1740</a>            .unwrap_or(usize::MAX)
-<a href=#1741 id=1741 data-nosnippet>1741</a>    }
-<a href=#1742 id=1742 data-nosnippet>1742</a>}
-<a href=#1743 id=1743 data-nosnippet>1743</a>
-<a href=#1744 id=1744 data-nosnippet>1744</a><span class="kw">impl</span>&lt;<span class="kw">const </span>N: u32&gt; Real <span class="kw">for </span>VarFloat&lt;N&gt; {
-<a href=#1745 id=1745 data-nosnippet>1745</a>    <span class="kw">fn </span>i(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>&gt; {
-<a href=#1746 id=1746 data-nosnippet>1746</a>        <span class="prelude-val">None
-<a href=#1747 id=1747 data-nosnippet>1747</a>    </span>}
-<a href=#1748 id=1748 data-nosnippet>1748</a>
-<a href=#1749 id=1749 data-nosnippet>1749</a>    <span class="kw">fn </span>conj(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self </span>{
-<a href=#1750 id=1750 data-nosnippet>1750</a>        <span class="self">self</span>.clone()
-<a href=#1751 id=1751 data-nosnippet>1751</a>    }
+<a href=#1728 id=1728 data-nosnippet>1728</a>    <span class="kw">fn </span>to_f64(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; f64 {
+<a href=#1729 id=1729 data-nosnippet>1729</a>        <span class="self">self</span>.float.to_f64()
+<a href=#1730 id=1730 data-nosnippet>1730</a>    }
+<a href=#1731 id=1731 data-nosnippet>1731</a>
+<a href=#1732 id=1732 data-nosnippet>1732</a>    <span class="kw">fn </span>round_to_nearest_integer(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Integer {
+<a href=#1733 id=1733 data-nosnippet>1733</a>        symbolica::domains::integer::MultiPrecisionInteger::from_raw(
+<a href=#1734 id=1734 data-nosnippet>1734</a>            <span class="self">self</span>.float.clone().round().to_integer().unwrap(),
+<a href=#1735 id=1735 data-nosnippet>1735</a>        )
+<a href=#1736 id=1736 data-nosnippet>1736</a>        .into()
+<a href=#1737 id=1737 data-nosnippet>1737</a>    }
+<a href=#1738 id=1738 data-nosnippet>1738</a>
+<a href=#1739 id=1739 data-nosnippet>1739</a>    <span class="kw">fn </span>to_usize_clamped(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
+<a href=#1740 id=1740 data-nosnippet>1740</a>        <span class="self">self</span>.float
+<a href=#1741 id=1741 data-nosnippet>1741</a>            .to_integer()
+<a href=#1742 id=1742 data-nosnippet>1742</a>            .unwrap()
+<a href=#1743 id=1743 data-nosnippet>1743</a>            .to_usize()
+<a href=#1744 id=1744 data-nosnippet>1744</a>            .unwrap_or(usize::MAX)
+<a href=#1745 id=1745 data-nosnippet>1745</a>    }
+<a href=#1746 id=1746 data-nosnippet>1746</a>}
+<a href=#1747 id=1747 data-nosnippet>1747</a>
+<a href=#1748 id=1748 data-nosnippet>1748</a><span class="kw">impl</span>&lt;<span class="kw">const </span>N: u32&gt; Real <span class="kw">for </span>VarFloat&lt;N&gt; {
+<a href=#1749 id=1749 data-nosnippet>1749</a>    <span class="kw">fn </span>i(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>&gt; {
+<a href=#1750 id=1750 data-nosnippet>1750</a>        <span class="prelude-val">None
+<a href=#1751 id=1751 data-nosnippet>1751</a>    </span>}
 <a href=#1752 id=1752 data-nosnippet>1752</a>
 <a href=#1753 id=1753 data-nosnippet>1753</a>    <span class="attr">#[inline(always)]
 <a href=#1754 id=1754 data-nosnippet>1754</a>    </span><span class="kw">fn </span>pi(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self </span>{
@@ -1941,51 +1941,51 @@
 <a href=#1940 id=1940 data-nosnippet>1940</a>    <span class="kw">fn </span>fixed_precision(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
 <a href=#1941 id=1941 data-nosnippet>1941</a>        <span class="self">self</span>.<span class="number">0</span>.fixed_precision()
 <a href=#1942 id=1942 data-nosnippet>1942</a>    }
-<a href=#1943 id=1943 data-nosnippet>1943</a>}
-<a href=#1944 id=1944 data-nosnippet>1944</a>
-<a href=#1945 id=1945 data-nosnippet>1945</a><span class="kw">impl </span>SingleFloat <span class="kw">for </span>QuadFloat {
-<a href=#1946 id=1946 data-nosnippet>1946</a>    <span class="kw">fn </span>is_finite(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#1947 id=1947 data-nosnippet>1947</a>        <span class="self">self</span>.<span class="number">0</span>.is_finite()
-<a href=#1948 id=1948 data-nosnippet>1948</a>    }
-<a href=#1949 id=1949 data-nosnippet>1949</a>
-<a href=#1950 id=1950 data-nosnippet>1950</a>    <span class="kw">fn </span>is_one(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#1951 id=1951 data-nosnippet>1951</a>        <span class="self">self</span>.<span class="number">0</span>.is_one()
+<a href=#1943 id=1943 data-nosnippet>1943</a>
+<a href=#1944 id=1944 data-nosnippet>1944</a>    <span class="kw">fn </span>conj(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self </span>{
+<a href=#1945 id=1945 data-nosnippet>1945</a>        <span class="kw-2">*</span><span class="self">self
+<a href=#1946 id=1946 data-nosnippet>1946</a>    </span>}
+<a href=#1947 id=1947 data-nosnippet>1947</a>}
+<a href=#1948 id=1948 data-nosnippet>1948</a>
+<a href=#1949 id=1949 data-nosnippet>1949</a><span class="kw">impl </span>SingleFloat <span class="kw">for </span>QuadFloat {
+<a href=#1950 id=1950 data-nosnippet>1950</a>    <span class="kw">fn </span>is_finite(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#1951 id=1951 data-nosnippet>1951</a>        <span class="self">self</span>.<span class="number">0</span>.is_finite()
 <a href=#1952 id=1952 data-nosnippet>1952</a>    }
 <a href=#1953 id=1953 data-nosnippet>1953</a>
-<a href=#1954 id=1954 data-nosnippet>1954</a>    <span class="kw">fn </span>is_zero(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#1955 id=1955 data-nosnippet>1955</a>        <span class="self">self</span>.<span class="number">0</span>.is_zero()
+<a href=#1954 id=1954 data-nosnippet>1954</a>    <span class="kw">fn </span>is_one(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#1955 id=1955 data-nosnippet>1955</a>        <span class="self">self</span>.<span class="number">0</span>.is_one()
 <a href=#1956 id=1956 data-nosnippet>1956</a>    }
 <a href=#1957 id=1957 data-nosnippet>1957</a>
-<a href=#1958 id=1958 data-nosnippet>1958</a>    <span class="kw">fn </span>from_rational(<span class="kw-2">&amp;</span><span class="self">self</span>, rat: <span class="kw-2">&amp;</span>Rational) -&gt; <span class="self">Self </span>{
-<a href=#1959 id=1959 data-nosnippet>1959</a>        rat.into()
+<a href=#1958 id=1958 data-nosnippet>1958</a>    <span class="kw">fn </span>is_zero(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#1959 id=1959 data-nosnippet>1959</a>        <span class="self">self</span>.<span class="number">0</span>.is_zero()
 <a href=#1960 id=1960 data-nosnippet>1960</a>    }
-<a href=#1961 id=1961 data-nosnippet>1961</a>}
-<a href=#1962 id=1962 data-nosnippet>1962</a>
-<a href=#1963 id=1963 data-nosnippet>1963</a><span class="kw">impl </span>RealLike <span class="kw">for </span>QuadFloat {
-<a href=#1964 id=1964 data-nosnippet>1964</a>    <span class="kw">fn </span>absolute_magnitude(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Magnitude {
-<a href=#1965 id=1965 data-nosnippet>1965</a>        <span class="self">self</span>.<span class="number">0</span>.absolute_magnitude()
-<a href=#1966 id=1966 data-nosnippet>1966</a>    }
-<a href=#1967 id=1967 data-nosnippet>1967</a>
-<a href=#1968 id=1968 data-nosnippet>1968</a>    <span class="kw">fn </span>to_f64(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; f64 {
-<a href=#1969 id=1969 data-nosnippet>1969</a>        <span class="self">self</span>.<span class="number">0</span>.to_f64()
+<a href=#1961 id=1961 data-nosnippet>1961</a>
+<a href=#1962 id=1962 data-nosnippet>1962</a>    <span class="kw">fn </span>from_rational(<span class="kw-2">&amp;</span><span class="self">self</span>, rat: <span class="kw-2">&amp;</span>Rational) -&gt; <span class="self">Self </span>{
+<a href=#1963 id=1963 data-nosnippet>1963</a>        rat.into()
+<a href=#1964 id=1964 data-nosnippet>1964</a>    }
+<a href=#1965 id=1965 data-nosnippet>1965</a>}
+<a href=#1966 id=1966 data-nosnippet>1966</a>
+<a href=#1967 id=1967 data-nosnippet>1967</a><span class="kw">impl </span>RealLike <span class="kw">for </span>QuadFloat {
+<a href=#1968 id=1968 data-nosnippet>1968</a>    <span class="kw">fn </span>absolute_magnitude(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Magnitude {
+<a href=#1969 id=1969 data-nosnippet>1969</a>        <span class="self">self</span>.<span class="number">0</span>.absolute_magnitude()
 <a href=#1970 id=1970 data-nosnippet>1970</a>    }
 <a href=#1971 id=1971 data-nosnippet>1971</a>
-<a href=#1972 id=1972 data-nosnippet>1972</a>    <span class="kw">fn </span>round_to_nearest_integer(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Integer {
-<a href=#1973 id=1973 data-nosnippet>1973</a>        <span class="self">self</span>.<span class="number">0</span>.round_to_nearest_integer()
+<a href=#1972 id=1972 data-nosnippet>1972</a>    <span class="kw">fn </span>to_f64(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; f64 {
+<a href=#1973 id=1973 data-nosnippet>1973</a>        <span class="self">self</span>.<span class="number">0</span>.to_f64()
 <a href=#1974 id=1974 data-nosnippet>1974</a>    }
 <a href=#1975 id=1975 data-nosnippet>1975</a>
-<a href=#1976 id=1976 data-nosnippet>1976</a>    <span class="kw">fn </span>to_usize_clamped(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
-<a href=#1977 id=1977 data-nosnippet>1977</a>        <span class="self">self</span>.<span class="number">0</span>.to_usize_clamped()
+<a href=#1976 id=1976 data-nosnippet>1976</a>    <span class="kw">fn </span>round_to_nearest_integer(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Integer {
+<a href=#1977 id=1977 data-nosnippet>1977</a>        <span class="self">self</span>.<span class="number">0</span>.round_to_nearest_integer()
 <a href=#1978 id=1978 data-nosnippet>1978</a>    }
-<a href=#1979 id=1979 data-nosnippet>1979</a>}
-<a href=#1980 id=1980 data-nosnippet>1980</a>
-<a href=#1981 id=1981 data-nosnippet>1981</a><span class="kw">impl </span>Real <span class="kw">for </span>QuadFloat {
-<a href=#1982 id=1982 data-nosnippet>1982</a>    <span class="kw">fn </span>i(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>&gt; {
-<a href=#1983 id=1983 data-nosnippet>1983</a>        <span class="prelude-val">None
-<a href=#1984 id=1984 data-nosnippet>1984</a>    </span>}
-<a href=#1985 id=1985 data-nosnippet>1985</a>
-<a href=#1986 id=1986 data-nosnippet>1986</a>    <span class="kw">fn </span>conj(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self </span>{
-<a href=#1987 id=1987 data-nosnippet>1987</a>        <span class="kw-2">*</span><span class="self">self
+<a href=#1979 id=1979 data-nosnippet>1979</a>
+<a href=#1980 id=1980 data-nosnippet>1980</a>    <span class="kw">fn </span>to_usize_clamped(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
+<a href=#1981 id=1981 data-nosnippet>1981</a>        <span class="self">self</span>.<span class="number">0</span>.to_usize_clamped()
+<a href=#1982 id=1982 data-nosnippet>1982</a>    }
+<a href=#1983 id=1983 data-nosnippet>1983</a>}
+<a href=#1984 id=1984 data-nosnippet>1984</a>
+<a href=#1985 id=1985 data-nosnippet>1985</a><span class="kw">impl </span>Real <span class="kw">for </span>QuadFloat {
+<a href=#1986 id=1986 data-nosnippet>1986</a>    <span class="kw">fn </span>i(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>&gt; {
+<a href=#1987 id=1987 data-nosnippet>1987</a>        <span class="prelude-val">None
 <a href=#1988 id=1988 data-nosnippet>1988</a>    </span>}
 <a href=#1989 id=1989 data-nosnippet>1989</a>
 <a href=#1990 id=1990 data-nosnippet>1990</a>    <span class="attr">#[inline(always)]
@@ -3178,33 +3178,33 @@
 <a href=#3177 id=3177 data-nosnippet>3177</a>    <span class="kw">fn </span>fixed_precision(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
 <a href=#3178 id=3178 data-nosnippet>3178</a>        <span class="self">self</span>.<span class="number">0</span>.fixed_precision()
 <a href=#3179 id=3179 data-nosnippet>3179</a>    }
-<a href=#3180 id=3180 data-nosnippet>3180</a>}
-<a href=#3181 id=3181 data-nosnippet>3181</a>
-<a href=#3182 id=3182 data-nosnippet>3182</a><span class="kw">impl</span>&lt;T: FloatLike + Constructible&gt; Constructible <span class="kw">for </span>F&lt;T&gt; {
-<a href=#3183 id=3183 data-nosnippet>3183</a>    <span class="kw">fn </span>new_from_i64(a: i64) -&gt; <span class="self">Self </span>{
-<a href=#3184 id=3184 data-nosnippet>3184</a>        F(T::new_from_i64(a))
-<a href=#3185 id=3185 data-nosnippet>3185</a>    }
-<a href=#3186 id=3186 data-nosnippet>3186</a>
-<a href=#3187 id=3187 data-nosnippet>3187</a>    <span class="kw">fn </span>new_from_usize(a: usize) -&gt; <span class="self">Self </span>{
-<a href=#3188 id=3188 data-nosnippet>3188</a>        F(T::new_from_usize(a))
+<a href=#3180 id=3180 data-nosnippet>3180</a>
+<a href=#3181 id=3181 data-nosnippet>3181</a>    <span class="kw">fn </span>conj(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self </span>{
+<a href=#3182 id=3182 data-nosnippet>3182</a>        F(<span class="self">self</span>.<span class="number">0</span>.conj())
+<a href=#3183 id=3183 data-nosnippet>3183</a>    }
+<a href=#3184 id=3184 data-nosnippet>3184</a>}
+<a href=#3185 id=3185 data-nosnippet>3185</a>
+<a href=#3186 id=3186 data-nosnippet>3186</a><span class="kw">impl</span>&lt;T: FloatLike + Constructible&gt; Constructible <span class="kw">for </span>F&lt;T&gt; {
+<a href=#3187 id=3187 data-nosnippet>3187</a>    <span class="kw">fn </span>new_from_i64(a: i64) -&gt; <span class="self">Self </span>{
+<a href=#3188 id=3188 data-nosnippet>3188</a>        F(T::new_from_i64(a))
 <a href=#3189 id=3189 data-nosnippet>3189</a>    }
 <a href=#3190 id=3190 data-nosnippet>3190</a>
-<a href=#3191 id=3191 data-nosnippet>3191</a>    <span class="kw">fn </span>new_one() -&gt; <span class="self">Self </span>{
-<a href=#3192 id=3192 data-nosnippet>3192</a>        F(T::new_one())
+<a href=#3191 id=3191 data-nosnippet>3191</a>    <span class="kw">fn </span>new_from_usize(a: usize) -&gt; <span class="self">Self </span>{
+<a href=#3192 id=3192 data-nosnippet>3192</a>        F(T::new_from_usize(a))
 <a href=#3193 id=3193 data-nosnippet>3193</a>    }
 <a href=#3194 id=3194 data-nosnippet>3194</a>
-<a href=#3195 id=3195 data-nosnippet>3195</a>    <span class="kw">fn </span>new_sample_unit&lt;R: Rng + <span class="question-mark">?</span>Sized&gt;(rng: <span class="kw-2">&amp;mut </span>R) -&gt; <span class="self">Self </span>{
-<a href=#3196 id=3196 data-nosnippet>3196</a>        F(T::new_sample_unit(rng))
+<a href=#3195 id=3195 data-nosnippet>3195</a>    <span class="kw">fn </span>new_one() -&gt; <span class="self">Self </span>{
+<a href=#3196 id=3196 data-nosnippet>3196</a>        F(T::new_one())
 <a href=#3197 id=3197 data-nosnippet>3197</a>    }
-<a href=#3198 id=3198 data-nosnippet>3198</a>}
-<a href=#3199 id=3199 data-nosnippet>3199</a>
-<a href=#3200 id=3200 data-nosnippet>3200</a><span class="kw">impl</span>&lt;T: FloatLike&gt; Real <span class="kw">for </span>F&lt;T&gt; {
-<a href=#3201 id=3201 data-nosnippet>3201</a>    <span class="kw">fn </span>atan2(<span class="kw-2">&amp;</span><span class="self">self</span>, x: <span class="kw-2">&amp;</span><span class="self">Self</span>) -&gt; <span class="self">Self </span>{
-<a href=#3202 id=3202 data-nosnippet>3202</a>        F(<span class="self">self</span>.<span class="number">0</span>.atan2(<span class="kw-2">&amp;</span>x.<span class="number">0</span>))
-<a href=#3203 id=3203 data-nosnippet>3203</a>    }
-<a href=#3204 id=3204 data-nosnippet>3204</a>
-<a href=#3205 id=3205 data-nosnippet>3205</a>    <span class="kw">fn </span>conj(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self </span>{
-<a href=#3206 id=3206 data-nosnippet>3206</a>        F(<span class="self">self</span>.<span class="number">0</span>.conj())
+<a href=#3198 id=3198 data-nosnippet>3198</a>
+<a href=#3199 id=3199 data-nosnippet>3199</a>    <span class="kw">fn </span>new_sample_unit&lt;R: Rng + <span class="question-mark">?</span>Sized&gt;(rng: <span class="kw-2">&amp;mut </span>R) -&gt; <span class="self">Self </span>{
+<a href=#3200 id=3200 data-nosnippet>3200</a>        F(T::new_sample_unit(rng))
+<a href=#3201 id=3201 data-nosnippet>3201</a>    }
+<a href=#3202 id=3202 data-nosnippet>3202</a>}
+<a href=#3203 id=3203 data-nosnippet>3203</a>
+<a href=#3204 id=3204 data-nosnippet>3204</a><span class="kw">impl</span>&lt;T: FloatLike&gt; Real <span class="kw">for </span>F&lt;T&gt; {
+<a href=#3205 id=3205 data-nosnippet>3205</a>    <span class="kw">fn </span>atan2(<span class="kw-2">&amp;</span><span class="self">self</span>, x: <span class="kw-2">&amp;</span><span class="self">Self</span>) -&gt; <span class="self">Self </span>{
+<a href=#3206 id=3206 data-nosnippet>3206</a>        F(<span class="self">self</span>.<span class="number">0</span>.atan2(<span class="kw-2">&amp;</span>x.<span class="number">0</span>))
 <a href=#3207 id=3207 data-nosnippet>3207</a>    }
 <a href=#3208 id=3208 data-nosnippet>3208</a>
 <a href=#3209 id=3209 data-nosnippet>3209</a>    <span class="kw">fn </span>i(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>&gt; {
@@ -3488,7 +3488,7 @@
 <a href=#3487 id=3487 data-nosnippet>3487</a>        <span class="self">self</span>.<span class="number">0</span>.into_f64()
 <a href=#3488 id=3488 data-nosnippet>3488</a>    }
 <a href=#3489 id=3489 data-nosnippet>3489</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>square(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self </span>{
-<a href=#3490 id=3490 data-nosnippet>3490</a>        F(<span class="self">self</span>.<span class="number">0</span>.square())
+<a href=#3490 id=3490 data-nosnippet>3490</a>        F(FloatLike::square(<span class="kw-2">&amp;</span><span class="self">self</span>.<span class="number">0</span>))
 <a href=#3491 id=3491 data-nosnippet>3491</a>    }
 <a href=#3492 id=3492 data-nosnippet>3492</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>powi(<span class="kw-2">&amp;</span><span class="self">self</span>, n: i32) -&gt; <span class="self">Self </span>{
 <a href=#3493 id=3493 data-nosnippet>3493</a>        F(<span class="self">self</span>.<span class="number">0</span>.powi(n))

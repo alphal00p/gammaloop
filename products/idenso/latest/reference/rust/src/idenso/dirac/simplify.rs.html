@@ -800,7 +800,7 @@
 <a href=#799 id=799 data-nosnippet>799</a>                .iter()
 <a href=#800 id=800 data-nosnippet>800</a>                .map(|term| <span class="self">Self</span>::weighted_gamma_argument(term, dimension))
 <a href=#801 id=801 data-nosnippet>801</a>                .collect::&lt;<span class="prelude-ty">Option</span>&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;&gt;()
-<a href=#802 id=802 data-nosnippet>802</a>                .map(Atom::add_many),
+<a href=#802 id=802 data-nosnippet>802</a>                .map(Atom::sum),
 <a href=#803 id=803 data-nosnippet>803</a>            AtomView::Mul(product) =&gt; {
 <a href=#804 id=804 data-nosnippet>804</a>                <span class="kw">let </span><span class="kw-2">mut </span>scalar = Atom::one();
 <a href=#805 id=805 data-nosnippet>805</a>                <span class="kw">let </span><span class="kw-2">mut </span>vector = <span class="prelude-val">None</span>;
@@ -1239,7 +1239,7 @@
 <a href=#1238 id=1238 data-nosnippet>1238</a>            <span class="kw">if </span>bound.is_empty() {
 <a href=#1239 id=1239 data-nosnippet>1239</a>                <span class="kw">return </span><span class="prelude-val">Some</span>(metric);
 <a href=#1240 id=1240 data-nosnippet>1240</a>            }
-<a href=#1241 id=1241 data-nosnippet>1241</a>            <span class="kw">let </span>body = Atom::mul_many(
+<a href=#1241 id=1241 data-nosnippet>1241</a>            <span class="kw">let </span>body = Atom::product(
 <a href=#1242 id=1242 data-nosnippet>1242</a>                std::iter::once(<span class="kw-2">&amp;</span>metric)
 <a href=#1243 id=1243 data-nosnippet>1243</a>                    .chain(bound.iter().map(|<span class="kw-2">&amp;</span>position| <span class="kw-2">&amp;</span>factors[position].expression)),
 <a href=#1244 id=1244 data-nosnippet>1244</a>            );
@@ -1330,7 +1330,7 @@
 <a href=#1329 id=1329 data-nosnippet>1329</a>                .filter(|port| !consumed.contains(port)),
 <a href=#1330 id=1330 data-nosnippet>1330</a>        );
 <a href=#1331 id=1331 data-nosnippet>1331</a>        <span class="kw">let </span>expression = <span class="kw">if let </span>AtomView::Mul(product) = expression {
-<a href=#1332 id=1332 data-nosnippet>1332</a>            Atom::mul_many(
+<a href=#1332 id=1332 data-nosnippet>1332</a>            Atom::product(
 <a href=#1333 id=1333 data-nosnippet>1333</a>                product
 <a href=#1334 id=1334 data-nosnippet>1334</a>                    .iter()
 <a href=#1335 id=1335 data-nosnippet>1335</a>                    .filter(|<span class="kw-2">&amp;</span>factor| factor != trace)
@@ -1364,7 +1364,7 @@
 <a href=#1363 id=1363 data-nosnippet>1363</a>                ));
 <a href=#1364 id=1364 data-nosnippet>1364</a>        }
 <a href=#1365 id=1365 data-nosnippet>1365</a>        <span class="kw">let </span>remaining =
-<a href=#1366 id=1366 data-nosnippet>1366</a>            Atom::mul_many(factors.iter().enumerate().filter_map(|(position, factor)| {
+<a href=#1366 id=1366 data-nosnippet>1366</a>            Atom::product(factors.iter().enumerate().filter_map(|(position, factor)| {
 <a href=#1367 id=1367 data-nosnippet>1367</a>                (!bindings
 <a href=#1368 id=1368 data-nosnippet>1368</a>                    .iter()
 <a href=#1369 id=1369 data-nosnippet>1369</a>                    .any(|(<span class="kw">_</span>, consumed, <span class="kw">_</span>)| <span class="kw-2">*</span>consumed == position))
@@ -1930,7 +1930,7 @@
 <a href=#1929 id=1929 data-nosnippet>1929</a>                        <span class="self">Self</span>::chain_factors(factors, i, i + <span class="number">2</span>, [triple[remaining].as_view()]),
 <a href=#1930 id=1930 data-nosnippet>1930</a>                    )
 <a href=#1931 id=1931 data-nosnippet>1931</a>            });
-<a href=#1932 id=1932 data-nosnippet>1932</a>            <span class="kw">return </span><span class="prelude-val">Some</span>(epsilon_term + Atom::add_many(metric_terms));
+<a href=#1932 id=1932 data-nosnippet>1932</a>            <span class="kw">return </span><span class="prelude-val">Some</span>(epsilon_term + Atom::sum(metric_terms));
 <a href=#1933 id=1933 data-nosnippet>1933</a>        }
 <a href=#1934 id=1934 data-nosnippet>1934</a>
 <a href=#1935 id=1935 data-nosnippet>1935</a>        <span class="prelude-val">None
@@ -3487,7 +3487,7 @@
 <a href=#3486 id=3486 data-nosnippet>3486</a>        <span class="comment">// These are scalar variables, even when their symbols also name tensor
 <a href=#3487 id=3487 data-nosnippet>3487</a>        // functions. Keep the entire scalar numerator as one product factor.
 <a href=#3488 id=3488 data-nosnippet>3488</a>        </span><span class="kw">let </span>spectator = (<span class="macro">symbolica::parse_lit!</span>(x + y)
-<a href=#3489 id=3489 data-nosnippet>3489</a>            + Atom::add_many(
+<a href=#3489 id=3489 data-nosnippet>3489</a>            + Atom::sum(
 <a href=#3490 id=3490 data-nosnippet>3490</a>                [
 <a href=#3491 id=3491 data-nosnippet>3491</a>                    T.chain,
 <a href=#3492 id=3492 data-nosnippet>3492</a>                    T.trace,
