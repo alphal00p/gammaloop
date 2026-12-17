@@ -56,8 +56,9 @@ type Plans = HashMap<Box<[usize]>, Arc<LoopMomentumBasis>, BuildHasherDefault<Wo
 
 /// Request-owned canonical routing shared across particle decorations.
 ///
-/// Keys retain exact endpoints, half-edge order and external roots. They omit
-/// particle/rule payloads and physical orientation, which routing does not read.
+/// Keys retain exact endpoints, half-edge order, internal-edge masslessness
+/// and external roots. They omit other particle/rule payloads and physical
+/// orientation, which routing does not read.
 /// No isomorphism search or change of momentum coordinates is performed here.
 #[derive(Debug, Default)]
 pub struct CanonicalRoutingCache {
@@ -91,10 +92,14 @@ impl CanonicalRoutingCache {
             }
             match (pair, &data.data.external) {
                 (HedgePair::Paired { source, sink }, None) => {
+                    let Ok(massless) = data.data.is_massless(&diagram.model) else {
+                        return false;
+                    };
                     // Keep both endpoint roles, including self-loop twins and
-                    // nonadjacent half-edges. The same key fixes every crown.
+                    // nonadjacent half-edges, plus whether the edge is massless.
+                    // The same key fixes every crown and massless-LMB tie break.
                     key.extend([
-                        0,
+                        if massless { 2 } else { 0 },
                         graph.node_id(source).0,
                         graph.node_id(sink).0,
                         source.0,
@@ -160,10 +165,11 @@ impl CanonicalRoutingCache {
 mod tests {
     use std::sync::Arc;
 
-    use linnet::half_edge::involution::Flow;
+    use linnet::half_edge::involution::{EdgeIndex, Flow};
     use linnet::half_edge::remap::HedgeRemap;
     use linnet::permutation::Permutation;
     use std::hash::BuildHasher;
+    use symbolica::atom::Atom;
 
     use super::*;
     use crate::{DiagramEdge, DiagramVertex, ExternalLeg, FeynmanDiagramBuilder, ONE, VertexSlot};
@@ -387,5 +393,37 @@ mod tests {
         );
         first.loop_momentum_basis().validate(&first).unwrap();
         changed.loop_momentum_basis().validate(&changed).unwrap();
+    }
+
+    #[test]
+    fn skeleton_cache_key_distinguishes_massless_and_massive_internal_edges() {
+        let cache = CanonicalRoutingCache::default();
+        let massive = amplitude(0, 0, false, None);
+        let ordered = massive.canonical_internal_edge_order().unwrap();
+        let massive_key = key(&massive, &ordered).unwrap();
+        let mut mixed = massive.clone();
+        let first_internal = ordered[0];
+        Arc::make_mut(&mut mixed.graph)[EdgeIndex(first_internal.0)].mass = Some(Atom::Zero);
+        let mixed_key = key(&mixed, &ordered).unwrap();
+        assert_ne!(mixed_key, massive_key);
+        let expected_massive = massive
+            .clone()
+            .with_canonical_loop_momentum_basis_finalized(&ordered)
+            .unwrap();
+        let expected_mixed = mixed
+            .clone()
+            .with_canonical_loop_momentum_basis_finalized(&ordered)
+            .unwrap();
+        let cached_massive = cache.route(massive, &ordered).unwrap();
+        let cached_mixed = cache.route(mixed, &ordered).unwrap();
+        assert_eq!(
+            cached_massive.loop_momentum_basis,
+            expected_massive.loop_momentum_basis
+        );
+        assert_eq!(
+            cached_mixed.loop_momentum_basis,
+            expected_mixed.loop_momentum_basis
+        );
+        assert_eq!(cache.plans.read().unwrap().len(), 2);
     }
 }

@@ -310,6 +310,32 @@ impl DiagramEdge {
         }
     }
 
+    /// Whether this edge carries zero effective mass: either an explicit zero
+    /// [`Self::mass_override`] or a model particle declared massless.
+    ///
+    /// ```
+    /// use feynkit_graph::DiagramEdge;
+    /// use feynkit_model::Model;
+    /// use symbolica::parse;
+    /// let model = Model::standard_model();
+    /// let gluon = model.particle_id("g").unwrap();
+    /// let top = model.particle_id("t").unwrap();
+    /// assert!(DiagramEdge::new(gluon, false).is_massless(&model).unwrap());
+    /// let mut edge = DiagramEdge::new(top, true);
+    /// assert!(!edge.is_massless(&model).unwrap());
+    /// edge.mass = Some(parse!("UFO::ZERO"));
+    /// assert!(edge.is_massless(&model).unwrap());
+    /// ```
+    ///
+    /// # Errors
+    /// Returns [`ModelError`] when `self.particle` is not present in `model`.
+    pub fn is_massless(&self, model: &Model) -> Result<bool, ModelError> {
+        match self.mass_override() {
+            Some(mass) => Ok(mass.is_zero()),
+            None => Ok(model.particle_by_id(self.particle)?.is_massless(model)),
+        }
+    }
+
     pub fn source_slot(&self) -> VertexSlot {
         self.source_slot
     }
@@ -2015,8 +2041,9 @@ impl FeynmanDiagram {
         self.with_cut_aware_loop_momentum_basis(&ordered, depth_first)
     }
 
-    /// Select between the initial DFS basis and the cut-aligned basis. Both
-    /// general and freshly finalized routing keep the initial basis on a tie.
+    /// Select between the initial DFS basis and the cut-aligned basis, then
+    /// prefer massless edges in uncut virtual loops. Both general and freshly
+    /// finalized routing keep the initial basis on a partial-beam tie.
     fn with_cut_aware_loop_momentum_basis(
         self,
         ordered: &[EdgeId],
@@ -2032,6 +2059,7 @@ impl FeynmanDiagram {
                 _ => depth_first,
             }
         };
+        let basis = self.prefer_massless_loop_edges(ordered, &cut_edges, basis)?;
         Ok(self.with_routing(basis))
     }
 
@@ -8335,6 +8363,134 @@ mod tests {
             };
             assert_eq!(routed.loop_momentum_basis(), expected);
         }
+    }
+
+    #[test]
+    fn canonical_routing_prefers_massless_edges_in_massive_self_energy_and_nested_loops() {
+        let sm = Arc::new(Model::standard_model());
+        let gluon_particle = sm.particle_id("g").unwrap();
+        let top_particle = sm.particle_id("t").unwrap();
+        // 1-loop massive top + massless gluon self-energy bubble: PDG(t)=6 < PDG(g)=21
+        // puts the gluon in the DFS tree and the top in the DFS chord, so canonical
+        // routing must swap the bubble to route the loop through the massless gluon.
+        let bubble = FeynmanDiagram::from_dot(
+            Arc::clone(&sm),
+            r#"digraph top_self_energy {
+                ext [style=invis];
+                ext -> v0 [particle="t"];
+                v0 -> v1 [particle="t"];
+                v0 -> v1 [particle="g"];
+                v1 -> ext [particle="t"];
+            }"#,
+        )
+        .unwrap();
+        let gluon = bubble
+            .edges()
+            .find_map(|(id, _, edge)| {
+                (edge.external.is_none() && edge.particle == gluon_particle).then_some(id)
+            })
+            .unwrap();
+        let top = bubble
+            .edges()
+            .find_map(|(id, _, edge)| {
+                (edge.external.is_none() && edge.particle == top_particle).then_some(id)
+            })
+            .unwrap();
+        let ordered = bubble.canonical_internal_edge_order().unwrap();
+        let depth_first = bubble
+            .basis_from_tree(&bubble.first_depth_first_forest(&ordered).unwrap())
+            .unwrap();
+        assert_eq!(depth_first.loop_edges, vec![top]);
+        let routed = bubble.clone().with_canonical_loop_momentum_basis().unwrap();
+        assert_eq!(routed.loop_momentum_basis().loop_edges, vec![gluon]);
+        assert_finalized_cut_routing_matches_reference(&bubble);
+
+        // 2-loop rainbow top self-energy: inner parallel {t, g} bubble plus outer
+        // non-parallel gluon spanning the full self-energy. Both loops must route
+        // through the two massless gluons.
+        let rainbow = FeynmanDiagram::from_dot(
+            sm,
+            r#"digraph rainbow_top_self_energy {
+                ext [style=invis];
+                ext -> v0 [particle="t"];
+                v0 -> v1 [particle="t"];
+                v1 -> v2 [particle="t"];
+                v1 -> v2 [particle="g"];
+                v2 -> v3 [particle="t"];
+                v0 -> v3 [particle="g"];
+                v3 -> ext [particle="t"];
+            }"#,
+        )
+        .unwrap();
+        let gluons = rainbow
+            .edges()
+            .filter_map(|(id, _, edge)| {
+                (edge.external.is_none() && edge.particle == gluon_particle).then_some(id)
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(gluons.len(), 2);
+        let routed_rainbow = rainbow
+            .clone()
+            .with_canonical_loop_momentum_basis()
+            .unwrap();
+        assert_eq!(
+            routed_rainbow
+                .loop_momentum_basis()
+                .loop_edges
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>(),
+            gluons
+        );
+        assert_finalized_cut_routing_matches_reference(&rainbow);
+
+        // A parallel {t, g} bubble that is also cut by a real-emission cut must
+        // still route through the massless gluon without altering partial_beam_momenta.
+        let cut_bubble = FeynmanDiagram::from_dot(
+            Arc::new(Model::standard_model()),
+            r#"digraph cut_top_gluon_bubble {
+                graph [final_state="t,g,t~"];
+                ext [style=invis];
+                ext -> v0 [particle="a", is_cut=0];
+                v1 -> ext [particle="a", is_cut=0];
+                v0 -> v2 [particle="t"];
+                v2 -> v3 [particle="t"];
+                v2 -> v3 [particle="g"];
+                v3 -> v1 [particle="t"];
+                v1 -> v0 [particle="t"];
+            }"#,
+        )
+        .unwrap();
+        let sm_cut = cut_bubble.model();
+        let gluon_cut = sm_cut.particle_id("g").unwrap();
+        let gluon_edge = cut_bubble
+            .edges()
+            .find_map(|(id, _, edge)| {
+                (edge.external.is_none() && edge.particle == gluon_cut).then_some(id)
+            })
+            .unwrap();
+        assert!(cut_bubble.cut_edges().contains(&gluon_edge));
+        let ordered_cut = cut_bubble.canonical_internal_edge_order().unwrap();
+        let depth_first_cut = cut_bubble
+            .basis_from_tree(&cut_bubble.first_depth_first_forest(&ordered_cut).unwrap())
+            .unwrap();
+        let routed_cut = cut_bubble
+            .clone()
+            .with_canonical_loop_momentum_basis()
+            .unwrap();
+        assert!(
+            routed_cut
+                .loop_momentum_basis()
+                .loop_edges
+                .contains(&gluon_edge)
+        );
+        assert_eq!(
+            routed_cut
+                .loop_momentum_basis()
+                .partial_beam_momenta(&cut_bubble.cut_edges()),
+            depth_first_cut.partial_beam_momenta(&cut_bubble.cut_edges())
+        );
+        assert_finalized_cut_routing_matches_reference(&cut_bubble);
     }
 
     #[test]

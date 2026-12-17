@@ -37,7 +37,7 @@ use enum_dispatch::enum_dispatch;
 use eyre::{Context, eyre};
 use gammaloop_sample::{DiscreteGraphSample, GammaLoopSample, parameterize};
 use itertools::Itertools;
-use linnet::half_edge::involution::{EdgeVec, HedgePair, Orientation};
+use linnet::half_edge::involution::{EdgeIndex, EdgeVec, HedgePair, Orientation};
 use linnet::half_edge::subgraph::SubSetLike;
 use linnet::half_edge::subgraph::subset::SubSet;
 use momtrop::SampleGenerator;
@@ -2454,6 +2454,9 @@ impl<T: FloatLike> PreciseStabilityLevelResult<T> {
 #[trait_decode(trait = GammaLoopContext)]
 pub struct LmbMultiChannelingSetup {
     pub lmb_basis_ids: TiVec<SamplingChannelId, LmbIndex>,
+    /// Massive master-LMB edges that drive a massless OS-shifted soft
+    /// singularity at `q_e = 0`; treated as massless in OSE channel scoring.
+    pub os_soft_carrier_edges: BTreeSet<EdgeIndex>,
     /// Canonical group-master graph used to resolve group-level channel overrides.
     pub graph: Graph,
     pub all_bases: TiVec<LmbIndex, LoopMomentumBasis>,
@@ -2681,6 +2684,11 @@ impl LmbMultiChannelingSetup {
                 .map(|(edge, mass)| (edge.0, mass.map_ref(|value| F::<T>::from_ff64(*value))))
                 .collect();
         }
+        context.zero_mass_ose_edges = self
+            .os_soft_carrier_edges
+            .iter()
+            .map(|edge| edge.0)
+            .collect();
         context.antiparallel_edges = self.antiparallel_edges();
         catalogue.compile(&context, programs)
     }
@@ -9282,6 +9290,7 @@ pub(crate) mod tests {
             sampling_catalogue: Default::default(),
             sampling_programs: Default::default(),
             lmb_basis_ids: vec![LmbIndex::from(2), LmbIndex::from(0)].into(),
+            os_soft_carrier_edges: Default::default(),
             graph,
             all_bases,
         };
@@ -9565,6 +9574,7 @@ pub(crate) mod tests {
             sampling_catalogue: Default::default(),
             sampling_programs: Default::default(),
             lmb_basis_ids: Default::default(),
+            os_soft_carrier_edges: Default::default(),
             all_bases: graph.generate_loop_momentum_bases(),
             graph,
         };
@@ -9637,6 +9647,7 @@ pub(crate) mod tests {
             sampling_catalogue: Default::default(),
             sampling_programs: Default::default(),
             lmb_basis_ids: (0..all_bases.len()).map(LmbIndex::from).collect(),
+            os_soft_carrier_edges: Default::default(),
             all_bases,
             graph,
         };
@@ -9952,6 +9963,7 @@ pub(crate) mod tests {
             sampling_catalogue: Default::default(),
             sampling_programs: Default::default(),
             lmb_basis_ids: vec![LmbIndex::from(0), LmbIndex::from(1)].into(),
+            os_soft_carrier_edges: Default::default(),
             graph: graph.clone(),
             all_bases,
         };
@@ -10173,6 +10185,7 @@ pub(crate) mod tests {
             sampling_catalogue: Default::default(),
             sampling_programs: Default::default(),
             lmb_basis_ids: vec![LmbIndex::from(0)].into(),
+            os_soft_carrier_edges: Default::default(),
             graph: graph.clone(),
             all_bases,
         };
