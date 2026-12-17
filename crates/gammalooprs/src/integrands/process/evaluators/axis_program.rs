@@ -12,7 +12,8 @@
 //! one `f64`, the others as a pair, and factors of `i` and signs are moved into
 //! the instructions which use the value. Roots, logarithms and non-integer
 //! powers stay on the real axis when their argument is provably non-negative,
-//! as sums of squares are. The [`x64`] generator then assigns SSE registers.
+//! as sums of squares are. The [`x64`] generator then assigns SSE registers, and
+//! the [`avx2`] generator evaluates the same program at four points at once.
 
 use std::collections::{HashMap, HashSet};
 
@@ -26,7 +27,10 @@ use symbolica::prelude::{Atom, AtomView, Symbol};
 
 use crate::utils::F;
 
+mod avx2;
 mod x64;
+
+pub(crate) use avx2::LANES;
 
 /// Axis of the complex plane to which an evaluator input is confined.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -188,13 +192,26 @@ struct Signed {
 }
 
 /// Real functions evaluated by the C++ standard library.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Function {
     Exp,
     Log,
     Sin,
     Cos,
     Pow,
+}
+
+impl Function {
+    /// Name of the function in `std`.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Exp => "exp",
+            Self::Log => "log",
+            Self::Sin => "sin",
+            Self::Cos => "cos",
+            Self::Pow => "pow",
+        }
+    }
 }
 
 /// An instruction. Its result is named by its position, as a scalar or a pair.
@@ -688,7 +705,7 @@ mod tests {
 
     use crate::initialisation::test_initialise;
     use crate::integrands::process::evaluators::{
-        ActiveF64Backend, GenericEvaluator, GenericEvaluatorFloat,
+        ActiveF64Backend, GenericEvaluator, GenericEvaluatorFloat, lane_batch,
     };
     use crate::processes::EvaluatorSettings;
     use crate::settings::global::{FrozenCompilationMode, GammaloopCompileOptions};
@@ -850,7 +867,45 @@ mod tests {
         for (point, expected) in points.iter().zip(&expected) {
             assert_agreement(&values(&mut evaluator, point), expected, name);
         }
+        assert_batch_agreement(&mut evaluator, points, &expected, name);
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Evaluate one to four points per call, each lane at a different point, and
+    /// compare with the interpreter. The library of an axis program evaluates
+    /// them together wherever the processor allows it.
+    fn assert_batch_agreement(
+        evaluator: &mut GenericEvaluator,
+        points: &[Vec<Complex<F<f64>>>],
+        expected: &[Vec<Complex<F<f64>>>],
+        name: &str,
+    ) {
+        if evaluator.axis_program().is_some() {
+            assert_eq!(
+                evaluator.batch_f64.as_ref().is_some(),
+                lane_batch::is_supported(),
+                "{name}: four-point entry point"
+            );
+        }
+        let size = evaluator.compute_out_size();
+        for lanes in 1..=LANES {
+            for start in 0..points.len() {
+                let chosen = (0..lanes)
+                    .map(|lane| (start + lane) % points.len())
+                    .collect_vec();
+                let params = chosen
+                    .iter()
+                    .map(|&point| points[point].as_slice())
+                    .collect_vec();
+                let mut buffers = vec![vec![Complex::default(); size]; lanes];
+                let mut out = buffers.iter_mut().map(Vec::as_mut_slice).collect_vec();
+                evaluator.evaluate_batch(&params, &mut out);
+                for (&point, actual) in chosen.iter().zip(&buffers) {
+                    let label = format!("{name}, point {point} of {lanes} per call");
+                    assert_agreement(actual, &expected[point], &label);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1070,6 +1125,16 @@ mod tests {
             assert!(source.contains(&format!("std::{function}(")), "{function}");
         }
         assert!(displacements(&source, 0).iter().any(|&offset| offset > 127));
+        // The four-point code calls each function once per point.
+        let batch = program.export_avx2("calls_batch4", 0).unwrap();
+        for function in ["exp", "log", "sin", "cos", "pow"] {
+            assert!(batch.contains(&format!("std::{function}(")), "{function}");
+            assert!(
+                batch.contains(&format!("calls_batch4_{function}(")),
+                "{function}"
+            );
+        }
+        assert!(displacements(&batch, 0).iter().any(|&offset| offset > 127));
         assert_compiled_agreement(evaluator, "axis_program_calls");
     }
 
@@ -1115,6 +1180,13 @@ mod tests {
         let source = program.export_x64("distant").unwrap();
         for base in 0..3 {
             let offsets = displacements(&source, base);
+            assert!(offsets.iter().any(|&offset| offset < 128), "%{base}");
+            assert!(offsets.iter().any(|&offset| offset > 127), "%{base}");
+        }
+        // Four points take four times the memory, which four-byte displacements reach.
+        let batch = program.export_avx2("distant_batch4", 0).unwrap();
+        for base in 0..3 {
+            let offsets = displacements(&batch, base);
             assert!(offsets.iter().any(|&offset| offset < 128), "%{base}");
             assert!(offsets.iter().any(|&offset| offset > 127), "%{base}");
         }
@@ -1167,5 +1239,62 @@ mod tests {
         };
         let error = program.export_x64("distant").unwrap_err();
         assert!(error.to_string().contains("32-bit"), "{error}");
+        let error = program.export_avx2("distant", 0).unwrap_err();
+        assert!(error.to_string().contains("32-bit"), "{error}");
+    }
+
+    /// Both entry points compile without warnings, with library calls, spilled
+    /// values and outputs which no operation computes.
+    #[test]
+    fn generated_code_compiles_without_warnings() {
+        let mut outputs = EXPRESSIONS.map(str::to_owned).to_vec();
+        let calls = live_across_calls(|n| format!("x/{n}+y^2/{}+h^2", n + 1));
+        outputs.extend(calls.into_iter().take(9));
+        outputs.extend(["x", "g", "-g", "c", "1+2*𝑖"].map(str::to_owned));
+        let program = evaluator(&outputs).axis_program().unwrap();
+        let source = format!(
+            "{}\n{}",
+            program.export_x64("warnings_complexf64").unwrap(),
+            program
+                .export_avx2("warnings_batch4_complexf64", 0)
+                .unwrap()
+        );
+        let directory = env::temp_dir().join(format!("gammaloop-warnings-{}", process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("program.cpp");
+        fs::write(&path, source).unwrap();
+        let compiler = GammaloopCompileOptions::default().compiler;
+        let warnings = [
+            "-Wall",
+            "-Wextra",
+            "-Wstrict-aliasing=1",
+            "-Warray-bounds",
+            "-Werror",
+        ];
+        for flags in [
+            &["-O2"][..],
+            &["-O3"],
+            &[
+                "-O3",
+                "-ffast-math",
+                "-funsafe-math-optimizations",
+                "-march=native",
+            ],
+        ] {
+            let output = process::Command::new(&compiler)
+                .args(flags)
+                .args(warnings)
+                .args(["-fPIC", "-c", "-o"])
+                .arg(directory.join("program.o"))
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{flags:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        fs::remove_dir_all(directory).unwrap();
     }
 }

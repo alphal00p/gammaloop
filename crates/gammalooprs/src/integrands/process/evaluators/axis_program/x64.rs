@@ -46,7 +46,7 @@ impl AxisProgram {
 
 /// Fail unless every displacement into `count` values of `bytes` each fits into
 /// the 32 bits which an x86-64 address encodes.
-fn check_displacements(count: usize, bytes: usize, memory: &str) -> Result<()> {
+pub(super) fn check_displacements(count: usize, bytes: usize, memory: &str) -> Result<()> {
     count
         .checked_mul(bytes)
         .and_then(|extent| i32::try_from(extent).ok())
@@ -406,13 +406,7 @@ extern "C" void {function_name}(const std::complex<double> *params, std::complex
             self.spill(register);
         }
         self.leave_assembly();
-        let name = match function {
-            Function::Exp => "exp",
-            Function::Log => "log",
-            Function::Sin => "sin",
-            Function::Cos => "cos",
-            Function::Pow => "pow",
-        };
+        let name = function.name();
         // C++ reads every value through its declared type and within its array.
         let function_name = self.function_name;
         let values = arguments

@@ -87,6 +87,7 @@ use tracing::{debug, info, instrument};
 use typed_index_collections::TiSlice;
 
 use self::axis_program::{AxisProgram, InputPhase};
+use self::lane_batch::{BATCH_SUFFIX, BatchKernel, LANES, MIN_INSTRUCTIONS};
 use crate::{
     GammaLoopContext,
     cff::expression::OrientationID,
@@ -6754,6 +6755,8 @@ pub struct GenericEvaluator {
     pub(crate) active_f64_backend: RuntimeCache<ActiveF64Backend>,
     /// Axes of the flat inputs, bound before native code is generated.
     input_phases: RuntimeCache<Vec<InputPhase>>,
+    /// Four-point entry point of the loaded assembly library, if it has one.
+    pub(crate) batch_f64: RuntimeCache<BatchKernel>,
 }
 
 impl GenericEvaluator {
@@ -6837,7 +6840,7 @@ impl GenericEvaluator {
             .flatten()
             .and_then(|program| {
                 let name = Complex::<f64>::construct_function_name(function_name.as_ref());
-                program
+                let source = program
                     .export_x64(&name)
                     .inspect_err(|reason| {
                         crate::debug_tags!(#generation, #compile, #summary;
@@ -6845,7 +6848,24 @@ impl GenericEvaluator {
                             "Evaluator stays in complex arithmetic"
                         );
                     })
-                    .ok()
+                    .ok()?;
+                // The library of a large program also evaluates four points per
+                // call where the processor allows it. The entry point above
+                // stays unchanged.
+                let batch_name = Complex::<f64>::construct_function_name(&format!(
+                    "{}{BATCH_SUFFIX}",
+                    function_name.as_ref()
+                ));
+                Some(match program.export_avx2(&batch_name, MIN_INSTRUCTIONS) {
+                    Ok(batch) => format!("{source}\n{batch}"),
+                    Err(reason) => {
+                        crate::debug_tags!(#generation, #compile, #summary;
+                            reason = %reason,
+                            "Evaluator evaluates one point per call"
+                        );
+                        source
+                    }
+                })
             });
         let exported = if let Some(source) = axis_source {
             fs::write(cpp_path.as_ref(), source)?;
@@ -6867,14 +6887,29 @@ impl GenericEvaluator {
         self.f64_compiled = Some(compiled);
         self.loaded_f64_compiled.set(loaded);
         self.symjit_f64.invalidate();
-        self.active_f64_backend
-            .set(ActiveF64Backend::from_frozen_mode(frozen_mode));
+        let backend = ActiveF64Backend::from_frozen_mode(frozen_mode);
+        self.load_batch_kernel(backend);
+        self.active_f64_backend.set(backend);
         Ok(())
+    }
+
+    /// Bind the four-point entry point of an assembly library, if it has one.
+    fn load_batch_kernel(&mut self, backend: ActiveF64Backend) {
+        match self.f64_compiled.as_ref() {
+            Some(compiled) if backend == ActiveF64Backend::Assembly => {
+                match BatchKernel::load(compiled) {
+                    Some(kernel) => self.batch_f64.set(kernel),
+                    None => self.batch_f64.invalidate(),
+                }
+            }
+            _ => self.batch_f64.invalidate(),
+        }
     }
 
     pub(crate) fn activate_eager(&mut self) {
         self.loaded_f64_compiled.invalidate();
         self.symjit_f64.invalidate();
+        self.batch_f64.invalidate();
         self.active_f64_backend.set(ActiveF64Backend::Eager);
     }
 
@@ -6904,6 +6939,7 @@ impl GenericEvaluator {
             )
             .map_err(|err| eyre!(err))?;
         self.loaded_f64_compiled.invalidate();
+        self.batch_f64.invalidate();
         self.symjit_f64.set(SymjitComplexEvaluatorGL(evaluator));
         self.active_f64_backend.set(ActiveF64Backend::Symjit);
         Ok(())
@@ -6925,8 +6961,55 @@ impl GenericEvaluator {
         let loaded = compiled.load().map_err(|err| eyre!(err))?;
         self.symjit_f64.invalidate();
         self.loaded_f64_compiled.set(loaded);
+        self.load_batch_kernel(backend);
         self.active_f64_backend.set(backend);
         Ok(())
+    }
+
+    /// Evaluate the `f64` program at up to [`LANES`] points, each with the
+    /// output layout of [`GenericEvaluatorFloat::get_evaluator`]. An assembly
+    /// library evaluates them in one call where it can; every other backend
+    /// evaluates one point after the other.
+    ///
+    /// # Panics
+    /// Panics without points, with more than [`LANES`] of them, or if `out`
+    /// does not hold one buffer of [`Self::compute_out_size`] values per point.
+    pub fn evaluate_batch(
+        &mut self,
+        params: &[&[Complex<F<f64>>]],
+        out: &mut [&mut [Complex<F<f64>>]],
+    ) {
+        assert!((1..=LANES).contains(&params.len()) && params.len() == out.len());
+        if matches!(self.active_f64_backend(), ActiveF64Backend::Assembly)
+            && let Some(kernel) = self.batch_f64.as_mut()
+        {
+            // `Complex<F<f64>>` is a transparent wrapper of `Complex<f64>`.
+            let params = params
+                .iter()
+                .map(|&point| unsafe {
+                    mem::transmute::<&[Complex<F<f64>>], &[Complex<f64>]>(point)
+                })
+                .collect::<Vec<_>>();
+            let mut out = out
+                .iter_mut()
+                .map(|point| unsafe {
+                    mem::transmute::<&mut [Complex<F<f64>>], &mut [Complex<f64>]>(&mut **point)
+                })
+                .collect::<Vec<_>>();
+            kernel.evaluate(&params, &mut out);
+            return;
+        }
+        for (point, out) in params.iter().zip(out.iter_mut()) {
+            let values = <f64 as GenericEvaluatorFloat>::get_evaluator(self)(point);
+            let values = values
+                .into_iter()
+                .flat_map(|value| match value {
+                    DualOrNot::NonDual(value) => vec![value],
+                    DualOrNot::Dual(dual) => dual.values.to_vec(),
+                })
+                .collect::<Vec<_>>();
+            out.copy_from_slice(&values);
+        }
     }
 
     pub(crate) fn has_external_compiled_artifact(&self) -> bool {
@@ -7329,6 +7412,7 @@ impl GenericEvaluator {
             symjit_f64: RuntimeCache::default(),
             active_f64_backend: RuntimeCache::default(),
             input_phases: RuntimeCache::default(),
+            batch_f64: RuntimeCache::default(),
         };
 
         let mut evaluator = evaluator;
@@ -7654,6 +7738,7 @@ impl_eager_evaluator_float!(SamplingFloat, evaluator => evaluator.sampling_fixed
     .expect("fixed256 sampling evaluator must be prepared during warmup"));
 
 pub(crate) mod axis_program;
+pub(crate) mod lane_batch;
 
 #[cfg(test)]
 mod hyperbolic_tests;

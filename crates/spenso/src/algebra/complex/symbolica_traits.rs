@@ -551,6 +551,16 @@ pub struct CompiledComplexEvaluatorSpenso(CompiledComplexEvaluator);
 
 #[cfg(feature = "native-code-generation")]
 impl CompiledComplexEvaluatorSpenso {
+    /// Number of complex inputs per evaluation.
+    pub fn get_input_len(&self) -> usize {
+        self.0.get_input_len()
+    }
+
+    /// Number of complex outputs per evaluation.
+    pub fn get_output_len(&self) -> usize {
+        self.0.get_output_len()
+    }
+
     pub fn evaluate(&mut self, args: &[Complex<f64>], out: &mut [Complex<f64>]) {
         unsafe {
             self.0.evaluate(
