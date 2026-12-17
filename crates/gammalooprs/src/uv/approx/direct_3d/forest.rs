@@ -179,7 +179,7 @@ impl Direct3dCts {
         // Bridge this source's CFF energy-factor convention once at the root.
         // Forest Taylor subtraction signs are applied separately below.
         let production_prefactor = Atom::num(cff.production_prefactor_factor());
-        let exact_orientations = localizer.orientation.exact_orientations()?;
+        let exact_orientations = localizer.orientation.exact_orientations();
         let mut branches: BTreeMap<OrientationID, BTreeMap<CutCFFIndex, Atom>> = BTreeMap::new();
 
         for (index, term) in cff.terms {
@@ -638,7 +638,7 @@ impl<'a> Direct3dApproximation<'a> {
                 .pow(Atom::num(exponent.numerator()));
             })
         };
-        let mut options = self.localizer.orientation.cff_options()?.clone();
+        let mut options = self.localizer.orientation.cff_options().clone();
         options.cff_generation_context = CffGenerationContext::EmbeddedCffFactor;
         let child_cutset = CutSet::empty(self.graph.n_hedges());
         let mut context = Local4dProjectionContext::default();
@@ -895,7 +895,7 @@ impl<'a> Direct3dApproximation<'a> {
                 }
             })
         };
-        let mut options = self.localizer.orientation.cff_options()?.clone();
+        let mut options = self.localizer.orientation.cff_options().clone();
         options.cff_generation_context = CffGenerationContext::EmbeddedCffFactor;
         let cutset = CutSet::empty(self.graph.n_hedges());
         let (cff, _) = self.graph.cff_from_4d_denominators_in_uv_sub_lmb(
@@ -915,7 +915,7 @@ impl<'a> Direct3dApproximation<'a> {
         let host = self
             .localizer
             .orientation
-            .orientation_ids()?
+            .orientation_ids()
             .into_iter()
             .next()
             .ok_or_else(|| eyre!("a component source requires a permitted selector host"))?;

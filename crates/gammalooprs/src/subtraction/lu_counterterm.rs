@@ -76,7 +76,7 @@ use crate::{
         },
         newton_solver::{NewtonIterationResult, RadialRootIdentity},
     },
-    uv::forest::ParametricIntegrands,
+    uv::ParametricIntegrands,
 };
 
 fn zero_dual_or_not_complex<T: FloatLike>(order: usize, zero: &F<T>) -> DualOrNot<Complex<F<T>>> {

@@ -99,7 +99,6 @@ final_integrand = "ThreeD"
 add_marker = false
 keep_marker = true
 inner_products = true
-orchestrator = "legacy_dag_forest"
 
 [global.generation.uv.renormalization_prescription]
 log_divergent = "MUV"

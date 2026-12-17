@@ -319,6 +319,23 @@ enum Local3DDeformation {
     Soft,
 }
 
+impl Local3DDeformation {
+    /// Last power of the hard scale retained in the Laurent series.
+    ///
+    /// The component is homogeneous of degree `D` in all momenta and masses,
+    /// counting external momenta factored out of the loops. Order `n` in the
+    /// external momenta is therefore the hard power `n - D`, and the soft
+    /// endpoint `-1` retains the orders up to `D - 1`. This is
+    /// `ForestNodeLike::soft_taylor_order`, which the projected-4D route uses
+    /// explicitly, including the linear term of a ghost self-energy.
+    fn endpoint(self) -> i64 {
+        match self {
+            Self::Ordinary => 0,
+            Self::Soft => -1,
+        }
+    }
+}
+
 /// Unit-valued support tag retained until the last local forest operation.
 ///
 /// Physical and UV masses are global symbols, so equal masses in disconnected
@@ -404,7 +421,7 @@ pub(super) fn apply_taylor<S: ForestNodeLike>(
     // Replacements recurse into thermal_weight(...). Keep surviving N calls in
     // edge-ID form so the retained wrapper stays independent of the Taylor variable.
     let vacuum_integrands;
-    let integrands = if orientation.cff_options()?.medium_mode == MediumMode::Vacuum {
+    let integrands = if orientation.cff_options().medium_mode == MediumMode::Vacuum {
         integrands
     } else {
         vacuum_integrands = integrands.map_expressions(|atom| {
@@ -449,7 +466,7 @@ pub(super) fn apply_taylor<S: ForestNodeLike>(
             lmb,
         ),
         ApproximationType::IR => {
-            if current.dod() == 0 {
+            if current.soft_taylor_order() < 0 {
                 return Direct3dApproximation::t(
                     Local3DDeformation::Ordinary,
                     ctx,
@@ -647,10 +664,7 @@ impl Local3DLoopRescaling {
             true,
         )?;
         let rescaled_subgraph = active_subgraph.unwrap_or_else(|| current.subgraph());
-        let endpoint = match deformation {
-            Local3DDeformation::Ordinary => 0,
-            Local3DDeformation::Soft => -1,
-        };
+        let endpoint = deformation.endpoint();
         let series = atomarg
             .series(GS.rescale, Atom::Zero, endpoint)
             .map_err(|error| {
@@ -930,10 +944,7 @@ impl Direct3dApproximation<'_> {
                 )?;
                 Ok(entry.rhs.with_produced_expression(rescaled)?)
             })?;
-        let endpoint = match deformation {
-            Local3DDeformation::Ordinary => 0,
-            Local3DDeformation::Soft => -1,
-        };
+        let endpoint = deformation.endpoint();
         let series = rescaled.series_preserving_numerators(
             GS.rescale, Atom::Zero.as_view(), endpoint, DirectResidueBranches::numerator_scope().1,
         ).map_err(|error| eyre!(

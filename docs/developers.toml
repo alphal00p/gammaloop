@@ -111,7 +111,10 @@ anchor = "fn load_selected_at_revision("
 # Reviewed 2026-12-07: rebased publication leases retain main's version-26 tensor archives and transactional model-parameter display loading.
 # Reviewed 2026-12-09: artifact compilation takes the exclusive lease before checking for a published manifest; State::load, version-27 persistence and load order are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration changes only test printing to render().with(RenderOptions); state persistence and load order are unchanged.
-digest = "4ad4ba41a2914598426e9e59b1790e6c22e4f512"
+# Reviewed 2026-12-18 (pending owner confirmation): removing the UV orchestrator selector
+# changes the positional generation settings and bumps the state manifest to version 28;
+# architecture-current documents regenerating version-27 states.
+digest = "77fe5c203e5a7ee550c92a1b469a6fd6086b1a86"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -911,7 +914,7 @@ digest = "9634cdc19aab01bf3ae3615cc830155d2d244485"
 [[section.note]]
 id = "uv-renormalization"
 title = "UV renormalization architecture"
-summary = "Orchestrator ownership, signed local and analytic scheme inputs, component-local OS and soft forest composition, and current boundaries."
+summary = "Forest ownership, signed local and analytic scheme inputs, component-local OS and soft forest composition, and current boundaries."
 source = "docs/architecture/uv-renormalization.typ"
 kind = "System architecture"
 status = "Implemented"
@@ -983,7 +986,21 @@ anchor = "impl Graph {"
 # No-impact attestation 2026-12-06 (pending owner confirmation): rebased onto main (#366);
 # only import formatting and test fixtures changed relative to main; UV orchestrator runtime
 # behavior is unchanged.
-digest = "f817989654b6577f8ed5250f637ef5d7f997bd27"
+# Reviewed 2026-12-15: admission classifies mixed OS relations by scheme pair and
+# route. The projected-4D route admits OS over MUV, degree-zero MUV over OS and
+# disconnected OS/MUV and OS/IR products; direct 3D rejects them with an
+# explicit diagnostic. The UV and on-shell notes record the admitted histories.
+# Reviewed 2026-12-17 (pending owner confirmation): the hedge-poset forest is the only
+# UV backend. The legacy DAG executor, the comparison mode and their selector are
+# removed, and Graph::renormalization_part joins Graph::parametric_integrands here.
+# The UV note describes the single forest; admission and operators are unchanged.
+# No-impact attestation 2026-12-17 (pending owner confirmation): only test fixtures
+# changed. They bind the prescription to the model, share one override between equal
+# components and expect the protected empty forest root. Dispatch and admission are
+# unchanged; the UV note describes component classification and scheme selection.
+# No-impact attestation 2026-12-17 (pending owner confirmation): combined both
+# changes above in one commit; the fixtures run on the sole hedge-poset forest.
+digest = "5b168a6753c9282dd7ab5d3c0ba872263136f08e"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -1148,7 +1165,9 @@ anchor = "impl Localizer<'_> {"
 # outside/global products; the retained integrated coefficient is cloned explicitly.
 # Coefficient interfaces, localization, routing and numerical assertions are unchanged.
 # Reviewed 2026-11-17: UV note records CFF allowed-key localization and LTD actual source-order localization, with model-aware tree denominators.
-digest = "c1fa5732e2d762c373645be01fed09616ad63996"
+# No-impact attestation 2026-12-17 (pending owner confirmation): orientation accessors
+# are infallible now that every projection owns its CFF source; localization is unchanged.
+digest = "b5a754bb489ff8ea865598f7170fd580995bb67c"
 
 [[section.note]]
 id = "spenso-parsing-flow"
@@ -2767,7 +2786,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # alongside collection.{css,js}; production and runtime source-tier ownership are unchanged.
 # Reviewed 2026-12-08: the observable protocol fixture is an owner-specific compile-time test input.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration adds the installed_energy_notation.py FeynKit Python test to the source allowlist; cache reuse is unchanged.
-digest = "4022d32308c2158a6ee79c0c97ed9700bdc3cc39"
+# No-impact attestation 2026-12-18 (pending owner confirmation): the gammalooprs
+# compileTimeTest roots add six UV run cards read by include_str! test fixtures;
+# production and runtime source-tier ownership are unchanged.
+digest = "c7e9432bc772bd1611b6ff58d92c0882bb63dc4d"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

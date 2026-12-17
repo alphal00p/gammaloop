@@ -121,6 +121,14 @@ impl PossibleParticle {
         }
     }
 
+    pub(crate) fn pdg_code(&self, model: &Model) -> isize {
+        self.particle()
+            .resolve(model)
+            .pdg_code
+            .try_into()
+            .expect("validated particle PDG codes must fit in isize")
+    }
+
     pub(crate) fn is_massless(&self, model: &Model) -> bool {
         match self {
             PossibleParticle::Particle(particle) => particle.is_massless(model),
@@ -235,13 +243,7 @@ impl UVE for Edge {
     }
 
     fn particle_pdg_code(&self, model: &Model) -> Option<isize> {
-        Some(
-            self.particle()
-                .resolve(model)
-                .pdg_code
-                .try_into()
-                .expect("validated particle PDG codes must fit in isize"),
-        )
+        Some(self.particle.pdg_code(model))
     }
 
     fn is_massive(&self, model: &Model) -> bool {
@@ -367,14 +369,7 @@ impl UVE for ParseEdge {
     }
 
     fn particle_pdg_code(&self, model: &Model) -> Option<isize> {
-        Some(
-            self.particle
-                .particle()
-                .resolve(model)
-                .pdg_code
-                .try_into()
-                .expect("validated particle PDG codes must fit in isize"),
-        )
+        Some(self.particle.pdg_code(model))
     }
 
     fn is_massive(&self, model: &Model) -> bool {

@@ -193,8 +193,8 @@ fn paper_real_zero_certificate(
     }
     let expected: RenormalizationPrescriptionSettings = serde_json::from_value(
         json!({"overrides": [
-            {"prescription": "IR", "ct_identifier": {"external_pdg_set": [-21,21], "internal_pdg_set": [1]}},
-            {"prescription": "IR", "ct_identifier": {"external_pdg_set": [-22,22], "internal_pdg_set": [1,21]}}
+            {"prescription": "IR", "ct_identifier": {"external_pdg_set": [21,21], "internal_pdg_set": [1]}},
+            {"prescription": "IR", "ct_identifier": {"external_pdg_set": [22,22], "internal_pdg_set": [1,21]}}
         ]}),
     )?;
     let uv = &generation.uv;

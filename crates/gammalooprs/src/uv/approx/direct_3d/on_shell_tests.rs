@@ -1333,8 +1333,7 @@ impl DirectForestFixture {
             use crate::{
                 settings::global::GenerationSettings,
                 uv::{
-                    ApproximationType, RenormalizationPrescriptionSettings, UVOrchestrator,
-                    UltravioletGraph,
+                    ApproximationType, RenormalizationPrescriptionSettings, UltravioletGraph,
                     approx::{
                         CutStructure, ForestNodeLike, OrientationProjection,
                         local_4d::on_shell_forest_tests::three_loop_quark_fixture,
@@ -1369,7 +1368,6 @@ impl DirectForestFixture {
                     generate_integrated: false,
                     add_marker: false,
                     local_uv_cts_from_expanded_4d_integrands: true,
-                    orchestrator: UVOrchestrator::HedgePoset,
                     renormalization_prescription: RenormalizationPrescriptionSettings {
                         massive_power_divergent: ApproximationType::OS,
                         ..Default::default()

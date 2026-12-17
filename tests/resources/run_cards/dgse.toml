@@ -39,7 +39,7 @@ inner_products = true
 # prescription = "IR"
 
 # [cli_settings.global.generation.uv.renormalization_prescription.overrides.ct_identifier]
-# external_pdg_set = [1]
+# external_pdg_set = [-1, 1]
 
 [cli_settings.global.generation.tropical_subgraph_table]
 panic_on_fail = false

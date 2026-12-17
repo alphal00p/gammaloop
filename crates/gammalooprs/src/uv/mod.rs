@@ -649,9 +649,18 @@ pub(crate) fn is_not_paired(pair: &HedgePair) -> bool {
     !pair.is_paired()
 }
 
+mod classification;
+#[cfg(test)]
+mod classification_tests;
+pub use classification::{
+    ComponentScheme, ComponentTopology, DivergenceBucket, LineMasses, ParseComponentTopologyError,
+    RenormalizationRole, SchemeInventory, SchemeResolution, SchemeResolver, SchemeSource,
+    SpinneyClass,
+};
 pub mod hedge_poset;
 mod marker;
 mod orchestrator;
+pub use orchestrator::ParametricIntegrands;
 #[cfg(test)]
 pub(crate) mod overlap_control;
 #[cfg(test)]
@@ -660,8 +669,8 @@ pub mod renormalization;
 pub use renormalization::{RenormalizationPart, RenormalizationStats};
 pub mod settings;
 pub use settings::{
-    ApproximationType, CTIdentifier, CTRenormalizationRule, RenormalizationPrescriptionSettings,
-    UVOrchestrator, UVgenerationSettings,
+    ApproximationType, CTIdentifier, CTRenormalizationRule, DuplicateOverrideError,
+    RenormalizationPrescriptionSettings, RenormalizationPreset, UVgenerationSettings,
 };
 pub mod uv_graph;
 pub use uv_graph::UltravioletGraph;
@@ -669,18 +678,9 @@ pub use uv_graph::UltravioletGraph;
 pub mod spinney;
 pub use spinney::Spinney;
 
-pub mod poset;
-pub use poset::Poset;
-
-pub mod wood;
-pub use wood::Wood;
-
 pub mod approx;
 
 pub mod export;
-
-pub mod forest;
-pub use forest::Forest;
 
 pub mod profile;
 pub use profile::{UVProfile, UVProfileAnalysis, UVProfilePassFail};

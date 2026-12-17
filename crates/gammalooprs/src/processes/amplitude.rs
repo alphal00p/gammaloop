@@ -52,7 +52,6 @@ use crate::processes::{
     StandaloneExportSettings, ThresholdCountertermOrigin, ThresholdCountertermSide,
     ThresholdCountertermVariantId, build_derivative_structure_atom, params_for_derivative_order,
 };
-use crate::settings::global::OrientationPattern;
 use crate::settings::runtime::LockedRuntimeSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::subtraction::amplitude_counterterm::AmplitudeCountertermAtom;
@@ -981,14 +980,7 @@ impl AmplitudeGraph {
                     .subtract(&self.graph.initial_state_cut),
             )?;
         }
-        settings.orchestrator.renormalization_part(
-            &mut self.graph,
-            model,
-            // RenormalizationPart forces a 4D forest: it never builds a CFF
-            // or attaches 3D numerator factors and needs no stored source.
-            OrientationProjection::four_d(&OrientationPattern::default()),
-            settings,
-        )
+        self.graph.renormalization_part(model, settings)
     }
 
     #[allow(dead_code)]
@@ -2941,8 +2933,8 @@ pub mod test {
     use crate::settings::{GlobalSettings, RuntimeSettings};
     use crate::subtraction::amplitude_counterterm::AmplitudeCountertermComponentEvaluation;
     use crate::utils::{ArbPrec, F, load_generic_model};
+    use crate::uv::UVgenerationSettings;
     use crate::uv::approx::{CutStructure, OrientationProjection};
-    use crate::uv::{UVOrchestrator, UVgenerationSettings};
     use crate::{DependentMomentaConstructor, GammaLoopContextContainer, dot};
     use itertools::Itertools;
     use spenso::algebra::complex::Complex;
@@ -5180,7 +5172,7 @@ pub mod test {
     }
 
     #[test]
-    fn uncut_amplitude_generation_has_one_residue_for_both_uv_backends() {
+    fn uncut_amplitude_generation_has_one_residue() {
         test_initialise().unwrap();
         let mut amplitude_graph: AmplitudeGraph = crate::graph::Graph::from_dot(
             stringify!(
@@ -5211,48 +5203,45 @@ pub mod test {
             .unwrap();
 
         let model = amplitude_graph.graph.model.clone();
-        for orchestrator in [UVOrchestrator::LegacyDagForest, UVOrchestrator::HedgePoset] {
-            let mut graph = amplitude_graph.graph.clone();
-            let cut_structure = CutStructure::empty(&graph);
-            assert_eq!(cut_structure.cuts.len(), 1);
-            let expected_cut = cut_structure.cuts[0].clone();
-            let settings = GenerationSettings {
-                uv: UVgenerationSettings {
-                    generate_integrated: false,
-                    softct: false,
-                    orchestrator,
-                    ..Default::default()
-                },
+        let mut graph = amplitude_graph.graph.clone();
+        let cut_structure = CutStructure::empty(&graph);
+        assert_eq!(cut_structure.cuts.len(), 1);
+        let expected_cut = cut_structure.cuts[0].clone();
+        let settings = GenerationSettings {
+            uv: UVgenerationSettings {
+                generate_integrated: false,
+                softct: false,
                 ..Default::default()
-            };
-            let generated = graph
-                .parametric_integrands(
-                    &model,
-                    cut_structure,
-                    crate::utils::vakint().unwrap(),
-                    &[OrientationProjection::exact_expression(
-                        production,
-                        &options,
-                        &generation_settings.orientation_pattern,
-                        generation_settings.explicit_orientation_sum_only,
-                    )],
-                    &settings,
-                    &mut GraphGenerationStats::default(),
-                )
-                .unwrap();
+            },
+            ..Default::default()
+        };
+        let generated = graph
+            .parametric_integrands(
+                &model,
+                cut_structure,
+                crate::utils::vakint().unwrap(),
+                &[OrientationProjection::exact_expression(
+                    production,
+                    &options,
+                    &generation_settings.orientation_pattern,
+                    generation_settings.explicit_orientation_sum_only,
+                )],
+                &settings,
+                &mut GraphGenerationStats::default(),
+            )
+            .unwrap();
 
-            assert_eq!(generated.len(), 1, "{orchestrator}");
-            let generated = &generated[&RepresentationMode::Cff];
-            assert_eq!(generated.len(), 1, "{orchestrator}");
-            assert_eq!(generated[0].cuts, expected_cut, "{orchestrator}");
-            let residues = generated[0]
-                .integrands
-                .iter()
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>();
-            assert_eq!(residues.len(), 1, "{orchestrator}");
-            assert_eq!(*residues[0], CutCFFIndex::new_all_none());
-        }
+        assert_eq!(generated.len(), 1);
+        let generated = &generated[&RepresentationMode::Cff];
+        assert_eq!(generated.len(), 1);
+        assert_eq!(generated[0].cuts, expected_cut);
+        let residues = generated[0]
+            .integrands
+            .iter()
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        assert_eq!(residues.len(), 1);
+        assert_eq!(*residues[0], CutCFFIndex::new_all_none());
     }
 
     #[test]

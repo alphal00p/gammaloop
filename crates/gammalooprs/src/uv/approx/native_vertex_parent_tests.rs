@@ -15,12 +15,14 @@ use crate::{
     },
 };
 use color_eyre::eyre::ensure;
+use idenso::dirac::AGS;
 use idenso::tensor::{SymbolicNetExt, SymbolicNetParse};
 use idenso::{
     color::{CS, ColorSimplifySettings},
     dirac::GammaSimplifySettings,
     representations::Bispinor,
 };
+use linnet::half_edge::involution::Flow;
 use spenso::network::parsing::{
     ParseSettings, ParseState, SchoonschipExpansionMode, ShorthandParsing,
 };
@@ -1617,7 +1619,7 @@ impl QcdMassReference {
             )?;
             let orientation =
                 OrientationProjection::exact_expression(&production, &options, &pattern, true);
-            eyre::ensure!(!orientation.orientation_ids()?.is_empty());
+            eyre::ensure!(!orientation.orientation_ids().is_empty());
             let cuts = CutStructure::empty(&projection_graph);
             let localizer = Localizer::new(&cuts.cuts[0], orientation);
             let allowed_keys = cuts.cuts[0].residue_selector.generate_allowed_keys();
@@ -2011,7 +2013,7 @@ impl QcdMassReference {
                                 .source_edge_energy_map()
                                 .is_none()
                             && Some(&source_assembly.integrated_key_domain[0].selector_host)
-                                == orientation.orientation_ids()?.first()
+                                == orientation.orientation_ids().first()
                             && source_assembly
                                 .skips
                                 .iter()

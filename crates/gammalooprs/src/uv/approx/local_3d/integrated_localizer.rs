@@ -28,7 +28,7 @@ impl Localizer<'_> {
             let indices = self.cutset.residue_selector.generate_allowed_keys();
             return Ok(FrozenActiveCt {
                 active: OrientationIntegrands::from_ids_and_indices(
-                    self.orientation.orientation_ids()?,
+                    self.orientation.orientation_ids(),
                     &indices,
                 ),
                 frozen_integrands: indices
@@ -112,7 +112,7 @@ impl Localizer<'_> {
                 })
                 .collect(),
         );
-        if self.orientation.cff_options()?.representation
+        if self.orientation.cff_options().representation
             == three_dimensional_reps::RepresentationMode::Ltd
         {
             // A localized LTD source can have higher residue orders than the

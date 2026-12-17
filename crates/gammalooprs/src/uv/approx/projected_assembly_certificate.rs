@@ -496,8 +496,8 @@ impl ProjectedAssemblyCertificate {
             );
             Ok(())
         };
-        let orientations = localizer.orientation.exact_orientations()?;
-        let hosts = localizer.orientation.orientation_ids()?;
+        let orientations = localizer.orientation.exact_orientations();
+        let hosts = localizer.orientation.orientation_ids();
         let tree = GS.wrap_tree_denoms(graph.denominator(
             &graph.tree_edges.subtract(&graph.initial_state_cut),
             &graph.model,

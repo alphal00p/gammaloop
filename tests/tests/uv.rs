@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use color_eyre::Result;
+use eyre::WrapErr;
 use gammaloop_api::StateLoadOption;
 use gammaloop_api::commands::evaluate_samples::{
     EvaluateSamples, EvaluateSamplesPrecise, evaluate_sample, evaluate_sample_precise,
@@ -31,8 +32,8 @@ use gammalooprs::settings::{
 use gammalooprs::utils::{ArbPrec, F, FloatLike};
 use gammalooprs::uv::settings::FinalIntegrandDimension;
 use gammalooprs::uv::{
-    ApproximationType, CTIdentifier, CTRenormalizationRule, UVOrchestrator, UVProfileAnalysis,
-    UltravioletGraph,
+    ApproximationType, CTIdentifier, CTRenormalizationRule, RenormalizationPrescriptionSettings,
+    UVProfileAnalysis, UltravioletGraph,
 };
 use ndarray::Array2;
 use serde_json::{Map, Value, json};
@@ -1107,7 +1108,6 @@ fn run_integrated_uv_case(case: &IntegratedUvCase<'_>) -> IntegratedUvCaseResult
     };
 
     let case_result = (|| -> Result<()> {
-        cli.cli_settings.global.generation.uv.orchestrator = UVOrchestrator::Compare;
         cli.run_command("run generate")?;
         set_original_integrated_uv_scales(&mut cli, case)?;
         add_integrated_uv_scale_variants(&mut cli, case)?;
@@ -2363,7 +2363,6 @@ impl GraphUvRichInspectCase {
             generation.explicit_orientation_sum_only = explicit;
             generation.uv.local_uv_cts_from_expanded_4d_integrands = direct;
             generation.uv.generate_integrated = false;
-            generation.uv.orchestrator = UVOrchestrator::Compare;
             generation.threshold_subtraction.enable_thresholds = false;
             generation
                 .threshold_subtraction
@@ -2747,17 +2746,12 @@ fn local_ct_cli(
         "local profile fixtures intentionally isolate unintegrated counterterms"
     );
     if unsubtracted {
-        let prescription = &mut uv.renormalization_prescription;
-        prescription.log_divergent = ApproximationType::Unsubtracted;
-        prescription.massive_power_divergent = ApproximationType::Unsubtracted;
-        prescription.massless_power_divergent = ApproximationType::Unsubtracted;
-        prescription.overrides.clear();
-        // The legacy wood does not represent an entirely unsubtracted graph,
-        // so Compare is meaningful only for the selected local counterterm.
-        // Keep the bare side of each non-vacuity check on the reference path.
-        if uv.orchestrator == UVOrchestrator::Compare {
-            uv.orchestrator = UVOrchestrator::HedgePoset;
-        }
+        uv.renormalization_prescription = RenormalizationPrescriptionSettings {
+            log_divergent: ApproximationType::Unsubtracted,
+            massive_power_divergent: ApproximationType::Unsubtracted,
+            massless_power_divergent: ApproximationType::Unsubtracted,
+            ..Default::default()
+        };
     }
     cli.run_command("run generate")?;
     Ok(cli)
@@ -2777,7 +2771,7 @@ fn local_ir_integrated_generation_succeeds_across_local_uv_routes() -> Result<()
         ),
         (
             "local_ir_gluon_self_energy",
-            &[[-21, 21]][..],
+            &[[21, 21]][..],
             &[1][..],
             &[1][..],
             &[0.11, -0.29, 0.37][..],
@@ -2785,9 +2779,9 @@ fn local_ir_integrated_generation_succeeds_across_local_uv_routes() -> Result<()
         ),
         (
             "local_ir_dod2_scalar_spectacles",
-            &[[-1000, 1001], [-1001, 1000]][..],
+            &[[1000, 1001]][..],
             &[1001][..],
-            &[1, 1][..],
+            &[2][..],
             &[0.11, -0.29, 0.37, 0.59, -0.43, 0.71][..],
             true,
         ),
@@ -3038,7 +3032,7 @@ fn local_ir_threshold_counterterms_match_across_4d_representations() -> Result<(
             name,
             name,
             ApproximationType::IR,
-            [-21, 21],
+            [21, 21],
             [1],
             1,
         )?;
@@ -3282,7 +3276,6 @@ fn genuine_vacuum_tadpole_matches_all_local_uv_routes_and_vakint_inputs() -> Res
             generation.uv.local_uv_cts_from_expanded_4d_integrands = project_local_4d;
             generation.uv.add_marker = false;
             generation.uv.inner_products = true;
-            generation.uv.orchestrator = UVOrchestrator::HedgePoset;
             let prescription = &mut generation.uv.renormalization_prescription;
             prescription.log_divergent = ApproximationType::MUV;
             prescription.massive_power_divergent = ApproximationType::MUV;
@@ -3307,7 +3300,7 @@ fn genuine_vacuum_tadpole_matches_all_local_uv_routes_and_vakint_inputs() -> Res
                 .iter()
                 .find(|spinney| spinney.edge_ids == [0])
                 .expect("the vacuum tadpole must retain its physical component");
-            assert!(spinney.identifier.external_pdg_set.is_empty());
+            assert!(spinney.identifier.external_pdgs().is_empty());
             assert_eq!(spinney.edge_ids, [0]);
             assert_eq!(spinney.n_components, 1);
             assert_eq!(spinney.scheme, ApproximationType::MUV);
@@ -3316,7 +3309,7 @@ fn genuine_vacuum_tadpole_matches_all_local_uv_routes_and_vakint_inputs() -> Res
                 .iter()
                 .find(|spinney| spinney.edge_ids.is_empty())
                 .expect("the vacuum tadpole must retain its inert empty root");
-            assert!(root.identifier.external_pdg_set.is_empty());
+            assert!(root.identifier.external_pdgs().is_empty());
             assert_eq!(root.identifier.internal_pdg_set, Some(BTreeSet::new()));
             assert_eq!(root.n_components, 0);
             assert_eq!(root.scheme, ApproximationType::MUV);
@@ -3549,13 +3542,13 @@ fn run_os_route(
             .iter()
             .filter(|component| component.n_components == 1)
             .collect::<Vec<_>>();
-        let expected = CTIdentifier::new(BTreeSet::from([-6, 6]), Some(BTreeSet::from([6, 21])));
+        let expected = CTIdentifier::new(vec![-6, 6], Some(BTreeSet::from([6, 21])));
         assert!(
             connected.len() == 2
                 && connected.iter().all(|component| {
                     component.scheme == ApproximationType::OS
                         && component.dod == 1
-                        && component.identifier == expected
+                        && expected.matches(&component.identifier)
                 }),
             "the complete rainbow must retain its OS child and parent: {connected:?}"
         );
@@ -3574,7 +3567,7 @@ fn run_os_route(
             process_name,
             integrand_name,
             ApproximationType::IR,
-            [-21, 21],
+            [21, 21],
             [6, 21],
             1,
         )?;
@@ -4054,8 +4047,8 @@ fn staged_massive_fermion_os_counterterm_survives_state_reload() -> Result<()> {
     cli.save_state()?;
     let manifest = std::fs::read_to_string(state_path.join("state_manifest.toml"))?;
     assert!(
-        manifest.contains("version = 27"),
-        "expected state manifest version 27, got:\n{manifest}"
+        manifest.contains("version = 28"),
+        "expected state manifest version 28, got:\n{manifest}"
     );
 
     let loaded = StateLoadOption {
@@ -4254,12 +4247,11 @@ fn local_ir_child_under_positive_degree_muv_parent_is_rejected_by_run_generate()
         !uv.generate_integrated,
         "the policy fixture must be local-only"
     );
-    assert_eq!(uv.orchestrator, UVOrchestrator::HedgePoset);
     assert_eq!(
         uv.renormalization_prescription.overrides,
         [CTRenormalizationRule::new(
             CTIdentifier::new(
-                [-1001, 1001].into_iter().collect(),
+                [1001, 1001].into_iter().collect(),
                 Some([1002].into_iter().collect()),
             ),
             ApproximationType::IR,
@@ -4467,10 +4459,7 @@ fn assert_unique_uv_forest_term_identities_with_dimension(
     for term in &export.node_terms {
         let provenance = term
             .forest_provenance()
-            .unwrap_or_else(|error| {
-                panic!("{context} could not parse computed Hedge provenance: {error}")
-            })
-            .unwrap_or_else(|| panic!("{context} has no computed Hedge provenance"));
+            .unwrap_or_else(|error| panic!("{context} has no computed provenance: {error}"));
         assert_eq!(
             provenance.as_object().map(serde_json::Map::len),
             Some(1),
@@ -4564,10 +4553,7 @@ fn assert_unique_uv_forest_term_identities_with_dimension(
     for term in &export.node_terms {
         let provenance = term
             .forest_provenance()
-            .unwrap_or_else(|error| {
-                panic!("{context} could not parse computed Hedge provenance: {error}")
-            })
-            .unwrap_or_else(|| panic!("{context} has no computed Hedge provenance"));
+            .unwrap_or_else(|error| panic!("{context} has no computed provenance: {error}"));
         let node = &provenance["node"];
         let parent_keys = node["parent_keys"]
             .as_array()
@@ -4763,7 +4749,7 @@ fn assert_selected_local_identifier(
     let identifiers = selected_local_identifiers(cli, process_name, integrand_name, scheme)?;
     let count = identifiers
         .iter()
-        .filter(|identifier| **identifier == expected)
+        .filter(|identifier| expected.matches(identifier))
         .count();
     assert!(
         count >= minimum_count,
@@ -5769,7 +5755,7 @@ fn massless_gluon_self_energy_local_ir_profile_is_non_vacuous() -> Result<()> {
             NAME,
             NAME,
             ApproximationType::IR,
-            [-21, 21],
+            [21, 21],
             [1],
             1,
         )?;
@@ -5809,6 +5795,130 @@ fn massless_gluon_self_energy_local_ir_profile_is_non_vacuous() -> Result<()> {
             subtracted_uv.profile_identity, bare_uv.profile_identity,
             "subtracted and bare massless-gluon controls must profile the same UV LMBs, subsets, and orientations",
         );
+    }
+    Ok(())
+}
+
+/// The external ghost momentum factors out of the loop, so the hard degree is
+/// one while the leading soft term is linear as well. The soft operator must
+/// remove that term on both the direct-3D and the projected-4D route.
+#[test]
+fn ghost_self_energy_soft_subtraction_removes_the_linear_term() -> Result<()> {
+    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
+    const CARD: &str = "local_ir_ghost_self_energy.toml";
+    const NAME: &str = "local_ir_ghost_self_energy";
+    const GHOST: isize = 9000005;
+    const SCALES: [f64; 3] = [1.0e-3, 5.0e-4, 2.5e-4];
+
+    /// Integrand at one loop momentum for external momenta shrinking to zero.
+    fn soft_values(cli: &mut CLIState) -> Result<Vec<Complex<f64>>> {
+        let process_id = cli
+            .state
+            .resolve_process_ref(Some(&ProcessRef::Unqualified(NAME.to_string())))?;
+        let points = Array2::from_shape_vec((1, 3), vec![0.11, -0.29, 0.37])?;
+        SCALES
+            .into_iter()
+            .map(|scale| {
+                let externals = serde_json::json!({
+                    "type": "constant",
+                    "data": {
+                        "momenta": [[0.2 * scale, 0.0, 0.0, 0.1 * scale], "dependent"],
+                        "helicities": [0, 0],
+                    },
+                });
+                cli.run_command(&format!(
+                    "set process kv kinematics.externals='{externals}'"
+                ))?;
+                let result = evaluate_sample(
+                    &mut cli.state,
+                    &EvaluateSamples {
+                        process_id: Some(process_id),
+                        integrand_name: Some(NAME.to_string()),
+                        use_arb_prec: true,
+                        minimal_output: false,
+                        return_generated_events: Some(false),
+                        momentum_space: true,
+                        points: points.view(),
+                        integrator_weights: None,
+                        discrete_dims: None,
+                        graph_names: None,
+                        orientations: None,
+                    },
+                )?;
+                Ok(result
+                    .sample
+                    .evaluation
+                    .integrand_result
+                    .map(|entry| entry.0))
+            })
+            .collect()
+    }
+    /// Powers of the external momentum between successive scales.
+    fn soft_orders(values: &[Complex<f64>]) -> Vec<f64> {
+        values
+            .windows(2)
+            .map(|pair| (pair[0].re.hypot(pair[0].im) / pair[1].re.hypot(pair[1].im)).log2())
+            .collect()
+    }
+
+    let mut reference: Option<Vec<Complex<f64>>> = None;
+    for (explicit_orientation_sum_only, project_local_4d, representation) in SOFT_CT_ROUTES {
+        let route = format!(
+            "representation={representation}, explicit_orientation_sum_only={explicit_orientation_sum_only}, project_local_4d={project_local_4d}"
+        );
+        let generate = |test_name, unsubtracted| {
+            local_ct_cli(
+                CARD,
+                test_name,
+                unsubtracted,
+                project_local_4d,
+                explicit_orientation_sum_only,
+                representation,
+            )
+        };
+        let mut subtracted = generate(NAME, false)?;
+        let mut bare = generate("local_ir_ghost_self_energy_bare", true)?;
+        assert_selected_local_identifier(
+            &subtracted,
+            NAME,
+            NAME,
+            ApproximationType::IR,
+            [-GHOST, GHOST],
+            [21, GHOST],
+            1,
+        )?;
+
+        let subtracted_uv = cli_uv_profile_pass_fail(&mut subtracted, NAME, NAME)?;
+        let bare_uv = cli_uv_profile_pass_fail(&mut bare, NAME, NAME)?;
+        assert!(
+            subtracted_uv.resolved > 0
+                && subtracted_uv.failed == 0
+                && subtracted_uv.orientation_failed == 0,
+            "{route}: the subtracted ghost self-energy must be UV finite: {subtracted_uv:?}"
+        );
+        assert!(
+            bare_uv.resolved > 0 && bare_uv.dod_failures > 0,
+            "{route}: the bare ghost self-energy must diverge: {bare_uv:?}"
+        );
+        assert_eq!(subtracted_uv.profile_identity, bare_uv.profile_identity);
+
+        let bare_values = soft_values(&mut bare)?;
+        let values = soft_values(&mut subtracted)?;
+        for (label, values, order) in [("bare", &bare_values, 1.0), ("subtracted", &values, 2.0)] {
+            let orders = soft_orders(values);
+            assert!(
+                orders.iter().all(|found| (found - order).abs() < 0.02),
+                "{route}: the {label} integrand must vanish as p^{order}: {orders:?}, {values:?}"
+            );
+        }
+        let reference = reference.get_or_insert_with(|| values.clone());
+        for (value, expected) in values.iter().zip(reference.iter()) {
+            let difference = (value.re - expected.re).hypot(value.im - expected.im);
+            assert!(
+                difference <= 1.0e-10 * expected.re.hypot(expected.im),
+                "{route}: {value:?} differs from the direct-3D value {expected:?}"
+            );
+        }
     }
     Ok(())
 }
@@ -6106,7 +6216,7 @@ fn paper_appendix_b1_os_child_direct_dispatch_keeps_mixed_prescriptions() -> Res
         PROCESS,
         INTEGRAND,
         ApproximationType::IR,
-        [-21, 21],
+        [21, 21],
         [6, 21],
         1,
     )?;
@@ -6299,10 +6409,6 @@ fn consecutive_soft_components_have_exact_forest_and_cli_profile() -> Result<()>
             const CARD: &str = "local_consecutive_soft_scalar_bubbles.toml";
 
             let mut subtracted = local_ct_cli(CARD, NAME, false, project_local_4d, explicit_orientation_sum_only, representation)?;
-            assert_eq!(
-                subtracted.cli_settings.global.generation.uv.orchestrator,
-                UVOrchestrator::HedgePoset
-            );
             assert_generated_local_integrand(&subtracted, NAME, NAME, 6)?;
 
             let classified = classified_local_spinneys(&subtracted, NAME, NAME)?;
@@ -6444,7 +6550,6 @@ fn sunrise_pole_part_matches_muv_inspect() -> Result<()> {
             true,
         )?;
         let uv = &mut cli.cli_settings.global.generation.uv;
-        uv.orchestrator = UVOrchestrator::Compare;
         let prescription = &mut uv.renormalization_prescription;
         prescription.log_divergent = scheme;
         prescription.massive_power_divergent = scheme;
@@ -6556,148 +6661,124 @@ mod slow {
     use gammalooprs::model::ModelGammaLoopExt;
 
     #[test]
-    fn soft_ir_4d_representations_layouts_and_forests_match() -> Result<()> {
+    fn soft_ir_4d_representations_and_layouts_match() -> Result<()> {
         let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
         use gammalooprs::integrands::process::evaluators::EvaluatorMethod;
 
         // These fixtures have nonzero integrated addbacks and independent or
         // nested completed soft components. Compare physical sums, never rows.
-        // The legacy DAG does not compute disconnected UV unions, including
-        // on main. Cover that composition with HedgePoset and both backends
-        // with the connected nested soft forest.
-        for (name, orchestrators) in [
-            (
-                "local_ir_dod2_scalar_spectacles",
-                &[UVOrchestrator::HedgePoset][..],
-            ),
-            (
-                "local_nested_soft_top_self_energy",
-                &[UVOrchestrator::HedgePoset, UVOrchestrator::LegacyDagForest][..],
-            ),
+        for name in [
+            "local_ir_dod2_scalar_spectacles",
+            "local_nested_soft_top_self_energy",
         ] {
             let mut reference: Option<Vec<InspectEvaluation>> = None;
             for representation in [RepresentationMode::Cff, RepresentationMode::Ltd] {
-                for &orchestrator in orchestrators {
-                    for summed_function_map in [false, true] {
-                        let label = format!(
-                            "{name}_4d_{representation}_{orchestrator:?}_summed_function_map_{summed_function_map}"
-                        );
-                        let mut cli = get_test_cli(
-                            Some(format!("{name}.toml").into()),
-                            get_tests_workspace_path().join(&label),
-                            Some(label.clone()),
-                            true,
+                for summed_function_map in [false, true] {
+                    let label = format!(
+                        "{name}_4d_{representation}_summed_function_map_{summed_function_map}"
+                    );
+                    let mut cli = get_test_cli(
+                        Some(format!("{name}.toml").into()),
+                        get_tests_workspace_path().join(&label),
+                        Some(label.clone()),
+                        true,
+                    )?;
+                    let generation = &mut cli.cli_settings.global.generation;
+                    generation.three_dimensional_representations = vec![representation];
+                    generation.explicit_orientation_sum_only = true;
+                    generation.orientation_pattern = Default::default();
+                    generation.uv.final_integrand = FinalIntegrandDimension::ThreeD;
+                    generation.uv.local_uv_cts_from_expanded_4d_integrands = true;
+                    generation.uv.generate_integrated = true;
+                    generation.evaluator.compile = false;
+                    generation.evaluator.summed = false;
+                    generation.evaluator.summed_function_map = summed_function_map;
+                    generation.evaluator.iterative_orientation_optimization = false;
+                    cli.default_runtime_settings.general.evaluator_method = if summed_function_map {
+                        EvaluatorMethod::SummedFunctionMap
+                    } else {
+                        EvaluatorMethod::SingleParametric
+                    };
+                    cli.run_command("run generate")?;
+                    assert_generated_local_integrand(&cli, name, name, 6)?;
+                    assert_eq!(
+                        selected_local_identifiers(&cli, name, name, ApproximationType::IR)?.len(),
+                        2,
+                        "{label} must retain both completed soft components"
+                    );
+                    let process_id = cli
+                        .state
+                        .resolve_process_ref(Some(&ProcessRef::Unqualified(name.to_string())))?;
+                    let mut values = Vec::new();
+                    for point in [
+                        [0.11, -0.29, 0.37, 0.59, -0.43, 0.71],
+                        [0.23, 0.31, -0.17, 0.41, -0.29, 0.13],
+                        [-0.31, 0.19, 0.47, -0.61, 0.53, 0.29],
+                    ] {
+                        let points = Array2::from_shape_vec((1, 6), point.to_vec())?;
+                        let result = evaluate_sample(
+                            &mut cli.state,
+                            &EvaluateSamples {
+                                process_id: Some(process_id),
+                                integrand_name: Some(name.to_string()),
+                                use_arb_prec: true,
+                                minimal_output: false,
+                                return_generated_events: Some(false),
+                                momentum_space: true,
+                                points: points.view(),
+                                integrator_weights: None,
+                                discrete_dims: None,
+                                graph_names: None,
+                                orientations: Some(vec![None]),
+                            },
                         )?;
-                        let generation = &mut cli.cli_settings.global.generation;
-                        generation.three_dimensional_representations = vec![representation];
-                        generation.explicit_orientation_sum_only = true;
-                        generation.orientation_pattern = Default::default();
-                        generation.uv.final_integrand = FinalIntegrandDimension::ThreeD;
-                        generation.uv.local_uv_cts_from_expanded_4d_integrands = true;
-                        generation.uv.generate_integrated = true;
-                        generation.uv.orchestrator = orchestrator;
-                        generation.evaluator.compile = false;
-                        generation.evaluator.summed = false;
-                        generation.evaluator.summed_function_map = summed_function_map;
-                        generation.evaluator.iterative_orientation_optimization = false;
-                        cli.default_runtime_settings.general.evaluator_method =
-                            if summed_function_map {
-                                EvaluatorMethod::SummedFunctionMap
-                            } else {
-                                EvaluatorMethod::SingleParametric
-                            };
-                        cli.run_command("run generate")?;
-                        assert_generated_local_integrand(&cli, name, name, 6)?;
+                        let evaluation = result.sample.evaluation;
+                        let metadata =
+                            evaluation.evaluation_metadata.as_ref().ok_or_else(|| {
+                                eyre::eyre!("{label} must report its accepted stability attempt")
+                            })?;
                         assert_eq!(
-                            selected_local_identifiers(&cli, name, name, ApproximationType::IR)?
-                                .len(),
-                            2,
-                            "{label} must retain both completed soft components"
+                            metadata.stability_results.last().unwrap().representation,
+                            representation
                         );
-                        let process_id =
-                            cli.state
-                                .resolve_process_ref(Some(&ProcessRef::Unqualified(
-                                    name.to_string(),
-                                )))?;
-                        let mut values = Vec::new();
-                        for point in [
-                            [0.11, -0.29, 0.37, 0.59, -0.43, 0.71],
-                            [0.23, 0.31, -0.17, 0.41, -0.29, 0.13],
-                            [-0.31, 0.19, 0.47, -0.61, 0.53, 0.29],
-                        ] {
-                            let points = Array2::from_shape_vec((1, 6), point.to_vec())?;
-                            let result = evaluate_sample(
-                                &mut cli.state,
-                                &EvaluateSamples {
-                                    process_id: Some(process_id),
-                                    integrand_name: Some(name.to_string()),
-                                    use_arb_prec: true,
-                                    minimal_output: false,
-                                    return_generated_events: Some(false),
-                                    momentum_space: true,
-                                    points: points.view(),
-                                    integrator_weights: None,
-                                    discrete_dims: None,
-                                    graph_names: None,
-                                    orientations: Some(vec![None]),
-                                },
-                            )?;
-                            let evaluation = result.sample.evaluation;
-                            let metadata =
-                                evaluation.evaluation_metadata.as_ref().ok_or_else(|| {
-                                    eyre::eyre!(
-                                        "{label} must report its accepted stability attempt"
-                                    )
-                                })?;
-                            assert_eq!(
-                                metadata.stability_results.last().unwrap().representation,
-                                representation
-                            );
-                            let value = evaluation.integrand_result.map(|entry| entry.0);
-                            assert!(
-                                value.re.is_finite()
-                                    && value.im.is_finite()
-                                    && value.re.hypot(value.im) > 0.0,
-                                "{label} must produce a nonzero finite physical sum at {point:?}: {value:?}"
-                            );
-                            values.push(InspectEvaluation {
-                                value,
-                                relative_accuracy: stability_relative_accuracy(
-                                    metadata,
-                                    f64::EPSILON,
-                                )?,
-                            });
-                        }
-                        if let Some(reference) = &reference {
-                            for (point_index, (expected, actual)) in
-                                reference.iter().zip(&values).enumerate()
-                            {
-                                let delta = (expected.value.re - actual.value.re)
-                                    .hypot(expected.value.im - actual.value.im);
-                                let scale = expected
-                                    .value
-                                    .re
-                                    .hypot(expected.value.im)
-                                    .max(actual.value.re.hypot(actual.value.im));
-                                let accuracy =
-                                    expected.relative_accuracy.max(actual.relative_accuracy);
-                                assert!(
-                                    INSPECT_DEPENDENCE_ACCURACY_FACTOR * accuracy < 1.0
-                                        && delta
-                                            <= INSPECT_DEPENDENCE_ACCURACY_FACTOR
-                                                * accuracy
-                                                * scale,
-                                    "{label} physical soft-CT sum differs at point {point_index}: expected={:?}, actual={:?}, relative delta={}, accuracy={accuracy}",
-                                    expected.value,
-                                    actual.value,
-                                    delta / scale
-                                );
-                            }
-                        } else {
-                            reference = Some(values);
-                        }
-                        clean_test(&cli.cli_settings.state.folder);
+                        let value = evaluation.integrand_result.map(|entry| entry.0);
+                        assert!(
+                            value.re.is_finite()
+                                && value.im.is_finite()
+                                && value.re.hypot(value.im) > 0.0,
+                            "{label} must produce a nonzero finite physical sum at {point:?}: {value:?}"
+                        );
+                        values.push(InspectEvaluation {
+                            value,
+                            relative_accuracy: stability_relative_accuracy(metadata, f64::EPSILON)?,
+                        });
                     }
+                    if let Some(reference) = &reference {
+                        for (point_index, (expected, actual)) in
+                            reference.iter().zip(&values).enumerate()
+                        {
+                            let delta = (expected.value.re - actual.value.re)
+                                .hypot(expected.value.im - actual.value.im);
+                            let scale = expected
+                                .value
+                                .re
+                                .hypot(expected.value.im)
+                                .max(actual.value.re.hypot(actual.value.im));
+                            let accuracy = expected.relative_accuracy.max(actual.relative_accuracy);
+                            assert!(
+                                INSPECT_DEPENDENCE_ACCURACY_FACTOR * accuracy < 1.0
+                                    && delta
+                                        <= INSPECT_DEPENDENCE_ACCURACY_FACTOR * accuracy * scale,
+                                "{label} physical soft-CT sum differs at point {point_index}: expected={:?}, actual={:?}, relative delta={}, accuracy={accuracy}",
+                                expected.value,
+                                actual.value,
+                                delta / scale
+                            );
+                        }
+                    } else {
+                        reference = Some(values);
+                    }
+                    clean_test(&cli.cli_settings.state.folder);
                 }
             }
         }
@@ -6932,7 +7013,7 @@ mod slow {
             representation,
         )?;
         let expected_identifier = CTIdentifier::new(
-            external_pdgs.iter().copied().collect(),
+            external_pdgs.to_vec(),
             Some(internal_pdgs.iter().copied().collect()),
         );
         let classified = classified_local_spinneys(&subtracted, name, name)?;
@@ -6941,7 +7022,7 @@ mod slow {
             .filter(|spinney| {
                 spinney.n_components == 1
                     && spinney.scheme == ApproximationType::IR
-                    && spinney.identifier == expected_identifier
+                    && expected_identifier.matches(&spinney.identifier)
             })
             .collect::<Vec<_>>();
         assert!(
@@ -7185,7 +7266,7 @@ mod slow {
                     run_double_triangle_soft_ir_case(
                         "paper_figure_b1_double_triangle_soft_ir.toml",
                         "paper_figure_b1_double_triangle_soft_ir",
-                        &[-21, 21],
+                        &[21, 21],
                         &[1],
                         2,
                         (
@@ -7279,10 +7360,6 @@ mod slow {
             "local_nested_soft_top_self_energy.toml",
             "local_nested_soft_top_self_energy",
             false, project_local_4d, explicit_orientation_sum_only, representation)?;
-        assert_eq!(
-            nested_soft.cli_settings.global.generation.uv.orchestrator,
-            UVOrchestrator::HedgePoset
-        );
         assert_generated_local_integrand(
             &nested_soft,
             "local_nested_soft_top_self_energy",
@@ -7398,7 +7475,7 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                 let mut subtracted = local_ct_cli(card, NAME, false, project_local_4d, explicit_orientation_sum_only, representation)?;
         assert_generated_local_integrand(&subtracted, NAME, "soft_ir", 6)?;
         let expected = CTIdentifier::new(
-            [-21, 21].into_iter().collect(),
+            [21, 21].into_iter().collect(),
             Some([6, 21].into_iter().collect()),
         );
         let appendix_components = classified_local_spinneys(&subtracted, NAME, "soft_ir")?;
@@ -7411,7 +7488,7 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
             .copied()
             .filter(|spinney| {
                 spinney.scheme == ApproximationType::IR
-                    && spinney.identifier == expected
+                    && expected.matches(&spinney.identifier)
             })
             .collect::<Vec<_>>();
                 assert!(
@@ -7462,7 +7539,7 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                 assert_eq!(outer_rule.prescription, ApproximationType::IR);
                 outer_rule.prescription = ApproximationType::Unsubtracted;
                 let gamma_two = CTIdentifier::new(
-                    [-21, 21].into_iter().collect(),
+                    [21, 21, 21, 21].into_iter().collect(),
                     Some([6].into_iter().collect()),
                 );
                 child_only
@@ -7602,14 +7679,12 @@ child_only_uv.total > 0 && child_only_uv.resolved > 0
         let mut saw_nested_path = false;
         let mut positive_degree_ir_steps = 0;
         for term in &computed_forest.node_terms {
-            let provenance = term
-                .forest_provenance()?
-                .ok_or_else(|| {
-                    eyre::eyre!(
-                        "Appendix-B.1 computed term {} has no direct-3D provenance",
-                        term.file_name()
-                    )
-                })?;
+            let provenance = term.forest_provenance().wrap_err_with(|| {
+                format!(
+                    "Appendix-B.1 computed term {} has no direct-3D provenance",
+                    term.file_name()
+                )
+            })?;
             let node = &provenance["node"];
             assert!(
                 node.get("components").is_none()
@@ -7809,7 +7884,7 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                     "gamma_star_ddbar_top_bubble_child_soft_ir",
                     false, project_local_4d, explicit_orientation_sum_only, representation)?;
                 let expected = CTIdentifier::new(
-                    [-21, 21].into_iter().collect(),
+                    [21, 21].into_iter().collect(),
                     Some([6].into_iter().collect()),
                 );
 
@@ -7828,7 +7903,7 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                             && selected[0].scheme == scheme
                             && selected[0].dod == 2
                             && selected[0].edge_ids == [7, 8]
-                            && selected[0].identifier == expected
+                            && expected.matches(&selected[0].identifier)
                             && classified.iter().all(|spinney| {
                                 spinney.n_components == 0 || std::ptr::eq(spinney, selected[0])
                             }),
@@ -8047,7 +8122,7 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                     "bare and soft-refined variants must use the same canonical route"
                 );
                 let expected = CTIdentifier::new(
-                    [-21, 21].into_iter().collect(),
+                    [21, 21].into_iter().collect(),
                     Some([6].into_iter().collect()),
                 );
                 let bare_classified = classified_local_spinneys(&bare, PROCESS, "bare")?;
@@ -8085,7 +8160,7 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                         && uv_only_components.iter().any(|component| {
                             component.edge_ids == [7, 8]
                                 && component.dod == 2
-                                && component.identifier == expected
+                                && expected.matches(&component.identifier)
                         })
                         && uv_only_components.iter().any(|component| {
                             component.edge_ids == [3, 4, 5, 6, 7, 8]
@@ -8106,7 +8181,7 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                     .collect::<Vec<_>>();
                 assert!(
                     soft_components.len() == 1
-                        && soft_components[0].identifier == expected
+                        && expected.matches(&soft_components[0].identifier)
                         && soft_components[0].edge_ids == [7, 8]
                         && soft_components[0].dod == 2,
                     "soft_ir must select exactly the degree-2 massive-top gluon self-energy: {soft_components:?}"

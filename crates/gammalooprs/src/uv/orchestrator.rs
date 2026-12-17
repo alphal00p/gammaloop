@@ -1,39 +1,84 @@
-use crate::processes::GraphGenerationStats;
-use crate::uv::approx::projected_4d::Local4dProjectionContext;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::Instant;
 
+use bincode_trait_derive::{Decode, Encode};
 use color_eyre::Result;
 use eyre::{WrapErr, eyre};
-use idenso::tensor::SymbolicTensor;
-use idenso::{CookMode, CookSettings, IndexTooling};
 use linnet::half_edge::subgraph::{Inclusion, InternalSubGraph, SubSetLike, SubSetOps};
-use spenso::structure::IndexedStructure;
-use spenso::structure::partial::PartialStructure;
-use spenso::structure::slot::IsAbstractSlot;
-use symbolica::atom::{Atom, AtomCore, AtomView};
-use symbolica::symbol;
+use symbolica::atom::Atom;
 use three_dimensional_reps::RepresentationMode;
 use vakint::Vakint;
 
+use crate::GammaLoopContext;
 use crate::graph::Graph;
 use crate::graph::cuts::CutSet;
-use crate::graph::feynman_graph::FeynmanGraph;
-use crate::integrands::process::param_builder::NumeratorDefinition;
 use crate::model::Model;
-use crate::numerator::aind::Aind;
+use crate::processes::GraphGenerationStats;
 use crate::settings::global::GenerationSettings;
-use crate::uv::approx::local_3d::Localizer;
+use crate::utils;
+use crate::uv::approx::final_integrand::FinalIntegrands;
+use crate::uv::approx::projected_4d::Local4dProjectionContext;
 use crate::uv::approx::{CutStructure, OrientationProjection};
-use crate::uv::forest::ParametricIntegrands;
-use crate::uv::hedge_poset::Wood as HedgePosetWood;
+use crate::uv::hedge_poset::Wood;
 use crate::uv::marker::UvMarker;
 use crate::uv::settings::FinalIntegrandDimension;
-use crate::uv::wood::CutWoods;
 use crate::uv::{
-    Integrands, RenormalizationPart, UVOrchestrator, UVgenerationSettings, UltravioletGraph,
+    ApproximationType, Integrands, RenormalizationPart, UVgenerationSettings, UltravioletGraph,
 };
+
+#[derive(Clone, Encode, Decode)]
+#[trait_decode(trait = GammaLoopContext)]
+pub struct ParametricIntegrands {
+    pub integrands: Integrands,
+    pub cuts: CutSet,
+    /// A generated massive OS component fixes this exact spatial reference.
+    pub(crate) fixed_on_shell_spatial_velocity: Option<[String; 3]>,
+}
+
+impl ParametricIntegrands {
+    pub(crate) fn from_final(integrands: FinalIntegrands, cuts: CutSet) -> Self {
+        Self {
+            integrands: integrands.into_integrands(),
+            cuts,
+            fixed_on_shell_spatial_velocity: None,
+        }
+    }
+
+    pub fn map<F: FnMut(Atom) -> Atom>(self, mut map: F) -> Self {
+        Self {
+            integrands: self.integrands.map(|atom| map(atom.clone())),
+            cuts: self.cuts,
+            fixed_on_shell_spatial_velocity: self.fixed_on_shell_spatial_velocity,
+        }
+    }
+
+    /// Apply an internal scalar/momentum substitution to roots and each retained
+    /// body once. The caller preserves every tensor's free indices.
+    /// Multiplicative cut prefactors continue to use the root-only `map`.
+    pub(crate) fn map_expressions(
+        self,
+        mut map: impl FnMut(&Atom) -> Result<Atom>,
+    ) -> Result<Self> {
+        Ok(Self {
+            integrands: self
+                .integrands
+                .fallible_map(&mut map)?
+                .map_numerators(|tensor| {
+                    Ok(tensor.with_produced_expression(map(tensor.expression())?)?)
+                })?,
+            cuts: self.cuts,
+            fixed_on_shell_spatial_velocity: self.fixed_on_shell_spatial_velocity,
+        })
+    }
+
+    pub fn zero_like(&self) -> Self {
+        Self {
+            integrands: self.integrands.zero_like(),
+            cuts: self.cuts.clone(),
+            fixed_on_shell_spatial_velocity: self.fixed_on_shell_spatial_velocity.clone(),
+        }
+    }
+}
 
 impl Graph {
     pub(crate) fn parametric_integrands(
@@ -69,35 +114,33 @@ impl Graph {
 
         settings.validate_medium_uv_compatibility()?;
 
-        let result = match settings.uv.orchestrator {
-            UVOrchestrator::LegacyDagForest => legacy_parametric_integrands(
-                graph,
-                model,
-                cut_structure,
-                vakint,
-                orientations,
-                settings,
-                stats,
-            ),
-            UVOrchestrator::HedgePoset => hedge_poset_parametric_integrands(
-                graph,
-                model,
-                cut_structure,
-                vakint,
-                orientations,
-                settings,
-                stats,
-            ),
-            UVOrchestrator::Compare => compare_parametric_integrands(
-                graph,
-                model,
-                cut_structure,
-                vakint,
-                orientations,
-                settings,
-                stats,
-            ),
-        }?;
+        let wood = Wood::new(cut_structure, graph, model, settings)?;
+        let mut forests = wood.unfold();
+        let mut projection_context = Local4dProjectionContext::default();
+        let result = orientations
+            .iter()
+            .enumerate()
+            .map(|(index, &orientation)| {
+                let started = Instant::now();
+                let shared_before = projection_context.shared_preparation_time;
+                if index == 0 {
+                    forests.prepare_four_d(
+                        graph,
+                        model,
+                        vakint,
+                        &settings.uv,
+                        &mut projection_context,
+                    )?;
+                }
+                forests.compute(graph, orientation, &settings.uv, &mut projection_context)?;
+                let shared = projection_context.shared_preparation_time - shared_before;
+                let integrands = forests.orientation_parametric_exprs(graph, &settings.uv)?;
+                let representation = orientation.cff_options().representation;
+                stats.representation_mut(representation).total_time +=
+                    started.elapsed().saturating_sub(shared);
+                Ok((representation, integrands))
+            })
+            .collect::<Result<BTreeMap<_, Vec<ParametricIntegrands>>>>()?;
         let marker = UvMarker::new(&settings.uv);
         result
             .into_iter()
@@ -116,31 +159,29 @@ impl Graph {
             })
             .collect()
     }
-}
 
-impl UVOrchestrator {
+    /// Build the uncut 4D forest and project its terminal counterterms.
     pub(crate) fn renormalization_part(
-        self,
-        graph: &mut Graph,
+        &mut self,
         model: &Model,
-        orientation: OrientationProjection<'_>,
         settings: &UVgenerationSettings,
     ) -> Result<RenormalizationPart> {
         // UV construction reads `model` and `graph.model` interchangeably.
-        graph.ensure_bound_to(model)?;
-        let settings = UVgenerationSettings {
-            final_integrand: FinalIntegrandDimension::FourD,
-            ..settings.clone()
+        self.ensure_bound_to(model)?;
+        let generation_settings = GenerationSettings {
+            uv: UVgenerationSettings {
+                final_integrand: FinalIntegrandDimension::FourD,
+                ..settings.clone()
+            },
+            ..GenerationSettings::default()
         };
-        validate_local_counterterm_schemes(graph, &CutStructure::empty(graph), &settings)?;
-        let mut result = match self {
-            Self::LegacyDagForest => {
-                legacy_renormalization_part(graph, model, orientation, &settings)
-            }
-            Self::HedgePoset => hedge_poset_renormalization_part(graph, model, &settings),
-            Self::Compare => compare_renormalization_part(graph, model, orientation, &settings),
-        }?;
-        result.expression = UvMarker::new(&settings).finish(&result.expression);
+        let settings = &generation_settings.uv;
+        let cuts = CutStructure::empty(self);
+        validate_local_counterterm_schemes(self, &cuts, settings)?;
+        let mut forest = Wood::new(cuts, self, model, &generation_settings)?.unfold();
+        forest.integrate(self, model, utils::vakint()?, settings)?;
+        let mut result = forest.renormalization_part_of_ends(self, settings)?;
+        result.expression = UvMarker::new(settings).finish(&result.expression);
         Ok(result)
     }
 }
@@ -279,10 +320,9 @@ pub(crate) fn validate_local_counterterm_schemes(
                     component.filter().string_label(),
                 ));
             }
-            let related = spinneys.iter().find(|other| {
-                let other = *other;
+            let unsupported = spinneys.iter().find_map(|other| {
                 if other.n_components() != 1 || other.filter() == component.filter() {
-                    return false;
+                    return None;
                 }
                 let nested = component.filter().includes(other.filter())
                     || other.filter().includes(component.filter());
@@ -291,46 +331,58 @@ pub(crate) fn validate_local_counterterm_schemes(
                         candidate.n_components() > 1
                             && candidate.filter() == &component.filter().union(other.filter())
                     });
-                if nested {
+                let reason = if nested {
                     let (parent, child) = if component.filter().includes(other.filter()) {
                         (component, other)
                     } else {
                         (other, component)
                     };
-                    let supported =
-                        match (parent.renormalization_scheme, child.renormalization_scheme) {
-                            (
-                                crate::uv::ApproximationType::OS,
-                                crate::uv::ApproximationType::OS,
-                            )
-                            | (
-                                crate::uv::ApproximationType::OS,
-                                crate::uv::ApproximationType::IR,
-                            ) => true,
-                            (
-                                crate::uv::ApproximationType::IR,
-                                crate::uv::ApproximationType::OS,
-                            ) => {
-                                parent.dod == 2
-                                    && graph.has_qcd_self_energy_insertion_ward_identity(
-                                        &graph.model,
-                                        parent.filter(),
-                                        child.filter(),
-                                    )
-                            }
-                            _ => false,
-                        };
-                    !supported
+                    match (parent.renormalization_scheme, child.renormalization_scheme) {
+                        (ApproximationType::OS, ApproximationType::OS)
+                        | (ApproximationType::OS, ApproximationType::IR) => None,
+                        (ApproximationType::IR, ApproximationType::OS) => (parent.dod != 2
+                            || !graph.has_qcd_self_energy_insertion_ward_identity(
+                                &graph.model,
+                                parent.filter(),
+                                child.filter(),
+                            ))
+                        .then_some(
+                            "IR-over-OS requires a degree-two parent with the canonical-QCD self-energy-insertion Ward certificate",
+                        ),
+                        // The projected route completes the child, including
+                        // its frozen finite addback, before the parent acts.
+                        (ApproximationType::OS, ApproximationType::MUV) => direct_three_d
+                            .then_some("direct 3D OS replay has no MUV child prefix; use the projected-4D route"),
+                        (ApproximationType::MUV, ApproximationType::OS) if parent.dod > 0 => Some(
+                            "a positive-degree MUV parent over OS needs its deferred soft-branch policy",
+                        ),
+                        (ApproximationType::MUV, ApproximationType::OS) => direct_three_d
+                            .then_some("direct 3D OS replay has no MUV parent history; use the projected-4D route"),
+                        _ => Some("no mixed OS policy exists for this nested scheme pair"),
+                    }
+                } else if disjoint {
+                    match other.renormalization_scheme {
+                        ApproximationType::OS => None,
+                        // Each disjoint factor is a complete projected-4D
+                        // counterterm; their product needs no mixed policy.
+                        ApproximationType::MUV | ApproximationType::IR => direct_three_d.then_some(
+                            "direct 3D disjoint replay supports only OS factors; use the projected-4D route",
+                        ),
+                        _ => Some("no mixed OS policy exists for this disconnected scheme pair"),
+                    }
                 } else {
-                    disjoint && other.renormalization_scheme != crate::uv::ApproximationType::OS
-                }
+                    None
+                };
+                reason.map(|reason| (other, reason))
             });
-            if let Some(other) = related {
+            if let Some((other, reason)) = unsupported {
                 return Err(eyre!(
-                    "graph '{}' cut {cut_index}: on-shell/OS component {} and component {} require an unsupported nested or disconnected scheme policy; IR-over-OS requires the canonical-QCD self-energy-insertion Ward certificate",
+                    "graph '{}' cut {cut_index}: on-shell/OS component {} and {} component {} (d={}) require an unsupported nested or disconnected scheme policy: {reason}",
                     graph.name,
                     component.filter().string_label(),
+                    other.renormalization_scheme,
                     other.filter().string_label(),
+                    other.dod,
                 ));
             }
             let loops = graph.n_loops(component.filter());
@@ -392,450 +444,6 @@ pub(crate) fn validate_local_counterterm_schemes(
     Ok(has_massive_on_shell_component)
 }
 
-fn legacy_parametric_integrands(
-    graph: &mut Graph,
-    model: &Model,
-    cut_structure: CutStructure,
-    vakint: &Vakint,
-    orientations: &[OrientationProjection<'_>],
-    settings: &GenerationSettings,
-    stats: &mut GraphGenerationStats,
-) -> Result<BTreeMap<RepresentationMode, Vec<ParametricIntegrands>>> {
-    let cut_woods = CutWoods::new(cut_structure, graph, model, settings)?;
-    let mut cut_forests = cut_woods.unfold(graph);
-    let mut projection_context = Local4dProjectionContext::default();
-    orientations
-        .iter()
-        .enumerate()
-        .map(|(index, &orientation)| {
-            let started = Instant::now();
-            let shared = cut_forests.compute(
-                graph,
-                vakint,
-                orientation,
-                &settings.uv,
-                index == 0,
-                &mut projection_context,
-            )?;
-            let integrands = cut_forests.orientation_parametric_exprs(graph, &settings.uv)?;
-            let representation = orientation.cff_options()?.representation;
-            stats.representation_mut(representation).total_time +=
-                started.elapsed().saturating_sub(shared);
-            Ok((representation, integrands))
-        })
-        .collect()
-}
-
-fn hedge_poset_parametric_integrands(
-    graph: &mut Graph,
-    model: &Model,
-    cut_structure: CutStructure,
-    vakint: &Vakint,
-    orientations: &[OrientationProjection<'_>],
-    settings: &GenerationSettings,
-    stats: &mut GraphGenerationStats,
-) -> Result<BTreeMap<RepresentationMode, Vec<ParametricIntegrands>>> {
-    let wood = HedgePosetWood::new(cut_structure, graph, model, settings)?;
-    let mut forests = wood.unfold();
-    let mut projection_context = Local4dProjectionContext::default();
-    orientations
-        .iter()
-        .enumerate()
-        .map(|(index, &orientation)| {
-            let started = Instant::now();
-            let shared_before = projection_context.shared_preparation_time;
-            if index == 0 {
-                forests.prepare_four_d(
-                    graph,
-                    model,
-                    vakint,
-                    &settings.uv,
-                    &mut projection_context,
-                )?;
-            }
-            forests.compute(graph, orientation, &settings.uv, &mut projection_context)?;
-            let shared = projection_context.shared_preparation_time - shared_before;
-            let integrands = forests.orientation_parametric_exprs(graph, &settings.uv)?;
-            let representation = orientation.cff_options()?.representation;
-            stats.representation_mut(representation).total_time +=
-                started.elapsed().saturating_sub(shared);
-            Ok((representation, integrands))
-        })
-        .collect()
-}
-
-fn compare_parametric_integrands(
-    graph: &mut Graph,
-    model: &Model,
-    cut_structure: CutStructure,
-    vakint: &Vakint,
-    orientations: &[OrientationProjection<'_>],
-    settings: &GenerationSettings,
-    stats: &mut GraphGenerationStats,
-) -> Result<BTreeMap<RepresentationMode, Vec<ParametricIntegrands>>> {
-    let mut hedge_graph = graph.clone();
-    let legacy = legacy_parametric_integrands(
-        graph,
-        model,
-        cut_structure.clone(),
-        vakint,
-        orientations,
-        settings,
-        stats,
-    )?;
-    let hedge = hedge_poset_parametric_integrands(
-        &mut hedge_graph,
-        model,
-        cut_structure,
-        vakint,
-        orientations,
-        settings,
-        stats,
-    )?;
-
-    for (representation, legacy) in &legacy {
-        let started = Instant::now();
-        ParametricIntegrandsComparison {
-            legacy,
-            hedge: &hedge[representation],
-        }
-        .compare()?;
-        stats.representation_mut(*representation).total_time += started.elapsed();
-    }
-    Ok(legacy)
-}
-
-fn legacy_renormalization_part(
-    graph: &mut Graph,
-    model: &Model,
-    orientation: OrientationProjection<'_>,
-    settings: &UVgenerationSettings,
-) -> Result<RenormalizationPart> {
-    let mut vk_settings = settings.vakint.true_settings();
-    vk_settings.project_onto_tensor_integrals =
-        settings.project_integrated_uv_cts_onto_tensor_integrals;
-    let wood = graph
-        .wood_with_settings(
-            &graph.no_dummy(),
-            model,
-            settings,
-            &graph.loop_momentum_basis,
-        )
-        .wrap_err_with(|| {
-            format!(
-                "graph '{}': failed to classify uncut UV counterterm components",
-                graph.name
-            )
-        })?;
-    // MUV renormalization extracts the finite term, so retain one term beyond
-    // the maximal pole order, as in the other forest integration paths.
-    vk_settings.number_of_terms_in_epsilon_expansion = wood.max_loops as i64 + 1;
-
-    let mut forest = wood.unfold(graph, &graph.loop_momentum_basis);
-    let vk = (crate::utils::vakint()?, &vk_settings);
-    let cuts = CutSet::empty(graph.n_hedges());
-    forest.compute(
-        graph,
-        vk,
-        Localizer::new(&cuts, orientation),
-        settings,
-        &mut super::approx::projected_4d::Local4dProjectionContext::default(),
-        true,
-    )?;
-
-    forest.renormalization_part_of_ends(graph, settings)
-}
-
-fn hedge_poset_renormalization_part(
-    graph: &mut Graph,
-    model: &Model,
-    settings: &UVgenerationSettings,
-) -> Result<RenormalizationPart> {
-    let cuts = CutStructure::empty(graph);
-    let generation_settings = GenerationSettings {
-        uv: settings.clone(),
-        ..GenerationSettings::default()
-    };
-    let wood = HedgePosetWood::new(cuts, graph, model, &generation_settings)?;
-    let mut forest = wood.unfold();
-    forest.integrate(graph, model, crate::utils::vakint()?, settings)?;
-    forest.renormalization_part_of_ends(graph, settings)
-}
-
-fn compare_renormalization_part(
-    graph: &mut Graph,
-    model: &Model,
-    orientation: OrientationProjection<'_>,
-    settings: &UVgenerationSettings,
-) -> Result<RenormalizationPart> {
-    let mut hedge_graph = graph.clone();
-    let legacy = legacy_renormalization_part(graph, model, orientation, settings)?;
-    let hedge = hedge_poset_renormalization_part(&mut hedge_graph, model, settings)?;
-
-    RenormalizationComparison {
-        legacy: &legacy,
-        hedge: &hedge,
-    }
-    .compare()?;
-    Ok(legacy)
-}
-
-struct ParametricIntegrandsComparison<'a> {
-    legacy: &'a [ParametricIntegrands],
-    hedge: &'a [ParametricIntegrands],
-}
-
-impl ParametricIntegrandsComparison<'_> {
-    fn compare(&self) -> Result<()> {
-        if self.legacy.len() != self.hedge.len() {
-            return Err(eyre!(
-                "UV orchestrator compare mismatch: legacy produced {} cut integrands, hedge-poset produced {}",
-                self.legacy.len(),
-                self.hedge.len()
-            ));
-        }
-
-        for (cut_index, (legacy, hedge)) in self.legacy.iter().zip(self.hedge.iter()).enumerate() {
-            if legacy.cuts != hedge.cuts {
-                return Err(eyre!(
-                    "UV orchestrator compare mismatch at cut {}: cut structures differ",
-                    cut_index
-                ));
-            }
-            IntegrandMapComparison {
-                cut_index,
-                legacy: &legacy.integrands,
-                hedge: &hedge.integrands,
-            }
-            .compare()?;
-        }
-
-        Ok(())
-    }
-}
-
-struct IntegrandMapComparison<'a> {
-    cut_index: usize,
-    legacy: &'a Integrands,
-    hedge: &'a Integrands,
-}
-
-impl IntegrandMapComparison<'_> {
-    fn compare(&self) -> Result<()> {
-        let legacy = self.legacy.resolved_scalars()?;
-        let hedge = self.hedge.resolved_scalars()?;
-        let mut legacy_cache = BTreeMap::new();
-        let mut hedge_cache = BTreeMap::new();
-        legacy
-            .checked_zip(&hedge, |key, legacy_expr, hedge_expr| {
-                let legacy_tensor = ComparableExpr::materialize(
-                    legacy_expr.as_view(),
-                    legacy.numerators(),
-                    &mut legacy_cache,
-                )?;
-                let hedge_tensor = ComparableExpr::materialize(
-                    hedge_expr.as_view(),
-                    hedge.numerators(),
-                    &mut hedge_cache,
-                )?;
-                if !ComparableExpr::new(&legacy_tensor)
-                    .equivalent_to(&ComparableExpr::new(&hedge_tensor))?
-                {
-                    crate::debug_tags!(#uv, #compare, #mismatch;
-                        cut_index = self.cut_index,
-                        residue = ?key,
-                        file.legacy = legacy_expr.to_canonical_string(),
-                        file.hedge = hedge_expr.to_canonical_string(),
-                        "UV orchestrator expressions differ at the shared residue boundary"
-                    );
-                    return Err(eyre!(
-                        "UV orchestrator compare mismatch at cut {} residue {:?}",
-                        self.cut_index,
-                        key
-                    ));
-                }
-                Ok(Atom::Zero)
-            })
-            .wrap_err_with(|| {
-                format!(
-                    "while comparing UV orchestrator residue structure at cut {}",
-                    self.cut_index
-                )
-            })?;
-
-        Ok(())
-    }
-}
-
-struct RenormalizationComparison<'a> {
-    legacy: &'a RenormalizationPart,
-    hedge: &'a RenormalizationPart,
-}
-
-impl RenormalizationComparison<'_> {
-    fn compare(&self) -> Result<()> {
-        if !ComparableExpr::new(&self.legacy.cooked_tensor()?)
-            .equivalent_to(&ComparableExpr::new(&self.hedge.cooked_tensor()?))?
-        {
-            return Err(eyre!(
-                "UV orchestrator compare mismatch in integrated renormalization part"
-            ));
-        }
-        Ok(())
-    }
-}
-
-struct ComparableExpr<'a> {
-    tensor: &'a SymbolicTensor<IndexedStructure>,
-}
-
-impl<'a> ComparableExpr<'a> {
-    fn new(tensor: &'a SymbolicTensor<IndexedStructure>) -> Self {
-        Self { tensor }
-    }
-
-    /// Compose retained families through the raw residue shell. Only syntax
-    /// without a retained owner is admitted; expanded numerator bodies keep
-    /// their established interfaces and never pass through root inference.
-    fn materialize(
-        atom: AtomView<'_>,
-        numerators: &[Arc<NumeratorDefinition>],
-        cache: &mut BTreeMap<Atom, SymbolicTensor<IndexedStructure>>,
-    ) -> Result<SymbolicTensor<IndexedStructure>> {
-        let original = atom.to_owned();
-        if let Some(value) = cache.get(&original) {
-            return Ok(value.clone());
-        }
-        let family = symbol!("gammalooprs::uv::numerator_family");
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
-        let value = if !atom.contains_symbol(family) {
-            // This is the first typed boundary for the raw residue shell or
-            // an actual argument supplied to a retained function.
-            SymbolicTensor::infer_indexed(cooking.try_cook(atom)?)?
-        } else {
-            match atom {
-                AtomView::Add(sum) => {
-                    let mut terms = sum.iter();
-                    let mut result = Self::materialize(
-                        terms.next().expect("nonempty symbolic sum"),
-                        numerators,
-                        cache,
-                    )?;
-                    for term in terms {
-                        result = result.try_add(&Self::materialize(term, numerators, cache)?)?;
-                    }
-                    result
-                }
-                AtomView::Mul(product) => {
-                    let mut factors = product.iter();
-                    let mut result = Self::materialize(
-                        factors.next().expect("nonempty symbolic product"),
-                        numerators,
-                        cache,
-                    )?;
-                    for factor in factors {
-                        result = result.multiply(Self::materialize(factor, numerators, cache)?)?;
-                    }
-                    result
-                }
-                AtomView::Pow(power) => {
-                    let (base, exponent) = power.get_base_exp();
-                    Self::materialize(base, numerators, cache)?
-                        .pow(&Self::materialize(exponent, numerators, cache)?)?
-                }
-                AtomView::Fun(call) if call.get_symbol() == family => {
-                    let mut entries = numerators.iter().filter(|entry| {
-                        entry.tags.len() + entry.args.len() == call.get_nargs()
-                            && call
-                                .iter()
-                                .zip(&entry.tags)
-                                .all(|(arg, tag)| arg == tag.as_view())
-                    });
-                    let entry = entries
-                        .next()
-                        .ok_or_else(|| eyre!("unresolved retained numerator call {atom}"))?;
-                    if entries.next().is_some() {
-                        return Err(eyre!("ambiguous retained numerator call {atom}"));
-                    }
-                    let mut scalar_binding = true;
-                    for argument in call.iter().skip(entry.tags.len()) {
-                        let argument = Self::materialize(argument, numerators, cache)?;
-                        let argument: SymbolicTensor<PartialStructure> = argument.into();
-                        scalar_binding &=
-                            argument.is_scalar() && argument.explicit_indices()?.next().is_none();
-                    }
-                    let preserves_ports =
-                        entry.rhs.structure().logical_slots().iter().all(|slot| {
-                            let slot = cooking.uncook(slot.to_atom().as_view());
-                            atom.replace_multiple([entry.with_rhs(slot.clone()).replacement()])
-                                == slot
-                        });
-                    let expression =
-                        cooking.try_cook(atom.replace_multiple([entry.replacement()]).as_view())?;
-                    if expression.contains_symbol(family) {
-                        return Err(eyre!("unresolved or cyclic retained numerator family call"));
-                    }
-                    if scalar_binding && preserves_ports {
-                        entry.rhs.with_materialized_expression(
-                            "retained numerator binding",
-                            expression,
-                        )?
-                    } else {
-                        // Arbitrary actual arguments or index-valued formals
-                        // are a user substitution boundary, not a built-in
-                        // scalar binding with an established interface.
-                        SymbolicTensor::infer_indexed(expression)?
-                    }
-                }
-                _ => {
-                    return Err(eyre!(
-                        "retained numerator call occurs outside tensor arithmetic: {atom}"
-                    ));
-                }
-            }
-        };
-        cache.insert(original, value.clone());
-        Ok(value)
-    }
-
-    fn equivalent_to(&self, other: &Self) -> Result<bool> {
-        let left = self.normalized()?;
-        let right = other.normalized()?;
-
-        // Separately scoped producers may label contracted indices differently.
-        if left.collect_factors() == right.collect_factors() {
-            return Ok(true);
-        }
-
-        Ok(left.canonize(Aind::Dummy)?.collect_factors()
-            == right.canonize(Aind::Dummy)?.collect_factors())
-    }
-
-    fn normalized(&self) -> Result<Atom> {
-        let tensor = self.tensor.map_representation_dimensions(|_, dimension| {
-            dimension.replace(crate::utils::GS.dim).with(4)
-        })?;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
-        let normalized = tensor
-            .with_produced_expression(tensor.expression().replace(crate::utils::GS.dim).with(4))?
-            .simplify_algebra(&idenso::tensor::AlgebraSettings {
-                color: Some(Default::default()),
-                ..Default::default()
-            })?
-            .contract(idenso::tensor::ContractSettings {
-                collect_chains: false,
-                collect_traces: false,
-                ..Default::default()
-            })?
-            .to_dots()?;
-        Ok(cooking.uncook(normalized.expression().as_view()))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,125 +453,17 @@ mod tests {
     use crate::uv::{
         ApproximationType, CTRenormalizationRule, RenormalizationPrescriptionSettings,
     };
-    use idenso::{bis, gamma};
     use linnet::half_edge::involution::EdgeIndex;
     use linnet::half_edge::subgraph::SubSetLike;
-    use spenso::structure::abstract_index::AbstractIndex;
-    use spenso::{chain, mink};
     use std::collections::BTreeSet;
-    use symbolica::evaluate::InliningPolicy;
+    use std::sync::Arc;
+    use symbolica::atom::AtomCore;
     use symbolica::{function, symbol};
 
+    use crate::cff::CutCFFIndex;
     use crate::integrands::process::param_builder::FnMapEntry;
-
-    #[test]
-    fn compare_canonicalizes_contracted_uv_indices() {
-        crate::initialisation::test_initialise().unwrap();
-        let spectator = symbolica::parse!("2*(compare_a+compare_b)*(compare_c+compare_d)");
-        let expression = |topology| {
-            let scope = symbol!(&format!("orchestrator_test::topology_{topology}"));
-            let contracted = mink!(
-                4,
-                function!(
-                    AbstractIndex::scope_symbol(),
-                    Atom::var(scope),
-                    Atom::from(Aind::Dummy(2))
-                )
-            );
-            let fixed = mink!(4, Atom::from(Aind::Edge(2, 1)));
-            let start = bis!(4, Atom::from(Aind::Hedge(0, 0)));
-            let end = bis!(4, Atom::from(Aind::Hedge(1, 0)));
-            let common = &spectator * Atom::var(symbol!("compare_common_factor"));
-            let term = |index: Atom| {
-                common.clone()
-                    * chain!(start.clone(), end.clone(), gamma!(index.clone()))
-                    * crate::utils::GS.emr_vec(EdgeIndex::from(0), index)
-            };
-            term(contracted) + term(fixed)
-        };
-        let legacy = expression(1);
-        let hedge = expression(0);
-        assert_ne!(legacy, hedge, "the source dummy-index charts must differ");
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
-        let legacy =
-            SymbolicTensor::infer_indexed(cooking.try_cook(legacy.as_view()).unwrap()).unwrap();
-        let hedge =
-            SymbolicTensor::infer_indexed(cooking.try_cook(hedge.as_view()).unwrap()).unwrap();
-        let legacy = ComparableExpr::new(&legacy);
-        let hedge = ComparableExpr::new(&hedge);
-
-        // Shared tensor reduction now contracts these indices during normalization.
-        assert_eq!(legacy.normalized().unwrap(), hedge.normalized().unwrap());
-        for expression in [&legacy, &hedge] {
-            let normalized = expression.normalized().unwrap();
-            for factor in [
-                symbolica::parse!("compare_a+compare_b"),
-                symbolica::parse!("compare_c+compare_d"),
-            ] {
-                assert!(normalized.contains(&factor), "lost scalar factor {factor}");
-            }
-        }
-        assert!(
-            legacy
-                .equivalent_to(&hedge)
-                .expect("test expressions should canonicalize")
-        );
-    }
-
-    #[test]
-    fn compare_retains_family_and_renormalization_open_ports() -> Result<()> {
-        test_initialise()?;
-        let cooking = CookSettings::indices()
-            .with_mode(CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true);
-        let start = bis!(4, Atom::from(Aind::Hedge(0, 0)));
-        let end = bis!(4, Atom::from(Aind::Hedge(1, 0)));
-        // An integration's private contraction, owned by its producer scope.
-        let index = mink!(
-            4,
-            function!(
-                AbstractIndex::scope_symbol(),
-                Atom::var(symbol!("orchestrator_test::retained_family_scope")),
-                Atom::from(Aind::Dummy(2))
-            )
-        );
-        let raw = chain!(start, end, gamma!(index.clone()))
-            * crate::utils::GS.emr_vec(EdgeIndex::from(0), index);
-        let parameter = symbol!("compare_retained_parameter");
-        let source = SymbolicTensor::infer_indexed(
-            cooking.try_cook((raw * Atom::var(parameter)).as_view())?,
-        )?;
-        let family = symbol!("gammalooprs::uv::numerator_family");
-        let call = family.call_args([Atom::num(17), Atom::num(3)]);
-        for source in [source.clone(), source.with_produced_expression(Atom::Zero)?] {
-            let definition = Arc::new(FnMapEntry {
-                lhs: family.call_args([Atom::num(17), Atom::var(parameter)]),
-                rhs: source,
-                tags: vec![Atom::num(17)],
-                args: vec![parameter.into()],
-                inlining: InliningPolicy::Always,
-                is_alias: false,
-            });
-            let root = &call * symbolica::parse!("(compare_e+compare_f)*(compare_g+compare_h)");
-            let value = ComparableExpr::materialize(
-                root.as_view(),
-                &[Arc::clone(&definition)],
-                &mut BTreeMap::new(),
-            )?;
-            assert_eq!(value.structure(), definition.rhs.structure());
-            assert_eq!(value.rank(), 2);
-            let part = RenormalizationPart::legacy(
-                cooking.uncook(value.expression().as_view()),
-                value.structure().clone(),
-            );
-            let recovered = part.cooked_tensor()?;
-            assert_eq!(recovered.structure(), value.structure());
-            assert!(ComparableExpr::new(&recovered).equivalent_to(&ComparableExpr::new(&value))?);
-        }
-        Ok(())
-    }
+    use crate::numerator::AppliedFeynmanRule;
+    use symbolica::evaluate::InliningPolicy;
 
     #[test]
     fn integrated_soft_scheme_is_allowed_before_forest_generation() {
@@ -1030,8 +530,14 @@ mod tests {
             .expect("the DOD-2 bubble must contain a divergent connected component");
         let component_label = component.string_label();
         let dod = graph.compute_dod(&component.filter);
+        let class = graph.spinney_class(&component.filter, &graph.model, dod);
         assert_eq!(
-            graph.approximation_scheme(&component.filter, &graph.model, &settings, dod),
+            settings
+                .renormalization_prescription
+                .bind(&graph.model)
+                .unwrap()
+                .resolve(&class)
+                .scheme,
             ApproximationType::IR
         );
 
@@ -1117,7 +623,7 @@ mod tests {
                 .iter()
                 .filter(|component| component.n_components() == 1 && component.dod > 0)
                 .map(|component| {
-                    CTRenormalizationRule::new(
+                    (
                         graph.ct_identifier(component.filter(), &graph.model),
                         if component.dod == 1 {
                             ApproximationType::OS
@@ -1126,6 +632,10 @@ mod tests {
                         },
                     )
                 })
+                // Equal components share one rule.
+                .collect::<BTreeMap<_, _>>()
+                .into_iter()
+                .map(|(identifier, scheme)| CTRenormalizationRule::new(identifier, scheme))
                 .collect();
             let mut settings = UVgenerationSettings {
                 generate_integrated: true,
@@ -1789,6 +1299,7 @@ mod tests {
                     CTRenormalizationRule::new(soft, ApproximationType::IR),
                     CTRenormalizationRule::new(pole, ApproximationType::PolePart),
                 ],
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -1878,6 +1389,7 @@ mod tests {
                     CTRenormalizationRule::new(left_identifier, ApproximationType::IR),
                     CTRenormalizationRule::new(right_identifier, ApproximationType::PolePart),
                 ],
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -1891,8 +1403,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             classified.len(),
-            3,
-            "both connected factors and their retained disconnected union must be classified"
+            4,
+            "the empty root, both connected factors and their retained disconnected union must be classified"
         );
         let selected_left = classified
             .iter()
@@ -1928,4 +1440,111 @@ mod tests {
             "the disjoint-union rejection lacks scheme-policy context: {message}"
         );
     }
+
+    #[test]
+    fn semantic_maps_substitute_shared_bodies_while_prefactors_multiply_roots() -> Result<()> {
+        test_initialise()?;
+        let family = symbol!("gammalooprs::uv::numerator_family");
+        let parameter = symbol!("uv_forest_test::parameter");
+        let scope = Atom::var(symbol!("uv_forest_test::scope"));
+        let coordinate = Atom::var(symbol!("uv_forest_test::coordinate"));
+        let definition = Arc::new(FnMapEntry {
+            inlining: InliningPolicy::Always,
+            is_alias: false,
+            lhs: function!(family, &scope, parameter),
+            rhs: AppliedFeynmanRule::new(Atom::var(parameter) + &coordinate)?.expr,
+            args: vec![parameter.into()],
+            tags: vec![scope.clone()],
+        });
+        let cut = CutCFFIndex::new_all_none();
+        let original = ParametricIntegrands {
+            fixed_on_shell_spatial_velocity: Some(["1/4", "1/2", "1/2"].map(str::to_owned)),
+            integrands: Integrands::from_iter([(cut, &coordinate * function!(family, &scope, 2))])
+                .with_numerators([Arc::clone(&definition)])?,
+            cuts: CutSet::empty(3),
+        };
+        let multiplied = original.clone().map(|atom| Atom::num(3) * atom);
+        assert_eq!(
+            multiplied.fixed_on_shell_spatial_velocity,
+            original.fixed_on_shell_spatial_velocity
+        );
+        assert_eq!(
+            original.zero_like().fixed_on_shell_spatial_velocity,
+            original.fixed_on_shell_spatial_velocity
+        );
+        assert!(Arc::ptr_eq(
+            &multiplied.integrands.numerators()[0],
+            &definition
+        ));
+        assert_eq!(
+            multiplied.integrands.resolved()?,
+            Integrands::from_iter([(
+                cut,
+                Atom::num(3) * &coordinate * (Atom::num(2) + &coordinate)
+            )])
+        );
+
+        let mut visited = 0;
+        let substituted = original.map_expressions(|atom| {
+            visited += 1;
+            Ok(atom
+                .replace(coordinate.to_pattern())
+                .with(Atom::num(2) * &coordinate))
+        })?;
+        assert_eq!(visited, 2, "visit the root and shared body once each");
+        assert_eq!(substituted.cuts, CutSet::empty(3));
+        assert_eq!(
+            substituted.fixed_on_shell_spatial_velocity,
+            Some(["1/4", "1/2", "1/2"].map(str::to_owned))
+        );
+        assert_eq!(
+            substituted.integrands.resolved()?,
+            Integrands::from_iter([(
+                cut,
+                Atom::num(2) * &coordinate * (Atom::num(2) + Atom::num(2) * &coordinate)
+            )])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn zero_like_preserves_shape_and_cuts() {
+        let integrands = ParametricIntegrands {
+            fixed_on_shell_spatial_velocity: None,
+            integrands: Integrands::from_iter([
+                (CutCFFIndex::new_all_none(), Atom::var(symbol!("x"))),
+                (
+                    CutCFFIndex {
+                        left_threshold_order: Some(1),
+                        right_threshold_order: None,
+                        lu_cut_order: None,
+                    },
+                    Atom::num(7),
+                ),
+            ]),
+            cuts: CutSet::empty(3),
+        };
+
+        let zeroed = integrands.zero_like();
+
+        assert_eq!(
+            zeroed.integrands,
+            Integrands::from_iter([
+                (CutCFFIndex::new_all_none(), Atom::Zero),
+                (
+                    CutCFFIndex {
+                        left_threshold_order: Some(1),
+                        right_threshold_order: None,
+                        lu_cut_order: None,
+                    },
+                    Atom::Zero,
+                ),
+            ]),
+        );
+        assert_eq!(zeroed.cuts, CutSet::empty(3));
+    }
 }
+
+#[cfg(test)]
+#[path = "os_wood_inventory_tests.rs"]
+pub(in crate::uv) mod os_wood_inventory_tests;

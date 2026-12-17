@@ -281,7 +281,7 @@ impl<'a> FinalIntegrandBuilder<'a> {
         Ok(FinalIntegrands {
             integrands: finalized
                 .materialize(!self.localizer.orientation.explicit_orientation_sum_only)?,
-            representation: self.localizer.orientation.cff_options()?.representation,
+            representation: self.localizer.orientation.cff_options().representation,
         })
     }
 
@@ -739,7 +739,7 @@ impl<'a> FinalIntegrandBuilder<'a> {
         let selector_free = selector_free.ok_or_else(|| {
             eyre::eyre!("final 3D UV integrand contains no production energy maps")
         })?;
-        let representation = localizer.orientation.cff_options()?.representation;
+        let representation = localizer.orientation.cff_options().representation;
         let summed = FinalIntegrands {
             integrands: allowed_zero,
             representation,
