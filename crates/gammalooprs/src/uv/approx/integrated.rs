@@ -1730,7 +1730,14 @@ impl Integrated<'_> {
                     term_count = integrand_vakint.0.len(),
                     "Start Vakint tensor reduction"
                 );
-                integrand_vakint.tensor_reduce(self.vakint, self.vakint_settings)?;
+                // Keep the projected loop invariants as compact dots. Indexed
+                // output gives each occurrence fresh dummies, so equal terms
+                // would only merge after the much slower tensor contraction.
+                let reduction_settings = vakint::VakintSettings {
+                    use_dot_product_notation: true,
+                    ..self.vakint_settings.clone()
+                };
+                integrand_vakint.tensor_reduce(self.vakint, &reduction_settings)?;
                 debug_tags!(#uv, #integrated, #diagnostic_stage;
                     stage = 8u8, finished = true,
                     elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
