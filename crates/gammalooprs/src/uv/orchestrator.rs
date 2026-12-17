@@ -570,6 +570,7 @@ fn legacy_renormalization_part(
         settings,
         &mut super::approx::projected_4d::Local4dProjectionContext::default(),
         true,
+        &[],
     )?;
 
     forest.renormalization_part_of_ends(graph, settings)

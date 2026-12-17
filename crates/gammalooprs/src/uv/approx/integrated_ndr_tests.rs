@@ -712,7 +712,7 @@ fn ndr_nested_forest_matches_the_anticommuted_reference() -> Result<()> {
         (UvLorentzScheme::NdrLarin, false),
     ] {
         assert_eq!(
-            LorentzCtx::resolve(scheme, &graph, parent.subgraph()).is_err(),
+            LorentzCtx::resolve(scheme, &graph, parent.subgraph(), &[]).is_err(),
             refused,
             "{scheme}"
         );
@@ -720,7 +720,13 @@ fn ndr_nested_forest_matches_the_anticommuted_reference() -> Result<()> {
     let ndr = nested_forest(&graph, UvLorentzScheme::Ndr, &CHILD, &PARENT)?;
     let reference = anticommuted_reference(&graph)?;
     assert!(
-        LorentzCtx::resolve(UvLorentzScheme::Conventional, &reference, parent.subgraph()).is_ok()
+        LorentzCtx::resolve(
+            UvLorentzScheme::Conventional,
+            &reference,
+            parent.subgraph(),
+            &[]
+        )
+        .is_ok()
     );
     let reference = nested_forest(&reference, UvLorentzScheme::Conventional, &CHILD, &PARENT)?;
     let marker = named("open_current");

@@ -1107,7 +1107,12 @@ impl Integrated<'_> {
         let graph = ctx.graph;
 
         let n_loops = graph.n_loops(current.subgraph());
-        let lorentz = LorentzCtx::resolve(ctx.settings.lorentz_scheme, graph, current.subgraph())?;
+        let lorentz = LorentzCtx::resolve(
+            ctx.settings.lorentz_scheme,
+            graph,
+            current.subgraph(),
+            ctx.cutkosky_cuts,
+        )?;
         let integrator = Self { lorentz, ..*self };
 
         let scheme = current.renormalization_scheme();

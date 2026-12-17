@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use crate::cff::OrientationID;
 
 use crate::graph::LMBext;
-use crate::graph::cuts::CutSet;
 use crate::graph::feynman_graph::FeynmanGraph;
 use crate::initialisation::test_initialise;
 use crate::integrands::process::OrientationProfileMode;
@@ -765,9 +764,7 @@ fn scalar_bubble_root_integrand_reference(
     let model = load_generic_model("scalars");
     let mut reference_settings = generation_settings.clone();
     reference_settings.uv.subtract_uv = true;
-    let cutstructure = CutStructure {
-        cuts: vec![CutSet::empty(amplitude_graph.graph.n_hedges())],
-    };
+    let cutstructure = CutStructure::empty(&amplitude_graph.graph);
     let woods = CutWoods::new(
         cutstructure,
         &amplitude_graph.graph,

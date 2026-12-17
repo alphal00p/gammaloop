@@ -29,7 +29,7 @@ use spenso::network::tags::SPENSO_TAG;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 
 use super::{LarinRefusal, LorentzCtx, NdrRefusal};
-use crate::graph::{FinalizedCut, Graph};
+use crate::graph::Graph;
 use crate::uv::UltravioletGraph;
 
 /// The largest loop order of one connected chiral component that the NDR
@@ -119,6 +119,7 @@ pub(super) fn admit_ndr_larin(
     graph: &Graph,
     subgraph: &SuBitGraph,
     vertices: &BTreeSet<NodeIndex>,
+    cutkosky_cuts: &[SuBitGraph],
 ) -> Result<ChiralLines, LarinRefusal> {
     let (mut open, mut closed) = (false, false);
     for component in chiral_components(graph, subgraph, vertices) {
@@ -130,11 +131,11 @@ pub(super) fn admit_ndr_larin(
                 .open
                 .values()
                 .flat_map(|line| &line.vertices)
-                .any(|&vertex| singlet_current(graph, vertex).is_some())
+                .any(|&vertex| singlet_current(graph, vertex, cutkosky_cuts).is_some())
             {
                 // The finite restoration multiplies the residue of the whole
                 // subgraph, so no other component may share it.
-                insertions.admit_current_vertex(graph, subgraph)?;
+                insertions.admit_current_vertex(graph, subgraph, cutkosky_cuts)?;
                 if graph.underlying.connected_components(subgraph).len() != 1 {
                     return Err(LarinRefusal::CurrentCorrection);
                 }
@@ -164,7 +165,13 @@ pub(super) fn admit_ndr_larin(
                 if !LorentzCtx::is_axial_current(graph, subgraph, vertex) {
                     return Err(LarinRefusal::NonAxialCurrent);
                 }
-                insertions.admit_loop_corrections(graph, &component, line, vertex)?;
+                insertions.admit_loop_corrections(
+                    graph,
+                    &component,
+                    line,
+                    vertex,
+                    cutkosky_cuts,
+                )?;
             }
         }
         let degree = graph.compute_dod(&component);
@@ -182,8 +189,8 @@ pub(super) fn admit_ndr_larin(
 
 /// The vertex at which a color-singlet current couples to the fermion loop
 /// through `vertex`, if the complete graph closes that line and the loop has
-/// exactly one such vertex, all others coupling to gluons, and some finalized
-/// cut, if there are any, leaves that loop uncut.
+/// exactly one such vertex, all others coupling to gluons, and some of the
+/// selected `cutkosky_cuts`, if there are any, leaves that loop uncut.
 ///
 /// The complete graph is the root of the UV wood: every half-edge but those
 /// the initial-state cut removes. Only such a singlet loop can lie closed in a
@@ -194,7 +201,7 @@ pub(super) fn admit_ndr_larin(
 /// loop with several currents is refused, so no forest reinserts an NDR vertex
 /// into a Larin trace.
 ///
-/// A loop that every finalized cut of a forward-scattering graph crosses is
+/// A loop that every selected Cutkosky cut of a forward-scattering graph crosses is
 /// the open final-state line of every cut, even with a single current: in the
 /// interference of the non-singlet `Z* -> t t~` amplitude with the singlet one
 /// through a closed `b` loop, the cut top loop carries only the `Z` of the
@@ -203,8 +210,14 @@ pub(super) fn admit_ndr_larin(
 /// only some cuts cross stays a singlet loop: the cuts of one supergraph share
 /// one UV forest, so in the interference of two singlet amplitudes, one cut
 /// crossing either closed top loop, each loop is read in Larin's form for
-/// every cut.
-fn singlet_current(graph: &Graph, vertex: NodeIndex) -> Option<NodeIndex> {
+/// every cut. A threshold E-surface is no Cutkosky cut: the threshold
+/// counterterm of a singlet loop that it crosses keeps the scheme of the
+/// integrand it subtracts.
+fn singlet_current(
+    graph: &Graph,
+    vertex: NodeIndex,
+    cutkosky_cuts: &[SuBitGraph],
+) -> Option<NodeIndex> {
     let model = &graph.model;
     let is_fermion = |hedge: Hedge| graph[graph.underlying[&hedge]].particle.is_fermion(model);
     let mut fermions = graph.full_filter();
@@ -226,11 +239,7 @@ fn singlet_current(graph: &Graph, vertex: NodeIndex) -> Option<NodeIndex> {
                 .iter_nodes_of(component)
                 .any(|(node, _, _)| node == vertex)
         })?;
-    let crosses = |cut: &FinalizedCut| {
-        let cut = cut.cut.as_subgraph();
-        component.included_iter().any(|hedge| cut.includes(&hedge))
-    };
-    if !graph.finalized_cuts.is_empty() && graph.finalized_cuts.iter().all(crosses) {
+    if !cutkosky_cuts.is_empty() && cutkosky_cuts.iter().all(|cut| component.intersects(cut)) {
         return None;
     }
     // A line through an ambiguous vertex is no Dirac loop.
@@ -350,6 +359,7 @@ impl ChiralInsertions {
         &self,
         graph: &Graph,
         subgraph: &SuBitGraph,
+        cutkosky_cuts: &[SuBitGraph],
     ) -> Result<(), LarinRefusal> {
         self.admit_open_lines().map_err(LarinRefusal::Line)?;
         let model = &graph.model;
@@ -365,7 +375,7 @@ impl ChiralInsertions {
             .all(|edge| edge.particle.is_fermion(model) || LorentzCtx::is_gluon(edge, model));
         if graph.n_loops(subgraph) != 1
             || !only_gluons
-            || singlet_current(graph, vertex) != Some(vertex)
+            || singlet_current(graph, vertex, cutkosky_cuts) != Some(vertex)
         {
             return Err(LarinRefusal::CurrentCorrection);
         }
@@ -415,6 +425,7 @@ impl ChiralInsertions {
         component: &SuBitGraph,
         line: Hedge,
         vertex: NodeIndex,
+        cutkosky_cuts: &[SuBitGraph],
     ) -> Result<(), LarinRefusal> {
         let model = &graph.model;
         let on_line = |vertex: NodeIndex| self.lines.line_through(vertex) == Some(line);
@@ -441,7 +452,7 @@ impl ChiralInsertions {
                 if LorentzCtx::is_gluon(gluon, model) && !ends.contains(&vertex) =>
             {
                 let across = BTreeSet::from(ends) == self.loop_neighbors(graph, vertex);
-                if across && singlet_current(graph, vertex) != Some(vertex) {
+                if across && singlet_current(graph, vertex, cutkosky_cuts) != Some(vertex) {
                     Err(LarinRefusal::CurrentCorrection)
                 } else {
                     Ok(())

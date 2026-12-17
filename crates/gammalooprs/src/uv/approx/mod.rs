@@ -9,7 +9,7 @@ use crate::cff::hsurface::Hsurface;
 use crate::cff::surface::{GammaLoopLinearEnergyExpr, LinearEnergyExpr};
 use crate::debug_tags;
 use crate::graph::cuts::CutSet;
-use crate::graph::{Graph, LoopMomentumBasis};
+use crate::graph::{FinalizedCut, Graph, LoopMomentumBasis};
 use crate::model::Model;
 use crate::momentum::Sign;
 use crate::settings::global::OrientationPattern;
@@ -74,9 +74,13 @@ pub struct UVCtx<'a> {
     pub graph: &'a Graph,
     pub model: &'a crate::model::Model,
     pub settings: &'a UVgenerationSettings,
+    /// The selected Cutkosky cuts of `graph`, see [`CutStructure::cutkosky_cuts`].
+    pub cutkosky_cuts: &'a [SuBitGraph],
 }
 
 impl<'a> UVCtx<'a> {
+    /// The context of a graph without Cutkosky cuts; a forward-scattering
+    /// graph adds its own with [`Self::with_cutkosky_cuts`].
     pub fn new(
         graph: &'a Graph,
         model: &'a crate::model::Model,
@@ -86,6 +90,15 @@ impl<'a> UVCtx<'a> {
             graph,
             model,
             settings,
+            cutkosky_cuts: &[],
+        }
+    }
+
+    #[must_use]
+    pub fn with_cutkosky_cuts(self, cutkosky_cuts: &'a [SuBitGraph]) -> Self {
+        Self {
+            cutkosky_cuts,
+            ..self
         }
     }
 }
@@ -236,6 +249,12 @@ impl ForestNodeLike for Approximation {
 #[derive(Clone)]
 pub struct CutStructure {
     pub cuts: Vec<CutSet>,
+    /// The half-edges of every selected Cutkosky cut of a forward-scattering
+    /// graph, empty for an amplitude. They tell the final-state fermion lines
+    /// from the closed loops of the amplitudes, for all of `cuts` alike. Unlike
+    /// [`CutSet::union`], they contain no threshold E-surface, which cuts a loop
+    /// of an amplitude without opening its spinor trace.
+    pub cutkosky_cuts: Vec<SuBitGraph>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -423,10 +442,23 @@ impl<'a> OrientationProjection<'a> {
 }
 
 impl CutStructure {
-    pub(crate) fn empty(graph: &Graph) -> Self {
+    /// The residues `cuts` of a graph with the selected Cutkosky cuts
+    /// `cutkosky_cuts`, none for an amplitude.
+    pub(crate) fn new<'a>(
+        cuts: Vec<CutSet>,
+        cutkosky_cuts: impl IntoIterator<Item = &'a FinalizedCut>,
+    ) -> Self {
         Self {
-            cuts: vec![CutSet::empty(graph.n_hedges())],
+            cuts,
+            cutkosky_cuts: cutkosky_cuts
+                .into_iter()
+                .map(|cut| cut.cut.as_subgraph())
+                .collect(),
         }
+    }
+
+    pub(crate) fn empty(graph: &Graph) -> Self {
+        Self::new(vec![CutSet::empty(graph.n_hedges())], [])
     }
 }
 
@@ -485,12 +517,9 @@ impl Approximation {
         vakint: (&Vakint, &vakint::VakintSettings),
         dependent: &Self,
         settings: &UVgenerationSettings,
+        cutkosky_cuts: &[SuBitGraph],
     ) -> Result<()> {
-        let ctx = UVCtx {
-            graph,
-            model,
-            settings,
-        };
+        let ctx = UVCtx::new(graph, model, settings).with_cutkosky_cuts(cutkosky_cuts);
         debug_tags!(#generation,#uv,#fourd;
             simple = %self.simple_display(graph),
             "Computing 4D",
@@ -977,6 +1006,7 @@ mod tests {
                 (crate::utils::vakint()?, &vakint_settings),
                 &root,
                 &settings,
+                &[],
             )?;
             child.compute_3d(
                 &root,
@@ -1098,6 +1128,7 @@ mod tests {
                 (crate::utils::vakint()?, &vakint::VakintSettings::default()),
                 &root,
                 &settings,
+                &[],
             )?;
             child.compute_3d(
                 &root,
@@ -1350,6 +1381,7 @@ mod tests {
                 (crate::utils::vakint()?, &vakint_settings),
                 &root,
                 &settings,
+                &[],
             )?;
             let projected_denominator_owners: Vec<Vec<usize>> = if from_expanded_4d {
                 child
@@ -1679,6 +1711,7 @@ mod tests {
                         (crate::utils::vakint()?, &vakint_settings),
                         &parent,
                         &settings,
+                        &[],
                     )?;
                     current.compute_3d(
                         &parent,
@@ -2045,6 +2078,7 @@ mod tests {
                     (crate::utils::vakint()?, &vakint_settings),
                     &root,
                     &settings,
+                    &[],
                 )?;
                 // The complete Taylor value keeps the natural propagator
                 // powers, factorized numerator, and physical edge owners.

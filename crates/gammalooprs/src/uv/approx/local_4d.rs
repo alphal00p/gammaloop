@@ -3354,7 +3354,12 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
             if ctx.settings.generate_integrated {
                 // Refuse an unqualified chiral subgraph before any local work;
                 // the analytic addback is the only scheme-dependent step.
-                LorentzCtx::resolve(ctx.settings.lorentz_scheme, ctx.graph, current.subgraph())?;
+                LorentzCtx::resolve(
+                    ctx.settings.lorentz_scheme,
+                    ctx.graph,
+                    current.subgraph(),
+                    ctx.cutkosky_cuts,
+                )?;
             }
             let marker = UvMarker::new(ctx.settings);
             let reduced_subgraph = current.reduced_subgraph(given);
@@ -10620,11 +10625,11 @@ mod tests {
         graph.underlying[EdgeIndex(1)].num.value = AppliedFeynmanRule::new(Atom::one())?.expr;
         // Both chiral vertices of the two-loop union are refused as multiloop.
         let union = current.subgraph().clone().union(&sibling);
-        let multiloop = LorentzCtx::resolve(UvLorentzScheme::Bmhv, &graph, &union);
+        let multiloop = LorentzCtx::resolve(UvLorentzScheme::Bmhv, &graph, &union, &[]);
         assert!(multiloop.is_ok());
         graph.underlying[vertex].num.value = AppliedFeynmanRule::new(open.clone())?.expr;
         assert_eq!(
-            LorentzCtx::resolve(UvLorentzScheme::Bmhv, &graph, &union),
+            LorentzCtx::resolve(UvLorentzScheme::Bmhv, &graph, &union, &[]),
             Err(LorentzError::UnsupportedBmhvInsertion {
                 subgraph: union.string_label(),
                 graph: graph.name.clone(),

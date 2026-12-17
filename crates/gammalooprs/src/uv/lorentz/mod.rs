@@ -436,7 +436,9 @@ impl LorentzCtx {
     /// external-state projectors are outside the integral. In a nested forest
     /// `subgraph` is the complete current subgraph, so a child's chiral vertex
     /// is inspected once, in its enclosing fermion paths, rather than through
-    /// its reinserted counterterm.
+    /// its reinserted counterterm. The selected `cutkosky_cuts` of a
+    /// forward-scattering graph tell its final-state fermion lines from the
+    /// closed loops of its amplitudes.
     ///
     /// # Errors
     ///
@@ -449,6 +451,7 @@ impl LorentzCtx {
         scheme: UvLorentzScheme,
         graph: &Graph,
         subgraph: &SuBitGraph,
+        cutkosky_cuts: &[SuBitGraph],
     ) -> Result<Self, LorentzError> {
         let chiral = |numerator: &Atom| {
             Self::chiral_symbols()
@@ -507,7 +510,7 @@ impl LorentzCtx {
             UvLorentzScheme::NdrLarin => if chiral_propagator {
                 Err(LarinRefusal::Line(NdrRefusal::ChiralPropagator))
             } else {
-                fermion_lines::admit_ndr_larin(graph, subgraph, &chiral_vertices())
+                fermion_lines::admit_ndr_larin(graph, subgraph, &chiral_vertices(), cutkosky_cuts)
             }
             .map(|lines| match lines {
                 ChiralLines::Open => Self::Ndr,

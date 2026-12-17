@@ -251,7 +251,7 @@ impl Process {
                         canonicalize_external_shifts: false,
                     })
                     .collect();
-                let cut_structure = CutStructure { cuts };
+                let cut_structure = CutStructure::new(cuts, &term.cuts);
                 // Finalized UV nodes already include the CFF spatial measure.
                 // Reuse the physical cut-group conversion, as production does.
                 let lu_prefactors = term
@@ -294,7 +294,10 @@ fn export_graph(
     let mut forest_dot = String::new();
     let mut node_terms = Vec::new();
     for (forest_index, cut) in cut_structure.cuts.into_iter().enumerate() {
-        let single_cut = CutStructure { cuts: vec![cut] };
+        let single_cut = CutStructure {
+            cuts: vec![cut],
+            cutkosky_cuts: cut_structure.cutkosky_cuts.clone(),
+        };
         let forest_name = format!(
             "uv_{}_forest_{forest_index:03}",
             sanitize_file_component(&graph.name)

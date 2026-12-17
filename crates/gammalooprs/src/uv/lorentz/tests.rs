@@ -1,17 +1,24 @@
 //! Admission of chiral UV subgraphs under the NDR and BMHV schemes, read from
 //! the fermion paths of Standard Model fixture graphs.
 
+use std::slice;
+
+use feynkit_generator::GenerationType;
 use idenso::representations::Bispinor;
 use idenso::{bis, gamma5};
 use linnet::half_edge::involution::EdgeIndex;
-use linnet::half_edge::subgraph::{OrientedCut, SubSetOps};
+use linnet::half_edge::subgraph::SubSetOps;
+use rayon::ThreadPoolBuilder;
 use spenso::trace;
 
 use super::*;
-use crate::graph::FinalizedCut;
 use crate::initialisation::test_initialise;
 use crate::numerator::AppliedFeynmanRule;
+use crate::processes::{CrossSection, ProcessDefinition};
+use crate::settings::RuntimeSettings;
+use crate::settings::global::{GenerationSettings, OrientationPattern};
 use crate::utils;
+use crate::uv::approx::CutStructure;
 
 fn import(source: &str) -> Graph {
     let mut graphs = Graph::from_dot(source, &utils::load_generic_model("sm"))
@@ -38,7 +45,7 @@ fn vertex(graph: &Graph, name: &str) -> NodeIndex {
 }
 
 fn ndr_refusal(graph: &Graph, edges: &[usize]) -> Option<NdrRefusal> {
-    match LorentzCtx::resolve(UvLorentzScheme::Ndr, graph, &subgraph(graph, edges)) {
+    match LorentzCtx::resolve(UvLorentzScheme::Ndr, graph, &subgraph(graph, edges), &[]) {
         // A subgraph without chiral factors keeps the conventional algebra.
         Ok(context) => {
             assert!(matches!(
@@ -53,7 +60,7 @@ fn ndr_refusal(graph: &Graph, edges: &[usize]) -> Option<NdrRefusal> {
 }
 
 fn bmhv_refusal(graph: &Graph, edges: &[usize]) -> Option<BmhvRefusal> {
-    match LorentzCtx::resolve(UvLorentzScheme::Bmhv, graph, &subgraph(graph, edges)) {
+    match LorentzCtx::resolve(UvLorentzScheme::Bmhv, graph, &subgraph(graph, edges), &[]) {
         Ok(context) => {
             assert!(matches!(context, LorentzCtx::BmhvAxial(_)));
             None
@@ -104,7 +111,8 @@ fn ndr_admits_open_axial_vertex_and_bmhv_refuses_pseudoscalar_current() {
         LorentzCtx::resolve(
             UvLorentzScheme::Conventional,
             &axial,
-            &subgraph(&axial, &internal)
+            &subgraph(&axial, &internal),
+            &[],
         ),
         Err(LorentzError::ConventionalChiral { .. })
     ));
@@ -292,7 +300,22 @@ fn ndr_caps_each_connected_chiral_component_at_three_loops() {
 }
 
 fn larin_refusal(graph: &Graph, edges: &[usize]) -> Result<LorentzCtx, LarinRefusal> {
-    match LorentzCtx::resolve(UvLorentzScheme::NdrLarin, graph, &subgraph(graph, edges)) {
+    cut_larin_refusal(graph, &[], edges)
+}
+
+/// The NDR-Larin algebra of `edges` in a forward graph with the selected
+/// `cutkosky_cuts`.
+fn cut_larin_refusal(
+    graph: &Graph,
+    cutkosky_cuts: &[SuBitGraph],
+    edges: &[usize],
+) -> Result<LorentzCtx, LarinRefusal> {
+    match LorentzCtx::resolve(
+        UvLorentzScheme::NdrLarin,
+        graph,
+        &subgraph(graph, edges),
+        cutkosky_cuts,
+    ) {
         Ok(context) => Ok(context),
         Err(LorentzError::UnsupportedNdrLarinInsertion { reason, .. }) => Err(reason),
         Err(error) => panic!("unexpected NDR-Larin error: {error}"),
@@ -859,31 +882,18 @@ fn ndr_larin_refuses_a_gluon_across_a_non_singlet_closed_current() {
     );
 }
 
-/// The finalized cut through the given edges of `graph`.
-fn finalized_cut(graph: &Graph, edges: &[usize]) -> FinalizedCut {
-    let empty = graph.empty_subgraph::<SuBitGraph>();
-    FinalizedCut {
-        cut: OrientedCut {
-            left: subgraph(graph, edges),
-            right: empty.clone(),
-        },
-        left: empty.clone(),
-        right: empty,
-    }
-}
-
 /// The forward graph of the interference of the non-singlet `Z* -> t t~`
 /// amplitude, with a two-loop vertex correction at `z1`, and the singlet one
 /// through the closed `b` triangle at `z2`. Its cut top loop carries a single
 /// `Z`, of the first amplitude, and is no closed singlet current: its vertex
-/// corrections keep the NDR algebra once the cut is finalized.
+/// corrections keep the NDR algebra once the cut is selected.
 ///
 /// Internal edges: `2..=8` (top loop, cut at `4` and `6`), `9`, `10` (vertex
 /// gluons), `11..=13` (bottom triangle), `14`, `15` (gluons between the loops).
 #[test]
 fn ndr_larin_keeps_ndr_on_a_top_loop_that_every_cut_crosses() {
     test_initialise().unwrap();
-    let mut graph = import(
+    let graph = import(
         "digraph larin_interference_b_t {
             ext [style=invis]
             ext -> z1 [id=0 particle=Z]
@@ -905,7 +915,7 @@ fn ndr_larin_keeps_ndr_on_a_top_loop_that_every_cut_crosses() {
         }",
     );
     let (one, two) = ([2, 8, 9], [2, 3, 7, 8, 9, 10]);
-    // Without finalized cuts, the top loop reads as a closed singlet current.
+    // Without Cutkosky cuts, the top loop reads as a closed singlet current.
     assert_eq!(
         larin_refusal(&graph, &one),
         Ok(LorentzCtx::LarinCurrentVertex)
@@ -914,14 +924,145 @@ fn ndr_larin_keeps_ndr_on_a_top_loop_that_every_cut_crosses() {
         larin_refusal(&graph, &two),
         Err(LarinRefusal::CurrentCorrection)
     );
-    graph.finalized_cuts = vec![finalized_cut(&graph, &[4, 6])];
+    let cut = [subgraph(&graph, &[4, 6])];
     for vertex in [&one[..], &two[..]] {
-        assert_eq!(larin_refusal(&graph, vertex), Ok(LorentzCtx::Ndr));
+        assert_eq!(cut_larin_refusal(&graph, &cut, vertex), Ok(LorentzCtx::Ndr));
     }
     // The uncut bottom triangle stays a closed singlet current.
     assert_eq!(
-        larin_refusal(&graph, &[11, 12, 13]),
+        cut_larin_refusal(&graph, &cut, &[11, 12, 13]),
         Ok(LorentzCtx::ClosedLarin)
+    );
+}
+
+/// Production preprocessing of the `singlet[Z@b|Z@t]` forward graph: the
+/// non-singlet `Z* -> t t~` amplitude with a two-loop vertex correction at `z1`
+/// interferes with the singlet one through the closed `b` triangle at `z2`.
+/// [`CrossSectionGraph::new`](crate::processes::CrossSectionGraph) moves the
+/// finalized cuts out of the graph, so the UV forests must receive the selected
+/// ones separately to keep the NDR algebra on the cut top loop: on a closed
+/// singlet current, the two-loop vertex correction is refused.
+///
+/// Internal edges: `1..=7` (top loop, cut at `3` and `5`), `8`, `9` (vertex
+/// gluons), `10..=12` (bottom triangle), `13`, `14` (gluons between the loops).
+#[test]
+fn ndr_larin_preprocessing_reads_the_selected_cutkosky_cuts() {
+    test_initialise().unwrap();
+    let model = utils::load_generic_model("sm");
+    let mut graph = import(
+        r#"digraph larin_forward_b_t {
+            final_state = "t,t~"
+            num = 1
+            ext [style=invis, is_cut=0]
+            ext -> z1 [id=0 particle=Z]
+            z1 -> c1 [id=1 particle=t]
+            c1 -> d1 [id=2 particle=t]
+            d1 -> a1 [id=3 particle=t]
+            a1 -> a2 [id=4 particle=t]
+            a2 -> d2 [id=5 particle=t]
+            d2 -> c2 [id=6 particle=t]
+            c2 -> z1 [id=7 particle=t]
+            c1 -> c2 [id=8 particle=g]
+            d1 -> d2 [id=9 particle=g]
+            z2 -> b1 [id=10 particle=b]
+            b1 -> b2 [id=11 particle=b]
+            b2 -> z2 [id=12 particle=b]
+            b1 -> a1 [id=13 particle=g]
+            b2 -> a2 [id=14 particle=g]
+            z2 -> ext [id=15 particle=Z]
+        }"#,
+    );
+    // The mass term alone on the propagator between the gluon vertices `a1` and
+    // `a2` makes the two-loop singlet vertex convergent. It spares the expensive
+    // integration of that vertex and leaves every chiral vertex as it is.
+    let propagator = &mut graph.underlying[EdgeIndex(4)].num.value;
+    let mass_term = propagator
+        .expression()
+        .replace(function!(GS.emr_mom, W_.x___).to_pattern())
+        .with(Atom::Zero)
+        .expand();
+    assert!(!mass_term.is_zero());
+    *propagator = AppliedFeynmanRule::new(mass_term).unwrap().expr;
+
+    let mut settings = GenerationSettings::default();
+    settings.uv.softct = false;
+    settings.threshold_subtraction.enable_thresholds = false;
+    settings.force_cuts = vec![vec!["e3".to_owned(), "e5".to_owned()]];
+    // Orienting the top loop as a cycle selects no causal orientation: generation
+    // integrates every counterterm of the UV forests and stops before the
+    // expensive energy integration.
+    settings.orientation_pattern =
+        OrientationPattern::from_user_pattern("(x_,+,+,+,+,+,+,+,a_,b_,c_,d_,e_,f_,g_)").unwrap();
+    let runtime: RuntimeSettings = toml::from_str(
+        r#"
+[kinematics]
+e_cm = 500.0
+
+[kinematics.externals]
+type = "constant"
+
+[kinematics.externals.data]
+momenta = [[500.0, 0.0, 0.0, 0.0]]
+helicities = ["summed_averaged"]
+"#,
+    )
+    .unwrap();
+    let pool = ThreadPoolBuilder::new()
+        .num_threads(1)
+        .stack_size(256 * 1024 * 1024)
+        .build()
+        .unwrap();
+    let definition = ProcessDefinition::from_graph_list(
+        slice::from_ref(&graph),
+        GenerationType::CrossSection,
+        &model,
+    )
+    .unwrap();
+    let mut preprocess = |scheme| {
+        settings.uv.lorentz_scheme = scheme;
+        let mut cross_section =
+            CrossSection::from_graph_list(graph.name.clone(), vec![graph.clone()]).unwrap();
+        let error = cross_section
+            .preprocess(&model, &definition, &settings, (&runtime).into(), &pool)
+            .expect_err("no causal orientation is selected");
+        (cross_section, error)
+    };
+    // A refused scheme stops generation earlier, in the UV forests.
+    let (_, refusal) = preprocess(UvLorentzScheme::Conventional);
+    assert!(
+        refusal.chain().any(|cause| cause.is::<LorentzError>()),
+        "{refusal:?}"
+    );
+    let (cross_section, unoriented) = preprocess(UvLorentzScheme::NdrLarin);
+    assert!(
+        format!("{unoriented:?}")
+            .contains("orientation pattern selects no production residue maps"),
+        "{unoriented:?}"
+    );
+
+    let [supergraph] = &cross_section.supergraphs[..] else {
+        panic!("one supergraph expected");
+    };
+    let graph = &supergraph.graph;
+    assert!(graph.finalized_cuts.is_empty());
+    let cuts = CutStructure::new(Vec::new(), &supergraph.cuts).cutkosky_cuts;
+    assert_eq!(cuts, [subgraph(graph, &[3, 5])]);
+    let (one, two) = ([1, 7, 8], [1, 2, 6, 7, 8, 9]);
+    for vertex in [&one[..], &two[..]] {
+        assert_eq!(cut_larin_refusal(graph, &cuts, vertex), Ok(LorentzCtx::Ndr));
+    }
+    assert_eq!(
+        cut_larin_refusal(graph, &cuts, &[10, 11, 12]),
+        Ok(LorentzCtx::ClosedLarin)
+    );
+    // Without its cuts, the top loop reads as a closed singlet current.
+    assert_eq!(
+        larin_refusal(graph, &one),
+        Ok(LorentzCtx::LarinCurrentVertex)
+    );
+    assert_eq!(
+        larin_refusal(graph, &two),
+        Err(LarinRefusal::CurrentCorrection)
     );
 }
 
@@ -937,7 +1078,7 @@ fn ndr_larin_keeps_ndr_on_a_top_loop_that_every_cut_crosses() {
 #[test]
 fn ndr_larin_keeps_larin_on_a_singlet_loop_that_some_cut_leaves_closed() {
     test_initialise().unwrap();
-    let mut graph = import(
+    let graph = import(
         "digraph larin_interference_t_t {
             ext [style=invis]
             ext -> z1 [id=0 particle=Z]
@@ -962,17 +1103,15 @@ fn ndr_larin_keeps_larin_on_a_singlet_loop_that_some_cut_leaves_closed() {
         }",
     );
     let vertex = [2, 6, 7];
-    let (first, second) = (
-        finalized_cut(&graph, &[3, 5]),
-        finalized_cut(&graph, &[10, 12]),
-    );
-    graph.finalized_cuts = vec![first.clone(), second];
+    let (first, second) = (subgraph(&graph, &[3, 5]), subgraph(&graph, &[10, 12]));
     assert_eq!(
-        larin_refusal(&graph, &vertex),
+        cut_larin_refusal(&graph, &[first.clone(), second], &vertex),
         Ok(LorentzCtx::LarinCurrentVertex)
     );
-    graph.finalized_cuts = vec![first];
-    assert_eq!(larin_refusal(&graph, &vertex), Ok(LorentzCtx::Ndr));
+    assert_eq!(
+        cut_larin_refusal(&graph, &[first], &vertex),
+        Ok(LorentzCtx::Ndr)
+    );
 }
 
 /// The forward graph of `Z* -> t t~` closes the non-singlet top line through

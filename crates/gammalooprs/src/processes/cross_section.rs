@@ -2305,7 +2305,7 @@ impl CrossSectionGraph {
             })
             .collect();
 
-        let cut_structure = CutStructure { cuts };
+        let cut_structure = CutStructure::new(cuts, &self.cuts);
         crate::debug_tags!(#generation, #profile, #uv, #graph, #summary;
             stage = "supergraph_cutsets_done",
             graph = %self.graph.name,
@@ -4419,9 +4419,9 @@ impl CrossSectionGraph {
             }
         }
 
-        let cut_structure = CutStructure {
-            cuts: cut_structure,
-        };
+        // The cut sets unite the Cutkosky cuts with threshold E-surfaces, which
+        // open no fermion loop of an amplitude: UV schemes see only the former.
+        let cut_structure = CutStructure::new(cut_structure, &self.cuts);
 
         let options = settings
             .three_dimensional_representations

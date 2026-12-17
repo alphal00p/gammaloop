@@ -2362,7 +2362,7 @@ impl AmplitudeGraph {
 
             cuts.push(cutset);
         }
-        let cut_structure = CutStructure { cuts };
+        let cut_structure = CutStructure::new(cuts, []);
         let phase_quenched_difference = settings
             .medium
             .phase_quenched_difference

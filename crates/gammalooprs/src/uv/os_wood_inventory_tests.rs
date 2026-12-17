@@ -151,9 +151,9 @@ fn cut_class(graph: &Graph, uncut: &SuBitGraph) -> Vec<usize> {
 }
 
 /// The production cut structure of one cut group.
-fn group_cuts(union: &SuBitGraph) -> CutStructure {
-    CutStructure {
-        cuts: vec![CutSet {
+fn group_cuts(graph: &Graph, union: &SuBitGraph) -> CutStructure {
+    CutStructure::new(
+        vec![CutSet {
             residue_selector: ResidueSelector {
                 lu: None,
                 left_th_cut: None,
@@ -162,7 +162,8 @@ fn group_cuts(union: &SuBitGraph) -> CutStructure {
             union: union.clone(),
             canonicalize_external_shifts: false,
         }],
-    }
+        &graph.finalized_cuts,
+    )
 }
 
 fn validation_outcome(
@@ -170,7 +171,7 @@ fn validation_outcome(
     union: &SuBitGraph,
     settings: &UVgenerationSettings,
 ) -> String {
-    match validate_local_counterterm_schemes(graph, &group_cuts(union), settings) {
+    match validate_local_counterterm_schemes(graph, &group_cuts(graph, union), settings) {
         Ok(_) => "admitted".to_owned(),
         Err(error) => {
             let message = error.to_string();
@@ -487,7 +488,7 @@ fn forest_census(graphs: &[Graph], ir_gluon: bool) -> Result<BTreeMap<String, Ce
                     continue;
                 }
                 let forests =
-                    HedgePosetWood::new(group_cuts(&union), graph, &graph.model, &generation)?
+                    HedgePosetWood::new(group_cuts(graph, &union), graph, &graph.model, &generation)?
                         .unfold();
                 let mut histories = BTreeMap::<String, usize>::new();
                 for (_, _, operation) in forests.graph.iter_nodes() {

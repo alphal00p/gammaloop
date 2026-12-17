@@ -1090,7 +1090,8 @@ impl Forests {
             .wrap_err_with(|| format!("while loading the 4D parent for {operation}"))?;
         let step_order = self.graph[parent].key.op_count();
         let (current, given) = self.wood.current_given_pair(edge, step_order);
-        let ctx = UVCtx::new(graph, model, settings);
+        let ctx =
+            UVCtx::new(graph, model, settings).with_cutkosky_cuts(&self.wood.cuts.cutkosky_cuts);
         let integrated_approximation = Integrated::new(vakint, &self.wood.vakint_settings);
         let local = local_4d::uv_limit(&full, &ctx, &current, &given, &current, &given)?;
         let integrated = if settings.generate_integrated {

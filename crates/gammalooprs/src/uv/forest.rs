@@ -30,7 +30,7 @@ use symbolica::atom::{Atom, AtomCore};
 
 use linnet::half_edge::{
     involution::HedgePair,
-    subgraph::{SubSetLike, SubSetOps},
+    subgraph::{SuBitGraph, SubSetLike, SubSetOps},
 };
 use vakint::Vakint;
 
@@ -131,6 +131,7 @@ impl CutForests {
                 settings,
                 projection_context,
                 compute_four_d,
+                &self.cuts.cutkosky_cuts,
             )?;
         }
         Ok(projection_context.shared_preparation_time - shared_before)
@@ -246,6 +247,7 @@ impl Forest {
         settings: &UVgenerationSettings,
         projection_context: &mut Local4dProjectionContext,
         compute_four_d: bool,
+        cutkosky_cuts: &[SuBitGraph],
     ) -> Result<()> {
         let started = std::time::Instant::now();
         debug_tags!(#generation, #profile, #uv, #graph, #summary;
@@ -308,6 +310,7 @@ impl Forest {
                             vakint,
                             &parent.data,
                             settings,
+                            cutkosky_cuts,
                         )?;
                         projection_context.shared_preparation_time += started.elapsed();
                     }

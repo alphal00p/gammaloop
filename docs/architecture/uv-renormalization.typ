@@ -182,14 +182,18 @@ cograph or an external-state projector is outside this check.
   with the `Z` of both amplitudes, is the non-singlet line of each amplitude:
   no UV subgraph contains it, its vertex corrections keep the `ndr` algebra,
   and a closed subgraph around a correction of it is refused. In a
-  forward-scattering graph with finalized cuts, a loop that every cut crosses
+  forward-scattering graph, a loop that every selected Cutkosky cut crosses
   is likewise no singlet current, even with a single current: in the
   interference of the non-singlet `Z* -> t t~` amplitude with the singlet one
   through a closed `b` loop, the cut top loop carries only the `Z` of the
   former. A loop that some cut leaves closed stays a singlet current for every
   cut, because the cuts of one supergraph share one UV forest: in the
   interference of two singlet amplitudes, one cut crossing either closed top
-  loop, both loops are read in Larin's form.
+  loop, both loops are read in Larin's form. The cross-section graph hands its
+  selected cuts to the UV forests beside the cut sets of the residues
+  (`CutStructure::cutkosky_cuts`). A threshold counterterm unites its cut set
+  with threshold E-surfaces, which are no Cutkosky cuts: a singlet loop that one
+  of them crosses keeps Larin's form, as in the integrand it subtracts.
 
   The other one-loop QCD corrections of the closed current need no finite
   renormalization: Larin's scheme changes only the axial vertex, so the quark
