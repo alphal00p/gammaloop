@@ -1367,6 +1367,46 @@ counterterms are being evaluated. The chosen active center is transported by def
 to each native parent; fixed complements, radial powers and LU Jacobians remain association
 specific. Incompatible spaces never share centers or threshold multichannel normalization.
 
+Only a strictly interior physical center proves an overlap. The origin, forced centers and
+solver results all pass the same test. Its margin follows the summed magnitude of the routed
+momenta and energies. Large fixed momenta can cancel, which leaves an `f64` error far above
+the rounding of `E_cm`. A center exactly on a surface is therefore rejected however its fixed
+complement rounds.
+
+The solver checks the returned center even if optimization did not converge. It accepts
+Clarabel's `PrimalInfeasible` status directly. If neither the original solve nor the retry in
+rescaled energy units decides the question, every remaining route to separation requires an
+exact certificate.
+The verifier repairs a proposed dual ray in rational arithmetic. It checks dual-cone
+membership, stationarity and a negative `b·z` on the literal physical problem, with
+a margin above the strict interior tolerance.
+
+The first candidates are the two solver rays. For a pair, two binary64 Newton steps can
+refine a failed iterate toward the minimax point. A disjoint pair also rules out a common
+center for a larger group. The algorithm tests pair restrictions of the original rays,
+then Newton proposals for individual pairs. A pair certificate is repaired on that pair
+alone and checked on the full problem after extending it by zeros.
+
+If the iterates are unusable, two-energy surfaces depending on a single loop three-momentum
+can still supply a candidate. The algorithm finds opposing support points of the two
+spheroids along the line joining their centers. Their outward gradients give multipliers
+for the same certificate check. This direction can miss a separation along another axis.
+
+A thin common interior can leave both iterates just outside it. When there is one free loop
+three-momentum, the solver searches from each iterate toward each distinct energy minimum.
+It halves the step along that segment to maximize the smallest margin over the surfaces.
+The solver tests the deepest candidates first. A candidate must pass the same strict
+interior test on every surface as the original iterates. The segments can miss an overlap.
+Without a verified decision the solver returns `UncertifiedOverlap`.
+
+One overlap search decides the center of each ordered member list at most once, so the pair
+table answers the failed all-member search of two surfaces and the size-two round. Identical
+problem data under different labels reuses Clarabel's raw answer; each request still runs its
+own center test and certificates. Because the supporting-plane certificate needs no iterate,
+the pair table asks it before solving a pair whenever the literal conic data and `e_cm` lie
+inside the normal binary64 square domain (preventing squared-norm underflow or overflow in the
+physical center check); pairs outside that domain fall through to the full solve.
+
 `threshold_multiplier` owns scalar kinematic binding and eager evaluators. Shared and local
 function-map scopes are resolved before the existing Symbolica function-map construction;
 only reachable scalar functions enter evaluation. Multipliers are evaluated separately for

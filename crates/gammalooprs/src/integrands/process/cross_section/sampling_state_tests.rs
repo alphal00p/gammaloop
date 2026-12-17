@@ -27,6 +27,7 @@ use crate::{
     model::{InputParamCard, Model},
     momentum::{Rotation, RotationMethod, sample::Subspace},
     processes::ProcessList,
+    subtraction::lu_counterterm::CanonicalPrecision,
     utils::{ArbPrec, F, f128, newton_solver::RadialRootIdentity},
 };
 use color_eyre::eyre::{Result, WrapErr, ensure, eyre};
@@ -375,7 +376,12 @@ fn native_sampling_saved_state_boundary() -> Result<()> {
                 minimum_hosts[index],
                 minimum_normal_certificates[index]
             );
-            anchor.prepare_physical_overlaps(integrand, &model, &mut metadata)?;
+            anchor.prepare_physical_overlaps(
+                integrand,
+                &model,
+                CanonicalPrecision::Full,
+                &mut metadata,
+            )?;
             let frozen = format!("{anchor:?}");
             let mut independent = anchor.clone();
             for (_, rows) in &mut independent.groups {
@@ -387,6 +393,7 @@ fn native_sampling_saved_state_boundary() -> Result<()> {
             independent.prepare_physical_overlaps(
                 integrand,
                 &model,
+                CanonicalPrecision::Full,
                 &mut EvaluationMetaData::new_empty(),
             )?;
             let representation = integrand.get_settings().stability.levels[0]
