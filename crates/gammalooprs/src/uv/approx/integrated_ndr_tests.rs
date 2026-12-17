@@ -23,6 +23,7 @@ use vakint::symbols::S as VK;
 
 use super::tests::{evaluate_tadpole, tadpole_bridge};
 use super::*;
+use crate::graph::Graph;
 use crate::initialisation::test_initialise;
 use crate::numerator::AppliedFeynmanRule;
 use crate::utils;

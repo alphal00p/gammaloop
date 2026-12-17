@@ -315,21 +315,22 @@ pub(crate) fn validate_local_counterterm_schemes(
                             .then_some("direct 3D OS replay has no MUV child prefix; use the projected-4D route"),
                         // Its soft cograph rearrangement of the child's
                         // on-shell remainder integrates to zero only in the
-                        // Ward-certified two-loop QCD insertion.
+                        // Ward-certified two-loop QCD insertion and in the
+                        // parity-certified two-loop vector triangle.
                         (ApproximationType::MUV, ApproximationType::OS) if parent.dod > 0 => {
                             if direct_three_d {
                                 Some(
                                     "direct 3D OS replay has no MUV parent history; use the projected-4D route",
                                 )
                             } else {
-                                (parent.dod != 2
-                                    || !graph.has_qcd_self_energy_insertion_ward_identity(
-                                        &graph.model,
-                                        parent.filter(),
-                                        child.filter(),
-                                    ))
+                                (!graph.has_vanishing_on_shell_soft_rearrangement(
+                                    &graph.model,
+                                    parent.filter(),
+                                    parent.dod,
+                                    child.filter(),
+                                ))
                                 .then_some(
-                                    "a positive-degree MUV parent over OS requires a degree-two parent with the canonical-QCD self-energy-insertion Ward certificate",
+                                    "a positive-degree MUV parent over OS requires a degree-two parent with the canonical-QCD self-energy-insertion Ward certificate or a degree-one parent with the vector-triangle self-energy-insertion parity certificate",
                                 )
                             }
                         }

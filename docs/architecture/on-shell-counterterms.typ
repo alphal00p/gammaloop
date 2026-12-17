@@ -1530,8 +1530,8 @@ projected route unless stated:
   [`OS[d1 L1/1 {5}] + OS[d1 L1/1 {5}] + OS[d1 L1/1 {5}]`], [$b$ two-point],
   [`MUV[d0 L3/1 {5, 22}] > MUV[d2 L2/1 {21}] > OS[d1 L1/1 {5}]`], [vertex],
   [`MUV[d0 L3/1 {5, 22}] > OS[d1 L2/1 {5}] > OS[d1 L1/1 {5}]`], [vertex],
-  [`MUV[d0 L3/2 {5, 22}] >> OS[d1 L1/1 {5}]`], [vertex, partly rejected],
-  [`MUV[d1 L2/1 {21, 22}] > OS[d1 L1/1 {5}]`], [vertex, rejected],
+  [`MUV[d0 L3/2 {5, 22}] >> OS[d1 L1/1 {5}]`], [vertex],
+  [`MUV[d1 L2/1 {21, 22}] > OS[d1 L1/1 {5}]`], [vertex, parity-certified],
 )
 
 Direct 3D replay rejects every history with an MUV parent over OS or a
@@ -1545,12 +1545,10 @@ admitted too.
 The census finds a second positive-degree MUV parent over OS that was not
 anticipated: the degree-one $gamma g g$ bottom triangle with a bottom
 self-energy, `MUV[d1 L2/1 {21, 22}] > OS[d1 L1/1 {5}]`, a singlet insertion
-that cancels only between the two fermion-flow orientations (Furry). It has no
-Ward certificate, so the projected route rejects it with the typed reason, and
-it rejects the whole containing group, including that group's
-`MUV[d0 L3/2 {5, 22}] >> OS` and single-OS histories. Qualifying it requires
-either a Furry-paired policy or a separately derived soft rearrangement for a
-degree-one three-point parent.
+whose soft rearrangement cancels between the two fermion-flow orientations
+(Furry). No Furry pairing is needed: each orientation alone satisfies the
+parity identity derived in the next section, so the projected route admits
+it, and its containing group, with the vector-triangle parity certificate.
 
 === Three-loop projected OS chain and Laurent depth
 
@@ -1694,8 +1692,93 @@ the on-shell projection lifts both to the same source-crown coordinate and the
 denominator certificate reconstructs the polynomial. The exact child source
 resolves the point only when it binds its own externals. $U$ lowers the point to
 $m v$ before it scales. Direct 3D replay rejects MUV parents over OS.
-Positive-degree MUV parents over OS without the certificate, for example with a
+Positive-degree MUV parents over OS without a certificate, for example with a
 photon in the child or with more than two loops, remain rejected.
+
+== Derived parity policy for the degree-one current triangle
+
+The second certified positive-degree MUV parent over OS is the two-loop closed
+quark triangle with three spin-1 currents, such as $Z g g$, $gamma g g$ or
+$g g g$, whose quark propagator carries the one-loop OS QCD self-energy of the
+same flavour: `MUV[d1 L2] > OS[d1 L1]`.
+`Graph::has_vector_triangle_self_energy_insertion_parity_identity` certifies
+it from the actual rules: a connected two-loop parent over the canonical QCD
+quark self-energy, three spin-1 boundary legs, four canonical cograph quark
+propagators closing one loop with the child, and current vertices whose model
+Lorentz structures and actual tensors are momentum-independent odd Dirac
+bilinears, $gamma^mu (c_V + c_A gamma_5)$. The parent acts as for the Ward
+certificate, $K[X Y] = U[X Y] + S_0[W Y] - U S_0[W Y]$, with the analytic input
+$U[(X - W) Y]$, but its soft operator is the degree-zero $S_0$.
+
+*Single-diagram parity theorem.* The child remainder $W(p)$ depends on the
+parent loop momentum $p$ only. Each propagator $slash(p) + m$ is even in the
+number of gamma matrices plus powers of $p$; the inserted two-point function,
+any Lorentz-covariant matrix $A(p^2) slash(p) + B(p^2) m$, is even as well.
+Each current vertex has an odd number of gamma matrices and no momentum, and
+$gamma_5$ is even. $S_0$ sets the external momenta to zero, so the closed trace
+of $S_0[W Y]$ has three odd vertices, four even propagators and the even
+remainder: a term with an even total number of gamma matrices, which a nonzero
+trace requires, carries an odd power of $p$ over $(p^2 - m^2)^4$. Hence
+
+$ integral d^d p thin d^d k thin S_0[W Y] = 0 $
+
+in every dimension, for one fermion-flow orientation alone, with the anticommuting
+vector or Larin axial current. $U[W Y]$ and $U S_0[W Y]$ vanish identically,
+being $O(t^(+1))$, and every hard stratum (hard $p$, hard $k$ and both) is
+UV-local, up to the axial hard-child coefficient shared with the MUV child noted
+below. A scalar or pseudoscalar current, such as the Yukawa vertex of
+$H g g$, is even: the same counting leaves an even integrand, which does not
+integrate to zero, so the certificate refuses it.
+
+The policy is projected-4D only. A reinserted closed Larin counterterm carries
+Levi-Civita tensors of rescaled momenta; the ordinary and soft Taylor
+operations of a completed soft or OS ancestry distribute them before the
+series, as the plain MUV operation does, so the three-loop
+`MUV[d0] > MUV[d1] > OS[d1]` singlet vertex reaches CFF.
+
+Tests:
+
+- `vector_triangle_parity_certificate_admits_only_spin_one_currents`: $Z$,
+  photon and gluon currents are certified; a Higgs current, a photon in the
+  child, a Yukawa tensor on a $Z$ rule and the degree-two bubble are refused.
+- `degree_one_muv_photon_triangle_over_os_top_matches_independent_component_jets`:
+  every family equals its independent jet, the hard child, hard parent,
+  simultaneous and correlated strata are UV-local, and the $U$-only forest
+  keeps a divergent hard-parent jet.
+- `degree_one_muv_z_triangle_over_os_top_matches_independent_component_jets`:
+  the same strata for the $Z$ current. Its axial hard jet depends on the loop
+  routing by the surface term $epsilon^(mu nu rho sigma) (p_1 - p_2)_sigma$ of
+  the linearly divergent triangle, so its completed-child family is compared
+  with the independent jets through the hard strata of the complete forest.
+  Its hard-child-loop stratum is not certified: the oracle finds a nonzero
+  logarithmic hard-child coefficient proportional to $c_A m_t^2$, and finds
+  the same coefficient when the child is MUV, a `MUV[d1] > MUV[d1]` history
+  admitted before this policy. The OS child does not introduce it. Whether it
+  is an oracle limitation with $gamma_5$ or a property of the axial MUV child
+  subtraction is open.
+- `projected_degree_one_muv_current_triangle_over_os_top_has_local_parent_poles`:
+  for $Z$ (NDR-Larin) and photon currents, the summed parent poles do not
+  depend on `mUV` and equal those of the same parent over an MUV child, and
+  every node reaches CFF with exact denominator certificates. The local child
+  sectors differ by the finite OS atom. Direct 3D rejects the history, and the
+  $H g g$ triangle is rejected with the typed reason.
+- `projected_singlet_vertex_over_muv_triangle_over_os_top_reaches_cff` (slow
+  lane): the three-loop chain above.
+
+An IR parent of degree one over OS is not admitted: the IR parent path assumes
+the degree-two soft operator of the Ward policy, and no degree-one IR policy has
+been derived.
+
+With `massless_power_divergent = "MUV"` and IR overrides for the gluon and
+ghost two-point functions, degree-one massless quark self-energies stay MUV
+while the gluon self-energies take IR
+(`massless_quark_self_energies_stay_muv_beside_ir_gluon_two_point_rules`). In
+the N3LO $e^+ e^- -> Z^* -> t overline(t)$ master census with these settings, a
+top OS override and NDR-Larin, every one of the 1415 masters passes scheme
+validation: the 30 masters with a degree-one massless quark self-energy inside a
+degree-one current triangle, which the IR massless prescription refuses, and
+the 6 masters with `MUV[d1 L2 {21, 23}] > OS[d1 L1 {6}]`, which the parity
+certificate admits.
 
 == Derived Ward policy for the figure-10 insertion
 

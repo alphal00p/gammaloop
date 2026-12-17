@@ -1,0 +1,20 @@
+digraph local_muv_z_triangle_with_os_top_self_energy {
+  // The N3LO witness of a degree-one MUV parent over OS: the two-loop closed
+  // top triangle with a Z and two gluons (d=1) whose propagator ta -> tb
+  // carries the one-loop OS top self-energy {e4,e8}. The routing and edge IDs
+  // follow self_energy_triangle_amplitude of the Larin tests: e3 and e4 carry
+  // the parent and child loop momenta. Replacing the Z by a photon or a gluon
+  // keeps the vector-triangle parity certificate; a Higgs removes it.
+  ext [style=invis]
+
+  ext -> tz:0 [id=0 particle=Z]
+  ta:1 -> ext [id=1 particle=g]
+  tb:2 -> ext [id=2 particle=g]
+
+  ta:3 -> sa:4 [id=3 particle=t lmb_id=0]
+  sa:5 -> sb:6 [id=4 particle=t lmb_id=1]
+  sb:7 -> tb:8 [id=5 particle=t]
+  tb:9 -> tz:10 [id=6 particle=t]
+  tz:11 -> ta:12 [id=7 particle=t]
+  sa:13 -> sb:14 [id=8 particle=g]
+}

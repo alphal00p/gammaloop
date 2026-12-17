@@ -9,6 +9,8 @@ use crate::graph::FeynmanGraph;
 use crate::initialisation::test_initialise;
 use crate::utils;
 use crate::uv::approx::integrated::native_mass_tests::QcdMassReference;
+use crate::uv::approx::local_4d::FourDSector;
+use crate::uv::lorentz::UvLorentzScheme;
 use crate::uv::orchestrator::os_wood_inventory_tests;
 use crate::uv::orchestrator::validate_local_counterterm_schemes;
 use crate::uv::settings::FinalIntegrandDimension;
@@ -99,14 +101,29 @@ impl ProjectedWood {
 
     /// Admit one wood on the projected route and integrate it with Vakint.
     fn integrate_admitted(source: &str, ir_gluon: bool) -> Result<(Self, Result<bool>)> {
-        let graph = import(source)?;
-        let settings = bottom_os_settings(true, ir_gluon);
-        let cuts = CutStructure::empty(&graph);
+        let (wood, on_shell, direct) = Self::integrate_with(
+            source,
+            bottom_os_settings(true, ir_gluon),
+            &bottom_os_settings(false, ir_gluon),
+        )?;
         assert!(
-            validate_local_counterterm_schemes(&graph, &cuts, &settings.uv)?,
+            on_shell,
             "the projected route admits the wood and its massive OS frame"
         );
-        let direct = bottom_os_settings(false, ir_gluon);
+        Ok((wood, direct))
+    }
+
+    /// Admit one wood under `settings`, returning whether it has a massive OS
+    /// frame, and integrate it with Vakint; the admission outcome under
+    /// `direct` is returned unchanged.
+    fn integrate_with(
+        source: &str,
+        settings: GenerationSettings,
+        direct: &GenerationSettings,
+    ) -> Result<(Self, bool, Result<bool>)> {
+        let graph = import(source)?;
+        let cuts = CutStructure::empty(&graph);
+        let on_shell = validate_local_counterterm_schemes(&graph, &cuts, &settings.uv)?;
         let rejection = validate_local_counterterm_schemes(&graph, &cuts, &direct.uv);
         let model = graph.model.clone();
         let mut forests = Wood::new(cuts, &graph, &model, &settings)?.unfold();
@@ -117,6 +134,7 @@ impl ProjectedWood {
                 forests,
                 settings,
             },
+            on_shell,
             rejection,
         ))
     }
@@ -825,5 +843,163 @@ fn projected_three_loop_os_chain_over_muv_bubble_over_os_keeps_child_laurent_dep
     assert!(!finite_epsilon_coefficient(&wood, middle, 1)?.is_zero());
     wood.assert_parent_poles_are_auxiliary_scale_free(&three, false)?;
     // The MUV-over-OS soft branch also reaches CFF under its OS parent.
+    wood.project_to_cff()
+}
+
+const CURRENT_TRIANGLE_OVER_OS_SELF_ENERGY: &str = include_str!(
+    "../../../../tests/resources/graphs/local_muv_z_triangle_with_os_top_self_energy.dot"
+);
+const SINGLET_VERTEX_OVER_TRIANGLE_OVER_OS: &str = include_str!(
+    "../../../../tests/resources/graphs/local_muv_singlet_z_vertex_over_triangle_over_os_top_self_energy.dot"
+);
+
+/// The NDR-Larin projected route with every top two-point component OS, or
+/// with the default MUV prescription when `top_os` is false.
+fn top_os_settings(projected: bool, top_os: bool) -> GenerationSettings {
+    let mut settings = bottom_os_settings(projected, false);
+    settings.uv.lorentz_scheme = UvLorentzScheme::NdrLarin;
+    settings.uv.renormalization_prescription.overrides = if top_os {
+        vec![CTRenormalizationRule::new(
+            CTIdentifier::new(BTreeSet::from([-6, 6]), None),
+            ApproximationType::OS,
+        )]
+    } else {
+        Vec::new()
+    };
+    settings
+}
+
+/// The local sector of the nested node `[child, parent]` with no frozen
+/// child: the completed local child inserted in the cograph.
+fn local_child_sector(
+    wood: &ProjectedWood,
+    child: &[usize],
+    parent: &[usize],
+) -> Result<FourDSector> {
+    let nested = wood.node_with_history(&[child, parent]);
+    let local = wood
+        .computed(nested)?
+        .local_4d(&wood.forests.graph[nested])?;
+    let mut sectors = local
+        .active_sectors()
+        .iter()
+        .filter(|sector| sector.frozen_lmbs().is_empty());
+    let sector = sectors.next().expect("the local child sector").clone();
+    assert!(sectors.next().is_none(), "one local child sector");
+    Ok(sector)
+}
+
+/// The parity-certified degree-one MUV parent over the OS top self-energy in
+/// the closed top triangle with a Z (axial and vector, NDR-Larin) or photon
+/// current and two gluons: admitted only on the projected route; its local
+/// child sector integrates the analytic input U[(X - W) Y] apart from the
+/// on-shell atom; the summed parent poles do not depend on the auxiliary
+/// vacuum mass and equal those of the MUV-over-MUV wood; and every node
+/// reaches CFF with exact denominator-reconstruction certificates.
+#[test]
+fn projected_degree_one_muv_current_triangle_over_os_top_has_local_parent_poles() -> Result<()> {
+    test_initialise()?;
+    let child = [4, 8];
+    let parent = [3, 4, 5, 6, 7, 8];
+    for current in ["Z", "a"] {
+        let source = CURRENT_TRIANGLE_OVER_OS_SELF_ENERGY
+            .replace("id=0 particle=Z", &format!("id=0 particle={current}"));
+        let (mut os, on_shell, direct) = ProjectedWood::integrate_with(
+            &source,
+            top_os_settings(true, true),
+            &top_os_settings(false, true),
+        )?;
+        assert!(
+            on_shell,
+            "{current}: the OS top child gives a massive frame"
+        );
+        let rejection = direct
+            .expect_err("direct 3D has no MUV parent history")
+            .to_string();
+        assert!(
+            rejection.contains("direct 3D OS replay has no MUV parent history"),
+            "{rejection}"
+        );
+        let nested = os.node_with_history(&[&child, &parent]);
+        let source_spinney = os.forests.source_spinney(nested);
+        assert_eq!(
+            source_spinney.renormalization_scheme,
+            ApproximationType::MUV
+        );
+        assert_eq!(source_spinney.dod, 1);
+
+        // The local OS child keeps S_0[W Y] outside its analytic input; the
+        // frozen vacuum addback carries the ordinary MUV operation.
+        let os_sector = local_child_sector(&os, &child, &parent)?;
+        assert_ne!(os_sector.integration_atom(), &os_sector.atom);
+        let (muv, muv_on_shell, _) = ProjectedWood::integrate_with(
+            &source,
+            top_os_settings(true, false),
+            &top_os_settings(false, false),
+        )?;
+        assert!(!muv_on_shell);
+        let muv_sector = local_child_sector(&muv, &child, &parent)?;
+        assert_eq!(muv_sector.integration_atom(), &muv_sector.atom);
+
+        os.assert_parent_poles_are_auxiliary_scale_free(&parent, false)?;
+        muv.assert_parent_poles_are_auxiliary_scale_free(&parent, false)?;
+        // The OS child changes the child counterterm by a finite amount and
+        // S_0[W Y] integrates to zero by parity, so the summed parent poles
+        // equal those of the MUV-over-MUV wood.
+        let difference = os
+            .summed_parent_pole(&parent)?
+            .try_sub(&muv.summed_parent_pole(&parent)?)?;
+        QcdMassReference::certify_finite_tagged_rows_zero(
+            &format!("{current}: MUV over OS and MUV over MUV have equal summed parent poles"),
+            difference.simplify_algebra(&AlgebraSettings {
+                color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+                ..Default::default()
+            })?,
+        )?;
+        os.project_to_cff()?;
+    }
+
+    // A Higgs current has no parity certificate on either route.
+    let higgs = import(
+        &CURRENT_TRIANGLE_OVER_OS_SELF_ENERGY.replace("id=0 particle=Z", "id=0 particle=H"),
+    )?;
+    let error = validate_local_counterterm_schemes(
+        &higgs,
+        &CutStructure::empty(&higgs),
+        &top_os_settings(true, true).uv,
+    )
+    .expect_err("the H g g triangle over OS has no certified MUV parent")
+    .to_string();
+    assert!(
+        error.contains("vector-triangle self-energy-insertion parity certificate"),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// MUV(d=0) > MUV(d=1) > OS(d=1): the three-loop singlet Z b b~ vertex over
+/// the parity-certified triangle over the OS top self-energy. The enclosing
+/// logarithmic MUV parent acts on the reinserted closed Larin counterterm of
+/// the triangle, whose Levi-Civita tensors of rescaled momenta the Taylor
+/// operations distribute; every node reaches CFF with exact certificates.
+#[test]
+fn projected_singlet_vertex_over_muv_triangle_over_os_top_reaches_cff() -> Result<()> {
+    test_initialise()?;
+    let (mut wood, on_shell, direct) = ProjectedWood::integrate_with(
+        SINGLET_VERTEX_OVER_TRIANGLE_OVER_OS,
+        top_os_settings(true, true),
+        &top_os_settings(false, true),
+    )?;
+    assert!(on_shell);
+    assert!(direct.is_err(), "direct 3D replays no MUV history over OS");
+    let child = [4, 8];
+    let triangle = [3, 4, 5, 6, 7, 8];
+    let vertex = [3, 4, 5, 6, 7, 8, 9, 10, 11];
+    let chain = wood.node_with_history(&[&child, &triangle, &vertex]);
+    let source = wood.forests.source_spinney(chain);
+    assert_eq!(source.renormalization_scheme, ApproximationType::MUV);
+    assert_eq!(source.dod, 0);
+    let middle = wood.node_with_history(&[&child, &triangle]);
+    assert_eq!(wood.forests.source_spinney(middle).dod, 1);
     wood.project_to_cff()
 }

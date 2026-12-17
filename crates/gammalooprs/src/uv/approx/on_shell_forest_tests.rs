@@ -763,6 +763,30 @@ impl ForestOracle {
         hard_carriers: [usize; 2],
         sibling_strata: &[&str],
     ) -> Result<Atom> {
+        self.nested_families_with_surface_terms(
+            child_spec,
+            parent_spec,
+            hard_carriers,
+            sibling_strata,
+            false,
+        )
+    }
+
+    /// [`Self::nested_families`]; with `axial_surface_terms`, the completed-child
+    /// family and its analytic input are compared with the independent jets
+    /// only through the hard strata of the complete forest. The hard jet of a
+    /// linearly divergent axial-vector triangle depends on the loop routing by
+    /// a surface term `epsilon^{mu nu rho sigma} (p_1 - p_2)_sigma`, so the
+    /// production routing of a completed soft ancestry and the oracle routing
+    /// of the component basis give pointwise different, equally local, jets.
+    fn nested_families_with_surface_terms(
+        &self,
+        child_spec: Component,
+        parent_spec: Component,
+        hard_carriers: [usize; 2],
+        sibling_strata: &[&str],
+        axial_surface_terms: bool,
+    ) -> Result<Atom> {
         let child = child_spec.node(&self.graph)?;
         let parent = parent_spec.node(&self.graph)?;
         let root = self.root();
@@ -866,13 +890,15 @@ impl ForestOracle {
             &(NumeratorInterface::export(parent_local.atom()).0 + certified_parent),
             SpinReduction::SymbolicFirst,
         )?;
-        assert_rational_zero(
-            "nested forest completed-child family",
-            &self.graph,
-            &parent,
-            &(NumeratorInterface::export(nested_local.atom()).0 - &nested_reference),
-            SpinReduction::SymbolicFirst,
-        )?;
+        if !axial_surface_terms {
+            assert_rational_zero(
+                "nested forest completed-child family",
+                &self.graph,
+                &parent,
+                &(NumeratorInterface::export(nested_local.atom()).0 - &nested_reference),
+                SpinReduction::SymbolicFirst,
+            )?;
+        }
         if child_spec.scheme == ApproximationType::OS
             && parent_spec.scheme == ApproximationType::IR
             && self.graph.has_qcd_self_energy_insertion_ward_identity(
@@ -911,13 +937,15 @@ impl ForestOracle {
                 .fold(Atom::Zero, |sum, sector| {
                     sum + NumeratorInterface::export(sector.integration_atom()).0
                 });
-            assert_rational_zero(
-                "signed MUV-over-OS analytic input is minus U plus US of the remainder",
-                &self.graph,
-                &parent,
-                &(analytic + &ordinary - &overlap),
-                SpinReduction::SymbolicFirst,
-            )?;
+            if !axial_surface_terms {
+                assert_rational_zero(
+                    "signed MUV-over-OS analytic input is minus U plus US of the remainder",
+                    &self.graph,
+                    &parent,
+                    &(analytic + &ordinary - &overlap),
+                    SpinReduction::SymbolicFirst,
+                )?;
+            }
             assert_rational_zero(
                 "U S[WY] = U[WY]: the remainder starts at second order",
                 &self.graph,

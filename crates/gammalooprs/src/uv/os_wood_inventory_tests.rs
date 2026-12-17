@@ -487,9 +487,13 @@ fn forest_census(graphs: &[Graph], ir_gluon: bool) -> Result<BTreeMap<String, Ce
                 {
                     continue;
                 }
-                let forests =
-                    HedgePosetWood::new(group_cuts(graph, &union), graph, &graph.model, &generation)?
-                        .unfold();
+                let forests = HedgePosetWood::new(
+                    group_cuts(graph, &union),
+                    graph,
+                    &graph.model,
+                    &generation,
+                )?
+                .unfold();
                 let mut histories = BTreeMap::<String, usize>::new();
                 for (_, _, operation) in forests.graph.iter_nodes() {
                     let mut members = Vec::new();
@@ -695,22 +699,122 @@ fn n3lo_massive_bottom_os_forest_census_matches_the_projected_admission() -> Res
     assert!(!rows("OS[d1 L3/1 {5}] > MUV[d2 L2/1 {21}] > OS[d1 L1/1 {5}]").is_empty());
     assert!(!rows(">> OS[d1 L1/1 {5}]").is_empty());
     assert!(!rows("OS[d1 L1/1 {5}] + OS[d1 L1/1 {5}] + OS[d1 L1/1 {5}]").is_empty());
-    // The only projected rejection is a second positive-degree class: the
-    // degree-one gamma g g bottom triangle over OS (a singlet insertion that
-    // cancels only between fermion-flow orientations). It has no Ward
-    // certificate; a cut group containing it is rejected as a whole.
-    let ward = "\"a positive-degree MUV parent over OS requires a degree-two parent with the canonical-QCD self-energy-insertion Ward certificate\"";
+    // The second positive-degree class, the degree-one gamma g g bottom
+    // triangle over OS, carries the vector-triangle parity certificate, so the
+    // projected route admits every history.
+    assert!(!rows("MUV[d1 L2/1 {21, 22}] > OS[d1 L1/1 {5}]").is_empty());
     for row in &summary {
         let (_, projected) = row
             .rsplit_once("projected ")
             .expect("every census row has a projected outcome");
-        if row.contains("MUV[d1 L2/1 {21, 22}] > OS[d1 L1/1 {5}]") {
-            assert_eq!(projected, format!("{{{ward}}}"), "{row}");
-        } else if projected != "{\"admitted\"}" {
+        assert_eq!(
+            projected, "{\"admitted\"}",
+            "unexpected projected rejection: {row}"
+        );
+    }
+    Ok(())
+}
+
+/// The massless-quark recipe of the N3LO Z* masters: the default `MUV` for
+/// massless power-divergent components, with `IR` rules for the gluon and
+/// ghost two-point identifiers. Boundary identifiers are signed by flow, so
+/// each two-point component has one of three external sets.
+fn massless_quark_muv_settings(projected: bool) -> UVgenerationSettings {
+    let overrides = [21, 9_000_005]
+        .into_iter()
+        .flat_map(|pdg| [vec![-pdg, pdg], vec![pdg], vec![-pdg]])
+        .map(|boundary| {
+            CTRenormalizationRule::new(
+                CTIdentifier::new(boundary.into_iter().collect(), None),
+                ApproximationType::IR,
+            )
+        })
+        .collect();
+    UVgenerationSettings {
+        generate_integrated: true,
+        local_uv_cts_from_expanded_4d_integrands: projected,
+        renormalization_prescription: RenormalizationPrescriptionSettings {
+            massless_power_divergent: ApproximationType::MUV,
+            overrides,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// Scheme and degree of each connected component of `graph`, keyed by its
+/// sorted edge ids.
+fn classified_components(
+    graph: &Graph,
+    settings: &UVgenerationSettings,
+) -> Result<BTreeMap<Vec<usize>, (ApproximationType, i32)>> {
+    let mut uncut = graph.full_filter();
+    uncut.subtract_with(&graph.initial_state_cut.left);
+    Ok(graph
+        .classified_spinneys(&uncut, &graph.model, settings, &graph.loop_momentum_basis)?
+        .iter()
+        .filter(|spinney| spinney.n_components() == 1)
+        .map(|spinney| {
+            let edges = graph
+                .paired_edges(spinney.filter())
+                .into_iter()
+                .map(|edge| edge.0)
+                .collect();
+            (edges, (spinney.renormalization_scheme, spinney.dod))
+        })
+        .collect())
+}
+
+/// Under the massless-quark recipe a degree-one massless quark self-energy is
+/// an ordinary MUV component, whose vacuum counterterm needs no soft branch, in
+/// a closed massless-quark triangle and in a gluon self-energy; the gluon
+/// two-point parent stays IR. Both routes admit the woods.
+#[test]
+fn massless_quark_self_energies_stay_muv_beside_ir_gluon_two_point_rules() -> Result<()> {
+    test_initialise()?;
+    let model = utils::load_generic_model("sm");
+    let import = |source: &str| -> Result<Graph> {
+        let mut graphs = Graph::from_dot(&source.replace("particle=t", "particle=d"), &model)?;
+        assert_eq!(graphs.len(), 1);
+        Ok(graphs.remove(0))
+    };
+    let triangle = import(include_str!(
+        "../../../../tests/resources/graphs/local_muv_z_triangle_with_os_top_self_energy.dot"
+    ))?;
+    let gluon_self_energy = import(include_str!(
+        "../../../../tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot"
+    ))?;
+    for (graph, expected) in [
+        (
+            &triangle,
+            vec![
+                (vec![4, 8], (ApproximationType::MUV, 1)),
+                (vec![3, 4, 5, 6, 7, 8], (ApproximationType::MUV, 1)),
+            ],
+        ),
+        (
+            &gluon_self_energy,
+            vec![
+                (vec![3, 4], (ApproximationType::MUV, 1)),
+                (vec![2, 3, 4, 5, 6], (ApproximationType::IR, 2)),
+            ],
+        ),
+    ] {
+        for projected in [false, true] {
+            let settings = massless_quark_muv_settings(projected);
+            let components = classified_components(graph, &settings)?;
+            for (edges, scheme) in &expected {
+                assert_eq!(
+                    components.get(edges),
+                    Some(scheme),
+                    "{}: component {edges:?} in {components:?}",
+                    graph.name
+                );
+            }
             assert!(
-                row.starts_with("gamma b b~ vertex L3")
-                    && projected == format!("{{{ward}, \"admitted\"}}"),
-                "unexpected projected rejection: {row}"
+                !validate_local_counterterm_schemes(graph, &CutStructure::empty(graph), &settings)?,
+                "{}: admitted without a massive OS frame",
+                graph.name
             );
         }
     }

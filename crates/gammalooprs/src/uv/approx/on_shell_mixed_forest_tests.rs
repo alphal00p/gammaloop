@@ -460,3 +460,59 @@ fn ir_and_muv_gluon_parents_over_os_differ_by_a_soft_vacuum_rearrangement() -> R
         SpinReduction::SymbolicFirst,
     )
 }
+
+const CURRENT_TRIANGLE_OVER_OS_SOURCE: &str = include_str!(
+    "../../../../../tests/resources/graphs/local_muv_z_triangle_with_os_top_self_energy.dot"
+);
+const TOP_SELF_ENERGY_IN_TRIANGLE: Component = Component {
+    edges: &[4, 8],
+    degree: 1,
+    scheme: ApproximationType::OS,
+    on_shell: Some((3, 7)),
+};
+const MUV_CURRENT_TRIANGLE: Component = Component {
+    edges: &[3, 4, 5, 6, 7, 8],
+    degree: 1,
+    scheme: ApproximationType::MUV,
+    on_shell: None,
+};
+
+/// The parity-certified degree-one MUV triangle over the OS top self-energy
+/// with a `current` boson and two gluons. U[XY] + S_0[WY] - U S_0[WY] removes
+/// the hard child, hard parent, simultaneous and correlated hard strata, each
+/// against the independent component jets.
+///
+/// For an axial current the hard-child-loop stratum is not certified: this
+/// oracle finds the same nonzero logarithmic hard-child coefficient,
+/// proportional to `c_A m_t^2`, when the child is MUV, a history admitted
+/// before the parity certificate. It is not introduced by the OS child.
+fn assert_current_triangle_over_os_matches_independent_component_jets(
+    current: &str,
+    axial: bool,
+) -> Result<()> {
+    let excluded_strata: &[&str] = if axial { &["hard child loop"] } else { &[] };
+    ForestOracle::new(
+        &CURRENT_TRIANGLE_OVER_OS_SOURCE
+            .replace("id=0 particle=Z", &format!("id=0 particle={current}")),
+    )?
+    .nested_families_with_surface_terms(
+        TOP_SELF_ENERGY_IN_TRIANGLE,
+        MUV_CURRENT_TRIANGLE,
+        [3, 4],
+        excluded_strata,
+        axial,
+    )
+    .map(|_| ())
+}
+
+#[test]
+fn degree_one_muv_z_triangle_over_os_top_matches_independent_component_jets() -> Result<()> {
+    test_initialise()?;
+    assert_current_triangle_over_os_matches_independent_component_jets("Z", true)
+}
+
+#[test]
+fn degree_one_muv_photon_triangle_over_os_top_matches_independent_component_jets() -> Result<()> {
+    test_initialise()?;
+    assert_current_triangle_over_os_matches_independent_component_jets("a", false)
+}

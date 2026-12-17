@@ -1,0 +1,21 @@
+digraph local_muv_singlet_z_vertex_over_triangle_over_os_top_self_energy {
+  // The three-loop singlet Z b b~ vertex (d=0) enclosing the closed top
+  // triangle of local_muv_z_triangle_with_os_top_self_energy.dot (d=1) and
+  // its one-loop OS top self-energy {e4,e8}: MUV(d=0) > MUV(d=1) > OS(d=1).
+  // The gluons e9 and e10 attach the triangle to the open bottom line e11.
+  ext [style=invis]
+
+  ext -> tz:0 [id=0 particle=Z]
+  ext -> q1:1 [id=1 particle=b]
+  q2:2 -> ext [id=2 particle=b]
+
+  ta:3 -> sa:4 [id=3 particle=t lmb_id=0]
+  sa:5 -> sb:6 [id=4 particle=t lmb_id=1]
+  sb:7 -> tb:8 [id=5 particle=t]
+  tb:9 -> tz:10 [id=6 particle=t]
+  tz:11 -> ta:12 [id=7 particle=t]
+  sa:13 -> sb:14 [id=8 particle=g]
+  ta:15 -> q1:16 [id=9 particle=g]
+  tb:17 -> q2:18 [id=10 particle=g]
+  q1:19 -> q2:20 [id=11 particle=b lmb_id=2]
+}

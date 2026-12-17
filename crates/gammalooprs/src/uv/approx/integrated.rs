@@ -12,10 +12,8 @@ use spenso::structure::{OrderedStructure, ScalarStructure};
 
 use linnet::half_edge::HedgeGraph;
 use linnet::half_edge::builder::HedgeGraphBuilder;
-use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair};
-use linnet::half_edge::subgraph::{
-    Inclusion, ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps,
-};
+use linnet::half_edge::involution::{EdgeIndex, HedgePair};
+use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps};
 use rayon::iter::ParallelIterator;
 use rayon::slice::ParallelSlice;
 use spenso::network::library::symbolic::ETS;
@@ -43,10 +41,9 @@ use vakint::symbols::S as VS;
 use vakint::{Vakint, VakintExpression, vakint_symbol};
 
 use crate::debug_tags;
-use crate::graph::{Graph, LMBext, LoopMomentumBasis};
+use crate::graph::{LMBext, LoopMomentumBasis};
 use crate::model::Model;
 use crate::numerator::aind::Aind;
-use crate::numerator::ufo::UFO;
 use crate::utils::{GS, W_};
 use crate::uv::approx::local_4d::{FourDSector, Local4dCts};
 use crate::uv::approx::{ForestNodeLike, Rooted, UVCtx};
@@ -332,272 +329,6 @@ impl Rooted for IntegratedCts {
             finite_counterterm: zero,
             scale_power: 0,
         }
-    }
-}
-
-impl Graph {
-    /// Certify the minimal-QCD two-loop insertion for which the parent soft
-    /// jet integrates to zero: a quark self-energy in an equal-mass quark
-    /// bubble with two external gluons. Scheme and completed-child ownership
-    /// are checked by the caller; this certifies topology and actual rules.
-    pub(crate) fn has_qcd_self_energy_insertion_ward_identity(
-        &self,
-        model: &crate::model::Model,
-        parent: &SuBitGraph,
-        child: &SuBitGraph,
-    ) -> bool {
-        if parent == child
-            || !parent.includes(child)
-            || self.n_loops(parent) != 2
-            || self.n_loops(child) != 1
-            || self.underlying.connected_components(parent).len() != 1
-            || self.underlying.connected_components(child).len() != 1
-        {
-            return false;
-        }
-        let child_crown = self.dummy_less_full_crown(child);
-        let boundary = child_crown.included_iter().collect::<Vec<_>>();
-        if boundary.len() != 2 || self.flow(boundary[0]) == self.flow(boundary[1]) {
-            return false;
-        }
-        let reference = &self[self[&boundary[0]]];
-        let Ok(quark) = model.particle_by_id(reference.particle.particle()) else {
-            return false;
-        };
-        let mass = reference.mass_atom(model);
-        let flavour = quark.pdg_code.abs();
-        if mass.is_zero()
-            || !quark.is_spinor()
-            || quark.color.abs() != 3
-            || !(1..=6).contains(&flavour)
-        {
-            return false;
-        }
-        let is_quark = |edge: &crate::graph::Edge| {
-            edge.mass_atom(model) == mass
-                && model
-                    .particle_by_id(edge.particle.particle())
-                    .is_ok_and(|particle| {
-                        particle.is_spinor()
-                            && particle.color.abs() == 3
-                            && particle.pdg_code.abs() == flavour
-                    })
-        };
-        let is_gluon = |edge: &crate::graph::Edge| {
-            edge.mass_atom(model).is_zero()
-                && model
-                    .particle_by_id(edge.particle.particle())
-                    .is_ok_and(|particle| {
-                        particle.pdg_code == 21 && particle.is_vector() && particle.color == 8
-                    })
-        };
-        if !boundary.iter().all(|hedge| is_quark(&self[self[hedge]])) {
-            return false;
-        }
-        let parent_crown = self.dummy_less_full_crown(parent);
-        if parent_crown.included_iter().count() != 2
-            || !parent_crown
-                .included_iter()
-                .all(|hedge| is_gluon(&self[self[&hedge]]))
-        {
-            return false;
-        }
-        let child_edges = self.iter_edges_of(child).collect::<Vec<_>>();
-        if child_edges.len() != 2
-            || child_edges
-                .iter()
-                .filter(|(_, _, edge)| is_quark(edge.data))
-                .count()
-                != 1
-            || child_edges
-                .iter()
-                .filter(|(_, _, edge)| is_gluon(edge.data))
-                .count()
-                != 1
-        {
-            return false;
-        }
-        let cograph = parent.subtract(child);
-        let cograph_edges = self.iter_edges_of(&cograph).collect::<Vec<_>>();
-        if cograph_edges.len() != 3 || !cograph_edges.iter().all(|(_, _, edge)| is_quark(edge.data))
-        {
-            return false;
-        }
-        // Compare actual tensors in the source frame. Native and legacy
-        // propagators can differ only by compact slashes or dummy labels;
-        // the shared typed algebra certifies that normal-form equivalence.
-        let same_tensor = |expected: Atom, actual: &SymbolicTensor<IndexedStructure>| {
-            let certificate = (|| -> Result<bool> {
-                let expected =
-                    crate::graph::parse::NumeratorInterface::admit(expected.clone(), None)?
-                        .try_into_indexed()?;
-                let difference = expected.try_sub(actual)?;
-                Ok(simplify(&difference, &LorentzCtx::Conventional)?
-                    .coefficients_are_zero(spenso::shadowing::TensorCollectFilter::<0>::Tensors)?
-                    .is_true())
-            })();
-            if !certificate.as_ref().is_ok_and(|value| *value) {
-                debug_tags!(#uv, #integrated, #ward, #inspect;
-                    stage = "qcd_insertion_ward_tensor_certificate",
-                    graph = %self.name,
-                    result = ?certificate,
-                    file.expected = %expected.to_canonical_string(),
-                    file.actual = %actual.expression().to_canonical_string(),
-                    "Actual source tensor did not certify the minimal QCD Ward rule"
-                );
-            }
-            certificate.unwrap_or(false)
-        };
-        if !self.iter_nodes_of(parent).all(|(node, hedges, vertex)| {
-            let Some(rule) = vertex
-                .vertex_rule
-                .and_then(|id| model.vertex_rule_by_id(id).ok())
-            else {
-                return false;
-            };
-            if rule.particles.len() != 3 {
-                return false;
-            }
-            let position = |pdg| {
-                rule.particles
-                    .iter()
-                    .position(|id| {
-                        model
-                            .particle_by_id(*id)
-                            .is_ok_and(|particle| particle.pdg_code == pdg)
-                    })
-                    .map(|index| index + 1)
-            };
-            let (Some(anti), Some(fermion), Some(gluon)) =
-                (position(-flavour), position(flavour), position(21))
-            else {
-                return false;
-            };
-            let minimal_spin = function!(
-                UFO.gamma,
-                UFO.idx(gluon, 1),
-                UFO.idx(anti, 1),
-                UFO.idx(fermion, 1)
-            );
-            let minimal_color = function!(UFO.t, gluon, fermion, anti);
-            if rule.lorentz_structures.len() != 1
-                || !model
-                    .lorentz_structure_by_id(rule.lorentz_structures[0])
-                    .is_ok_and(|lorentz| lorentz.structure == minimal_spin)
-                || rule.color_structures != [minimal_color.clone()]
-                || rule.couplings.len() != 1
-                || rule.couplings[0].len() != 1
-            {
-                return false;
-            }
-            let Some(coupling) = rule.couplings[0][0].and_then(|id| model.coupling_by_id(id).ok())
-            else {
-                return false;
-            };
-            let Ok(node_label) = u16::try_from(node.0) else {
-                return false;
-            };
-            let mut hedges = hedges.collect::<Vec<_>>();
-            hedges.sort_by_key(|hedge| self.underlying[*hedge].ufo_order.value);
-            if hedges.len() != 3
-                || hedges.iter().enumerate().any(|(slot, hedge)| {
-                    usize::from(self.underlying[*hedge].ufo_order.value) != slot
-                })
-            {
-                return false;
-            }
-            let spin_slots = hedges
-                .iter()
-                .map(|hedge| {
-                    &self.underlying[*hedge]
-                        .num_indices
-                        .spin_indices
-                        .vertex_indices
-                })
-                .collect::<Vec<_>>();
-            let color_slots = hedges
-                .iter()
-                .map(|hedge| {
-                    &self.underlying[*hedge]
-                        .num_indices
-                        .color_indices
-                        .vertex_indices
-                })
-                .collect::<Vec<_>>();
-            let momenta = hedges
-                .iter()
-                .map(|hedge| (self.flow(*hedge), self[hedge]))
-                .collect::<Vec<_>>();
-            let Ok(spin) = UFO.reindex_spin(&spin_slots, &momenta, minimal_spin, |index| {
-                Aind::Vertex(node_label, index as u16)
-            }) else {
-                return false;
-            };
-            let Ok(color) = UFO.reindex_color(&color_slots, minimal_color, |index| {
-                Aind::Vertex(node_label, index as u16)
-            }) else {
-                return false;
-            };
-            same_tensor(
-                Atom::var(symbolica::symbol!(&format!("UFO::{}", coupling.name))) * color * spin,
-                &vertex.num.value,
-            )
-        }) {
-            return false;
-        }
-        self.iter_edges_of(parent).all(|(pair, edge_id, edge)| {
-            let HedgePair::Paired { source, sink } = pair else {
-                return false;
-            };
-            if edge
-                .data
-                .extra_data
-                .vakint_edge_power
-                .is_some_and(|power| power != 1)
-            {
-                return false;
-            }
-            let first = UFO.idx(1, 1);
-            let second = UFO.idx(2, 1);
-            let propagator = if is_quark(edge.data) {
-                let (left, right, sign) = if model
-                    .particle_by_id(edge.data.particle.particle())
-                    .unwrap()
-                    .pdg_code
-                    > 0
-                {
-                    (second, first, 1)
-                } else {
-                    (first, second, -1)
-                };
-                Atom::i()
-                    * (Atom::num(sign) * function!(UFO.pslash, &left, &right)
-                        + &mass * function!(UFO.identity, left, right))
-            } else if is_gluon(edge.data) {
-                -Atom::i() * function!(UFO.metric, first, second)
-            } else {
-                return false;
-            };
-            let spin_slots = [
-                &self.underlying[source]
-                    .num_indices
-                    .spin_indices
-                    .edge_indices,
-                &self.underlying[sink].num_indices.spin_indices.edge_indices,
-            ];
-            UFO.reindex_spin(
-                &spin_slots,
-                &[(Flow::Source, edge_id), (Flow::Sink, edge_id)],
-                propagator,
-                |index| Aind::Edge(edge_id.0 as u16, index as u16),
-            )
-            .is_ok_and(|spin| {
-                same_tensor(
-                    spin * self.underlying[source].color_kronekers(&self.underlying[sink]),
-                    &edge.data.num.value,
-                )
-            })
-        })
     }
 }
 
@@ -3481,8 +3212,10 @@ mod tests {
     use spenso::tensor_symbol;
     use symbolica::symbol;
 
+    use crate::graph::Graph;
     use crate::initialisation::test_initialise;
     use crate::numerator::AppliedFeynmanRule;
+    use crate::numerator::ufo::UFO;
     use crate::utils;
     use crate::utils::symbolica_ext::Q_I;
     use idenso::dirac::BMHV;

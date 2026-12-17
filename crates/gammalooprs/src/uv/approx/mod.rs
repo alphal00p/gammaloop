@@ -52,6 +52,7 @@ pub mod integrated;
 pub mod local_3d;
 pub mod local_4d;
 pub(crate) mod projected_4d;
+mod self_energy_insertion;
 
 pub trait Rooted {
     fn root() -> Self;

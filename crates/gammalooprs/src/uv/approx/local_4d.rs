@@ -3032,6 +3032,9 @@ fn t_raw<S: ForestNodeLike>(
         false,
         integrand,
     )?;
+    // A reinserted closed chiral trace leaves Levi-Civita tensors of rescaled
+    // momenta, which the series in t cannot reach until they are distributed.
+    let rescaled = rescaled.scalar_transform(distribute_levi_civita_vectors)?;
     debug_tags!(#uv,#integrated,#rescaled;
         log.res = rescaled.expression(),
         n_loops = active_loop_edges.len(),
@@ -3115,6 +3118,9 @@ fn tilde_t_raw<S: ForestNodeLike>(
     let rescaled =
         ctx.graph
             .uv_rescaled_with_loops(current.subgraph(), 0, lmb, lmb, true, integrand)?;
+    // A reinserted closed chiral trace leaves Levi-Civita tensors of rescaled
+    // momenta, which the series in t cannot reach until they are distributed.
+    let rescaled = rescaled.scalar_transform(distribute_levi_civita_vectors)?;
     tilde_taylor(rescaled, current.dod())
 }
 
@@ -3314,24 +3320,24 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
     }
     // A positive-degree MUV parent over OS needs a soft cograph rearrangement
     // of the child's on-shell remainder whose integral vanishes; that zero is
-    // derived only for the Ward-certified two-loop QCD insertion.
-    let ward_certified_muv_over_os = scheme == ApproximationType::MUV
-        && current.dod() == 2
+    // derived only for the Ward-certified degree-two QCD insertion and the
+    // parity-certified degree-one vector triangle.
+    let certified_muv_over_os = scheme == ApproximationType::MUV
+        && current.dod() > 0
         && given.renormalization_scheme() == ApproximationType::OS
         && given.dod() == 1
-        && ctx.graph.has_qcd_self_energy_insertion_ward_identity(
+        && ctx.graph.has_vanishing_on_shell_soft_rearrangement(
             ctx.model,
             current.subgraph(),
+            current.dod(),
             given.subgraph(),
         );
     if integrand.0.has_on_shell_ancestry
         && (scheme == ApproximationType::PolePart
-            || (scheme == ApproximationType::MUV
-                && current.dod() > 0
-                && !ward_certified_muv_over_os))
+            || (scheme == ApproximationType::MUV && current.dod() > 0 && !certified_muv_over_os))
     {
         return Err(eyre!(
-            "component {} cannot apply {scheme} to a completed OS refinement before its mixed soft and integrated policy is validated; a positive-degree MUV parent requires degree two and the canonical-QCD self-energy-insertion Ward certificate",
+            "component {} cannot apply {scheme} to a completed OS refinement before its mixed soft and integrated policy is validated; a positive-degree MUV parent requires degree two and the canonical-QCD self-energy-insertion Ward certificate, or degree one and the vector-triangle self-energy-insertion parity certificate",
             current.subgraph().string_label(),
         ));
     }
@@ -3565,7 +3571,7 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                         scheme_integrand = Some(finalize(vacuum)?);
                         on_shell_remainder = Some(finalize(on_shell.try_sub(&overlap)?)?);
                         (combined, provenance)
-                    } else if ward_certified_muv_over_os
+                    } else if certified_muv_over_os
                         && let Some(remainder) = &sector.on_shell_remainder
                     {
                         // Positive-degree MUV over the completed OS child
@@ -3574,13 +3580,14 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                         // cograph with the child loop fixed only on U_1, whose
                         // child coefficient is homogeneous in its loop and the
                         // vacuum mass; S supplies that limit for W. The
-                        // certified insertion integrates W to a multiple of the
-                        // identity, a mass-like insertion whose q^0 and q^1
-                        // soft jet vanishes, so S stays local and U - US is
-                        // the analytic input. U S[WY] = U[WY], since W starts
-                        // at second order, so that input is U of the vacuum
-                        // child X - W = -U_1 alone: pure MUV, with no fixed
-                        // point or velocity left for the vacuum integration.
+                        // Ward-certified bubble integrates W to a multiple of
+                        // the identity, a mass-like insertion whose q^0 and q^1
+                        // soft jet vanishes; the parity-certified triangle has
+                        // an S_0 jet odd in its loop momentum. In both, S stays
+                        // local and U - US is the analytic input. U S[WY] = U[WY],
+                        // since W starts at second order, so that input is U of
+                        // the vacuum child X - W = -U_1 alone: pure MUV, with no
+                        // fixed point or velocity left for the vacuum integration.
                         let ordinary = t_raw(&grown, ctx, current, given, &lmb)?;
                         let vacuum_child =
                             finalize(sector.atom.try_sub(remainder)?.multiply(co_graph.clone())?)?;
