@@ -1911,10 +1911,20 @@ impl Integrated<'_> {
         // Close every repeated index first: sandwiches contract in one step
         // without sorting the gammas around them. The canonical pass then
         // only orders the remaining open gammas, so the projected numerator
-        // keeps the normal form its cancellations rely on.
+        // keeps the normal form its cancellations rely on. A numerator
+        // without a spinor index, such as a closed trace, has no gamma left
+        // to order and skips that pass.
         let numerator =
             simplify_with_ordering(&numerator, &self.lorentz, GammaChainOrdering::RepeatedPairs)?;
-        let numerator = simplify(&numerator, &self.lorentz)?;
+        let spinor = Bispinor {}
+            .to_symbolic([W_.d_])
+            .get_symbol()
+            .expect("a spinor representation is a function");
+        let numerator = if numerator.expression().contains_symbol(spinor) {
+            simplify(&numerator, &self.lorentz)?
+        } else {
+            numerator
+        };
         // The BMHV algebra has closed every embedding of the loop momenta;
         // the barred current ports are now identified with their full ports.
         let numerator = self.lorentz.project_physical_ports(&numerator)?;
