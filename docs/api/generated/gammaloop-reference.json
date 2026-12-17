@@ -17819,6 +17819,14 @@
       "possible_values": []
     },
     {
+      "path": "cli.global.generation.threshold_subtraction.generate_observable_sector_variants",
+      "value_type": "boolean",
+      "description": "Emit the reduced-graph (`G^o_{K_b}`) threshold-counterterm variants required by\nobservable-sectored threshold subtraction. Requires `skip_thresholds_that_are_cuts =\nfalse`; the variants are evaluated only when `subtraction.observable_sectors` is enabled.",
+      "required": false,
+      "default": false,
+      "possible_values": []
+    },
+    {
       "path": "cli.global.generation.threshold_subtraction.skip_thresholds_that_are_cuts",
       "value_type": "boolean",
       "description": "Omit threshold counterterms whose E-surface coincides with a physical cut.",
@@ -19236,6 +19244,38 @@
       "description": "Make the compact sliver profile smooth at its support boundary.",
       "required": false,
       "default": false,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.observable_sectors.boundary_guard",
+      "value_type": "array | null",
+      "description": "The dimensionless boundary-distance band `[delta_0, delta_1]` over which a cut's sector\nmembership ramps from zero to one; `[0.005, 0.02]` when unset. `[0.0, 0.0]` restores\nsharp sector boundaries.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.observable_sectors.enabled",
+      "value_type": "boolean",
+      "description": "Weight the threshold counterterms of LU cross sections by observable sectors.",
+      "required": false,
+      "default": false,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.observable_sectors.multichannel_scale",
+      "value_type": "number | null",
+      "description": "The scale `Q` of the multichannel factors and of the boundary-guard shrink near IR\nneighbours; `E_cm` when unset.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.subtraction.observable_sectors.partition_observables",
+      "value_type": "array<string>",
+      "description": "Observables of `[observables]` whose common refinement, with the active global\nselectors, defines the sectors. When empty, every configured observable is used, and\nwithout observables the global selectors alone.",
+      "required": false,
+      "default": [],
       "possible_values": []
     },
     {

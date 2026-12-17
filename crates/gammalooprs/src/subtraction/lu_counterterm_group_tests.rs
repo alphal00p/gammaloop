@@ -842,6 +842,7 @@ fn shared_group_weights_preserve_foreign_cut_data_and_radial_derivatives() {
                 &mut EvaluationMetaData::new_empty(),
                 record_components,
                 Some(&shared),
+                None,
             )
             .unwrap()
     });

@@ -131,8 +131,9 @@ impl Default for GlobalSettings {
 
 pub mod global;
 pub use runtime::{
-    GeneralSettings, IntegratorSettings, ObservablesOutputSettings, RuntimeModelSettings,
-    SamplingSettings, StabilitySettings, SubtractionSettings, kinematic::KinematicsSettings,
+    GeneralSettings, IntegratorSettings, ObservableSectorSettings, ObservablesOutputSettings,
+    RuntimeModelSettings, SamplingSettings, StabilitySettings, SubtractionSettings,
+    kinematic::KinematicsSettings,
 };
 pub mod runtime;
 
@@ -143,7 +144,8 @@ mod tests {
     use crate::{
         momentum::{Dep, ExternalMomenta, Helicity},
         settings::{
-            GlobalSettings, RuntimeSettings, SamplingSettings, SubtractionSettings,
+            GlobalSettings, ObservableSectorSettings, RuntimeSettings, SamplingSettings,
+            SubtractionSettings,
             global::{GammaloopCompileOptions, GenerationSettings, ThresholdSubtractionSettings},
             runtime::{
                 DiscreteGraphSamplingSettings, DiscreteGraphSamplingType,
@@ -363,6 +365,43 @@ mod tests {
                 .unwrap()
                 .contains("tensor_network_contraction_order = \"intermediate_cost\"")
         );
+    }
+
+    #[test]
+    fn observable_sector_settings_roundtrip_with_and_without_show_defaults() {
+        let defaults = ObservableSectorSettings::default();
+        let configured = ObservableSectorSettings {
+            enabled: true,
+            multichannel_scale: Some(91.0),
+            partition_observables: vec!["top_cos".to_string()],
+            boundary_guard: Some([0.0, 0.0]),
+        };
+        for show_defaults in [false, true] {
+            let _guard = ShowDefaultsGuard::new(show_defaults);
+            for settings in [&defaults, &configured] {
+                let serialized = toml::to_string(settings).unwrap();
+                assert_eq!(
+                    &toml::from_str::<ObservableSectorSettings>(&serialized).unwrap(),
+                    settings,
+                    "{serialized}"
+                );
+            }
+            // Optional values have no TOML spelling, so defaults show the other two.
+            let serialized = toml::to_string(&defaults).unwrap();
+            assert_eq!(serialized.contains("enabled = false"), show_defaults);
+            assert_eq!(
+                serialized.contains("partition_observables = []"),
+                show_defaults
+            );
+            let json = serde_json::to_value(&defaults).unwrap();
+            let keys = json.as_object().unwrap().len();
+            assert_eq!(keys, if show_defaults { 4 } else { 0 });
+            assert_eq!(
+                serde_json::from_value::<ObservableSectorSettings>(json).unwrap(),
+                defaults
+            );
+        }
+        assert_eq!(defaults.resolved_boundary_guard(), [0.005, 0.02]);
     }
 
     #[test]

@@ -282,7 +282,8 @@ anchor = "pub(crate) struct HistogramGeometry(HistogramDomain);"
 # Reviewed 2026-12-16: discrete domains without fields are matched as empty struct variants; layout resolution is unchanged.
 # Reviewed 2026-12-15: the moments discrete domain spans bins 0 to n-1 of the quantity's moment basis; continuous lookup is unchanged.
 # Reviewed 2026-12-16: bins report normalized distances to their sharp edges; lookup is unchanged.
-digest = "6bc322d87ce77bd215d4dcd311f698088bbf3e1b"
+# Reviewed 2026-12-17: continuous bin edges also emit BoundaryDistanceDescriptor records alongside their normalized distances; lookup is unchanged.
+digest = "140be0dd8df085df3e64f3525a43f71d5a75f2df"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/definition.rs"
@@ -299,7 +300,8 @@ anchor = "pub struct EventClassifier<'event, Scalar: ObservableScalar> {"
 # Reviewed 2026-12-08: weight-independent classification shares the compiled histogram program and caches clustering per event.
 # Reviewed 2026-12-15: classification omits entries with a nonfinite coordinate or weight modifier and returns moment modifiers p_i(x) exactly as accumulation multiplies them.
 # Reviewed 2026-12-16: classify_with_margin and boundary_distances report every applicable sharp selector bound and bin edge; moment bins have none.
-digest = "d51f1f81cb8bc98adcdc67f18697e1ba84d2de81"
+# Reviewed 2026-12-17: classify_partition_with_margin classifies multiple observables jointly, deduplicating shared selectors and emitting BoundaryDistanceDescriptor records.
+digest = "fd21eb96578e8f7030caa64a98695bfc670cfbd0"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/independent/legacy.rs"
@@ -333,7 +335,8 @@ anchor = "pub(crate) struct HistogramObservable {"
 # Reviewed 2026-12-09: bin coordinates use the shared continuous lookup without the AFB endpoint case; cluster averaging is unchanged.
 # Reviewed 2026-12-15: per-draw bin sums and cluster means use Neumaier compensation at event precision and round once per bin, entries with nonfinite modifiers count as rejected, and moment histograms require entry_selection all.
 # Reviewed 2026-12-16: classification optionally records boundary distances; accumulation is unchanged.
-digest = "0a67a4c81c77776c9c2a71423b55d554d50e300a"
+# Reviewed 2026-12-17: partition classification deduplicates local selectors across observables, flags nonfinite coordinates, and attaches boundary descriptors; accumulation is unchanged.
+digest = "e392f5da9309fd6bb39960d4fae82e52567f75a4"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/quantities.rs"
@@ -342,7 +345,8 @@ anchor = "pub struct QuantityEvaluator {"
 # Reviewed 2026-12-09: CosTheta optionally selects its beam by PDG and replaces AFB; NaN ordering keys sort after valid entries.
 # Reviewed 2026-12-15: the moments computation fills discrete bin i with modifier p_i(x) for monomial, Legendre or exact explicit polynomial bases; scalar projections are unchanged. Unsupported degrees fail at compilation, and fill products avoid premature underflow and overflow.
 # Reviewed 2026-12-16: quantities expose their attainable value domain, which decides which thresholds are sharp.
-digest = "eb2b937107600bcb16ff56e478ef6537a0f4af18"
+# Reviewed 2026-12-17: object quantities track entry momentum sources and construct BoundaryQuantity descriptors for boundary-distance re-evaluation.
+digest = "08d056ec9c778a6fe4dc4bcd7b512c53c6e14383"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning_descriptor.rs"
@@ -411,7 +415,8 @@ symbol = "gammalooprs::observables::EventProcessingRuntime"
 anchor = "pub struct EventProcessingRuntime {"
 # Reviewed 2026-12-15: re-exports MomentBasisSettings; event processing is unchanged.
 # Reviewed 2026-12-16: native events of Quad and Arb evaluations are summed at their own precision; re-exports the classification margin.
-digest = "c309296e23274058b8f83c3e89107bfeeccb325f"
+# Reviewed 2026-12-17: re-exports BoundaryDistanceDescriptor, BoundaryQuantity, and PartitionClassification from feynkit-observables.
+digest = "24e25c2b7e2f9d6141dc2d17e5fa388f033b65bf"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/events.rs"
@@ -510,7 +515,8 @@ anchor = "struct GammaLoopAPI {"
 # Reviewed 2026-12-09: HistogramAccumulator.continuous accepts include_upper_edge and HistogramSnapshot exposes it; the API boundary is otherwise unchanged.
 # Reviewed 2026-12-16: add_sample and prepare_sample use the native events of the evaluation; signatures are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renders dotted Python names through RenderOptions::file().hide_namespace; the Python bindings are otherwise unchanged.
-digest = "704eb8c3f4f80aa0e9d9495e0b6cd4fdd3b40748"
+# Reviewed 2026-12-17: handles the ObservableSector threshold counterterm origin variant in metadata display; Python binding signatures are unchanged.
+digest = "203f01fb3b6ed5fd7b3aa1fc5138269eabd587c2"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/evaluate_samples.rs"

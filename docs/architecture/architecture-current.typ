@@ -1902,6 +1902,13 @@ bound, of the extent the quantity can reach beyond it. `boundary_distances` keep
 these distances without the minimum, counting a selector that is both global and local once.
 Edges that no value in the natural domain of the quantity can cross, such as `CosTheta` at ±1,
 do not count, and discrete binnings, including moment bins, have no margin.
+`classify_partition_with_margin` classifies one event by several observables at once. It counts
+the bounds of a selector once however many of them apply it, flags nonfinite coordinates, which
+belong to no cell, and describes every distance by a serial `BoundaryDistanceDescriptor`: the
+constituents, quantity, coordinate transformation, exact bound and scale, and side. A caller can
+thereby re-evaluate a distance in another number type. GammaLoop's observable sectors do so on
+hyper-dual momenta, on the jet of each cut's LU root, for the raised poles of threshold
+counterterms; the standalone crate knows neither.
 Committed receiving statistics, when present, are shared immutably across worker clones.
 Each pending moment family promotes independently to indexed storage at 75% occupancy of its
 configured slots, including when an incoming batch already reaches that occupancy. Promotion

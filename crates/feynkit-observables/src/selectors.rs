@@ -1,13 +1,16 @@
 //! Compiled event selectors shared by global and observable-specific cuts.
 
-use crate::classification::BoundaryMargin;
+use crate::boundaries::{BoundaryMargin, BoundaryQuantity};
 use crate::clustering_registry::{ClusteringHandle, CompiledClusteringRegistry};
 use crate::events::PreparedEvent;
 use crate::quantities;
-use crate::quantities::{ObservableCoordinateKind, ObservableDefinition, ValueDomain};
+use crate::quantities::{
+    EntrySource, ObservableCoordinateKind, ObservableDefinition, SourcedEntries, ValueDomain,
+};
 use crate::{
     EntrySelection, ObservableCoordinate, ObservableEntry, ObservableError, ObservableScalar,
-    QuantitiesSettings, Result, SelectorDefinitionSettings, SelectorReduction, SelectorSettings,
+    ObservableValueTransform, QuantitiesSettings, Result, SelectorDefinitionSettings,
+    SelectorReduction, SelectorSettings,
 };
 use numerica::domains::rational::Rational;
 use serde::Serialize;
@@ -98,11 +101,13 @@ impl SelectorCriterion {
     }
 
     /// Add the normalized distances of the selected entries to every sharp bound of a value
-    /// range. Discrete and count thresholds have no continuous boundary.
+    /// range, and flag a nonfinite coordinate of any entry, which the range cannot order.
+    /// Discrete and count thresholds have no continuous boundary.
     fn include_margin<Scalar: ObservableScalar>(
         &self,
-        entries: &[ObservableEntry<Scalar>],
+        evaluated: &SourcedEntries<Scalar>,
         domain: ValueDomain,
+        boundary_quantity: impl Fn(EntrySource) -> Option<BoundaryQuantity>,
         margin: &mut BoundaryMargin<Scalar>,
     ) {
         match self {
@@ -113,6 +118,12 @@ impl SelectorCriterion {
                 max,
                 ..
             } => {
+                if evaluated.entries.iter().any(|entry| {
+                    matches!(&entry.coordinate, ObservableCoordinate::Continuous(value)
+                        if !value.is_finite())
+                }) {
+                    margin.flag_nonfinite_coordinate();
+                }
                 let (min, max) = (min.as_ref(), max.as_ref());
                 // A minimum accepts the bound itself, which therefore belongs above it.
                 let sharp_min = min.filter(|min| domain.separates(min.to_f64(), false));
@@ -121,28 +132,30 @@ impl SelectorCriterion {
                     return;
                 }
                 let scale = Self::margin_scale(min, max, domain);
-                for entry in quantities::apply_entry_selection(entries, *selection, *entry_index) {
+                let selected = quantities::entry_selection_range(
+                    evaluated.entries.len(),
+                    *selection,
+                    *entry_index,
+                );
+                for (entry, source) in evaluated.entries[selected.clone()]
+                    .iter()
+                    .zip(&evaluated.sources[selected])
+                {
                     let ObservableCoordinate::Continuous(value) = &entry.coordinate else {
                         continue;
                     };
-                    if !value.is_finite() {
+                    let Some(quantity) = boundary_quantity(*source).filter(|_| value.is_finite())
+                    else {
                         continue;
-                    }
-                    let scale_scalar = value.from_rational(&scale);
-                    if scale_scalar.is_finite() {
-                        margin.include(sharp_min.into_iter().chain(sharp_max).map(|bound| {
-                            (value.clone() - value.from_rational(bound)).norm() / &scale_scalar
-                        }));
-                    } else {
-                        // A wide finite range such as [-1e308, 1e308] can overflow binary64
-                        // width `max - min`; halve numerator and denominator in exact rationals.
-                        let half = value.from_usize(2);
-                        let half_scale = value.from_rational(&(&scale / &Rational::from(2)));
-                        let half_value = value.clone() / &half;
-                        margin.include(sharp_min.into_iter().chain(sharp_max).map(|bound| {
-                            let half_bound = value.from_rational(&(bound / &Rational::from(2)));
-                            (half_value.clone() - half_bound).norm() / &half_scale
-                        }));
+                    };
+                    for bound in sharp_min.into_iter().chain(sharp_max) {
+                        margin.include(
+                            value,
+                            &quantity,
+                            ObservableValueTransform::Identity,
+                            bound.clone(),
+                            scale.clone(),
+                        );
                     }
                 }
             }
@@ -286,12 +299,17 @@ impl ConfiguredSelector {
         event: &PreparedEvent<'_, Scalar>,
         margin: &mut BoundaryMargin<Scalar>,
     ) -> bool {
-        let entries = self.definition.process_event(event);
+        let evaluated = self.definition.process_event_with_sources(event);
         let domain = self.definition.value_domain();
         for criterion in &self.criteria {
-            criterion.include_margin(&entries, domain, margin);
+            criterion.include_margin(
+                &evaluated,
+                domain,
+                |source| self.definition.boundary_quantity(event, source),
+                margin,
+            );
         }
-        self.passes_entries(&entries)
+        self.passes_entries(&evaluated.entries)
     }
 
     fn passes_entries<Scalar: ObservableScalar>(

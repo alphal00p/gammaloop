@@ -12,6 +12,7 @@ use std::result::Result as StdResult;
 type Result<Value> = StdResult<Value, ObservableError>;
 
 mod binning;
+mod boundaries;
 mod classification;
 pub mod clustering;
 mod clustering_registry;
@@ -40,7 +41,11 @@ mod transport;
 mod views;
 
 pub use binning::{CanonicalBinIndex, DisplayBinIndex, HistogramBinPosition};
-pub use classification::{EventClassifier, ObservableBinEntry, ObservableClassificationWithMargin};
+pub use boundaries::{BoundaryDistanceDescriptor, BoundaryQuantity};
+pub use classification::{
+    EventClassifier, ObservableBinEntry, ObservableClassificationWithMargin,
+    PartitionClassification,
+};
 pub use clustering::JetClustering;
 pub use correlations::{
     CenteredMoment, CovarianceMode, HistogramEstimator, HistogramStatisticalStatus,
