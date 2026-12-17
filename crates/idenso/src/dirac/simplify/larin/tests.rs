@@ -10,6 +10,7 @@ use crate::{bis, gamma, gamma5};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::{chain, trace};
 use std::collections::HashMap;
+use std::iter;
 use symbolica::atom::{AtomCore, FunctionBuilder, Symbol};
 use symbolica::symbol;
 
@@ -211,4 +212,59 @@ fn a_weighted_pseudoscalar_in_an_open_word_lowers_with_its_coefficient() {
         canon(reduce(chain(&weight * &current))),
         canon(weight * reduce(chain(current)))
     );
+}
+
+/// The direct antisymmetrized trace of an axial current agrees with its
+/// explicit lowering `epsilon(mu, a, b, c) Tr(a b c X) / 6` in `D` dimensions,
+/// for words of three, five and seven gammas with free indices, repeated
+/// internal indices, repeated momenta and the current's own index.
+#[test]
+fn direct_axial_current_traces_match_the_explicit_lowering() {
+    test_support::test_initialize();
+    let vector = |label| {
+        FunctionBuilder::new(SPENSO_TAG.rank_one_tensor_symbol(label))
+            .add_arg(Minkowski {}.new_rep(name("D")).to_symbolic([]))
+            .finish()
+    };
+    let [p, q] = ["larin_test::p", "larin_test::q"].map(vector);
+    let [mu, nu, rho, sigma, kappa, lambda, tau] =
+        ["mu", "nu", "rho", "sigma", "kappa", "lambda", "tau"].map(slot);
+    let current = FunctionBuilder::new(LARIN.axial)
+        .add_arg(Atom::var(SPENSO_TAG.chain_in))
+        .add_arg(Atom::var(SPENSO_TAG.chain_out))
+        .add_arg(&mu)
+        .finish();
+    let words: [Vec<&Atom>; 9] = [
+        vec![&nu, &rho, &sigma],
+        vec![&p, &rho, &q],
+        vec![&nu, &rho, &sigma, &kappa, &lambda],
+        vec![&rho, &nu, &rho, &sigma, &kappa],
+        vec![&p, &nu, &p, &q, &sigma],
+        vec![&mu, &nu, &rho, &sigma, &kappa],
+        vec![&nu, &rho, &sigma, &kappa, &lambda, &tau, &p],
+        vec![&rho, &p, &sigma, &q, &rho, &sigma, &nu],
+        vec![&kappa, &p, &q, &kappa, &p, &q, &mu],
+    ];
+    let dummies = ["a", "b", "c"].map(slot);
+    let canonical = |expression: Atom| {
+        SymbolicTensor::infer(expression.expand())
+            .unwrap()
+            .canonize()
+            .unwrap()
+            .into_expression()
+            .expand()
+    };
+    for word in words {
+        let direct = trace!(bis!(4); iter::once(current.clone())
+            .chain(word.iter().map(|&index| gamma!(index))));
+        let lowered = epsilon::epsilon(iter::once(&mu).chain(&dummies))
+            * trace!(bis!(4); dummies.iter().chain(word.iter().copied()).map(|index| gamma!(index)))
+            / 6;
+        let direct = canonical(reduce(direct));
+        assert_eq!(
+            canonical(direct.clone() - reduce(lowered)),
+            Atom::Zero,
+            "Tr(J {word:?}): {direct}"
+        );
+    }
 }

@@ -225,6 +225,7 @@ impl Larin {
         }
         let mut dimension = None;
         let mut insertion = None;
+        let mut insertions = 0_usize;
         for (position, &factor) in factors.iter().enumerate() {
             if let AtomView::Fun(matrix) = factor
                 && let Some((DiracWord::Chain(start, end), next, external)) = Self::marker(matrix)
@@ -237,6 +238,7 @@ impl Larin {
                     return None;
                 }
                 insertion.get_or_insert((position, None, external));
+                insertions += 1;
                 continue;
             }
             let next = match DiracFactor::parse(factor) {
@@ -244,14 +246,17 @@ impl Larin {
                 DiracFactor::Gamma0(_) => Dimension::Concrete(4),
                 DiracFactor::Gamma5(_) => {
                     insertion.get_or_insert((position, None, None));
+                    insertions += 1;
                     continue;
                 }
                 DiracFactor::ProjectorPlus(_) => {
                     insertion.get_or_insert((position, Some(1), None));
+                    insertions += 1;
                     continue;
                 }
                 DiracFactor::ProjectorMinus(_) => {
                     insertion.get_or_insert((position, Some(-1), None));
+                    insertions += 1;
                     continue;
                 }
                 _ => return None,
@@ -264,9 +269,15 @@ impl Larin {
             }
         }
         let (position, projector_sign, external) = insertion?;
-        let (weight, grades) = Self::insertion(dimension?, external, dummies);
         let before = &factors[..position];
         let after = &factors[position + 1..];
+        if let (DiracWord::Trace(_), Some(current), None, 1) =
+            (word, external, projector_sign, insertions)
+            && let Some(trace) = Self::axial_current_trace(word, current, after, before)
+        {
+            return Some(trace);
+        }
+        let (weight, grades) = Self::insertion(dimension?, external, dummies);
         let axial = weight
             * word.build(
                 before
@@ -282,6 +293,64 @@ impl Larin {
         } else {
             axial
         })
+    }
+
+    /// Close the trace `Tr(J^mu x_1 ... x_n)` of one axial current and
+    /// ordinary gammas, cyclically read from the current, without allocating
+    /// its three dummy indices. In every dimension a trace is the signed sum
+    /// over the metric pairings of its gammas. Contracted with the
+    /// antisymmetric `epsilon(mu, a, b, c)`, a pairing survives only if it pairs
+    /// `a`, `b` and `c` with three distinct gammas `x_i`, `x_j`, `x_k`; the six
+    /// assignments contribute equally, so, with zero-based positions,
+    /// `epsilon(mu, a, b, c) / 6 Tr(a b c X)
+    ///   = sum_{i<j<k} (-1)^(i+j+k) epsilon(mu, x_i, x_j, x_k) Tr(X without x_i, x_j, x_k)`.
+    /// An epsilon with two equal arguments vanishes and is skipped. Returns
+    /// `None` when a factor is not an ordinary gamma.
+    fn axial_current_trace(
+        word: DiracWord<'_>,
+        current: AtomView<'_>,
+        after: &[AtomView<'_>],
+        before: &[AtomView<'_>],
+    ) -> Option<Atom> {
+        let factors = after.iter().chain(before).copied().collect::<Vec<_>>();
+        let indices = factors
+            .iter()
+            .map(|&factor| match DiracFactor::parse(factor) {
+                DiracFactor::Gamma { mink_index, .. } => Some(mink_index),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let n = indices.len();
+        // Three gammas of the current and an even word have an odd trace.
+        if n % 2 == 0 {
+            return Some(Atom::Zero);
+        }
+        let mut terms = Vec::new();
+        for i in 0..n {
+            if indices[i] == current {
+                continue;
+            }
+            for j in i + 1..n {
+                if indices[j] == current || indices[j] == indices[i] {
+                    continue;
+                }
+                for k in j + 1..n {
+                    if [current, indices[i], indices[j]].contains(&indices[k]) {
+                        continue;
+                    }
+                    let rest = factors
+                        .iter()
+                        .enumerate()
+                        .filter(|&(position, _)| ![i, j, k].contains(&position))
+                        .map(|(_, factor)| factor.to_owned())
+                        .collect();
+                    let term = epsilon::epsilon([current, indices[i], indices[j], indices[k]])
+                        * word.build(rest);
+                    terms.push(if (i + j + k) % 2 == 0 { term } else { -term });
+                }
+            }
+        }
+        Some(Atom::add_many(terms))
     }
 }
 
