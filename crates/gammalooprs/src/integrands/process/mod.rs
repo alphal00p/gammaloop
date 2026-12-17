@@ -92,6 +92,7 @@ pub use sampling::{
 
 pub mod evaluators;
 pub use evaluators::ActiveF64Backend;
+use evaluators::lane_batch::LaneBatchScope;
 pub use evaluators::{GenericEvaluator, GenericEvaluatorFloat};
 
 pub mod param_builder;
@@ -4219,6 +4220,30 @@ fn evaluate_all_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
         .iter()
         .position(Rotation::is_identity)
         .unwrap_or(0);
+    // Evaluate the compiled programs of all rotations and channels four points
+    // per call. Higher precisions evaluate one point at a time.
+    let points = gammaloop_samples
+        .iter()
+        .flat_map(|sample| &sample.groups)
+        .map(|(_, rows)| rows.len())
+        .sum::<usize>();
+    let _lane_batch = (T::sampling_precision() == SamplingPrecision::Double
+        && points > 1
+        && matches!(target, EvaluationTarget::Physical(_)))
+    .then(LaneBatchScope::open)
+    .flatten()
+    .inspect(|scope| {
+        scope.record(|| {
+            record_lane_batch(
+                integrand,
+                target,
+                &gammaloop_samples,
+                &rotations,
+                canonical_sample,
+                representation,
+            );
+        });
+    });
     let mut evaluation_results: Vec<GraphEvaluationResult<T>> =
         Vec::with_capacity(gammaloop_samples.len());
     for (gammaloop_sample, rotation) in gammaloop_samples.iter().zip(rotations.iter()) {
@@ -4254,6 +4279,60 @@ fn evaluate_all_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
     };
 
     Ok((evaluation_results, primary_rotation_index, rotated_results))
+}
+
+/// Recording pass of a [`LaneBatchScope`]: walk every graph term which the
+/// evaluation of `samples` will meet, so that its compiled programs remember
+/// their arguments. Terms are walked in the order of the evaluation, which
+/// fills caches keyed by sample, such as that of polarizations, in the order
+/// they expect. The results are discarded, and neither events nor timings are
+/// kept.
+fn record_lane_batch<T: FloatLike, I: ProcessIntegrandImpl>(
+    integrand: &mut I,
+    target: EvaluationTarget<'_>,
+    samples: &[GammaLoopSample<T>],
+    rotations: &[Rotation],
+    canonical_sample: Option<&GammaLoopSample<ArbPrec>>,
+    representation: RepresentationMode,
+) {
+    let event_processing_runtime = integrand.take_event_processing_runtime();
+    let settings = integrand.get_settings().clone();
+    let mut evaluation_metadata = EvaluationMetaData::new_empty();
+    let terms = samples
+        .iter()
+        .zip(rotations)
+        .flat_map(|(sample, rotation)| {
+            sample
+                .groups
+                .iter()
+                .enumerate()
+                .flat_map(move |(group_index, (_, rows))| {
+                    rows.iter()
+                        .enumerate()
+                        .map(move |(row_index, row)| (rotation, group_index, row_index, row))
+                })
+        });
+    for (rotation, group_index, row_index, row) in terms {
+        let mut context = EvaluationContext {
+            representation,
+            target,
+            settings: &settings,
+            rotation,
+            evaluation_metadata: &mut evaluation_metadata,
+        };
+        let canonical_row = canonical_sample.map(|sample| &sample.groups[group_index].1[row_index]);
+        // A term which fails here leaves its programs to evaluate one point per call.
+        let _ = evaluate_graph_term(
+            integrand,
+            row.graph_id,
+            &row.sample,
+            &mut context,
+            row.channel_id
+                .map(|id| (id, row.prepared_lu_hosts.as_slice())),
+            canonical_row,
+        );
+    }
+    integrand.restore_event_processing_runtime(event_processing_runtime);
 }
 
 struct StabilityEvaluationContext<'a, 'm> {

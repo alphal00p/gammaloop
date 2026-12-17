@@ -7570,7 +7570,20 @@ impl GenericEvaluatorFloat for f64 {
     ) -> impl FnMut(&[Complex<F<Self>>]) -> Vec<DualOrNot<Complex<F<Self>>>> {
         |params: &[Complex<F<f64>>]| {
             let mut out = vec![Complex::default(); generic_evaluator.compute_out_size()];
-            match generic_evaluator.active_f64_backend() {
+            let backend = generic_evaluator.active_f64_backend();
+            // A lane batch scope records this call, or serves it together with
+            // recorded calls. Recording returns zeros for every compiled program.
+            let intercepted = match generic_evaluator.batch_f64.as_mut() {
+                Some(kernel) if backend == ActiveF64Backend::Assembly => unsafe {
+                    kernel.intercept(
+                        mem::transmute::<&[Complex<F<f64>>], &[Complex<f64>]>(params),
+                        mem::transmute::<&mut [Complex<F<f64>>], &mut [Complex<f64>]>(&mut out),
+                    )
+                },
+                _ => lane_batch::is_recording(),
+            };
+            match backend {
+                _ if intercepted => {}
                 ActiveF64Backend::Eager => {
                     generic_evaluator.f64_eager.evaluate(params, &mut out);
                 }
