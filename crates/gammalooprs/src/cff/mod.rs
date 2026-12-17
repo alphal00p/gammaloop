@@ -913,9 +913,7 @@ impl Graph {
                 Ok(self
                     .automatic_numerator_energy_degree_bounds_in_atoms_excluding_with_min_degree(
                         [&numerator],
-                        self.iter_edges_of(&self.initial_state_cut)
-                            .chain(self.iter_edges_of(&self.tree_edges))
-                            .map(|(_, edge, _)| edge),
+                        self.iter_external_energy_edges(),
                         1,
                     )?)
             },
@@ -1552,9 +1550,15 @@ impl Graph {
             options.representation,
             &self.get_raised_edge_groups(),
             || {
-                if options.energy_degree_bounds.is_some() || !source_energy_degree_bounds.is_empty()
-                {
+                // Generated source bounds take precedence. A builder that
+                // leaves them empty, such as direct LTD generation, has not
+                // certified energy independence, so explicit caller bounds
+                // still define the numerator jet degree.
+                if !source_energy_degree_bounds.is_empty() {
                     return Ok(source_energy_degree_bounds.clone());
+                }
+                if let Some(bounds) = &options.energy_degree_bounds {
+                    return Ok(bounds.clone());
                 }
                 let numerator = analysis_numerator.ok_or(
                 three_dimensional_reps::generation::GenerationError::LtdResidueRequiresEnergyBounds,
@@ -1562,9 +1566,7 @@ impl Graph {
                 Ok(self
                     .automatic_numerator_energy_degree_bounds_in_atoms_excluding_with_min_degree(
                         [numerator],
-                        self.iter_edges_of(&self.initial_state_cut)
-                            .chain(self.iter_edges_of(&self.tree_edges))
-                            .map(|(_, edge, _)| edge),
+                        self.iter_external_energy_edges(),
                         1,
                     )?)
             },
@@ -3397,6 +3399,262 @@ mod tests {
             assert_eq!(
                 compared_poles, 2,
                 "a bubble has both signed two-particle poles"
+            );
+        }
+        Ok(())
+    }
+
+    /// A raised LTD residue may differentiate along the initial-state energy.
+    /// That edge carries external data excluded from the energy-degree bounds,
+    /// so its numerator momentum must not follow the sampled stencil shifts.
+    #[test]
+    fn ltd_raised_lu_cut_keeps_initial_state_numerator_energy_external() -> Result<()> {
+        test_initialise()?;
+        let mut graph: Graph = dot!(digraph ltd_raised_forward_scattering {
+            graph [projector="1"]
+            edge [num=1 mass=1]
+            node [num=1]
+
+            v3 -> v1 [particle=H id=0 is_cut=0]
+            v1 -> v2 [particle=H id=1 lmb_id=0]
+            v2 -> v3 [particle=H id=2]
+            v1 -> v3 [particle=H id=3]
+        })?;
+        let initial_edge = graph
+            .get_edges_in_initial_state_cut()
+            .into_iter()
+            .exactly_one()
+            .expect("the forward-scattering graph has one initial-state edge");
+        // Edge 3 carries the initial-state energy, so it sets the stencil degree.
+        let numerator =
+            GS.emr_mom(initial_edge, GS.cind(0)).pow(2) * GS.emr_mom(EdgeIndex(3), GS.cind(0));
+        let mut options = graph.denominator_only_cff_3d_expression_options();
+        options.energy_degree_bounds = Some(
+            graph.automatic_numerator_energy_degree_bounds_in_atoms_excluding_with_min_degree(
+                [&numerator],
+                graph.iter_external_energy_edges(),
+                1,
+            )?,
+        );
+        let canonization = graph.get_esurface_canonization(&graph.loop_momentum_basis);
+        let production = graph.generate_3d_expression_for_integrand(
+            &[],
+            &canonization,
+            &options,
+            Some(&numerator),
+        )?;
+        let lu_cut = graph
+            .determine_raised_esurfaces_from_expression(&production.expression)
+            .raised_groups
+            .into_iter()
+            .find(|group| {
+                group.max_occurence > 1
+                    && group.esurface_ids.iter().any(|esurface_id| {
+                        !production.expression.surfaces.esurface_cache[*esurface_id]
+                            .external_shift
+                            .is_empty()
+                    })
+            })
+            .expect("the forward-scattering CFF contains a raised physical LU surface");
+        let physical =
+            production.expression.surfaces.esurface_cache[lu_cut.esurface_ids[0]].clone();
+        let mut cutset = CutSet::empty(graph.n_hedges());
+        cutset.residue_selector.lu = Some(crate::graph::cuts::LuCutSelection {
+            raised_group: lu_cut.clone(),
+            cut_edge_alternatives: lu_cut
+                .esurface_ids
+                .iter()
+                .map(|esurface_id| {
+                    production.expression.surfaces.esurface_cache[*esurface_id]
+                        .energies
+                        .clone()
+                })
+                .collect(),
+        });
+
+        // Evaluate each Laurent coefficient on the selected surface, where the
+        // two equal-momentum edges of the raised chain share one on-shell energy.
+        let (external, sign) = physical.external_shift[0];
+        let on_surface_external = -physical
+            .energies
+            .iter()
+            .map(|edge| GS.ose(*edge))
+            .chain(physical.external_shift.iter().skip(1).map(|(edge, sign)| {
+                Atom::num(*sign) * crate::utils::external_energy_atom_from_index(*edge)
+            }))
+            .fold(Atom::Zero, |sum, term| sum + term)
+            / Atom::num(sign);
+        let on_surface = |value: Atom| {
+            value
+                .replace(crate::utils::external_energy_atom_from_index(external))
+                .with(on_surface_external.clone())
+                .replace(GS.ose(EdgeIndex(2)))
+                .with(GS.ose(EdgeIndex(1)))
+        };
+        let contract: SuBitGraph = graph.empty_subgraph();
+        let mut coefficients = Vec::new();
+        for representation in [
+            three_dimensional_reps::RepresentationMode::Cff,
+            three_dimensional_reps::RepresentationMode::Ltd,
+        ] {
+            let options = Generate3DExpressionOptions {
+                representation,
+                ..options.clone()
+            };
+            let cff = graph.cff(
+                &contract,
+                &cutset,
+                &OrientationPattern::default(),
+                &options,
+                Some(&numerator),
+            )?;
+            coefficients.push(
+                cff.terms
+                    .iter()
+                    .map(|(index, term)| {
+                        let value = term.orientations.iter().fold(Atom::Zero, |sum, term| {
+                            sum + &term.expression
+                                * numerator.replace_multiple(
+                                    term.orientation.energy_replacements_gs(&graph),
+                                )
+                        }) * Atom::num(cff.production_prefactor_factor());
+                        (*index, on_surface(value))
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+            );
+        }
+        let [cff, ltd] = <[_; 2]>::try_from(coefficients).expect("two representations");
+        assert_eq!(
+            cff.keys().collect::<Vec<_>>(),
+            ltd.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            ltd.keys().any(|index| index.lu_cut_order == Some(2)),
+            "the LU cut must be a raised pole"
+        );
+        let scale = Atom::var(GS.numerator_sampling_scale);
+        for (index, ltd_value) in &ltd {
+            let unit_scale = ltd_value.replace(scale.clone()).with(Atom::num(1));
+            let large_scale = ltd_value.replace(scale.clone()).with(Atom::num(10));
+            assert!(
+                (&large_scale - &unit_scale).together().is_zero(),
+                "LTD residue {index:?} depends on the numerator sampling scale: {}",
+                (large_scale - &unit_scale).together()
+            );
+            assert!(
+                (&unit_scale - &cff[index]).together().is_zero(),
+                "LTD and CFF residues differ at {index:?}: {}",
+                (unit_scale - &cff[index]).together()
+            );
+        }
+        Ok(())
+    }
+
+    /// Empty generated source bounds do not certify energy independence. Raised
+    /// LTD residues must then use the caller's explicit bounds.
+    #[test]
+    fn raised_ltd_residue_uses_explicit_bounds_without_source_bounds() -> Result<()> {
+        test_initialise()?;
+        let mut graph: Graph = dot!(digraph raised_ltd_explicit_bounds {
+            graph [projector="1"]
+            edge [num=1 mass=1]
+            node [num=1]
+            incoming [style=invis]
+            outgoing [style=invis]
+
+            incoming -> v1 [particle=H id=0]
+            v1 -> v2 [particle=H id=1 lmb_id=0]
+            v2 -> v3 [particle=H id=2]
+            v1 -> v3 [particle=H id=3]
+            v3 -> outgoing [particle=H id=4]
+        })?;
+        // Edge 3 carries the external energy along which the LU residue is sampled.
+        let numerator = GS.emr_mom(EdgeIndex(3), GS.cind(0)).pow(2);
+        let options = Generate3DExpressionOptions {
+            representation: three_dimensional_reps::RepresentationMode::Ltd,
+            energy_degree_bounds: Some(vec![(3, 2)]),
+            ..graph.denominator_only_cff_3d_expression_options()
+        };
+        let canonization = graph.get_esurface_canonization(&graph.loop_momentum_basis);
+        let generated = graph.generate_3d_expression_for_integrand(
+            &[],
+            &canonization,
+            &options,
+            Some(&numerator),
+        )?;
+        assert_eq!(generated.source_energy_degree_bounds, vec![(3, 2)]);
+        let lu_cut = graph
+            .determine_raised_esurfaces_from_expression(&generated.expression)
+            .raised_groups
+            .into_iter()
+            .find(|group| {
+                group.max_occurence > 1
+                    && group.esurface_ids.iter().any(|esurface_id| {
+                        !generated.expression.surfaces.esurface_cache[*esurface_id]
+                            .external_shift
+                            .is_empty()
+                    })
+            })
+            .expect("the LTD expression contains a raised physical LU surface");
+        let mut cutset = CutSet::empty(graph.n_hedges());
+        cutset.residue_selector.lu = Some(crate::graph::cuts::LuCutSelection {
+            raised_group: lu_cut.clone(),
+            cut_edge_alternatives: lu_cut
+                .esurface_ids
+                .iter()
+                .map(|esurface_id| {
+                    generated.expression.surfaces.esurface_cache[*esurface_id]
+                        .energies
+                        .clone()
+                })
+                .collect(),
+        });
+        // Direct LTD generation returns no source bounds of its own.
+        let mut unbounded_source = generated.clone();
+        unbounded_source.source_energy_degree_bounds.clear();
+        let contract: SuBitGraph = graph.empty_subgraph();
+        let residues = [generated, unbounded_source]
+            .map(|generated| {
+                // Without an analysis numerator, the residue can only use the
+                // source or explicit bounds.
+                let cff = graph.cff_from_generated_expression(
+                    generated,
+                    &contract,
+                    &cutset,
+                    &OrientationPattern::default(),
+                    &options,
+                    None,
+                )?;
+                Ok(cff
+                    .terms
+                    .iter()
+                    .map(|(index, term)| {
+                        let value = term.orientations.iter().fold(Atom::Zero, |sum, term| {
+                            sum + &term.expression
+                                * numerator.replace_multiple(
+                                    term.orientation.energy_replacements_gs(&graph),
+                                )
+                        }) * Atom::num(cff.production_prefactor_factor());
+                        (*index, value)
+                    })
+                    .collect::<BTreeMap<_, _>>())
+            })
+            .into_iter()
+            .collect::<Result<Vec<_>>>()?;
+        assert!(
+            residues[0]
+                .keys()
+                .any(|index| index.lu_cut_order == Some(2)),
+            "the LU cut must be a raised pole"
+        );
+        assert_eq!(
+            residues[0].keys().collect::<Vec<_>>(),
+            residues[1].keys().collect::<Vec<_>>()
+        );
+        for (index, reference) in &residues[0] {
+            assert!(
+                (reference - &residues[1][index]).together().is_zero(),
+                "explicit bounds must define the numerator jet at {index:?}"
             );
         }
         Ok(())

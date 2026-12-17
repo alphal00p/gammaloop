@@ -1308,10 +1308,6 @@ impl Graph {
         numerator_sampling_scale: NumeratorSamplingScaleMode,
     ) -> Result<Generate3DExpressionOptions> {
         let numerator = self.production_numerator_atom_for_full_3d_expression();
-        let cff_external_edges = self
-            .iter_edges_of(&self.initial_state_cut)
-            .chain(self.iter_edges_of(&self.tree_edges))
-            .map(|(_, edge_id, _)| edge_id);
         // Analyze the factorized numerator compositionally while keeping every
         // active energy degree attached to its EMR source edge. Initial-cut
         // aliases and structural bridges stay in their separately projected
@@ -1321,7 +1317,7 @@ impl Graph {
         let energy_degree_bounds = self
             .automatic_numerator_energy_degree_bounds_in_atoms_excluding_with_min_degree(
                 [&numerator],
-                cff_external_edges,
+                self.iter_external_energy_edges(),
                 1,
             )?;
         debug!(

@@ -1603,33 +1603,30 @@ fn exact_localization_maps_finite_ct_instead_of_leaving_it_unmapped() -> Result<
         .expression
         .orientations;
     let (orientation_id, finite_ct, mapped_finite_ct) = production
-            .iter_enumerated()
-            .flat_map(|(orientation_id, orientation)| {
-                orientation
-                    .edge_energy_map
-                    .iter()
-                    .enumerate()
-                    .filter(|(edge, energy)| {
-                        contract_edges.contains(&EdgeIndex(*edge))
-                            && !energy.external_terms.is_empty()
-                    })
-                    .map(move |(edge, _)| (orientation_id, orientation, EdgeIndex(edge)))
-            })
-            .find_map(|(orientation_id, orientation, edge)| {
-                let finite_ct = GS.emr_mom(edge, GS.cind(0));
-                let replacements = orientation.energy_replacements_gs(&graph);
-                let mapped_finite_ct = finite_ct.replace_multiple(&replacements);
-                (mapped_finite_ct != finite_ct).then_some((
-                    orientation_id,
-                    finite_ct,
-                    mapped_finite_ct,
-                ))
-            })
-            .ok_or_else(|| {
-                eyre!(
-                    "the finite-CT fixture must contain a contracted affine map that changes an edge energy"
-                )
-            })?;
+        .iter_enumerated()
+        .flat_map(|(orientation_id, orientation)| {
+            orientation
+                .edge_energy_map
+                .iter()
+                .enumerate()
+                // Contracted tree bridges keep their external energies
+                // unmapped, so the finite CT probes a loop-edge energy.
+                .filter(|(edge, energy)| {
+                    !contract_edges.contains(&EdgeIndex(*edge)) && !energy.internal_terms.is_empty()
+                })
+                .map(move |(edge, _)| (orientation_id, orientation, EdgeIndex(edge)))
+        })
+        .find_map(|(orientation_id, orientation, edge)| {
+            let finite_ct = GS.emr_mom(edge, GS.cind(0));
+            let replacements = orientation.energy_replacements_gs(&graph);
+            let mapped_finite_ct = finite_ct.replace_multiple(&replacements);
+            (mapped_finite_ct != finite_ct).then_some((orientation_id, finite_ct, mapped_finite_ct))
+        })
+        .ok_or_else(|| {
+            eyre!(
+                "the finite-CT fixture must contain an affine map that changes a loop-edge energy"
+            )
+        })?;
     let pattern =
         OrientationPattern::from_orientation(&production[orientation_id].data.orientation);
     let cutset = CutSet::empty(graph.n_hedges());
