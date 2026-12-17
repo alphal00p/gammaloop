@@ -1,5 +1,6 @@
 """Structural results display natively in notebooks, without manual drawing selectors."""
 
+import re
 import unittest
 from html.parser import HTMLParser
 
@@ -10,6 +11,7 @@ SOURCE_PAINT = "#2563eb"
 TARGET_PAINT = "#0f766e"
 CUT_PAINT = "#dc2626"
 VOID_ELEMENTS = {"br", "hr", "img", "input", "meta", "link", "col", "wbr"}
+EMBEDDED_ASSETS = re.compile(r"<(style|script)\b[^>]*>.*?</\1>", re.DOTALL)
 
 
 class _BalancedHtml(HTMLParser):
@@ -34,7 +36,12 @@ class _BalancedHtml(HTMLParser):
 
 
 def svg(view):
-    return external_metrics_snapshot(view).to_svg()
+    """Return the drawn markup without the embedded stylesheets and interaction script.
+
+    The interaction assets name the palette's cut and selection colors, so paint
+    checks only inspect drawn elements.
+    """
+    return EMBEDDED_ASSETS.sub("", external_metrics_snapshot(view).to_svg())
 
 
 class NotebookDisplayTests(unittest.TestCase):

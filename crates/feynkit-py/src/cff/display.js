@@ -1,4 +1,43 @@
 (() => {
+  const ns = "http://www.w3.org/2000/svg";
+  // Orientation arrowheads: notched chevrons centered on the edge midpoint,
+  // pointing along +x before rotation. Family previews draw larger ones.
+  const ARROW = "M -2.9 -2.6 L 2.6 0 L -2.9 2.6 L -1.7 0 Z";
+  const MINI_ARROW = "M -6.2 -5 L 4.6 0 L -6.2 5 L -3.9 0 Z";
+  // Presentation inlined into exported SVGs, which leave the notebook stylesheet.
+  const EXPORTED = [
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "stroke",
+    "stroke-width",
+    "stroke-opacity",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-dasharray",
+    "paint-order",
+    "opacity",
+    "color",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+  ];
+  const element = (name, attrs = {}) => {
+    const el = document.createElementNS(ns, name);
+    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+    return el;
+  };
+  // Linnet writes absolute path coordinates: "M x y C x y x y x y ...".
+  const coordinates = (d) => {
+    const values = (d.match(/-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || []).map(
+      Number,
+    );
+    const points = [];
+    for (let i = 0; i + 1 < values.length; i += 2)
+      points.push([values[i], values[i + 1]]);
+    return points;
+  };
   const start = (root) => {
     if (root.dataset.ready) return;
     if (!root.querySelector("[data-drawing]")?.content.querySelector("svg")) return;
@@ -70,9 +109,7 @@
         }
       return palette;
     }
-    const ns = "http://www.w3.org/2000/svg";
     const instance = "cff-" + Math.random().toString(36).slice(2);
-    let serial = 0;
     const eta = (id) =>
       `${data.surfaces[id].kind === "h" ? "H" : "η"}<sub>${data.surfaces[id].index}</sub>`;
     const factorTrees = new Map();
@@ -124,43 +161,256 @@
         ? `var(--hs-${slot})`
         : `light-dark(hsl(${(slot * 137.508) % 360} 55% 38%),hsl(${(slot * 137.508) % 360} 65% 73%))`;
     };
-    function element(name, attrs) {
-      const el = document.createElementNS(ns, name);
-      Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
-      return el;
-    }
-    function offsetPath(path, offset) {
-      const length = path.getTotalLength(),
-        points = [];
-      for (let i = 0; i <= 24; i++) {
-        const t = (length * i) / 24,
-          a = path.getPointAtLength(Math.max(0, t - 0.2)),
-          b = path.getPointAtLength(Math.min(length, t + 0.2));
-        const p = path.getPointAtLength(t),
-          dx = b.x - a.x,
-          dy = b.y - a.y,
-          n = Math.hypot(dx, dy) || 1;
-        points.push(
-          `${(p.x - (dy * offset) / n).toFixed(2)},${(p.y + (dx * offset) / n).toFixed(2)}`,
-        );
-      }
-      return "M" + points.join(" L");
-    }
-    // Linnet supplies structural carriers separately from the painted particle
-    // lines. Their metadata identifies the physical edge and the owning vertex.
+
+    // Linnet's hidden CFF geometry bank shares the drawing's coordinates. It
+    // holds every Kurvst band offset, midpoint frame and surface outline the
+    // explorer shows, so the browser clones paths instead of measuring them.
     const template = root.querySelector("[data-drawing]").content;
     const native = template.querySelector("svg");
-    native.dataset.linnetViewportHeight = "145";
-    const navigationScript = native.querySelector("script");
-    const navigation = navigationScript.textContent;
-    const navigationType = navigationScript.getAttribute("type");
-    native.querySelectorAll("script").forEach((el) => el.remove());
+    const bank = native.querySelector("[data-linnet-energy-geometry]");
+    bank?.remove();
+    // Index the bank once: bands by edge, flow, slot and spacing, outlines
+    // by surface and level.
+    const bandPaths = new Map(
+      [...(bank?.querySelectorAll("[data-band-edge]") || [])].map((path) => [
+        `${path.dataset.bandEdge}|${path.dataset.flow}|${Number(path.dataset.slot)}|${path.dataset.bandSpacing}`,
+        path.getAttribute("d"),
+      ]),
+    );
+    const contours = new Map(
+      [...(bank?.querySelectorAll("[data-contour-surface]") || [])].map((contour) => [
+        `${contour.dataset.contourSurface}|${contour.dataset.contourLevel}`,
+        contour,
+      ]),
+    );
+    const halves = new Map();
+    for (const path of bank?.querySelectorAll("[data-mini-halfedge]") || []) {
+      const edge = Number(path.dataset.edge);
+      if (!halves.has(edge)) halves.set(edge, []);
+      halves.get(edge).push({
+        edge,
+        owner: Number(path.dataset.owner),
+        flow: path.dataset.flow,
+        d: path.getAttribute("d"),
+      });
+    }
+    const frames = new Map(
+      [...(bank?.querySelectorAll("[data-midpoint-edge]") || [])].map((frame) => [
+        Number(frame.dataset.midpointEdge),
+        {
+          x: Number(frame.dataset.x),
+          y: Number(frame.dataset.y),
+          angle: Number(frame.dataset.angle),
+        },
+      ]),
+    );
+    const vertices = [...native.querySelectorAll("[data-linnet-node]")].map((node) => {
+      const box = node.localName === "rect",
+        number = (name) => Number(node.getAttribute(name));
+      return {
+        id: Number(node.dataset.linnetNode),
+        x: box ? number("x") + number("width") / 2 : number("cx"),
+        y: box ? number("y") + number("height") / 2 : number("cy"),
+        r: box ? Math.max(number("width"), number("height")) / 2 : number("r"),
+      };
+    });
+    // Bank slots are half band spacings in [-2, 2]: five surfaces bounding one
+    // edge fit, and any further ones share the outermost slots.
+    const bandPath = (edge, flow, slot, spacing) => {
+      const clamped = Math.max(-2, Math.min(2, Math.round(slot * 2) / 2)) + 0;
+      return bandPaths.get(`${edge}|${flow}|${clamped}|${spacing}`);
+    };
+    // A displayed surface marks each edge it cuts with a band on the half
+    // inside it. Slots follow the surface order, so both halves agree.
+    function bands(displayed, term, spacing) {
+      const marks = [];
+      for (const edge of data.edges) {
+        const boundary = displayed.filter((id) =>
+          data.surfaces[id].support.includes(edge.id),
+        );
+        for (const half of halves.get(edge.id) || [])
+          boundary.forEach((id, index) => {
+            if (!data.surfaces[id].v.includes(half.owner)) return;
+            const d = bandPath(
+              edge.id,
+              half.flow,
+              index - (boundary.length - 1) / 2,
+              spacing,
+            );
+            if (d)
+              marks.push(
+                element("path", {
+                  d,
+                  fill: "none",
+                  style: `stroke:${color(id, term)}`,
+                  "stroke-width": spacing === "mini" ? 3.2 : 2.4,
+                  "stroke-linecap": "round",
+                  "data-boundary-half": edge.id,
+                  "data-owner": half.owner,
+                  "data-surface": id,
+                }),
+              );
+          });
+      }
+      return marks;
+    }
+    function rings(displayed, term) {
+      const marks = [];
+      for (const { id: vertex, x, y, r } of vertices) {
+        const members = displayed.filter((id) => data.surfaces[id].v.includes(vertex));
+        members.forEach((id, index) => {
+          const attrs = {
+            fill: "none",
+            style: `stroke:${color(id, term)}`,
+            "stroke-width": 2.5,
+            "data-node-membership": id,
+            "data-vertex": vertex,
+          };
+          if (members.length === 1) {
+            marks.push(element("circle", { ...attrs, cx: x, cy: y, r }));
+            return;
+          }
+          const a = -Math.PI / 2 + (index * 2 * Math.PI) / members.length + 0.035,
+            b = -Math.PI / 2 + ((index + 1) * 2 * Math.PI) / members.length - 0.035;
+          marks.push(
+            element("path", {
+              ...attrs,
+              d: `M ${x + r * Math.cos(a)} ${y + r * Math.sin(a)} A ${r} ${r} 0 0 1 ${x + r * Math.cos(b)} ${y + r * Math.sin(b)}`,
+            }),
+          );
+        });
+      }
+      return marks;
+    }
+    // Native outlines at the nesting level Rust assigned in this family, outer
+    // ones first so inner tints stay visible on top.
+    function regions(displayed, term, levels) {
+      return displayed
+        .filter((id) => data.surfaces[id].v.length && levels[id] !== undefined)
+        .sort((a, b) => levels[b] - levels[a] || a - b)
+        .flatMap((id) => {
+          const level = levels[id],
+            contour = contours.get(`${id}|${level}`);
+          if (!contour) return [];
+          const paint = color(id, term);
+          const region = element("path", {
+            d: contour.getAttribute("d"),
+            "fill-rule": "evenodd",
+            "data-shading-surface": id,
+          });
+          if (state.contours) {
+            region.setAttribute(
+              "style",
+              `fill:${paint};fill-opacity:.09;stroke:${paint};stroke-width:1.6;stroke-linejoin:round`,
+            );
+            region.dataset.outlineSurface = id;
+            region.dataset.outlineLevel = level;
+            region.dataset.contourNodes = contour.dataset.contourNodes;
+            region.dataset.contourEdges = contour.dataset.contourEdges;
+          } else region.setAttribute("style", `fill:${paint};fill-opacity:.14;stroke:none`);
+          return [region];
+        });
+    }
+    function arrows(o, mini) {
+      const marks = [];
+      for (const edge of internalEdges) {
+        const frame = frames.get(edge.id);
+        if (!frame) continue;
+        const reversed = o.directions[edge.id] === "reversed",
+          shape = mini ? MINI_ARROW : ARROW;
+        const arrow = element("g", {
+          transform: `translate(${frame.x} ${frame.y}) rotate(${frame.angle + (reversed ? 180 : 0)})`,
+          "data-arrow-edge": edge.id,
+        });
+        arrow.append(element("path", { d: shape, class: "hs-arrow-mark" }));
+        if (!mini && data.scope === "representation") {
+          arrow.classList.add("hs-arrowhead");
+          arrow.dataset.flipEdge = edge.id;
+          arrow.setAttribute("role", "button");
+          arrow.setAttribute("tabindex", "0");
+          arrow.setAttribute(
+            "aria-disabled",
+            String(flipTarget(edge.id) === undefined),
+          );
+          const label = `Reverse e${edge.id}: v${reversed ? edge.target : edge.source} → v${reversed ? edge.source : edge.target}`;
+          arrow.setAttribute("aria-label", label);
+          const title = element("title");
+          title.textContent = label;
+          arrow.prepend(title);
+          arrow.append(element("path", { d: shape, class: "hs-arrow-hit" }));
+        } else arrow.setAttribute("pointer-events", "none");
+        marks.push(arrow);
+      }
+      return marks;
+    }
+
+    // Family previews draw the bank's half-edges extended to small vertex dots.
+    // Center the vertices rather than letting asymmetric external legs shift
+    // the graph, keeping room for the outermost bands on both sides.
+    let miniBox;
+    function miniViewBox() {
+      if (miniBox) return miniBox;
+      const points = [
+        ...[...halves.values()].flat().flatMap((half) => coordinates(half.d)),
+        ...vertices.map(({ x, y }) => [x, y]),
+      ];
+      const center = (axis) => {
+        const values = (vertices.length ? vertices.map((v) => [v.x, v.y]) : points).map((p) => p[axis]);
+        return values.length ? (Math.min(...values) + Math.max(...values)) / 2 : 0;
+      };
+      const cx = center(0),
+        cy = center(1),
+        half = (axis, middle) => Math.max(0, ...points.map((p) => Math.abs(p[axis] - middle))) + 12;
+      const hw = half(0, cx),
+        hh = half(1, cy);
+      miniBox = `${cx - hw} ${cy - hh} ${2 * hw} ${2 * hh}`;
+      return miniBox;
+    }
+    function preview(host, term) {
+      const o = data.orientations[state.orientation];
+      const svg = element("svg", {
+        viewBox: miniViewBox(),
+        preserveAspectRatio: "xMidYMid meet",
+        "aria-hidden": "true",
+      });
+      const edges = element("g", { "data-mini-edges": "" });
+      for (const half of [...halves.values()].flat())
+        edges.append(
+          element("path", {
+            d: half.d,
+            "data-edge": half.edge,
+            "data-owner": half.owner,
+            "data-flow": half.flow,
+          }),
+        );
+      const marks = element("g", { "data-bands": "" });
+      marks.append(...bands([...new Set(term)], term, "mini"));
+      svg.append(
+        edges,
+        marks,
+        ...vertices.map(({ id, x, y }) =>
+          element("circle", { cx: x, cy: y, r: 4.2, "data-linnet-node": id }),
+        ),
+        ...arrows(o, true),
+      );
+      host.replaceChildren(svg);
+    }
+
+    // Linnet supplies structural carriers separately from the painted particle
+    // lines. Their metadata identifies the physical edge and the owning vertex.
+    native.dataset.linnetViewportHeight = "175";
+    // Compact widget output carries no runtime script, only a detail table,
+    // read before scripts leave the template.
+    const navigationScript = native.querySelector("script:not([data-linnet-details])");
+    const navigation = navigationScript?.textContent || "";
+    const navigationType = navigationScript?.getAttribute("type");
     const carriers = [...native.querySelectorAll("[data-linnet-carrier]")].map(
       (anchor) => ({
-        ...JSON.parse(anchor.dataset.linnetDetail),
+        ...root.expressionDisplay.detail(anchor),
         d: anchor.querySelector("path").getAttribute("d"),
       }),
     );
+    native.querySelectorAll("script").forEach((el) => el.remove());
     native
       .querySelectorAll("a:not([data-linnet-carrier]),:scope > path")
       .forEach((el) => el.remove());
@@ -188,21 +438,17 @@
         }),
         native.firstChild,
       );
-    function drawing(host, term, selected, { mini = false } = {}) {
-      const previous = mini
-        ? null
-        : host.querySelector("svg[data-linnet-interactive]");
-      const fragment = template.cloneNode(true);
-      const svg = fragment.querySelector("svg"),
-        prefix = `${instance}-${serial++}-`,
-        ids = new Map();
-      // The native renderer puts each typeset label in a top-level group.
-      // Keep its edge paths and vertex positions for family previews.
-      if (mini)
-        svg.querySelectorAll(":scope > g").forEach((label) => label.remove());
+    // The graph mounts once, on first expansion, and keeps its camera: later
+    // orientation, family and surface changes only replace the overlay layers.
+    let viewer = null,
+      layers = null;
+    function mount(host) {
+      const svg = template.cloneNode(true).querySelector("svg");
+      // Prefix IDs so repeated displays on one page keep their references apart.
+      const ids = new Map();
       svg.querySelectorAll("[id]").forEach((el) => {
         const old = el.id;
-        el.id = prefix + old;
+        el.id = `${instance}-${old}`;
         ids.set(old, el.id);
       });
       svg.querySelectorAll("*").forEach((el) =>
@@ -217,241 +463,112 @@
             el.setAttributeNS(attr.namespaceURI, attr.name, value);
         }),
       );
-      svg.setAttribute("role", mini ? "img" : "group");
-      svg.setAttribute(
-        "aria-label",
-        `Energy-flow orientation ${data.orientations[state.orientation].id}; ${selected.length} selected surfaces. Rings mark vertex membership.`,
-      );
-      const bands = element("g", { "data-bands": "", "pointer-events": "none" });
-      const paths = [...svg.querySelectorAll("path[data-edge]")],
-        nodes = [...svg.querySelectorAll("[data-linnet-node]")];
-      if (mini)
-        for (const path of paths) {
-          // Native edges stop at the label-sized vertex circles. Extend them
-          // to the small preview dots while retaining the routed curve.
-          const node = nodes.find(
-              (node) => node.dataset.linnetNode === path.dataset.owner,
-            ),
-            center = `${node.getAttribute("cx")} ${node.getAttribute("cy")}`,
-            d = path.getAttribute("d");
-          const start = path.getPointAtLength(0);
-          path.setAttribute(
-            "d",
-            path.dataset.flow === "source"
-              ? `M ${center} L ${start.x} ${start.y} ${d}`
-              : `${d} L ${center}`,
-          );
-        }
-      const displayed = [...new Set(mini ? term : selected)];
-      for (const edge of data.edges) {
-        const halves = paths.filter((p) => Number(p.dataset.edge) === edge.id);
-        const boundaryIds = displayed.filter(
-          (id) =>
-            data.surfaces[id].support.includes(edge.id),
-        );
-        halves.forEach((path) => {
-          const owner = Number(path.dataset.owner);
-          boundaryIds.forEach((id, slot) => {
-            if (!data.surfaces[id].v.includes(owner)) return;
-            bands.append(
-              element("path", {
-                d: offsetPath(
-                  path,
-                  (slot - (boundaryIds.length - 1) / 2) * (mini ? 4 : 3),
-                ),
-                fill: "none",
-                stroke: color(id, term),
-                "stroke-width": 2.4,
-                "stroke-linecap": "round",
-                "data-boundary-half": edge.id,
-                "data-owner": owner,
-                "data-surface": id,
-              }),
-            );
-          });
-        });
-      }
-      svg.append(bands);
-      if (mini)
-        for (const node of nodes) {
-          node.setAttribute("r", "4.2");
-          svg.append(node);
-        }
-      else
-        for (const node of nodes) {
-          const members = displayed.filter((id) =>
-            data.surfaces[id].v.includes(Number(node.dataset.linnetNode)),
-          );
-          const x = Number(node.getAttribute("cx")),
-            y = Number(node.getAttribute("cy")),
-            r = Number(node.getAttribute("r"));
-          members.forEach((id, index) => {
-            const attrs = {
-              fill: "none",
-              stroke: color(id, term),
-              "stroke-width": 2.5,
-              "data-node-membership": id,
-              "data-vertex": node.dataset.linnetNode,
-              "pointer-events": "none",
-            };
-            if (members.length === 1)
-              svg.append(element("circle", { ...attrs, cx: x, cy: y, r }));
-            else {
-              const a =
-                  -Math.PI / 2 + (index * 2 * Math.PI) / members.length + 0.035,
-                b =
-                  -Math.PI / 2 +
-                  ((index + 1) * 2 * Math.PI) / members.length -
-                  0.035;
-              svg.append(
-                element("path", {
-                  ...attrs,
-                  d: `M ${x + r * Math.cos(a)} ${y + r * Math.sin(a)} A ${r} ${r} 0 0 1 ${x + r * Math.cos(b)} ${y + r * Math.sin(b)}`,
-                }),
-              );
-            }
-          });
-        }
-      const o = data.orientations[state.orientation];
-      for (const edge of internalEdges) {
-        const halves = paths.filter(
-          (path) => Number(path.dataset.edge) === edge.id,
-        );
-        const source = halves.find((p) => p.dataset.flow === "source");
-        if (!source) continue;
-        const length = source.getTotalLength(),
-          a = source.getPointAtLength(Math.max(0, length - 0.2)),
-          point = source.getPointAtLength(length);
-        const reversed = o.directions[edge.id] === "reversed",
-          angle =
-            (Math.atan2(point.y - a.y, point.x - a.x) * 180) / Math.PI +
-            (reversed ? 180 : 0);
-        const arrow = element("g", {
-          transform: `translate(${point.x} ${point.y}) rotate(${angle})`,
-        });
-        const shape = mini
-          ? "M -7 -4.5 L 0 0 L -7 4.5"
-          : "M -3 -2.1 L 0 0 L -3 2.1";
-        arrow.append(
-          element("path", {
-            d: shape,
-            fill: "none",
-            stroke: "var(--hs-fg)",
-            "stroke-width": mini ? 1.8 : 1,
-            "stroke-linejoin": "round",
-            "pointer-events": "none",
-          }),
-        );
-        if (!mini && data.scope === "representation") {
-          arrow.classList.add("hs-arrowhead");
-          arrow.dataset.flipEdge = edge.id;
-          arrow.setAttribute("role", "button");
-          arrow.setAttribute("tabindex", "0");
-          arrow.setAttribute(
-            "aria-disabled",
-            String(flipTarget(edge.id) === undefined),
-          );
-          const label = `Reverse e${edge.id}: v${reversed ? edge.target : edge.source} → v${reversed ? edge.source : edge.target}`;
-          arrow.setAttribute("aria-label", label);
-          const title = element("title", {});
-          title.textContent = label;
-          arrow.prepend(title);
-          arrow.append(element("path", { d: shape, class: "hs-arrow-hit" }));
-        }
-        svg.append(arrow);
-      }
-      if (mini) {
-        svg.removeAttribute("data-linnet-interactive");
-        svg.querySelectorAll("style").forEach((el) => el.remove());
-        host.replaceChildren(svg);
-        // Center the vertices rather than letting asymmetric external legs
-        // shift the graph. Keep enough room on both sides for the full drawing.
-        const box = svg.getBBox(),
-          xs = nodes.map((node) => Number(node.getAttribute("cx"))),
-          ys = nodes.map((node) => Number(node.getAttribute("cy"))),
-          cx = nodes.length
-            ? (Math.min(...xs) + Math.max(...xs)) / 2
-            : box.x + box.width / 2,
-          cy = nodes.length
-            ? (Math.min(...ys) + Math.max(...ys)) / 2
-            : box.y + box.height / 2,
-          halfWidth = Math.max(cx - box.x, box.x + box.width - cx) + 6,
-          halfHeight = Math.max(cy - box.y, box.y + box.height - cy) + 6;
-        svg.setAttribute(
-          "viewBox",
-          `${cx - halfWidth} ${cy - halfHeight} ${2 * halfWidth} ${2 * halfHeight}`,
-        );
-        svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-        return;
-      }
-      // Keep the shared camera alive while replacing only its drawing. Panning,
-      // zoom and fit state survive orientation, family and surface changes.
+      svg.setAttribute("role", "group");
       const content = element("g", { "data-cff-drawing": "" });
       for (const child of [...svg.children])
         if (child.localName !== "style") content.append(child);
-      if (previous) {
-        previous.querySelector("[data-cff-drawing]").replaceWith(content);
-        previous.setAttribute("aria-label", svg.getAttribute("aria-label"));
-      } else {
-        svg.append(content);
-        host.replaceChildren(svg);
-        // As in diagram collections, cloned template scripts need activation.
+      layers = {
+        regions: element("g", { "data-cff-regions": "", "pointer-events": "none" }),
+        bands: element("g", { "data-bands": "", "pointer-events": "none" }),
+        rings: element("g", { "data-cff-rings": "", "pointer-events": "none" }),
+        arrows: element("g", { "data-cff-arrows": "" }),
+      };
+      content.prepend(layers.regions);
+      content.append(layers.bands, layers.rings, layers.arrows);
+      svg.append(content);
+      host.replaceChildren(svg);
+      // As in diagram collections, cloned template scripts need activation.
+      if (navigation) {
         const script = document.createElement("script");
         if (navigationType) script.type = navigationType;
         script.textContent = navigation;
         host.append(script);
-        if (typeof svg.linnetShade !== "function")
-          document.dispatchEvent(new Event("linnet:activate"));
       }
-      const viewer = previous || svg;
-      // Nested circlings keep the same spacing when another surface is toggled.
-      // Linnet outlines the union of the native vertices and internal paths.
-      const levels = new Map();
-      [...new Set(term)]
-        .sort(
-          (a, b) =>
-            data.surfaces[a].v.length - data.surfaces[b].v.length || a - b,
-        )
-        .forEach((id) => {
-          const members = data.surfaces[id].v;
-          const contained = [...levels].filter(([other]) =>
-            data.surfaces[other].v.every((vertex) => members.includes(vertex)),
-          );
-          levels.set(id, Math.max(0, ...contained.map(([, level]) => level + 1)));
-        });
-      for (const id of displayed) {
-        if (!data.surfaces[id].v.length) continue;
-        const members = data.surfaces[id].v,
-          inside = nodes.filter((node) =>
-            members.includes(Number(node.dataset.linnetNode)),
-          ),
-          padding = 4 + 4 * levels.get(id),
-          radius =
-            Math.max(0, ...inside.map((node) => Number(node.getAttribute("r")))) +
-            padding;
-        const region = viewer.linnetShade(
-          {
-            nodes: members,
-            edges: data.edges
-              .filter(
-                (edge) =>
-                  members.includes(edge.source) && members.includes(edge.target),
-              )
-              .map((edge) => edge.id),
-          },
-          state.contours
-            ? { width: 2 * radius, padding, outline: 1.6, fillOpacity: 0.09 }
-            : {},
-        );
-        region.style.color = color(id, term);
-        region.dataset.shadingSurface = id;
-        if (state.contours) {
-          region.dataset.outlineSurface = id;
-          region.dataset.outlineLevel = levels.get(id);
-        }
-        content.prepend(region);
-      }
+      if (svg.linnetSelection === undefined)
+        document.dispatchEvent(new Event("linnet:activate"));
+      viewer = svg;
     }
+    function paint(o, term, selected) {
+      if (!viewer) mount(root.querySelector("[data-graph]"));
+      viewer.setAttribute(
+        "aria-label",
+        `Energy-flow orientation ${o.id}; ${selected.length} selected surfaces. Rings mark vertex membership.`,
+      );
+      layers.regions.replaceChildren(...regions(selected, term, o.levels[state.family] || {}));
+      layers.bands.replaceChildren(...bands(selected, term, "standard"));
+      layers.rings.replaceChildren(...rings(selected, term));
+      layers.arrows.replaceChildren(...arrows(o, false));
+    }
+
+    // Exports copy the displayed drawing with its computed presentation
+    // inlined, over the current paper color, framed like the native SVG.
+    function exportedSvg() {
+      const content = viewer?.querySelector("[data-cff-drawing]");
+      if (!content) return null;
+      const copy = content.cloneNode(true),
+        originals = [content, ...content.querySelectorAll("*")],
+        copies = [copy, ...copy.querySelectorAll("*")],
+        dropped = [];
+      originals.forEach((original, index) => {
+        const target = copies[index];
+        // Definitions are referenced, not painted; keep them as authored.
+        if (original.closest("defs")) return;
+        const computed = getComputedStyle(original);
+        if (computed.display === "none" || original.classList.contains("hs-arrow-hit")) {
+          dropped.push(target);
+          return;
+        }
+        target.setAttribute(
+          "style",
+          EXPORTED.map((name) => `${name}:${computed.getPropertyValue(name)}`).join(";"),
+        );
+        for (const name of ["class", "role", "tabindex", "aria-disabled", "aria-label"])
+          target.removeAttribute(name);
+      });
+      dropped.forEach((el) => el.remove());
+      const probe = element("rect", { style: "fill:var(--hs-bg)" });
+      viewer.append(probe);
+      const paper = getComputedStyle(probe).fill;
+      probe.remove();
+      const [x, y, width, height] = (native.getAttribute("viewBox") || "0 0 0 0")
+        .split(/[\s,]+/)
+        .map(Number);
+      const svg = element("svg", {
+        viewBox: `${x} ${y} ${width} ${height}`,
+        width,
+        height,
+      });
+      svg.append(element("rect", { x, y, width, height, fill: paper }), copy);
+      return new XMLSerializer().serializeToString(svg);
+    }
+    function status(text, error = false) {
+      message = text;
+      messageError = error;
+      const node = root.querySelector("[data-status]");
+      node.textContent = text;
+      node.dataset.error = String(error);
+    }
+    async function exportGraph(kind) {
+      const text = exportedSvg();
+      if (!text) return;
+      if (kind === "copy") {
+        try {
+          await navigator.clipboard.writeText(text);
+          status("Copied the displayed graph as SVG.");
+        } catch {
+          status("Copying is unavailable here; use Download SVG.", true);
+        }
+        return;
+      }
+      const o = data.orientations[state.orientation];
+      const saved = root.expressionDisplay.download(
+        `${(data.name || "cff").replace(/[^\w.-]+/g, "-")}-orientation-${o.id}-family-${familyId(state.family)}.svg`,
+        text,
+      );
+      if (saved) status("Downloaded the displayed graph as SVG.");
+      else status("Downloading is blocked in this sandboxed frame; use Copy SVG.", true);
+    }
+
     function renderInputs(product, o) {
       const singleFamily = data.scope === "family";
       product.querySelector(".hs-family-bar").hidden = singleFamily || !o.terms.length;
@@ -473,8 +590,7 @@
         )
         .join("");
       previews.querySelectorAll("[data-preview-family]").forEach((host) => {
-        const term = o.terms[Number(host.dataset.previewFamily)];
-        drawing(host, term, term, { mini: true });
+        preview(host, o.terms[Number(host.dataset.previewFamily)]);
       });
     }
 
@@ -494,7 +610,7 @@
         // the graph only when expanded, retaining its camera across toggles.
         if (explorer.open) {
           renderInputs(product, o);
-          drawing(product.querySelector("[data-graph]"), term, selected);
+          paint(o, term, selected);
         }
         product.querySelector("[data-total-sum]").hidden = data.scope !== "representation";
         product.querySelector("[data-total-sum]").innerHTML = data.scope === "representation"
@@ -588,6 +704,11 @@
     root.addEventListener("click", (event) => {
       const product = event.target.closest(".feynkit-cff-result");
       if (!product) return;
+      const exporter = event.target.closest("[data-export]");
+      if (exporter) {
+        exportGraph(exporter.dataset.export);
+        return;
+      }
       const action = event.target.closest(
         "[data-flip-edge],[data-choose-family],[data-page-step]",
       );

@@ -104,7 +104,7 @@
 /// nodes. Node and edge Typst style dictionaries or callbacks are evaluated and
 /// forwarded to CeTZ.
 ///
-/// #example(`
+/// ```example
 /// #let positioned = graph.build({
 ///   graph.node(<left>, label: [left], pos: graph.pos(x: 0, y: 0))
 ///   graph.node(<right>, label: [right], pos: graph.pos(ref: <left>, dx: 2.5, dy: 0))
@@ -114,9 +114,9 @@
 ///   name: "positioned",
 /// )
 /// #draw(positioned, source-style: (stroke: black + 0.7pt), sink-style: (stroke: black + 0.7pt))
-/// `,dir:ttb)
+/// ```
 ///
-/// #example(`
+/// ```example
 /// #let parallel-base-edge = 0
 /// #let source-patterns = (
 ///   "coil",
@@ -198,9 +198,9 @@
 /// #let layed-out = layout(g)
 /// #let east = subgraph.compass(layed-out, "e")
 /// #draw(layed-out, subgraph: east, source-style: source-style, sink-style: sink-style)
-/// `,dir:ttb)
+/// ```
 ///
-/// #example(`
+/// ```example
 /// #let p = graph.build({
 ///   graph.node(<pa>, label: [a], pos: graph.pos(y: 0, mode: "pin"))
 ///   graph.node(<pc>, label: [c], pos: graph.pos(y: 0, mode: "pin"))
@@ -231,9 +231,9 @@
 ///   mark: (end: ">"),
 /// ))
 /// #draw(layout(p, g-center: 0.004, label-steps: 0,), unit: 1.25, source-style: focused-source-style, sink-style: focused-sink-style)
-/// `,dir:ttb)
+/// ```
 ///
-/// #example(`
+/// ```example
 /// #let g = graph.build({
 ///   graph.node(<a>, pos: graph.pos(x: 0, y: 0, mode: "pin"))
 ///   graph.node(<c>, pos: graph.pos(x: 3, y: 0, mode: "pin"))
@@ -254,7 +254,7 @@
 ///   mark-orientation: "edge",
 /// )
 /// #draw(layout(g), unit: 1.4, source-style: oriented-arrow, sink-style: oriented-arrow)
-/// `,dir:ttb)
+/// ```
 ///
 /// A style layer may set `crossing-under` to a visible edge's integer id or
 /// Typst label name and `crossing-gap` (default `0.55`) to the total arc length
@@ -371,6 +371,14 @@
   /// participate in graph layout.
   /// -> none | array | function
   draw-after: none,
+  /// Optional overlay geometry avoided during automatic label placement.
+  /// Accepts an array of CeTZ drawing elements (such as `overlays.cut-through`
+  /// or `overlays.seam-cuts`), a dictionary `(boxes: ((left:, right:, bottom:, top:), ...), elements: (...))`
+  /// in graph coordinates, or a callback `(graph, bounds) => ...` returning
+  /// either form. Evaluated before label relaxation so labels steer clear of
+  /// cut rays, punctures, flags, and reserved disks without affecting graph layout.
+  /// -> none | array | dictionary | function
+  label-avoid: none,
   /// Default CeTZ edge stroke. -> any
   edge-stroke: 0.1em,
   /// Default logical-edge style dictionary, layers, or callback. An edge's
@@ -577,6 +585,7 @@
       node-label: node-label,
       draw-node: draw-node,
       draw-after: draw-after,
+      label-avoid: label-avoid,
       edge-stroke: edge-stroke,
       edge-style: edge-style,
       edge-offset: edge-offset,

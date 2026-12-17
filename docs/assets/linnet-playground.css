@@ -1,0 +1,254 @@
+/* Linnet playground: DOT editor beside a live stage. site.js loads this sheet on the
+   first page with a [data-linnet-playground] host and keeps it across soft navigations,
+   so every rule is scoped to the playground. Colors come from site.css, and
+   graph paints from the stylesheet that the layout kernel provides. */
+
+/* The playground takes the reading column's full width; prose keeps its measure. */
+body:has(.linnet-playground) .docs-shell { grid-template-columns: var(--sidebar-width) minmax(0, 1fr); }
+body:has(.linnet-playground) .docs-toc { display: none; }
+.docs-main:has(.linnet-playground) { width: min(100%, 96rem); }
+.docs-main:has(.linnet-playground) .docs-article > :not(.linnet-playground),
+.docs-main:has(.linnet-playground) :is(.page-nav, .page-feedback, .page-footer) { max-width: 50rem; }
+
+.linnet-playground {
+  /* The whole playground fits under the page's title and lead. */
+  --lp-height: clamp(30rem, calc(100vh - var(--header-height) - 12rem), 46rem);
+  --lp-float: 1.75rem;
+  /* One bar height, so the rule under both columns' bars is one line. */
+  --lp-bar-h: 2.5rem;
+  /* Text in every row starts on this inset. */
+  --lp-inset: .75rem;
+  position: relative;
+  margin: .9rem 0 2.2rem;
+  font: 400 .8125rem/1.45 var(--font-ui);
+  color: var(--ink);
+  /* The styled SVG's own controls (crates/linnest/src/svg/interactive.css). */
+  --linnet-ui-surface: var(--surface);
+  --linnet-ui-zoom-surface: transparent;
+  --linnet-ui-zoom-border: transparent;
+  --linnet-ui-popup-surface: var(--popup-surface);
+  --linnet-ui-border: var(--border);
+  --linnet-ui-hairline: var(--hairline);
+  --linnet-ui-ink: var(--ink);
+  --linnet-ui-ink-strong: var(--ink-strong);
+  --linnet-ui-ink-muted: var(--ink-muted);
+  --linnet-ui-accent: var(--link);
+  --linnet-ui-accent-soft: var(--accent-soft);
+  --linnet-ui-on-accent: var(--on-accent);
+  --linnet-ui-radius: var(--radius);
+  --linnet-ui-control-radius: var(--control-radius);
+  --linnet-ui-shadow: none;
+  --linnet-ui-backdrop-filter: none;
+  --linnet-ui-font-ui: var(--font-ui);
+  --linnet-ui-font-mono: var(--font-mono);
+}
+.linnet-playground[aria-busy="true"] { min-height: var(--lp-height); border: 1px solid var(--hairline); background: var(--surface); }
+.linnet-playground[aria-busy="true"] > * { padding: 1rem 1.2rem; color: var(--ink-muted); }
+.linnet-playground [hidden] { display: none !important; }
+.linnet-playground :is(p, ul) { margin: 0; }
+.lp-failed { padding: .7rem .9rem; border: 1px solid var(--syntax-keyword); }
+
+.lp-frame { position: relative; display: grid; border: 1px solid var(--hairline); background: var(--surface); }
+.lp-frame::before, .lp-frame::after { content: ""; position: absolute; z-index: 3; width: .6rem; height: .6rem; border-color: var(--ink-muted); pointer-events: none; }
+.lp-frame::before { top: -1px; left: -1px; border-top: 2px solid; border-left: 2px solid; }
+.lp-frame::after { right: -1px; bottom: -1px; border-right: 2px solid; border-bottom: 2px solid; }
+.lp-source, .lp-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.lp-source { border-bottom: 1px solid var(--hairline); }
+.lp-view { container-type: inline-size; }
+
+/* The bars are rows of flush cells: hairlines part them, and nothing is framed. */
+.lp-bar { display: flex; box-sizing: border-box; height: var(--lp-bar-h); border-bottom: 1px solid var(--hairline); }
+.lp-segments { display: flex; border-right: 1px solid var(--hairline); }
+.lp-segments button { height: 100%; padding: 0 var(--lp-inset); border: 0; border-radius: 0; outline-offset: -2px; background: transparent; color: var(--ink-muted); font-size: inherit; white-space: nowrap; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+.lp-segments button + button { border-left: 1px solid var(--hairline); }
+.lp-segments button:not([aria-pressed="true"]):hover { background: var(--nav-hover); color: var(--link); }
+.lp-segments button[aria-pressed="true"] { background: var(--accent-soft); color: var(--link-deep); font-weight: 600; }
+.lp-segments[aria-label="View"] { margin-left: auto; border-right: 0; border-left: 1px solid var(--hairline); }
+.lp-button { min-height: 1.75rem; padding: .15rem .5rem; border: 0; background: transparent; color: var(--ink); font-size: inherit; white-space: nowrap; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+.lp-button:hover:not(:disabled) { background: var(--accent-soft); color: var(--link); }
+.lp-button:disabled { opacity: .45; cursor: default; }
+/* Solver buttons on the left and Unpin on the right share one opaque row. */
+.lp-controls, .lp-unpin { position: absolute; top: .35rem; z-index: 2; background: var(--surface); font-size: .75rem; }
+.lp-controls { left: calc(var(--lp-inset) - .5rem); display: inline-flex; }
+.lp-controls .lp-button, .lp-unpin { min-height: var(--lp-float); }
+.lp-unpin { right: calc(var(--lp-inset) - .5rem); }
+.lp-exports { display: flex; flex-wrap: wrap; gap: .05rem; margin-left: -.34rem; }
+.lp-exports .lp-button { min-height: 1.65rem; padding: .1rem .34rem; font-size: .75rem; }
+
+.lp-example { display: flex; flex: 1; align-items: center; min-width: 0; padding-left: var(--lp-inset); color: var(--ink-muted); }
+/* Selects take the site's chevron, so they look alike in every browser. */
+.linnet-playground select { appearance: none; padding: .2rem 1.6rem .2rem .45rem; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; background: transparent var(--chevron-select-icon) right .4rem center / .85rem .85rem no-repeat; color: var(--ink-strong); cursor: pointer; transition: background-color 150ms ease; }
+.linnet-playground select:hover { background-color: var(--accent-soft); }
+.linnet-playground select option { background: var(--surface); color: var(--ink); }
+/* The site's product select: the bar is its frame. */
+.linnet-playground .lp-example select { flex: 1; min-width: 0; height: 100%; padding: 0 2rem 0 .7rem; border: 0; outline-offset: -2px; background-position: right var(--lp-inset) center; font-size: .875rem; }
+/* A caption that opens the source below it. */
+.linnet-playground .lp-summary { overflow: hidden; padding: .6rem var(--lp-inset) 0; color: var(--ink-muted); text-overflow: ellipsis; white-space: nowrap; }
+
+/* The highlighted copy, the textarea and the line numbers share every vertical metric,
+   so they line up. An error takes the second row, away from the source above it. */
+.lp-editor { position: relative; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); flex: 1; min-height: 11rem; border-bottom: 1px solid var(--hairline); background: var(--surface); font: 400 .84rem/1.3125rem var(--font-mono); font-variant-ligatures: none; tab-size: 2; }
+/* Outside the frame's border, like .code-line-numbers. Its containing block is the
+   source's row, so the numbers scroll out with the text and never run past an error. */
+.lp-gutter { position: absolute; grid-area: 1 / 1 / 2 / 2; top: 0; right: calc(100% + 1px); bottom: 0; overflow: hidden; min-width: var(--code-gutter); width: max-content; padding: .6rem 9px 0 0; color: var(--ink-muted); text-align: right; white-space: nowrap; user-select: none; }
+.lp-lines span { display: block; }
+.lp-lines .lp-wrong { color: var(--syntax-keyword); font-weight: 600; }
+.lp-code { position: relative; overflow: hidden; }
+.lp-highlight, .lp-input, .lp-mirror { padding: .6rem var(--lp-inset); white-space: pre; }
+/* An unscrolled, invisible copy of the text up to the caret places the completions. */
+.lp-mirror { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; }
+.lp-highlight { width: max-content; min-width: 100%; color: var(--ink); pointer-events: none; }
+.linnet-playground .lp-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; overflow: auto; resize: none; border: 0; border-radius: 0; outline-offset: -2px; background: transparent; color: transparent; caret-color: var(--ink-strong); font: inherit; letter-spacing: inherit; }
+/* Opaque like the site's selection, so that the copy below does not show through. */
+.lp-input::selection { background: var(--link); color: var(--on-accent); }
+.lp-comment { color: var(--syntax-comment); }
+.lp-string { color: var(--syntax-string); }
+.lp-keyword { color: var(--syntax-keyword); }
+.lp-property { color: var(--syntax-property); }
+.lp-operator { color: var(--syntax-call); }
+.lp-number { color: var(--syntax-number); }
+.lp-error { display: grid; gap: .1rem; max-height: 7.5rem; overflow: auto; padding: .5rem var(--lp-inset); border-top: 1px solid var(--syntax-keyword); background: color-mix(in srgb, var(--syntax-keyword) 9%, var(--surface)); color: var(--ink-strong); font: 400 .78rem/1.45 var(--font-ui); }
+.lp-error strong { font-weight: 500; overflow-wrap: anywhere; }
+.lp-error span { font-family: var(--font-mono); white-space: pre; }
+.lp-error span:empty { display: none; }
+
+/* Completions: a listbox at the caret, kept inside the editor so nothing clips it. */
+.lp-complete { --lp-option: 1.65rem; position: absolute; z-index: 4; min-width: 13.5rem; max-width: min(24rem, calc(100% - .5rem)); max-height: calc(7 * var(--lp-option) + .5rem + 2px); overflow-y: auto; overscroll-behavior: contain; padding: .25rem; border: 1px solid var(--border); background: var(--popup-surface); color: var(--ink); font: 400 .75rem/1 var(--font-ui); scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.lp-option { display: flex; align-items: center; gap: .55rem; height: var(--lp-option); padding: 0 .55rem 0 .4rem; cursor: pointer; white-space: nowrap; }
+.lp-option[aria-selected="true"] { outline: 1px solid var(--popup-accent); outline-offset: -1px; background: var(--popup-selected); box-shadow: inset 2px 0 var(--popup-accent); color: var(--ink-strong); }
+.lp-option-kind, .lp-swatch { display: grid; flex: none; place-items: center; width: 1.05rem; height: 1.05rem; }
+.lp-option-kind { --lp-kind: var(--ink-muted); background: color-mix(in srgb, var(--lp-kind) 13%, transparent); color: var(--lp-kind); font: 600 .625rem/1 var(--font-mono); }
+.lp-kind-key { --lp-kind: var(--syntax-property); }
+.lp-kind-value { --lp-kind: var(--syntax-string); }
+.lp-kind-keyword { --lp-kind: var(--syntax-keyword); }
+.lp-swatch circle { stroke: color-mix(in srgb, var(--ink-strong) 28%, transparent); stroke-width: 1; }
+.lp-option-label { flex: none; font: 400 .8125rem/1 var(--font-mono); font-variant-ligatures: none; }
+.lp-option-label b { color: var(--ink-strong); font-weight: 700; }
+.lp-option-hint { flex: 1 1 auto; min-width: 0; overflow: hidden; padding-left: .9rem; color: var(--ink-muted); text-align: right; text-overflow: ellipsis; }
+
+.lp-settings { padding: 0 var(--lp-inset); }
+.lp-settings summary { display: flex; align-items: center; justify-content: space-between; padding: .6rem 0; color: var(--ink-strong); list-style: none; cursor: pointer; transition: color 150ms ease; }
+.lp-settings summary::-webkit-details-marker { display: none; }
+.lp-settings summary::after { content: ""; flex: none; width: .85rem; height: .85rem; background: currentColor; -webkit-mask: var(--chevron-icon) center / contain no-repeat; mask: var(--chevron-icon) center / contain no-repeat; transform: rotate(-90deg); transition: transform 180ms cubic-bezier(.22, 1, .36, 1); }
+.lp-settings[open] summary::after { transform: none; }
+.lp-settings summary:hover { color: var(--link); }
+/* Rules at the top and bottom show that the list scrolls on; the ones that move with
+   the list cover them at its ends. */
+.lp-fields { display: grid; gap: .3rem; max-height: clamp(8rem, calc(var(--lp-height) - 21.5rem), 19.5rem); overflow-y: auto; margin: 0 -3px; padding: 3px 3px 4px; scroll-padding-block: 4px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; background: linear-gradient(var(--surface) 0 0) top / 100% 2px local, linear-gradient(var(--surface) 0 0) bottom / 100% 2px local, linear-gradient(var(--ink-muted) 0 0) top / 100% 1px, linear-gradient(var(--ink-muted) 0 0) bottom / 100% 1px, var(--surface); background-repeat: no-repeat; }
+.lp-fields label { display: grid; grid-template-columns: 7.2rem minmax(0, 1fr) 2.8rem; align-items: center; gap: .6rem; min-height: 1.6rem; }
+.lp-fields :is(input, select):focus-visible { outline-offset: 1px; }
+/* The site's slider (lu-showcase.css): a hairline track and a square graphite thumb. */
+.lp-fields input { appearance: none; width: 100%; min-width: 0; height: 1.6rem; margin: 0; background: linear-gradient(var(--ink-muted) 0 0) center / 100% 2px no-repeat; cursor: pointer; }
+.lp-fields input::-webkit-slider-thumb { appearance: none; width: 12px; height: 19px; border-radius: 0; background: var(--ink-strong); }
+.lp-fields input::-moz-range-thumb { width: 12px; height: 19px; border: none; border-radius: 0; background: var(--ink-strong); }
+.lp-fields select { grid-column: 2 / -1; min-height: 1.9rem; }
+.lp-fields output { color: var(--ink-strong); font: 500 .75rem/1 var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; }
+.lp-settings .lp-button { margin: .35rem 0 .6rem -.55rem; }
+
+.lp-canvas { position: relative; flex: 1; min-height: 24rem; overflow: hidden; }
+.lp-stage, .lp-styled { position: absolute; inset: 0; }
+.lp-live { display: block; width: 100%; height: 100%; max-width: none; user-select: none; -webkit-user-select: none; cursor: grab; touch-action: pan-y pinch-zoom; }
+.lp-live.lp-panning { cursor: grabbing; }
+/* The stage is the page's own surface, so empty vertices match it in both themes. */
+.linnet-playground .linnet-playground-svg.linnet-playground-svg { --linnet-playground-surface: var(--surface); --linnet-playground-ink: var(--ink-strong); }
+.lp-layer-under, .lp-layer-over, .lp-layer-edges { pointer-events: none; }
+.lp-target { fill: none; stroke: transparent; stroke-width: .5; pointer-events: stroke; }
+.lp-tip { fill: transparent; stroke: none; pointer-events: all; }
+.lp-grip { fill: transparent; }
+.lp-draggable :is(.lp-target, .lp-node) { cursor: grab; touch-action: none; }
+.lp-draggable .lp-target:not(.lp-tip):hover { stroke: color-mix(in srgb, var(--accent) 30%, transparent); }
+.lp-draggable .lp-tip:hover { fill: color-mix(in srgb, var(--accent) 38%, transparent); }
+.lp-draggable .lp-node:hover .lp-grip { fill: color-mix(in srgb, var(--accent) 38%, transparent); transform: scale(1.22); }
+.lp-dragging, .lp-dragging * { cursor: grabbing !important; }
+.lp-node { outline: none; }
+.lp-node:focus-visible .lp-grip { stroke: var(--link); stroke-width: .07; transform: scale(1.25); }
+.lp-pin { display: none; fill: var(--link); stroke: var(--surface); stroke-width: .05; }
+.lp-pinned .lp-pin { display: inline; }
+.lp-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; color: var(--ink-strong); }
+.lp-label { position: absolute; top: 0; left: 0; line-height: 1; white-space: nowrap; }
+.linnet-playground .lp-label math { font-family: "STIX Two Math", math, serif; }
+.lp-hint { position: absolute; inset: auto 0 .45rem; padding-inline: .75rem; color: var(--ink-muted); font-size: .75rem; text-align: center; pointer-events: none; }
+/* The SVG's selection bar docks below it in place of the hint; JS reserves its rendered height. */
+.lp-styled { bottom: var(--lp-styled-bottom, 2.75rem); display: grid; align-items: center; }
+.lp-canvas:has(> .linnet-selection-popup) .lp-hint { visibility: hidden; }
+/* The toolbar already names the solver. */
+@container (max-width: 22rem) {
+  .linnet-playground .lp-meta { font-size: .69rem; }
+  .lp-solver-name { display: none; }
+}
+.lp-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .45rem; padding: .3rem var(--lp-inset); border-top: 1px solid var(--hairline); color: var(--ink-muted); font-size: .74rem; font-variant-numeric: tabular-nums; }
+.lp-meta { display: flex; align-items: center; justify-content: space-between; gap: .45rem; width: 100%; min-width: 0; overflow: hidden; }
+.lp-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-timing { flex: none; white-space: nowrap; }
+.lp-announce { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (max-width: 59.99rem) {
+  .lp-source { display: contents; }
+  .lp-source > .lp-bar { order: 1; }
+  .lp-view { order: 2; border-bottom: 1px solid var(--hairline); }
+  .lp-summary { order: 3; }
+  .lp-editor { order: 4; flex: none; height: 14rem; }
+  .lp-settings { order: 5; }
+  .lp-fields { max-height: none; }
+  .lp-canvas { min-height: clamp(18rem, 46svh, 24rem); }
+}
+@media (min-width: 60rem) {
+  .lp-frame { grid-template-columns: minmax(20rem, 38fr) minmax(0, 62fr); height: var(--lp-height); }
+  .lp-source { border-right: 1px solid var(--hairline); border-bottom: 0; }
+  .lp-canvas { min-height: 0; }
+  .lp-exports { flex: none; flex-wrap: nowrap; }
+}
+/* The drawing's toolbar tightens with the room the page leaves the drawing: one
+   column on phones, or two columns beside the sidebar. Each step holds all four
+   solvers, both shapes and both views down to the next one. */
+@container (max-width: 34.99rem) {
+  .lp-view-bar { font-size: .75rem; }
+  .lp-view-bar .lp-segments button { padding-inline: .45rem; }
+  .lp-view-bar .lp-wide-only { display: none; }
+}
+@container (max-width: 25.99rem) {
+  .lp-view-bar { font-size: .71rem; }
+  .lp-view-bar .lp-segments button { padding-inline: .3rem; }
+}
+@container (max-width: 22.49rem) {
+  .lp-view-bar { font-size: .66rem; }
+  .lp-view-bar .lp-segments button { padding-inline: .15rem; }
+}
+/* A 320 px phone leaves the drawing about 16.5rem. */
+@container (max-width: 18.49rem) {
+  .lp-view-bar { font-size: .58rem; letter-spacing: -.01em; }
+  .lp-view-bar .lp-segments button { padding-inline: .1rem; }
+}
+/* One row once it holds the longest status, so that the text never moves the canvas. */
+@media (min-width: 90rem) {
+  .lp-footer { flex-wrap: nowrap; }
+  .lp-meta { width: auto; }
+  .lp-exports { margin-inline: 0 -.34rem; }
+}
+/* The frame steps in to hold the outset line numbers, as site.css's code blocks do. */
+@media (max-width: 52rem) {
+  .linnet-playground { margin-left: calc(var(--code-gutter) + 8px - 1rem); }
+  .lp-gutter { padding-right: 6px; font-size: 11.5px; }
+}
+@media (max-width: 40rem) {
+  .linnet-playground { --lp-float: 1.625rem; --lp-bar-h: 2.25rem; --lp-inset: .6rem; }
+  .lp-preset-bar .lp-example { padding-left: 0; }
+  .lp-preset-bar .lp-example > span { display: none; }
+  .linnet-playground .lp-example select { padding-left: var(--lp-inset); }
+  .lp-summary { display: none; }
+  .lp-controls, .lp-unpin { top: auto; bottom: .25rem; font-size: .72rem; }
+  .lp-editor { font: 400 .8125rem/1.25rem var(--font-mono); }
+  .lp-footer { gap: .18rem .35rem; padding-block: .22rem; }
+  .lp-meta { font-size: .69rem; }
+  .lp-exports { width: calc(100% + .56rem); margin-inline: -.28rem; justify-content: space-between; }
+  .lp-exports .lp-button { padding: .08rem .28rem; font-size: .72rem; }
+  .lp-hint { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .linnet-playground * { transition: none !important; }
+}
+@media print {
+  .linnet-playground :is(.lp-source, .lp-bar, .lp-footer, .lp-hint) { display: none; }
+  .lp-frame { display: block; height: 30rem; }
+  .lp-view { height: 100%; }
+}

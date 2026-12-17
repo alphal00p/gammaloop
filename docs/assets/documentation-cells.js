@@ -396,7 +396,10 @@ async function activate(pre, row, cell, all, c) {
   const copy = row.querySelector('button[data-copy-target]');
   if (copy) controls.append(copy);
   const output = document.createElement('div'); output.className = 'documentation-cell-output'; output.setAttribute('aria-live', 'polite');
-  container.append(controls, hints, output);
+  // A statically rendered result of the authored source joins the cell until
+  // a run replaces it; Reset restores it together with the source.
+  const rendered = container.nextElementSibling?.classList.contains('documentation-static-output') ? container.nextElementSibling : null;
+  container.append(controls, hints, ...(rendered ? [rendered] : []), output);
   let view;
   // Reset is offered only when there is something to undo: edited source or
   // the output of a completed run. It stays disabled while a run is pending.
@@ -459,6 +462,7 @@ async function activate(pre, row, cell, all, c) {
     completed = false;
     if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: original}});
     renderOutput(output, []); status.textContent = ''; timing.textContent = '';
+    if (rendered) rendered.hidden = false;
     delete container.dataset.cellState;
     updateReset();
   });
@@ -477,6 +481,7 @@ async function activate(pre, row, cell, all, c) {
         ? {session: cell.file, sources: sourceFor(cell, all), packages: cell.packages || []}
         : {source: (cell.prefix || '') + (view?.state.doc.toString() ?? cell.execution ?? cell.source), path: cell.path, contentPreview: cell.contentPreview};
       const result = await send({type: 'run', ...request});
+      if (rendered) rendered.hidden = true;
       await renderOutput(output, result.outputs);
       container.dataset.cellState = result.success ? 'success' : 'error';
       status.textContent = result.success ? 'Done' : 'Error';

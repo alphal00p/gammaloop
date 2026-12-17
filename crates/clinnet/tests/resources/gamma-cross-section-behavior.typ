@@ -39,7 +39,7 @@ digraph {
     for eid in range(4) {
       let edge = edges.at(eid)
       let edge-dot = graph.dot(g).split("\n").find(
-        line => line.contains("[id=" + str(eid) + " "),
+        line => line.contains("->") and line.contains("[id=" + str(eid) + " "),
       )
       assert(edge-dot.contains("y:@is_cut-"))
       assert(edge.statements.at("pos-z") == "0")
@@ -88,7 +88,7 @@ digraph {
 #assert(edges.at(2).pos.x == -30)
 #for eid in (2, 3) {
   let edge-dot = graph.dot(positioned).split("\n").find(
-    line => line.contains("[id=" + str(eid) + " "),
+    line => line.contains("->") and line.contains("[id=" + str(eid) + " "),
   )
   assert(edge-dot.contains("y:@is_cut-"))
   assert(edges.at(eid).pos.y != prepared-edges.at(eid).pos.y)

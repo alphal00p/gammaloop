@@ -77,12 +77,56 @@ async function fontReady(doc, owner, signal = owner.abort.signal) {
   })(), owner.win, signal, 'Timed out loading the bundled diagram font');
 }
 
+async function runtimeBundle(request, model, win, signal) {
+  if (!model) throw new Error('The diagram runtime request has no widget model');
+  let changed;
+  try {
+    const available = new Promise((resolve, reject) => {
+      let received = false;
+      changed = () => {
+        const runtime = model.get('runtime');
+        if (!runtime || runtime.key !== request.runtime_key) return;
+        received = true;
+        if (typeof runtime.js !== 'string') reject(new Error('The bundled diagram runtime is missing'));
+        else resolve({ js: runtime.js, css: typeof runtime.css === 'string' ? runtime.css : '' });
+      };
+      model.on('change:runtime', changed);
+      changed();
+      if (!received && !signal.aborted) model.send({ action: 'runtime', key: request.runtime_key });
+    });
+    return await waitFor(available, win, signal, 'Timed out waiting for the bundled diagram runtime',
+      FONT_TRANSFER_TIMEOUT_MS);
+  } finally {
+    if (changed) model.off('change:runtime', changed);
+  }
+}
+
+function metricsMatch(assumed, measured) {
+  if (!Array.isArray(assumed) || !Array.isArray(measured) || assumed.length !== measured.length) {
+    return false;
+  }
+  const byId = new Map();
+  for (const item of assumed) byId.set(item.id, item);
+  for (const item of measured) {
+    const ref = byId.get(item.id);
+    if (!ref) return false;
+    if (Math.abs(ref.width - item.width) > 1e-3
+        || Math.abs(ref.height - item.height) > 1e-3
+        || Math.abs(ref.baseline - item.baseline) > 1e-3) {
+      return false;
+    }
+  }
+  return true;
+}
+
 class DocumentMeasurements {
   constructor(doc) {
     this.doc = doc;
     this.win = doc.defaultView;
     this.abort = new this.win.AbortController();
     this.fonts = new Map();
+    this.runtimes = new Map();
+    this.compiledScripts = new Map();
     this.metrics = new Map();
     this.inflight = new Map();
     this.mathmlBytes = 0;
@@ -95,11 +139,45 @@ class DocumentMeasurements {
         this.revokeFont(font);
       }
       this.fonts.clear();
+      this.runtimes.clear();
+      this.compiledScripts.clear();
       this.metrics.clear();
       this.mathmlBytes = 0;
       this.win.removeEventListener('pagehide', pagehide);
     };
     this.win.addEventListener('pagehide', pagehide);
+  }
+
+  compileScript(source) {
+    let fn = this.compiledScripts.get(source);
+    if (!fn) {
+      fn = new Function('document', 'window', 'ResizeObserver', source);
+      this.compiledScripts.set(source, fn);
+    }
+    return fn;
+  }
+
+  retainRuntime(request, model) {
+    const key = request.runtime_key;
+    if (!key) return null;
+    if (this.abort.signal.aborted) throw this.abort.signal.reason;
+    let entry = this.runtimes.get(key);
+    if (!entry) {
+      const abort = new this.win.AbortController();
+      entry = { css: '', fn: null, abort };
+      this.runtimes.set(key, entry);
+      entry.ready = (async () => {
+        const bundle = await runtimeBundle(request, model, this.win, abort.signal);
+        if (abort.signal.aborted) throw abort.signal.reason;
+        entry.css = bundle.css;
+        entry.fn = bundle.js ? this.compileScript(bundle.js) : null;
+        return entry;
+      })().catch(error => {
+        if (this.runtimes.get(key) === entry) this.runtimes.delete(key);
+        throw error;
+      });
+    }
+    return entry.ready;
   }
 
   retainFont(request, model) {
@@ -314,6 +392,7 @@ export default {
     const request = model.get('request');
     const owner = ownerFor(el.ownerDocument);
     const needsFont = request.labels.length || (request.font_key && request.font_key !== EMPTY_FONT_KEY);
+    const runtimePromise = request.runtime_key ? owner.retainRuntime(request, model) : null;
     let disposed = false;
     let frame;
     let mountAbort;
@@ -376,6 +455,21 @@ export default {
             // only exact trusted sources in the parent, also for lazy children.
             const trusted = new Set(model.get('scripts') || []);
             const executed = new WeakSet();
+            let runtimeApplied = false;
+            const applyRuntime = rt => {
+              if (!rt || disposed || signal.aborted || current !== revision
+                  || frame !== mounted || mounted.contentDocument !== doc) return;
+              if (rt.css && !doc.head.querySelector('style[data-linnet-runtime]')) {
+                const style = doc.createElement('style');
+                style.setAttribute('data-linnet-runtime', '');
+                style.textContent = rt.css;
+                doc.head.append(style);
+              }
+              if (rt.fn) {
+                runtimeApplied = true;
+                rt.fn(doc, mounted.contentWindow, mounted.contentWindow.ResizeObserver);
+              }
+            };
             const activate = () => {
               for (const script of doc.querySelectorAll('script')) {
                 if (executed.has(script) || !trusted.has(script.textContent)) continue;
@@ -383,8 +477,12 @@ export default {
                 // Resize delivery belongs to the observed document's window. Using
                 // the module's parent constructor for child SVGs leaves Chromium
                 // with perpetually undelivered cross-document notifications.
-                new Function('document', 'window', 'ResizeObserver', script.textContent)(
+                owner.compileScript(script.textContent)(
                   doc, mounted.contentWindow, mounted.contentWindow.ResizeObserver);
+              }
+              const cachedRt = request.runtime_key ? owner.runtimes.get(request.runtime_key) : null;
+              if (cachedRt && cachedRt.fn) {
+                applyRuntime(cachedRt);
               }
             };
             // Navigation floats in each SVG's top-right corner and reserves no
@@ -395,7 +493,33 @@ export default {
             controls = new owner.win.MutationObserver(activate);
             controls.observe(doc.body, { childList: true, subtree: true });
             doc.addEventListener('linnet:activate', activate, { signal });
+            // The sandbox blocks downloads from the frame. Trusted displays ask
+            // the host to save their SVG exports from this page instead; marking
+            // the request handled tells them the browser received the file.
+            doc.addEventListener('linnet:download', event => {
+              const text = event.detail?.text;
+              if (typeof text !== 'string') return;
+              event.preventDefault();
+              const name = String(event.detail.filename || 'diagram.svg')
+                .replace(/[^\w.-]+/g, '-').slice(-160);
+              const url = owner.win.URL.createObjectURL(
+                new owner.win.Blob([text], { type: 'image/svg+xml' }));
+              const link = owner.doc.createElement('a');
+              link.href = url;
+              link.download = /\.svg$/i.test(name) ? name : `${name}.svg`;
+              link.hidden = true;
+              owner.doc.body.append(link);
+              link.click();
+              link.remove();
+              owner.win.setTimeout(() => owner.win.URL.revokeObjectURL(url), 1000);
+            }, { signal });
             activate();
+            if (runtimePromise && !runtimeApplied) {
+              void runtimePromise.then(rt => {
+                applyRuntime(rt);
+                fit();
+              }).catch(() => {});
+            }
             let fitFrame;
             const fit = () => {
               owner.win.cancelAnimationFrame(fitFrame);
@@ -486,7 +610,14 @@ export default {
           ? await waitFor(owner.measure(request, await resource()), owner.win,
               owner.abort.signal, 'Diagram measurement exceeded 5 seconds')
           : { id: request.id, metrics: [] };
-        if (!disposed) model.send({ action: 'measure', measurements });
+        if (!disposed) {
+          if (shown && request.assumed_metrics
+              && metricsMatch(request.assumed_metrics, measurements.metrics)) {
+            model.send({ action: 'confirm', measurements });
+          } else {
+            model.send({ action: 'measure', measurements });
+          }
+        }
       } catch (error) { fail(error); }
     }
     return () => {

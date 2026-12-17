@@ -83,7 +83,7 @@ payload references and drawing metadata, which does not affect equivalence.
 
 == Python graph workflows
 
-Try the #link("playground/")[live Python playground] for editable DOT and a browser notebook,
+Try the #link("playground/")[Linnet playground] to edit and lay out DOT in the browser,
 or start with the runnable graph example in the #link("quickstart/python/")[Python quickstart].
 
 The Python binding separates arbitrary application data from drawing data. `Node.data`,
@@ -344,21 +344,25 @@ view  # the notebook browser measures labels and completes this view
 ```
 
 SVG output preserves the native drawing and adds vertex, edge, and half-edge inspection.
-Hover to see an element's identity; click to pin its details without changing the selection. Shift-, Ctrl-, or
+Hover to see an element's identity; click to select it alone and pin its details. Shift-, Ctrl-, or
 Meta-click toggles the element in that displayed selection. Enter and Space perform the same
-actions on a focused element; Escape dismisses the details while retaining the selection.
+actions on a focused element. Escape dismisses the details and then clears the selection, as does
+a click on the empty canvas.
 The first and last quarters of arc length pick the source and sink half-edges; the middle
 half picks the whole edge. Both end quarters of a dangling edge pick its sole half-edge,
 which selects the same subgraph as the whole edge. Half-edge highlighting covers its half
-of a paired edge, or the entire dangling edge. Copy the panel's construction into
-`graph.subgraph(nodes=[...], edges=[...], half_edges=[...])` to create a Python selection.
+of a paired edge, or the entire dangling edge. While something is selected, a bar below the graph
+grows, inverts, focuses, cuts, or clears the selection. Its *Copy Py* button copies
+`graph.subgraph(nodes=[...], edges=[...], half_edges=[...])`, which creates the Python selection.
 Figure selections are browser state and do not mutate the Python graph.
 Ctrl/Meta-scroll gently zooms the graph around the pointer; drag to pan. With the graph
 focused, `+` and `-` zoom in five-percent steps, arrow keys pan, and `0` fits the complete drawing.
-Details appear beside the graph in wide outputs and below it in narrow outputs. Zooming
-preserves the selection and pinned details, whose text stays at its original size.
+Details float beside the element and stay inside the window. Zooming and resizing
+preserve the selection and pinned details, whose text stays at its original size.
 Embedding applications can read the SVG element's `linnetSelection` property or listen for
 `linnet-selection-change`; its event detail contains sorted `nodes`, `edges`, and `half_edges` arrays.
+An application that gives the SVG a fixed height through `data-linnet-viewport-height` can refit it
+in place: set that attribute and `width` again, then call `svg.linnetFitViewport()`.
 For custom overlays, `svg.linnetShade({nodes, edges, half_edges})` returns an SVG group
 in the drawing's coordinates. Append it inside `.linnet-viewport` and style its color
 and group opacity. It reuses native half-edge paths, compositing overlapping
@@ -511,8 +515,8 @@ containing `symbolica.community.hepkit`:
 The #source-link("crates/linnet-py/examples/layout_stream.py", label: "streaming layout notebook")
 previews the force solver as it runs. Its DOT editor and collapsible sliders restart the
 simulation; pause/resume preserves the current state. The viewer creates SVG topology
-once, then updates coordinates from `LayoutStream.from_dot(...)` frames. It also runs
-in an exported Marimo WebAssembly notebook with the bundled Emscripten wheel.
+once, then updates coordinates from `LayoutStream.from_dot(...)` frames. The
+#link("playground/")[Linnet playground] offers the same solver in the browser, without Python.
 
 ```python
 from symbolica.community.graph import LayoutStream

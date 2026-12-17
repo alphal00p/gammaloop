@@ -70,9 +70,12 @@
 .feynkit-ltd-result .lp-cut-mark {
   fill: none;
   stroke: var(--lp-cut);
-  stroke-width: 1.7;
+  stroke-width: 1.2;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.feynkit-ltd-result .lp-arrow-key .lp-cut-mark {
+  stroke-width: 1.7;
 }
 .feynkit-ltd-result .lp-region-choice {
   position: absolute;
@@ -205,16 +208,23 @@
   color: var(--lp-e);
 }
 .feynkit-ltd-result .lp-graph .lp-region {
-  color: var(--lp-e);
-  opacity: 0.16;
+  fill: var(--lp-e);
+  fill-opacity: 0.12;
+  stroke: var(--lp-e);
+  stroke-opacity: 0.6;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
   pointer-events: none;
+}
+.feynkit-ltd-result .lp-graph .lp-region[data-dimmed] {
+  opacity: 0.45;
 }
 .feynkit-ltd-result .lp-pole-marker {
   cursor: pointer;
   outline: none;
 }
 .feynkit-ltd-result .lp-pole-marker:is(:hover, :focus-visible) .lp-cut-mark {
-  stroke-width: 2.2;
+  stroke-width: 1.7;
 }
 .feynkit-ltd-result .lp-pole-marker:focus-visible rect {
   fill: var(--lp-cut);
@@ -315,4 +325,26 @@
   );
 }
 
-.feynkit-ltd-result .lp-pole-order { fill: currentColor; font-family: system-ui, sans-serif; }
+.feynkit-ltd-result .lp-pole-order {
+  fill: var(--lp-cut);
+  font-family: system-ui, sans-serif;
+}
+.feynkit-ltd-result .lp-graph-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+.feynkit-ltd-result .lp-graph-actions .hs-action {
+  border: 1px solid var(--lp-line);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--lp-muted);
+  background: var(--lp-bg);
+}
+.feynkit-ltd-result .lp-graph-actions .hs-action:is(:hover, :focus-visible) {
+  color: var(--lp-fg);
+  border-color: var(--hs-active, var(--lp-fg));
+}

@@ -100,18 +100,24 @@
   ) + attrs)
 }
 
-// Unbounded interactive Linnet Chalk-Slice hero pile. site.js renders the 15
-// curved topologies into the full-hero SVG at 1:1 CSS pixels around the live
-// typography bounds; without scripts a static Linnest double-triangle stays visible.
+// Unbounded interactive Linnet Chalk-Slice hero pile. site.js draws the 15
+// Linnest layouts inlined below into the full-hero SVG at 1:1 CSS pixels around
+// the live typography bounds, so the first frame needs no fetch, and relaxes
+// sliced graphs with the Linnet playground kernel once it has loaded. Without
+// scripts a static Linnest double-triangle stays visible.
 #let hero-slice-pile() = group(
   class: "hero-slice-stage",
   attrs: (data-hero-slice: ""),
 )[
+  #el("script", attrs: (type: "application/json", data-hero-graphs: ""), read(
+    "../assets/hero-graphs.json",
+  ))
   #svg-el(
     "svg",
     class: "hero-slice-svg",
     data-hero-slice-svg: "",
-    aria-label: "Interactive pile of multi-loop Feynman diagrams; drag across any diagram to slice an on-shell unitarity cut, or click a diagram to cycle cuts",
+    role: "group",
+    aria-label: "Interactive pile of multi-loop Feynman diagrams; drag across any diagram to slice an on-shell unitarity cut, or click a diagram to cycle cuts. With the keyboard, the arrow keys move between diagrams and Enter or Space cycles the cuts of one",
   )
   #group(class: "hero-slice-fallback", attrs: (aria-hidden: "true"))[
     #theme-images("assets/about-double-triangle-cut-1")
@@ -181,7 +187,13 @@
       )
     ]
     #group(class: "lu-instruments", attrs: (hidden: ""))[
+      // Linnest's drawing of the double triangle, inlined so the first frame
+      // needs no fetch: every propagator whole and split by the bare cut gap,
+      // and every cut with its curve and oriented flag. lu-showcase.js draws it.
       #group(class: "lu-diagram")[
+        #el("script", attrs: (type: "application/json", data-lu-graph: ""), read(
+          "../assets/lu-workbench-graph.json",
+        ))
         #stage("graph", "Four Cutkosky cuts of the double triangle. Select a cut in the ledger.")
       ]
       #group(class: "lu-ledger")[

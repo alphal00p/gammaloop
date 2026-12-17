@@ -11,7 +11,7 @@ use feynkit_cff::{
 };
 use linnet::half_edge::involution::HedgePair;
 use linnet::half_edge::subgraph::SuBitGraph;
-use linnet_render_py::PyDiagramView;
+use linnet_render_py::{PyDiagramView, PyRenderSettings};
 use pyo3::prelude::{
     Bound, Py, PyAnyMethods, PyModuleMethods, PyResult, Python, pyclass, pymethods,
 };
@@ -25,7 +25,17 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
 use crate::energy::{PyEnergySurface, PyOnShellEnergy, PySurfaceFactor};
 use crate::error;
-use crate::graph::PyFeynmanDiagram;
+use crate::graph::{PyDiagramGallery, PyFeynmanDiagram};
+use crate::render_settings::PyDiagramStyle;
+
+/// The explorer's name of an edge orientation.
+fn direction_name(direction: &EdgeOrientation) -> &'static str {
+    match direction {
+        EdgeOrientation::Default => "default",
+        EdgeOrientation::Reversed => "reversed",
+        EdgeOrientation::Undirected => "undirected",
+    }
+}
 
 /// One acyclic energy-flow orientation in a CFF representation.
 ///
@@ -124,14 +134,7 @@ impl PyCffOrientation {
         self.inner
             .directions
             .iter()
-            .map(|(edge, orientation)| {
-                let orientation = match orientation {
-                    EdgeOrientation::Default => "default",
-                    EdgeOrientation::Reversed => "reversed",
-                    EdgeOrientation::Undirected => "undirected",
-                };
-                (*edge, orientation)
-            })
+            .map(|(edge, orientation)| (*edge, direction_name(orientation)))
             .collect()
     }
 
@@ -210,9 +213,69 @@ impl PyCffOrientation {
     /// --------
     /// >>> view = orientation.render()
     /// >>> snapshot = view.measured(browser="chromium")
-    fn render(&self, py: Python<'_>) -> PyResult<PyDiagramView> {
+    /// >>> labelled = orientation.render(style=hep.diagram.DiagramStyle(show_particle=True))
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    #[pyo3(signature = (*, config=None, style=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+    ) -> PyResult<PyDiagramView> {
         self.parent
-            .explorer_view(py, display::CffScope::Orientation(self.id()))
+            .explorer_view(py, display::CffScope::Orientation(self.id()), style, config)
+    }
+
+    /// Build a static gallery of this orientation's families.
+    ///
+    /// Each card draws one family natively: orientation arrowheads, boundary
+    /// bands on the edges each surface cuts, and nested vector outlines.
+    ///
+    /// Examples
+    /// --------
+    /// >>> gallery = orientation.gallery(max_families=2)
+    /// >>> html = gallery.to_html()
+    ///
+    /// Parameters
+    /// ----------
+    /// max_families : int, optional
+    ///     Largest number of family cards; defaults to 24.
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// title : str or None, optional
+    ///     Gallery title; defaults to the diagram name.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for label measurement; none is started implicitly.
+    #[pyo3(signature = (*, max_families=24, config=None, style=None, title=None, browser=None))]
+    #[allow(clippy::too_many_arguments)] // Python keywords of the shared gallery options.
+    fn gallery(
+        &self,
+        py: Python<'_>,
+        max_families: usize,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        title: Option<&str>,
+        browser: Option<&str>,
+    ) -> PyResult<PyDiagramGallery> {
+        self.parent
+            .family_gallery(
+                py,
+                &[&self.inner],
+                max_families,
+                style,
+                config,
+                title,
+                browser,
+            )
+            .map(PyDiagramGallery::from)
     }
 
     /// Inspect this orientation's family sum and fixed energy-flow graph.
@@ -235,7 +298,7 @@ impl PyCffOrientation {
         include: Option<Vec<String>>,
         exclude: Option<Vec<String>>,
     ) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._repr_mimebundle_(py, include, exclude)
     }
 
@@ -247,7 +310,7 @@ impl PyCffOrientation {
     /// >>> view  # static output is immediate; an optional widget refines label sizes
     /// >>> snapshot = view.measured(browser="chromium")
     fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._mime_(py)
     }
     /// Display this orientation in Marimo.
@@ -256,7 +319,7 @@ impl PyCffOrientation {
     /// --------
     /// >>> view = orientation._display_()
     fn _display_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._display_(py)
     }
 }
@@ -423,14 +486,70 @@ impl PyCrossFreeFamily {
     /// --------
     /// >>> view = family.render()
     /// >>> snapshot = view.measured(browser="chromium")
-    fn render(&self, py: Python<'_>) -> PyResult<PyDiagramView> {
+    /// >>> labelled = family.render(style=hep.diagram.DiagramStyle(show_particle=True))
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    #[pyo3(signature = (*, config=None, style=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+    ) -> PyResult<PyDiagramView> {
         self.parent.explorer_view(
             py,
             display::CffScope::Family {
                 orientation: self.orientation,
                 family: self.id,
             },
+            style,
+            config,
         )
+    }
+
+    /// Export this family as a static native SVG, for papers and slides.
+    ///
+    /// The drawing shows the orientation's arrowheads, a boundary band on each
+    /// edge a surface cuts (on the half inside it), and nested vector outlines
+    /// around each surface's vertices, colored as in the explorer.
+    ///
+    /// Examples
+    /// --------
+    /// >>> svg = family.to_svg()
+    /// >>> assert "<svg" in svg
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for label measurement; none is started implicitly.
+    #[pyo3(signature = (*, config=None, style=None, browser=None))]
+    fn to_svg(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        browser: Option<&str>,
+    ) -> PyResult<String> {
+        let orientation = self
+            .parent
+            .inner
+            .orientations
+            .iter()
+            .find(|orientation| orientation.id == self.orientation)
+            .expect("a family's orientation belongs to its representation");
+        self.parent
+            .family_view(py, orientation, &self.term, style, config)?
+            .snapshot(py, browser)?
+            .to_svg()
     }
 
     /// Inspect only this family's contribution and surface circlings.
@@ -453,7 +572,7 @@ impl PyCrossFreeFamily {
         include: Option<Vec<String>>,
         exclude: Option<Vec<String>>,
     ) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._repr_mimebundle_(py, include, exclude)
     }
 
@@ -465,7 +584,7 @@ impl PyCrossFreeFamily {
     /// >>> view  # static output is immediate; an optional widget refines label sizes
     /// >>> snapshot = view.measured(browser="chromium")
     fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._mime_(py)
     }
     /// Display this family in Marimo.
@@ -474,7 +593,7 @@ impl PyCrossFreeFamily {
     /// --------
     /// >>> view = family._display_()
     fn _display_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._display_(py)
     }
 }
@@ -1057,8 +1176,110 @@ impl PyCffRepresentation {
     /// >>> view = result.render()
     /// >>> view
     /// >>> snapshot = view.measured(browser="chromium")
-    fn render(&self, py: Python<'_>) -> PyResult<PyDiagramView> {
-        self.explorer_view(py, display::CffScope::Representation)
+    /// >>> labelled = result.render(style=hep.diagram.DiagramStyle(show_particle=True))
+    ///
+    /// Parameters
+    /// ----------
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    #[pyo3(signature = (*, config=None, style=None))]
+    fn render(
+        &self,
+        py: Python<'_>,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+    ) -> PyResult<PyDiagramView> {
+        self.explorer_view(py, display::CffScope::Representation, style, config)
+    }
+
+    /// Build a static gallery of cross-free families, grouped by orientation.
+    ///
+    /// Each card draws one family natively: orientation arrowheads, boundary
+    /// bands on the edges each surface cuts, and nested vector outlines. Cards
+    /// are tagged with the family index and its surfaces for searching.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``CffRepresentation`` class example:
+    ///
+    /// >>> gallery = result.gallery(max_families=2)
+    /// >>> first = result.gallery(orientations=[result.orientations[0].id], max_families=1)
+    /// >>> html = gallery.to_html()
+    ///
+    /// Parameters
+    /// ----------
+    /// orientations : list[int] or None, optional
+    ///     Orientation IDs to include, in order; defaults to every orientation.
+    /// max_families : int, optional
+    ///     Largest number of family cards; defaults to 24.
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// title : str or None, optional
+    ///     Gallery title; defaults to the diagram name.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for label measurement; none is started implicitly.
+    #[pyo3(signature = (*, orientations=None, max_families=24, config=None, style=None, title=None, browser=None))]
+    #[allow(clippy::too_many_arguments)] // Python keywords of the shared gallery options.
+    fn gallery(
+        &self,
+        py: Python<'_>,
+        orientations: Option<Vec<usize>>,
+        max_families: usize,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        title: Option<&str>,
+        browser: Option<&str>,
+    ) -> PyResult<PyDiagramGallery> {
+        let selected = self.orientations_by_id(orientations)?;
+        self.family_gallery(py, &selected, max_families, style, config, title, browser)
+            .map(PyDiagramGallery::from)
+    }
+
+    /// Export a self-contained HTML gallery of cross-free families.
+    ///
+    /// Shorthand for ``gallery(...).to_html()``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``CffRepresentation`` class example:
+    ///
+    /// >>> html = result.to_html(max_families=2)
+    /// >>> assert "<html" in html
+    ///
+    /// Parameters
+    /// ----------
+    /// orientations : list[int] or None, optional
+    ///     Orientation IDs to include, in order; defaults to every orientation.
+    /// max_families : int, optional
+    ///     Largest number of family cards; defaults to 24.
+    /// config : RenderSettings or None, optional
+    ///     Layout, drawing, and graph style overrides.
+    /// style : DiagramStyle or None, optional
+    ///     Particle, momentum, and physical index presentation overrides.
+    /// title : str or None, optional
+    ///     Gallery title; defaults to the diagram name.
+    /// browser : {"chromium"} or None, optional
+    ///     Explicit headless browser for label measurement; none is started implicitly.
+    #[pyo3(signature = (*, orientations=None, max_families=24, config=None, style=None, title=None, browser=None))]
+    #[allow(clippy::too_many_arguments)] // Python keywords of the shared gallery options.
+    fn to_html(
+        &self,
+        py: Python<'_>,
+        orientations: Option<Vec<usize>>,
+        max_families: usize,
+        config: Option<&PyRenderSettings>,
+        style: Option<&PyDiagramStyle>,
+        title: Option<&str>,
+        browser: Option<&str>,
+    ) -> PyResult<String> {
+        let selected = self.orientations_by_id(orientations)?;
+        Ok(self
+            .family_gallery(py, &selected, max_families, style, config, title, browser)?
+            .render())
     }
 
     /// Explore orientations, factored families and surface regions on the native graph.
@@ -1087,7 +1308,7 @@ impl PyCffRepresentation {
         include: Option<Vec<String>>,
         exclude: Option<Vec<String>>,
     ) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._repr_mimebundle_(py, include, exclude)
     }
 
@@ -1101,7 +1322,7 @@ impl PyCffRepresentation {
     /// >>> view  # static output is immediate; an optional widget refines label sizes
     /// >>> snapshot = view.measured(browser="chromium")
     fn _mime_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._mime_(py)
     }
 
@@ -1115,7 +1336,7 @@ impl PyCffRepresentation {
     ///
     /// >>> presentation = result._display_()
     fn _display_(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let view = self.render(py)?;
+        let view = self.render(py, None, None)?;
         view._display_(py)
     }
 

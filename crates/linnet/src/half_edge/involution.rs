@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use crate::define_indexed_vec;
 pub use crate::num_traits::{Pow, Sign, SignError, SignOrZero};
-use crate::parser::dot_id;
+use crate::parser::{dot_id, CompassPt};
 use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
 use thiserror::Error;
@@ -106,23 +106,48 @@ pub enum HedgePairWithData<H> {
     },
 }
 
-impl HedgeData<(Hedge, Option<String>)> {
+/// One end of an edge as the DOT writer prints it: the half-edge, written as
+/// a numeric port, with its statement and its compass point.
+///
+/// ```
+/// use linnet::half_edge::builder::HedgeData;
+/// use linnet::half_edge::involution::{DotHedgeEnd, Hedge};
+/// use linnet::half_edge::NodeIndex;
+/// use linnet::parser::CompassPt;
+///
+/// let end = HedgeData {
+///     data: DotHedgeEnd { hedge: Hedge(3), statement: None, compass: Some(CompassPt::W) },
+///     is_in_subgraph: false,
+///     node: NodeIndex(1),
+/// };
+/// assert_eq!(end.dot_node(), "1:3:w");
+/// assert_eq!(end.dot_node_map(|node| format!("v{node}")), "v1:3:w");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotHedgeEnd {
+    pub hedge: Hedge,
+    /// Written as the `source` or `sink` attribute of the edge.
+    pub statement: Option<String>,
+    pub compass: Option<CompassPt>,
+}
+
+impl HedgeData<DotHedgeEnd> {
+    /// The endpoint `node:hedge`, then `:s` for a half-edge in the written
+    /// subgraph, or else the compass point of the half-edge, if any. See the
+    /// example on [`DotHedgeEnd`].
     pub fn dot_node(&self) -> String {
-        format!(
-            "{}:{}{}",
-            self.node,
-            self.data.0,
-            if self.is_in_subgraph { ":s" } else { "" },
-        )
+        self.dot_node_map(|node| node.to_string())
     }
 
+    /// [`Self::dot_node`] with the node written as `map` names it.
     pub fn dot_node_map(&self, map: impl Fn(NodeIndex) -> String) -> String {
-        format!(
-            "{}:{}{}",
-            map(self.node),
-            self.data.0,
-            if self.is_in_subgraph { ":s" } else { "" },
-        )
+        let compass = (self.is_in_subgraph)
+            .then_some(CompassPt::S)
+            .or(self.data.compass);
+        match compass {
+            Some(compass) => format!("{}:{}:{compass}", map(self.node), self.data.hedge),
+            None => format!("{}:{}", map(self.node), self.data.hedge),
+        }
     }
 }
 
@@ -131,7 +156,7 @@ impl<H> HedgePairWithData<H> {
     pub fn identity_dot_io<W: std::io::Write>(
         writer: &mut W,
         edge_id: EdgeIndex,
-        hedge: HedgeData<(Hedge, Option<String>)>,
+        hedge: HedgeData<DotHedgeEnd>,
         map: impl Fn(NodeIndex) -> String,
         attr: &GVEdgeAttrs,
         orientation: Orientation,
@@ -164,7 +189,7 @@ impl<H> HedgePairWithData<H> {
             Orientation::Undirected => write!(writer, " dir=none")?,
             _ => {}
         }
-        if let Some(hedge_label) = hedge.data.1 {
+        if let Some(hedge_label) = hedge.data.statement {
             match flow {
                 Flow::Sink => write!(writer, " sink={}", dot_id(&hedge_label))?,
                 Flow::Source => write!(writer, " source={}", dot_id(&hedge_label))?,
@@ -179,7 +204,7 @@ impl<H> HedgePairWithData<H> {
     pub fn identity_dot_fmt<W: std::fmt::Write>(
         writer: &mut W,
         edge_id: EdgeIndex,
-        hedge: HedgeData<(Hedge, Option<String>)>,
+        hedge: HedgeData<DotHedgeEnd>,
         map: impl Fn(NodeIndex) -> String,
         attr: &GVEdgeAttrs,
         orientation: Orientation,
@@ -206,7 +231,7 @@ impl<H> HedgePairWithData<H> {
                 Orientation::Undirected => " dir=none",
                 _ => "",
             },
-            if let Some(hedge_label) = hedge.data.1 {
+            if let Some(hedge_label) = hedge.data.statement {
                 match flow {
                     Flow::Sink => format!(" sink={}", dot_id(&hedge_label)),
                     Flow::Source => format!(" source={}", dot_id(&hedge_label)),
@@ -221,8 +246,8 @@ impl<H> HedgePairWithData<H> {
     pub fn pair_dot_fmt<W: std::fmt::Write>(
         writer: &mut W,
         eid: EdgeIndex,
-        source_data: HedgeData<(Hedge, Option<String>)>,
-        sink_data: HedgeData<(Hedge, Option<String>)>,
+        source_data: HedgeData<DotHedgeEnd>,
+        sink_data: HedgeData<DotHedgeEnd>,
         map: impl Fn(NodeIndex) -> String,
         attr: &GVEdgeAttrs,
         orientation: Orientation,
@@ -238,12 +263,12 @@ impl<H> HedgePairWithData<H> {
                 Orientation::Undirected => " dir=none",
                 _ => "",
             },
-            if let Some(source_label) = source_data.data.1 {
+            if let Some(source_label) = source_data.data.statement {
                 format!(" source={}", dot_id(&source_label))
             } else {
                 "".to_string()
             },
-            if let Some(sink_label) = sink_data.data.1 {
+            if let Some(sink_label) = sink_data.data.statement {
                 format!(" sink={}", dot_id(&sink_label))
             } else {
                 "".to_string()
@@ -255,8 +280,8 @@ impl<H> HedgePairWithData<H> {
     pub fn pair_dot_io<W: std::io::Write>(
         writer: &mut W,
         eid: EdgeIndex,
-        source_data: HedgeData<(Hedge, Option<String>)>,
-        sink_data: HedgeData<(Hedge, Option<String>)>,
+        source_data: HedgeData<DotHedgeEnd>,
+        sink_data: HedgeData<DotHedgeEnd>,
         map: impl Fn(NodeIndex) -> String,
         attr: &GVEdgeAttrs,
         orientation: Orientation,
@@ -272,12 +297,12 @@ impl<H> HedgePairWithData<H> {
                 Orientation::Undirected => " dir=none",
                 _ => "",
             },
-            if let Some(source_label) = source_data.data.1 {
+            if let Some(source_label) = source_data.data.statement {
                 format!(" source={}", dot_id(&source_label))
             } else {
                 "".to_string()
             },
-            if let Some(sink_label) = sink_data.data.1 {
+            if let Some(sink_label) = sink_data.data.statement {
                 format!(" sink={}", dot_id(&sink_label))
             } else {
                 "".to_string()
@@ -298,6 +323,32 @@ impl<H> HedgePairWithData<&H> {
         orientation: Orientation,
         attr: GVEdgeAttrs,
     ) -> Result<(), std::fmt::Error> {
+        self.dot_fmt_with_compass(
+            writer,
+            graph,
+            eid,
+            labeler,
+            |_| None,
+            ider,
+            orientation,
+            attr,
+        )
+    }
+
+    /// [`Self::dot_fmt`], writing after each half-edge the compass point that
+    /// `compass` gives it, as in the example on [`DotHedgeEnd`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn dot_fmt_with_compass<W: std::fmt::Write, E, V, N: Topology>(
+        &self,
+        writer: &mut W,
+        graph: &HedgeGraph<E, V, H, N>,
+        eid: EdgeIndex,
+        labeler: impl Fn(&H) -> Option<String>,
+        compass: impl Fn(&H) -> Option<CompassPt>,
+        ider: impl Fn(NodeIndex) -> String,
+        orientation: Orientation,
+        attr: GVEdgeAttrs,
+    ) -> Result<(), std::fmt::Error> {
         match self {
             HedgePairWithData::Unpaired {
                 hedge,
@@ -309,7 +360,11 @@ impl<H> HedgePairWithData<&H> {
                 eid,
                 graph
                     .node_id(*hedge)
-                    .add_data((*hedge, labeler(data)))
+                    .add_data(DotHedgeEnd {
+                        hedge: *hedge,
+                        statement: labeler(data),
+                        compass: compass(data),
+                    })
                     .set_in_subgraph(*is_in_subgraph),
                 &ider,
                 &attr,
@@ -327,11 +382,19 @@ impl<H> HedgePairWithData<&H> {
                 eid,
                 graph
                     .node_id(*source)
-                    .add_data((*source, labeler(source_data)))
+                    .add_data(DotHedgeEnd {
+                        hedge: *source,
+                        statement: labeler(source_data),
+                        compass: compass(source_data),
+                    })
                     .set_in_subgraph(*is_in_subgraph),
                 graph
                     .node_id(*sink)
-                    .add_data((*sink, labeler(sink_data)))
+                    .add_data(DotHedgeEnd {
+                        hedge: *sink,
+                        statement: labeler(sink_data),
+                        compass: compass(sink_data),
+                    })
                     .set_in_subgraph(*is_in_subgraph),
                 &ider,
                 &attr,
@@ -348,11 +411,19 @@ impl<H> HedgePairWithData<&H> {
                 eid,
                 graph
                     .node_id(*source)
-                    .add_data((*source, labeler(source_data)))
+                    .add_data(DotHedgeEnd {
+                        hedge: *source,
+                        statement: labeler(source_data),
+                        compass: compass(source_data),
+                    })
                     .set_in_subgraph(*split == Flow::Source),
                 graph
                     .node_id(*sink)
-                    .add_data((*sink, labeler(sink_data)))
+                    .add_data(DotHedgeEnd {
+                        hedge: *sink,
+                        statement: labeler(sink_data),
+                        compass: compass(sink_data),
+                    })
                     .set_in_subgraph(*split == Flow::Sink),
                 &ider,
                 &attr,
@@ -372,6 +443,32 @@ impl<H> HedgePairWithData<&H> {
         orientation: Orientation,
         attr: GVEdgeAttrs,
     ) -> Result<(), std::io::Error> {
+        self.dot_io_with_compass(
+            writer,
+            graph,
+            eid,
+            labeler,
+            |_| None,
+            ider,
+            orientation,
+            attr,
+        )
+    }
+
+    /// [`Self::dot_io`], writing after each half-edge the compass point that
+    /// `compass` gives it, as in the example on [`DotHedgeEnd`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn dot_io_with_compass<W: std::io::Write, E, V, N: Topology>(
+        &self,
+        writer: &mut W,
+        graph: &HedgeGraph<E, V, H, N>,
+        eid: EdgeIndex,
+        labeler: impl Fn(&H) -> Option<String>,
+        compass: impl Fn(&H) -> Option<CompassPt>,
+        ider: impl Fn(NodeIndex) -> String,
+        orientation: Orientation,
+        attr: GVEdgeAttrs,
+    ) -> Result<(), std::io::Error> {
         match self {
             HedgePairWithData::Unpaired {
                 hedge,
@@ -383,7 +480,11 @@ impl<H> HedgePairWithData<&H> {
                 eid,
                 graph
                     .node_id(*hedge)
-                    .add_data((*hedge, labeler(data)))
+                    .add_data(DotHedgeEnd {
+                        hedge: *hedge,
+                        statement: labeler(data),
+                        compass: compass(data),
+                    })
                     .set_in_subgraph(*is_in_subgraph),
                 &ider,
                 &attr,
@@ -401,11 +502,19 @@ impl<H> HedgePairWithData<&H> {
                 eid,
                 graph
                     .node_id(*source)
-                    .add_data((*source, labeler(source_data)))
+                    .add_data(DotHedgeEnd {
+                        hedge: *source,
+                        statement: labeler(source_data),
+                        compass: compass(source_data),
+                    })
                     .set_in_subgraph(*is_in_subgraph),
                 graph
                     .node_id(*sink)
-                    .add_data((*sink, labeler(sink_data)))
+                    .add_data(DotHedgeEnd {
+                        hedge: *sink,
+                        statement: labeler(sink_data),
+                        compass: compass(sink_data),
+                    })
                     .set_in_subgraph(*is_in_subgraph),
                 &ider,
                 &attr,
@@ -422,11 +531,19 @@ impl<H> HedgePairWithData<&H> {
                 eid,
                 graph
                     .node_id(*source)
-                    .add_data((*source, labeler(source_data)))
+                    .add_data(DotHedgeEnd {
+                        hedge: *source,
+                        statement: labeler(source_data),
+                        compass: compass(source_data),
+                    })
                     .set_in_subgraph(*split == Flow::Source),
                 graph
                     .node_id(*sink)
-                    .add_data((*sink, labeler(sink_data)))
+                    .add_data(DotHedgeEnd {
+                        hedge: *sink,
+                        statement: labeler(sink_data),
+                        compass: compass(sink_data),
+                    })
                     .set_in_subgraph(*split == Flow::Source),
                 &ider,
                 &attr,

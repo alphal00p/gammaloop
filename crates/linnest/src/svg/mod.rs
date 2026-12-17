@@ -5,32 +5,94 @@
 //! See [`Scene::typeset_mathml`] for the shared label/measurement contract.
 mod config;
 mod curves;
+mod drawn;
+mod energy;
+pub mod html;
 pub use config::Config;
+pub use energy::{EnergyContour, EnergyLayerConfig, EnergyLayerMode, BAND_SLOTS};
+pub use html::{HtmlCard, HtmlGallery, HtmlOptions, HtmlView, IMPRED_WASM_GZ};
 mod interactive;
 mod labels;
 mod marks;
 mod output;
+mod overlays;
+/// The documentation playground's kernel, reached through `wasm_playground`.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "browser-playground")))]
+pub(crate) mod playground;
+pub mod trace;
+pub use overlays::{
+    AnnulusOverlay, BandFlow, CountertermOverlay, CutOverlay, ParallelBandOverlay, PoleCutOverlay,
+    PoleRole, PunctureOverlay, RegionOverlay, RegionScope, SceneOverlays, SeamOverlay,
+};
+pub use trace::{
+    LayoutTrace, TraceCut, TraceEdge, TraceFrame, TraceNode, TraceOptions, TraceOverlays,
+    TracePattern,
+};
 
 use kurbo::{BezPath, Point};
 use linnet::half_edge::involution::EdgeIndex;
 use linnet::half_edge::layout::impred::{EdgeLabel, ImpredConfig};
 use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph};
 use roxmltree::Document;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::slice;
+use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::overlays::effective_cut_gap;
 use crate::{ImpredRun, TypstDotEdge, TypstDotEndpoint, TypstDotNode, TypstGraph, TypstGraphSpec};
+use drawn::{DrawnEdge, DrawnGraph};
 use labels::{Anchor, Bounds, Placement, Stroke as CollisionStroke};
 pub use labels::{LabelError, LabelMetrics, LabelPage, LabelSource, Typeset};
 pub use output::Details;
+use overlays::SplitCenters;
 
 /// Drawing unit in points: Linnest's default 1.5em at 9pt text.
 const UNIT: f64 = 13.5;
 /// Vertex radius and edge trim, in drawing units.
 const NODE_RADIUS: f64 = 0.16;
+/// The largest share of a paired edge's free length, between its trimmed
+/// ends, that a split gap may open: each half keeps a stub of the rest.
+const SPLIT_GAP_SHARE: f64 = 0.7;
+
+/// A split gap opened on a paired edge, and the cut gap it is measured against.
+///
+/// Where an edge is too short for its `reference` (the cut gap it would open),
+/// [`Self::fitted`] scales `width` by the factor that fits the reference, so a
+/// cut and an inspected pole keep their proportion on short edges.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct SplitGap {
+    width: f64,
+    reference: f64,
+}
+
+impl SplitGap {
+    /// A gap measured against itself, as a cut is.
+    fn new(width: f64) -> Self {
+        Self {
+            width,
+            reference: width,
+        }
+    }
+
+    /// The width opened on an edge with `usable` visible length: at most
+    /// [`SPLIT_GAP_SHARE`] of it, scaled down with an oversized reference.
+    fn fitted(self, usable: f64) -> f64 {
+        let largest = (SPLIT_GAP_SHARE * usable).max(0.0);
+        let reference = self.reference.max(self.width);
+        let scale = if reference > largest {
+            largest / reference
+        } else {
+            1.0
+        };
+        (self.width * scale).clamp(0.0, largest)
+    }
+}
 
 /// A prepared graph with its paint and label sources, drawn by [`Scene::render`].
 /// See [`Self::typeset_mathml`] for a complete measured-label example.
+#[derive(Serialize)]
 pub struct Scene {
     /// Layout graph: sizes and pins as statements, in graph-spec form.
     pub graph: TypstGraphSpec,
@@ -52,9 +114,11 @@ pub struct Scene {
     pub layout_edges: Option<Vec<usize>>,
     /// Refine the layout around drawn labels in short warm ImPrEd passes.
     pub label_feedback: bool,
+    /// Declarative cuts, initial-state seams, punctures, counterterms, and annulus embedding.
+    pub overlays: SceneOverlays,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize)]
 pub struct NodeDrawing {
     /// Radius/minimum half-size in drawing units.
     pub radius: f64,
@@ -63,12 +127,15 @@ pub struct NodeDrawing {
     pub label: Option<usize>,
     pub rectangular: bool,
     pub fill: String,
+    /// Keep `fill` as written in every theme, like an author's own color whose
+    /// label ink was chosen to stand out from it. Other fills follow the viewer.
+    pub literal_fill: bool,
     pub stroke: Stroke,
     /// Inspection fields after the node's incident edges.
     pub details: Details,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize)]
 pub struct EdgeDrawing {
     pub stroke: Stroke,
     pub pattern: Option<Pattern>,
@@ -78,17 +145,26 @@ pub struct EdgeDrawing {
     pub momentum: bool,
     /// Distance from the edge to its parallel momentum arrow, in drawing units.
     pub momentum_offset: f64,
+    /// Optional Option A bare negative-space cut split gap in drawing units (`0.0` = unsplit).
+    pub split_gap: f64,
     pub label: Option<usize>,
     /// Inspection fields after the edge's own identity.
     pub details: Details,
 }
 
 impl EdgeDrawing {
-    /// Default clearance used by the shared physics renderer.
-    pub const DEFAULT_MOMENTUM_OFFSET: f64 = 0.35;
+    /// Default clearance used by the shared physics renderer (matching `physics-edge-style.typ`).
+    pub const DEFAULT_MOMENTUM_OFFSET: f64 = crate::overlays::DEFAULT_MOMENTUM_OFFSET;
+
+    /// Effective momentum-arrow offset including patterned-carrier amplitude clearance.
+    #[must_use]
+    pub fn effective_momentum_offset(&self) -> f64 {
+        let extra = self.pattern.as_ref().map_or(0.0, Pattern::amplitude);
+        self.momentum_offset + extra
+    }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stroke {
     /// SVG paint, `#rrggbb` or `#rrggbbaa`.
     pub paint: String,
@@ -98,7 +174,7 @@ pub struct Stroke {
     pub round_cap: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Dash {
     Solid,
     /// Dash and gap lengths in points.
@@ -108,7 +184,7 @@ pub enum Dash {
 }
 
 /// Line decorations in drawing units.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum Pattern {
     /// A coil fitted to the complete edge.
     Coil {
@@ -186,7 +262,7 @@ impl Scene {
     ///     nodes: Vec::new(), edges: Vec::new(), preamble: String::new(),
     ///     title: Some(LabelSource::text("Measured title")), pages: Vec::new(),
     ///     layout: Default::default(), layout_passes: Vec::new(),
-    ///     layout_edges: None, label_feedback: false,
+    ///     layout_edges: None, label_feedback: false, overlays: Default::default(),
     /// };
     /// // Supply the actual browser's measurements, in title/label order.
     /// let metrics = LabelMetrics { width: 65.0, height: 9.0, baseline: 7.0 };
@@ -241,6 +317,40 @@ impl Scene {
 
     /// Lay out and draw the scene with its typeset pages; one SVG document.
     pub fn render(&self, typeset: &Typeset) -> Result<String, String> {
+        type RenderCache = Mutex<VecDeque<(Vec<u8>, String)>>;
+        const RENDER_CACHE_CAP: usize = 64;
+        static RENDER_CACHE: OnceLock<RenderCache> = OnceLock::new();
+        let cache_key = serde_json::to_vec(&(self, typeset)).ok();
+        if let Some(ref key) = cache_key {
+            if let Ok(mut cache) = RENDER_CACHE
+                .get_or_init(|| Mutex::new(VecDeque::new()))
+                .lock()
+            {
+                if let Some(pos) = cache.iter().position(|(k, _)| k == key) {
+                    if let Some(entry) = cache.remove(pos) {
+                        let hit = entry.1.clone();
+                        cache.push_back(entry);
+                        return Ok(hit);
+                    }
+                }
+            }
+        }
+        let svg = self.render_uncached(typeset)?;
+        if let Some(key) = cache_key {
+            if let Ok(mut cache) = RENDER_CACHE
+                .get_or_init(|| Mutex::new(VecDeque::new()))
+                .lock()
+            {
+                if cache.len() >= RENDER_CACHE_CAP {
+                    cache.pop_front();
+                }
+                cache.push_back((key, svg.clone()));
+            }
+        }
+        Ok(svg)
+    }
+
+    fn render_uncached(&self, typeset: &Typeset) -> Result<String, String> {
         let mut spec = self.graph.clone();
         for (node, drawing) in spec.nodes.iter_mut().zip(&self.nodes) {
             let (w, h) = drawing.size(typeset);
@@ -272,7 +382,8 @@ impl Scene {
                         .map_err(|error| error.to_string())?;
                     laid = Some(Laid::new(current)?);
                 }
-                "dot" | "force" | "anneal" | "tree" | "stable-layered" | "railroad" => {
+                "dot" | "force" | "anneal" | "basin-hopping" | "stochastic-fire" | "tree"
+                | "stable-layered" | "railroad" => {
                     laid = Some(Laid::layered(
                         &mut graph,
                         options,
@@ -284,11 +395,12 @@ impl Scene {
             }
         }
         let Some(mut run) = run else {
-            return Ok(Drawing::new(self, typeset, &laid.unwrap())?.svg(typeset));
+            let laid = laid.ok_or("a layout pass lays the scene out")?;
+            return Drawing::new(self, typeset, laid)?.svg(self, typeset);
         };
-        let drawing = Drawing::new(self, typeset, &Laid::new(&run)?)?;
+        let drawing = Drawing::new(self, typeset, Laid::new(&run)?)?;
         if !self.label_feedback {
-            return Ok(drawing.svg(typeset));
+            return drawing.svg(self, typeset);
         }
         // Keep the least-overlapping drawing; later passes may not improve it.
         // A rejected pass still supplies the next pass's pinned labels.
@@ -308,7 +420,7 @@ impl Scene {
                 steps: FEEDBACK_STEPS,
                 ..run.config
             })?;
-            let drawing = Drawing::new(self, typeset, &Laid::new(&run)?)?;
+            let drawing = Drawing::new(self, typeset, Laid::new(&run)?)?;
             if drawing.score() < best.score() {
                 best = drawing;
                 rejected = None;
@@ -316,11 +428,13 @@ impl Scene {
                 rejected = Some(drawing);
             }
         }
-        Ok(best.svg(typeset))
+        // Only the chosen pass builds the explorer's geometry bank.
+        best.svg(self, typeset)
     }
 }
 
 /// The laid-out graph: node positions, edge records and complete carriers.
+#[derive(Clone)]
 struct Laid {
     nodes: Vec<TypstDotNode>,
     edges: Vec<TypstDotEdge>,
@@ -421,6 +535,17 @@ enum Element {
         path: BezPath,
     },
     Triangle([Point; 3]),
+    Polygon {
+        points: Vec<Point>,
+        fill: String,
+        stroke: Option<Stroke>,
+    },
+    Circle {
+        at: [f64; 2],
+        radius: f64,
+        fill: String,
+        stroke: Option<Stroke>,
+    },
     Label {
         page: usize,
         bounds: Bounds,
@@ -432,15 +557,84 @@ enum Element {
         size: (f64, f64),
         rectangular: bool,
         fill: String,
+        literal_fill: bool,
         stroke: Stroke,
+    },
+    /// The curve, flag and puncture of one declarative cut, which viewers replace
+    /// together. `edges` are the sorted anchor ids of the edges it crosses.
+    Cut {
+        edges: Vec<usize>,
+        marks: Vec<Element>,
+    },
+    /// A translucent region outline, painted behind the graph.
+    Region {
+        path: BezPath,
+        fill: String,
+        fill_opacity: f64,
+        stroke: Option<Stroke>,
+        attributes: Vec<(&'static str, String)>,
+        hidden: bool,
+    },
+    /// Marks that viewers address together through `attributes`.
+    Group {
+        attributes: Vec<(&'static str, String)>,
+        marks: Vec<Element>,
+    },
+    /// Short text centered at a point; `size` in points.
+    Badge {
+        at: [f64; 2],
+        text: String,
+        size: f64,
+        fill: String,
+    },
+    /// Hidden explorer geometry, unpainted. Only its bounded paths size the canvas.
+    Bank {
+        mode: &'static str,
+        entries: Vec<BankEntry>,
     },
 }
 
-/// A transparent hover target.
-struct Target {
-    at: [f64; 2],
-    size: f64,
-    href: Arc<str>,
+impl Element {
+    /// The marks to paint for this element: those of a cut or group, else itself.
+    fn parts(&self) -> &[Self] {
+        match self {
+            Self::Cut { marks, .. } | Self::Group { marks, .. } => marks,
+            element => slice::from_ref(element),
+        }
+    }
+}
+
+/// One record of a hidden geometry bank, in drawing units.
+enum BankEntry {
+    Path {
+        attributes: Vec<(&'static str, String)>,
+        path: BezPath,
+        /// Whether the canvas grows to contain the path. Outlines may reach
+        /// past the painted graph, while half-edges and bands stay within it.
+        bounded: bool,
+    },
+    /// A position and direction, with further named frames written as
+    /// `data-{name}-x`, `-y` and `-angle`.
+    Frame {
+        attributes: Vec<(&'static str, String)>,
+        frame: curves::Frame,
+        named: Vec<(&'static str, curves::Frame)>,
+    },
+}
+
+/// A transparent hover/selection target (continuous stroke path for edges/half-edges,
+/// generous box for vertices and degenerate single-point regions).
+enum Target {
+    Box {
+        at: [f64; 2],
+        size: f64,
+        href: Arc<str>,
+    },
+    Path {
+        points: Vec<[f64; 2]>,
+        width: f64,
+        href: Arc<str>,
+    },
 }
 
 /// The momentum arrow paint: 1pt round ink.
@@ -460,12 +654,34 @@ struct Drawing {
     chosen: Vec<Bounds>,
     /// Overlapping labels, line hits, label pairs.
     overlaps: (usize, usize, usize),
+    /// The painted layout (embedded in its annulus, if any) and edges, from
+    /// which [`Self::svg`] builds the energy geometry bank.
+    laid: Laid,
+    edges: Vec<DrawnEdge>,
 }
 
 impl Drawing {
     /// Serialize only the selected feedback pass, preserving painting order.
-    fn svg(&self, typeset: &Typeset) -> String {
-        output::svg(typeset, &self.layers, &self.targets)
+    /// Its energy geometry bank is built here, once, and painted last.
+    fn svg(&self, scene: &Scene, typeset: &Typeset) -> Result<String, String> {
+        let bank = match &scene.overlays.energy_layers {
+            Some(config) => {
+                let drawn = DrawnGraph {
+                    scene,
+                    typeset,
+                    laid: &self.laid,
+                    edges: &self.edges,
+                };
+                Some(energy::bank(&drawn, config)?)
+            }
+            None => None,
+        };
+        Ok(output::svg(
+            typeset,
+            &self.layers,
+            bank.as_ref(),
+            &self.targets,
+        ))
     }
 
     /// Overlapping labels first, then label pairs, then line hits.
@@ -495,41 +711,118 @@ impl Drawing {
         labels
     }
 
-    fn new(scene: &Scene, typeset: &Typeset, laid: &Laid) -> Result<Self, String> {
+    fn new(scene: &Scene, typeset: &Typeset, laid: Laid) -> Result<Self, String> {
         let mut layers = Vec::new();
         let mut targets = Vec::new();
         let mut strokes = Vec::new();
         let mut placements = Vec::new();
         let mut fixed_arrows = Vec::new();
         let mut region_hrefs = Vec::new();
-        for (edge, carrier) in laid.edges.iter().zip(&laid.carriers) {
+
+        // Optional strip-to-annulus embedding before painting and label placement.
+        let transformed = match &scene.overlays.annulus {
+            Some(ann) => {
+                let (ann_laid, tr) = overlays::transform_laid_to_annulus(&laid, ann)?;
+                overlays::emit_annulus_grid(&tr, ann, &mut layers);
+                Some((ann_laid, tr))
+            }
+            None => None,
+        };
+        let (active_laid, annulus_tr) = match &transformed {
+            Some((ann_laid, tr)) => (ann_laid, Some(tr)),
+            None => (&laid, None),
+        };
+        let cut_gaps = overlays::cut_edge_gaps(scene);
+        let seam_gap = scene
+            .overlays
+            .annulus
+            .as_ref()
+            .map_or(0.0, |ann| ann.seam_split_gap);
+        // Regions are painted behind every edge, once their carriers are drawn.
+        let regions_at = layers.len();
+        let mut drawn_edges = Vec::with_capacity(active_laid.edges.len());
+        // Outlines may cross a leg's tip or run along an arrow: its label may
+        // then step further out.
+        let crowded = !scene.overlays.regions.is_empty()
+            || scene
+                .overlays
+                .energy_layers
+                .as_ref()
+                .is_some_and(|config| !config.contours.is_empty());
+        let (endpoint_tiers, momentum_tiers): (&[(f64, f64)], _) = if crowded {
+            (
+                labels::CROWDED_ENDPOINT_TIERS,
+                labels::CROWDED_MOMENTUM_TIERS,
+            )
+        } else {
+            (&[(0.0, 0.0)], labels::MOMENTUM_TIERS)
+        };
+
+        let records = active_laid.edges.iter().zip(&active_laid.carriers);
+        for (record, (edge, carrier)) in records.enumerate() {
             let drawing = scene
                 .edges
                 .get(edge.edge)
                 .ok_or("scene edges do not match the layout graph")?;
             let hrefs = output::edge_hrefs(edge, &drawing.details);
             let anchor = edge.pos.as_ref().map_or([0.0; 2], |p| [p.x, p.y]);
-            let (visible, parts) = Self::edge_paths(scene, typeset, laid, edge, carrier, anchor)?;
+            let paired = edge.source.is_some() && edge.sink.is_some();
+            let dashed = drawing.stroke.dash != Dash::Solid;
+            // Pole and cut overlay gaps are already widened for their role.
+            let effective_gap = if drawing.split_gap > 0.0 {
+                SplitGap::new(effective_cut_gap(drawing.split_gap, dashed, None))
+            } else if let Some(&gap) = cut_gaps.get(&edge.edge) {
+                gap
+            } else if !paired && seam_gap > 0.0 {
+                SplitGap::new(effective_cut_gap(seam_gap, dashed, None))
+            } else {
+                SplitGap::default()
+            };
+            let (visible, parts) = Self::edge_paths(
+                scene,
+                typeset,
+                active_laid,
+                edge,
+                carrier,
+                anchor,
+                effective_gap,
+            )?;
             let part_refs: Vec<&BezPath> = parts.iter().collect();
             for (region, points) in curves::region_samples(&part_refs, UNIT)? {
-                targets.extend(points.into_iter().map(|at| Target {
-                    at,
-                    size: 8.0,
-                    href: hrefs.regions[region].clone(),
-                }));
+                if points.len() >= 2 {
+                    targets.push(Target::Path {
+                        points,
+                        width: 12.0,
+                        href: hrefs.regions[region].clone(),
+                    });
+                } else if let Some(&at) = points.first() {
+                    targets.push(Target::Box {
+                        at,
+                        size: 12.0,
+                        href: hrefs.regions[region].clone(),
+                    });
+                }
             }
-            Self::paint_edge(drawing, &visible, &parts, &mut layers, &mut strokes)?;
+            Self::paint_edge(
+                drawing,
+                &visible,
+                &parts,
+                effective_gap.width,
+                &mut layers,
+                &mut strokes,
+            )?;
             for (index, path) in parts.iter().enumerate() {
                 layers.push(Element::Carrier {
                     path: path.clone(),
                     href: hrefs.regions[if index == 0 { 0 } else { 3 }].clone(),
                 });
             }
+            drawn_edges.push(DrawnEdge { record, parts });
 
             // The bend relative to the chord sets the preferred momentum side.
             let side = match (&edge.source, &edge.sink) {
                 (Some(source), Some(sink)) => {
-                    let (a, b) = (laid.node(source.node), laid.node(sink.node));
+                    let (a, b) = (active_laid.node(source.node), active_laid.node(sink.node));
                     let cross =
                         (b[0] - a[0]) * (anchor[1] - a[1]) - (b[1] - a[1]) * (anchor[0] - a[0]);
                     if cross.abs() > 1e-9 && cross < 0.0 {
@@ -543,13 +836,13 @@ impl Drawing {
             let label = drawing
                 .label
                 .map(|page| (page, typeset.pages[page].metrics));
-            let paired = edge.source.is_some() && edge.sink.is_some();
+            let arrow_offset = drawing.effective_momentum_offset();
             if drawing.momentum && !(paired && label.is_some()) {
                 // External arrows are fixed decorations, as are internal ones
                 // without a label to carry them.
                 let arrow = curves::layer(
                     &visible,
-                    drawing.momentum_offset * side,
+                    arrow_offset * side,
                     Some(labels::ARROW_WINDOW),
                     0.0,
                 )?;
@@ -575,12 +868,14 @@ impl Drawing {
                         &visible,
                         metrics,
                         side,
-                        drawing.momentum_offset,
+                        arrow_offset,
+                        momentum_tiers,
                     )?;
                     placements.push(placement(candidates, Some(carriers)));
                     region_hrefs.push((edge.edge, hrefs.regions.clone()));
                 }
-                (Some(_), Some(_)) => {
+                // Legs glued across an annulus seam have no free tip to label.
+                (source, sink) if source.is_some() && sink.is_some() || annulus_tr.is_some() => {
                     // Clear the painted band and at least the label gap.
                     let band = 0.06 + drawing.pattern.as_ref().map_or(0.0, Pattern::amplitude);
                     let candidates = labels::carrier_candidates(&visible, metrics, band.max(0.15))?;
@@ -591,7 +886,7 @@ impl Drawing {
                         .as_ref()
                         .or(sink.as_ref())
                         .ok_or("edge without endpoints")?;
-                    let node = laid.node(owner.node);
+                    let node = active_laid.node(owner.node);
                     let segments = curves::cubics(&visible);
                     let (dx, dy) = (anchor[0] - node[0], anchor[1] - node[1]);
                     let mut direction = match (source.is_some(), segments.first(), segments.last())
@@ -616,17 +911,57 @@ impl Drawing {
                         direction,
                         Anchor::outward(dx, dy),
                         metrics,
+                        endpoint_tiers,
                     )?;
                     placements.push(placement(candidates, None));
                 }
             }
         }
+        let split_centers: SplitCenters = (drawn_edges.iter())
+            .map(|drawn| (active_laid.edges[drawn.record].edge, drawn))
+            .filter(|(edge, _)| cut_gaps.contains_key(edge))
+            .filter_map(|(edge, drawn)| Some((edge, overlays::split_center(&drawn.parts)?)))
+            .collect();
+        let drawn = DrawnGraph {
+            scene,
+            typeset,
+            laid: active_laid,
+            edges: &drawn_edges,
+        };
+        let regions = overlays::region_elements(&drawn);
+        strokes.extend(overlays::region_strokes(&regions));
+        layers.splice(regions_at..regions_at, regions);
+        let overlays::CollectedOverlays {
+            elements: edge_marks,
+            obstacles: edge_mark_obstacles,
+            strokes: edge_mark_strokes,
+        } = overlays::edge_marks(&drawn)?;
+        if !edge_marks.is_empty() {
+            // Particle-flow arrowheads stay on top of the bands and pole marks.
+            let (arrowheads, painted): (Vec<_>, Vec<_>) = layers
+                .drain(..)
+                .partition(|element| matches!(element, Element::Triangle(_)));
+            layers = painted;
+            layers.extend(edge_marks);
+            layers.extend(arrowheads);
+        }
+        strokes.extend(edge_mark_strokes);
+        // What the explorer paints from its bank: the outer perimeter of its
+        // energy outlines and its pole marks.
+        let energy::LabelGuards {
+            strokes: energy_strokes,
+            obstacles: energy_obstacles,
+        } = scene.overlays.energy_layers.as_ref().map_or_else(
+            || Ok(energy::LabelGuards::default()),
+            |config| energy::label_guards(&drawn, config),
+        )?;
+        strokes.extend(energy_strokes);
 
-        let obstacles: Vec<Bounds> = laid
+        let mut obstacles: Vec<Bounds> = active_laid
             .nodes
             .iter()
             .map(|node| {
-                let [x, y] = laid.node(node.node);
+                let [x, y] = active_laid.node(node.node);
                 let size = |key: &str| {
                     node.statements
                         .get(key)
@@ -642,6 +977,15 @@ impl Drawing {
                 }
             })
             .collect();
+        let overlays::CollectedOverlays {
+            elements: overlay_elements,
+            obstacles: overlay_obstacles,
+            strokes: overlay_strokes,
+        } = overlays::collect_overlays(scene, active_laid, &split_centers, annulus_tr)?;
+        obstacles.extend(overlay_obstacles);
+        obstacles.extend(edge_mark_obstacles);
+        obstacles.extend(energy_obstacles);
+        strokes.extend(overlay_strokes);
         let searched = labels::search(&placements, &obstacles, &strokes, &fixed_arrows)?;
         let mut chosen = Vec::new();
         for (placement, &choice) in placements.iter().zip(&searched.choices) {
@@ -659,11 +1003,19 @@ impl Drawing {
                     .ok_or("momentum arrow without hrefs")?
                     .1;
                 for (region, points) in curves::region_samples(&[&arrow], UNIT)? {
-                    targets.extend(points.into_iter().map(|at| Target {
-                        at,
-                        size: 8.0,
-                        href: regions[region].clone(),
-                    }));
+                    if points.len() >= 2 {
+                        targets.push(Target::Path {
+                            points,
+                            width: 10.0,
+                            href: regions[region].clone(),
+                        });
+                    } else if let Some(&at) = points.first() {
+                        targets.push(Target::Box {
+                            at,
+                            size: 10.0,
+                            href: regions[region].clone(),
+                        });
+                    }
                 }
                 layers.push(Element::Momentum {
                     href: placement.href.clone(),
@@ -677,19 +1029,16 @@ impl Drawing {
             });
             chosen.push(candidate.bounds);
         }
-        for (node, drawing) in laid.nodes.iter().zip(&scene.nodes) {
-            let at = laid.node(node.node);
-            let href = output::node_href(node, &laid.edges, &drawing.details);
+        for (node, drawing) in active_laid.nodes.iter().zip(&scene.nodes) {
+            let at = active_laid.node(node.node);
+            let href = output::node_href(node, &active_laid.edges, &drawing.details);
             layers.push(Element::Node {
-                id: drawing
-                    .details
-                    .get("node")
-                    .and_then(Value::as_u64)
-                    .map_or(node.node, |id| id as usize),
+                id: drawing.details.anchor_id("node", node.node),
                 at,
                 size: drawing.size(typeset),
                 rectangular: drawing.rectangular,
                 fill: drawing.fill.clone(),
+                literal_fill: drawing.literal_fill,
                 stroke: drawing.stroke.clone(),
             });
             if let Some(page) = drawing.label {
@@ -712,19 +1061,30 @@ impl Drawing {
                 let metrics = typeset.pages[page].metrics;
                 metrics.width.max(metrics.height)
             });
-            targets.push(Target {
+            targets.push(Target::Box {
                 at,
-                size: (width.max(height) * UNIT * 2.0).max(label_size).max(10.0),
+                size: (width.max(height) * UNIT * 2.0).max(label_size).max(16.0),
                 href: href.into(),
             });
         }
-        let overlaps = labels::overlaps(&placements, &chosen, &searched.lines);
+        layers.extend(overlay_elements);
+        let overlaps = if scene.label_feedback {
+            labels::overlaps(&placements, &chosen, &searched.lines)
+        } else {
+            (0, 0, 0)
+        };
+        let laid = match transformed {
+            Some((embedded, _)) => embedded,
+            None => laid,
+        };
         Ok(Self {
             layers,
             targets,
             placements,
             chosen,
             overlaps,
+            laid,
+            edges: drawn_edges,
         })
     }
 
@@ -736,7 +1096,9 @@ impl Drawing {
         edge: &TypstDotEdge,
         carrier: &[[f64; 2]],
         anchor: [f64; 2],
+        gap: SplitGap,
     ) -> Result<(BezPath, Vec<BezPath>), String> {
+        let split_gap = gap.width;
         // Compass ports attach to the measured boundary. In particular, a
         // dependency can enter/leave vertically without following the chord
         // between its parent and child, as in the Typst anchored-edge drawing.
@@ -854,9 +1216,9 @@ impl Drawing {
                 points.push(end);
                 curves::routed_curve(&points)?
             };
-            let start_trim = edge.source.as_ref().map_or(0.0, outset);
-            let end_trim = edge.sink.as_ref().map_or(0.0, outset);
-            return Self::split_edge(&curve, start_trim, end_trim, paired);
+            let start_trim = edge.source.as_ref().map_or(split_gap / 2.0, outset);
+            let end_trim = edge.sink.as_ref().map_or(split_gap / 2.0, outset);
+            return Self::split_edge(&curve, start_trim, end_trim, paired, gap);
         }
         let interior = carrier
             .get(1..carrier.len().saturating_sub(1))
@@ -870,37 +1232,51 @@ impl Drawing {
                 let source_radius = outset(source_node);
                 let sink_radius = outset(sink_node);
                 let curve = curves::routed_curve(carrier)?;
-                Self::split_edge(&curve, source_radius, sink_radius, true)
+                Self::split_edge(&curve, source_radius, sink_radius, true, gap)
             }
             (Some(TypstDotEndpoint { node, .. }), None) => {
                 let mut points = vec![laid.node(*node)];
                 points.extend_from_slice(interior);
                 points.push(anchor);
-                dangling(points, outset(edge.source.as_ref().unwrap()), 0.0)
+                dangling(
+                    points,
+                    outset(edge.source.as_ref().unwrap()),
+                    split_gap / 2.0,
+                )
             }
             (None, Some(TypstDotEndpoint { node, .. })) => {
                 let mut points = vec![anchor];
                 points.extend_from_slice(interior);
                 points.push(laid.node(*node));
-                dangling(points, 0.0, outset(edge.sink.as_ref().unwrap()))
+                dangling(points, split_gap / 2.0, outset(edge.sink.as_ref().unwrap()))
             }
             (None, None) => Err("edge without endpoints".to_owned()),
         }
     }
 
+    /// The visible path and its halves, split by `gap` at the middle of the
+    /// visible stretch between the trimmed ends.
+    ///
+    /// The gap never exceeds [`SPLIT_GAP_SHARE`] of that stretch, so a short
+    /// edge between large vertices keeps both halves (and their split faces)
+    /// instead of vanishing; see [`SplitGap::fitted`].
     fn split_edge(
         curve: &BezPath,
         start: f64,
         end: f64,
         paired: bool,
+        gap: SplitGap,
     ) -> Result<(BezPath, Vec<BezPath>), String> {
         if !paired {
             let path = curves::trim_routed(curve, start, end)?;
             return Ok((path.clone(), vec![path]));
         }
-        let half = curves::length(curve) / 2.0;
-        let source = curves::trim_routed(&curves::trim(curve, 0.0, half)?, start, 0.0)?;
-        let sink = curves::trim_routed(&curves::trim(curve, half, 0.0)?, 0.0, end)?;
+        let total = curves::length(curve);
+        let usable = (total - start - end).max(0.0);
+        let split_at = start + usable / 2.0;
+        let half_gap = gap.fitted(usable) / 2.0;
+        let source = curves::trim_routed(curve, start, total - (split_at - half_gap))?;
+        let sink = curves::trim_routed(curve, split_at + half_gap, end)?;
         let visible = curves::from_cubics(&curves::cubics(
             &curves::windows(curve, &[(start, end)])?.remove(0),
         ));
@@ -913,46 +1289,66 @@ impl Drawing {
         drawing: &EdgeDrawing,
         visible: &BezPath,
         parts: &[BezPath],
+        split_gap: f64,
         layers: &mut Vec<Element>,
         strokes: &mut Vec<CollisionStroke>,
     ) -> Result<(), String> {
         let radius = drawing.stroke.width / UNIT / 2.0;
-        if let Some(pattern) = &drawing.pattern {
-            let path = curves::pattern(visible, pattern)?;
-            strokes.push(CollisionStroke {
-                radius,
-                path: path.clone(),
-            });
-            layers.push(Element::Path {
-                path,
-                stroke: drawing.stroke.clone(),
-            });
+        let mut edge_stroke = drawing.stroke.clone();
+        // Option A bare split uses clean butt caps on solid strokes while preserving
+        // round caps on dashed/dotted strokes (whose dash length depends on round caps).
+        if split_gap > 0.0 && edge_stroke.dash == Dash::Solid {
+            edge_stroke.round_cap = false;
+        }
+        let paint_targets: Vec<&BezPath> = if split_gap > 0.0 && parts.len() > 1 {
+            parts.iter().collect()
         } else {
-            for segment in curves::cubics(visible) {
-                let path = curves::from_cubics(&[segment]);
+            vec![visible]
+        };
+        for target in &paint_targets {
+            if let Some(pattern) = &drawing.pattern {
+                let path = curves::pattern(target, pattern)?;
                 strokes.push(CollisionStroke {
                     radius,
                     path: path.clone(),
                 });
                 layers.push(Element::Path {
                     path,
-                    stroke: drawing.stroke.clone(),
+                    stroke: edge_stroke.clone(),
                 });
+            } else {
+                for segment in curves::cubics(target) {
+                    let path = curves::from_cubics(&[segment]);
+                    strokes.push(CollisionStroke {
+                        radius,
+                        path: path.clone(),
+                    });
+                    layers.push(Element::Path {
+                        path,
+                        stroke: edge_stroke.clone(),
+                    });
+                }
             }
         }
         if let Some(forward) = drawing.flow {
-            let ratio = match parts {
-                [source, _] => {
-                    let total = curves::length(visible);
-                    if total <= curves::ACCURACY {
-                        0.5
-                    } else {
-                        curves::length(source) / total
+            let (arrow_path, ratio) = if split_gap > 0.0 && parts.len() == 2 {
+                // Keep fermion-flow arrow cleanly on the first half, off the split gap.
+                (&parts[0], 0.5)
+            } else {
+                let ratio = match parts {
+                    [source, _] => {
+                        let total = curves::length(visible);
+                        if total <= curves::ACCURACY {
+                            0.5
+                        } else {
+                            curves::length(source) / total
+                        }
                     }
-                }
-                _ => 0.5,
+                    _ => 0.5,
+                };
+                (visible, ratio)
             };
-            if let Some(points) = marks::TRIANGLE.centered(visible, ratio, forward) {
+            if let Some(points) = marks::TRIANGLE.centered(arrow_path, ratio, forward) {
                 strokes.push(CollisionStroke {
                     radius: output::MARK_STROKE / UNIT / 2.0,
                     path: BezPath::from_vec(vec![
@@ -1040,7 +1436,10 @@ impl Scene {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use kurbo::{Rect, Shape};
+    use roxmltree::Node;
 
     use super::*;
     use crate::{TypstEdgeSpec, TypstEndpointSpec, TypstNodeSpec};
@@ -1107,6 +1506,7 @@ mod tests {
             flow,
             momentum,
             momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
+            split_gap: 0.0,
             label: Some(0),
             details: [("particle", "x")].into_iter().collect(),
         };
@@ -1137,6 +1537,7 @@ mod tests {
                     label: None,
                     rectangular: false,
                     fill: "none".into(),
+                    literal_fill: false,
                     stroke: ink(1.45),
                     details: Details::default(),
                 })
@@ -1166,6 +1567,7 @@ mod tests {
             layout_passes: Vec::new(),
             layout_edges: None,
             label_feedback: false,
+            overlays: SceneOverlays::default(),
         }
     }
 
@@ -1524,11 +1926,11 @@ mod tests {
         let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
         let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
         let laid = Laid::new(&run).unwrap();
-        let before = Drawing::new(&scene, &typeset, &laid).unwrap();
+        let before = Drawing::new(&scene, &typeset, laid.clone()).unwrap();
         for edge in &mut scene.edges {
             edge.momentum_offset = 0.7;
         }
-        let after = Drawing::new(&scene, &typeset, &laid).unwrap();
+        let after = Drawing::new(&scene, &typeset, laid).unwrap();
         let mut arrows = 0;
         for (before, after) in before.layers.iter().zip(&after.layers) {
             match (before, after) {
@@ -1636,6 +2038,7 @@ mod tests {
                 record,
                 &laid.carriers[index],
                 [pos.x, pos.y],
+                SplitGap::default(),
             )
             .unwrap();
             let cubics = curves::cubics(&path);
@@ -1679,9 +2082,9 @@ mod tests {
             }
             let graph = TypstGraph::from_spec(spec).unwrap();
             let mut run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
-            let mut drawing = Drawing::new(scene, typeset, &Laid::new(&run).unwrap()).unwrap();
+            let mut drawing = Drawing::new(scene, typeset, Laid::new(&run).unwrap()).unwrap();
             let mut scores = vec![drawing.score()];
-            let (mut best, mut svg) = (drawing.score(), drawing.svg(typeset));
+            let (mut best, mut svg) = (drawing.score(), drawing.svg(scene, typeset).unwrap());
             for _ in 0..FEEDBACK_PASSES {
                 if drawing.overlaps.0 == 0 {
                     break;
@@ -1695,8 +2098,8 @@ mod tests {
                         ..run.config
                     })
                     .unwrap();
-                drawing = Drawing::new(scene, typeset, &Laid::new(&run).unwrap()).unwrap();
-                let rendered = drawing.svg(typeset);
+                drawing = Drawing::new(scene, typeset, Laid::new(&run).unwrap()).unwrap();
+                let rendered = drawing.svg(scene, typeset).unwrap();
                 scores.push(drawing.score());
                 if drawing.score() < best {
                     best = drawing.score();
@@ -1708,11 +2111,12 @@ mod tests {
 
         let mut continued_after_rejection = false;
         for momentum in [false, true] {
-            for width in [10.0, 80.0] {
+            for (width, height) in [(10.0, 9.0), (80.0, 9.0), (80.0, 36.0), (140.0, 60.0)] {
                 let mut scene = bubble(momentum);
                 scene.label_feedback = true;
                 let mut typeset = typeset(&scene);
                 typeset.pages[0].metrics.width = width;
+                typeset.pages[0].metrics.height = height;
                 let (expected, scores) = eager(&scene, &typeset);
                 continued_after_rejection |= (1..scores.len().saturating_sub(1))
                     .any(|i| scores[i] >= *scores[..i].iter().min().unwrap());
@@ -1723,5 +2127,1080 @@ mod tests {
             continued_after_rejection,
             "exercise another feedback pass after rejecting a drawing"
         );
+    }
+
+    #[test]
+    fn declarative_cut_seam_and_annulus_overlays_render_cleanly() {
+        let mut strip = bubble(true);
+        strip.overlays.seam_cuts = Some(SeamOverlay::default());
+        strip.overlays.cuts.push(CutOverlay::new(vec![1, 2]));
+        let ts = typeset(&strip);
+        let strip_svg = strip.render(&ts).unwrap();
+        assert!(strip_svg.contains(crate::overlays::COLOR_CUT));
+        assert!(strip_svg.contains(crate::overlays::COLOR_SEAM));
+        assert!(strip_svg.contains("<circle "));
+
+        let mut ann = bubble(true);
+        ann.overlays.annulus = Some(AnnulusOverlay::default());
+        ann.overlays.cuts.push(CutOverlay::new(vec![1, 2]));
+        let ann_svg = ann.render(&ts).unwrap();
+        assert!(ann_svg.contains(crate::overlays::COLOR_CUT));
+        assert!(ann_svg.contains(crate::overlays::COLOR_SEAM));
+        // Polar reference grid rings + central puncture rendered.
+        assert!(ann_svg.matches("<circle ").count() >= 5);
+    }
+
+    /// The marks of a cut are grouped under the anchor ids of the edges they cross,
+    /// so viewers can replace them without guessing from their paint.
+    #[test]
+    fn cut_overlays_are_grouped_under_the_ids_of_their_edges() {
+        let mut scene = bubble(false);
+        scene.edges[1].details.insert("edge", 12);
+        scene.edges[1].stroke.dash = Dash::Dashed(2.6, 3.8);
+        let uncut = scene.render(&typeset(&scene)).unwrap();
+        assert!(uncut.contains("stroke-dasharray"));
+        assert!(!uncut.contains("data-linnet-cut"));
+
+        scene.overlays.cuts.push(CutOverlay::new(vec![1, 2]));
+        // The strip's cut has its own puncture; the annulus shares the seam's.
+        for (annulus, marks) in [(None, 5), (Some(AnnulusOverlay::default()), 2)] {
+            scene.overlays.annulus = annulus;
+            let svg = scene.render(&typeset(&scene)).unwrap();
+            let svg = Scene::interactive_svg_markup(&svg).unwrap();
+            let document = Document::parse(&svg).unwrap();
+            let groups: Vec<_> = document
+                .descendants()
+                .filter(|node| node.attribute("data-linnet-cut-overlay") == Some("true"))
+                .collect();
+            let [cut] = groups[..] else {
+                panic!("one group per cut: {svg}");
+            };
+            assert_eq!(cut.attribute("data-linnet-cut-edges"), Some("2,12"));
+            assert_eq!(cut.children().count(), marks);
+            for id in ["2", "12"] {
+                assert!(document.descendants().any(|node| {
+                    node.attribute("data-linnet-kind") == Some("edge")
+                        && node.attribute("data-linnet-id") == Some(id)
+                }));
+            }
+            // The group holds every mark of the cut and nothing of the graph.
+            assert!(document
+                .descendants()
+                .filter(|node| {
+                    node.attribute("stroke") == Some(crate::overlays::COLOR_CUT)
+                        || node.attribute("fill") == Some(crate::overlays::COLOR_CUT)
+                })
+                .all(|node| node.parent() == Some(cut)));
+            assert!(cut.descendants().skip(1).all(|node| {
+                node.attribute("stroke") == Some(crate::overlays::COLOR_CUT)
+                    && !node.has_attribute("data-linnet-node")
+            }));
+        }
+    }
+
+    /// The bubble's layout and every edge drawn with an open `gap`.
+    fn drawn_bubble(scene: &Scene, typeset: &Typeset, gap: f64) -> (Laid, Vec<DrawnEdge>) {
+        let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
+        let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
+        let laid = Laid::new(&run).unwrap();
+        let edges = laid
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(record, edge)| {
+                let anchor = edge.pos.as_ref().map_or([0.0; 2], |p| [p.x, p.y]);
+                let carrier = &laid.carriers[record];
+                let (_, parts) = Drawing::edge_paths(
+                    scene,
+                    typeset,
+                    &laid,
+                    edge,
+                    carrier,
+                    anchor,
+                    SplitGap::new(gap),
+                )
+                .unwrap();
+                DrawnEdge { record, parts }
+            })
+            .collect();
+        (laid, edges)
+    }
+
+    fn contains(path: &BezPath, point: [f64; 2]) -> bool {
+        path.winding(Point::new(point[0], point[1])) != 0
+    }
+
+    #[test]
+    fn regions_enclose_curved_internal_edges_and_end_half_edges_at_the_split() {
+        let scene = bubble(false);
+        let typeset = typeset(&scene);
+        let (laid, edges) = drawn_bubble(&scene, &typeset, 0.0);
+        let drawn = DrawnGraph {
+            scene: &scene,
+            typeset: &typeset,
+            laid: &laid,
+            edges: &edges,
+        };
+        let (a, b) = (drawn.center(0), drawn.center(1));
+        // Each bubble arc bends away from the chord; its middle is the apex.
+        let apexes: Vec<[f64; 2]> = [1, 2]
+            .iter()
+            .map(|&edge| {
+                let frame = curves::end_frame(&drawn.edge(edge).unwrap().parts[0], false);
+                frame.unwrap().point
+            })
+            .collect();
+        let chord = |p: [f64; 2]| {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx).abs() / dx.hypot(dy)
+        };
+        assert!(apexes.iter().all(|&apex| chord(apex) > 0.2), "{apexes:?}");
+
+        let internal = drawn
+            .region(&[0, 1], RegionScope::Internal, None, 0.35)
+            .unwrap();
+        assert_eq!(
+            (internal.nodes.as_slice(), internal.edges.as_slice()),
+            (&[0, 1][..], &[1, 2][..])
+        );
+        for point in [a, b, apexes[0], apexes[1]] {
+            assert!(contains(&internal.path, point), "{point:?}");
+        }
+        assert!(curves::cubics(&internal.path).len() >= 4);
+
+        // Node 0's partition owns the left leg and both source halves, and
+        // stops where the sink halves of node 1 begin.
+        let partition = drawn
+            .region(&[0], RegionScope::HalfEdges, None, 0.3)
+            .unwrap();
+        assert_eq!(partition.edges, vec![0, 1, 2]);
+        assert!(contains(&partition.path, a));
+        assert!(!contains(&partition.path, b));
+        for edge in [1, 2] {
+            let parts = &drawn.edge(edge).unwrap().parts;
+            let source = curves::sample(&parts[0], 0.05);
+            let sink = curves::sample(&parts[1], 0.05);
+            assert!(contains(&partition.path, source[source.len() / 2]));
+            assert!(!contains(&partition.path, sink[sink.len() * 3 / 4]));
+        }
+    }
+
+    #[test]
+    fn region_bands_and_pole_cuts_render_as_vector_overlays() {
+        let mut scene = bubble(false);
+        let labels = typeset(&scene);
+        let mut region = RegionOverlay::new(vec![0, 1], 0.45);
+        region.id = Some("E<1>".to_owned());
+        region.level = 2;
+        let mut hidden = RegionOverlay::new(vec![1], 0.3);
+        hidden.hidden = true;
+        hidden.stroke = None;
+        scene.overlays.regions = vec![region, hidden];
+        scene.overlays.parallel_bands = vec![
+            ParallelBandOverlay::new(2, BandFlow::Both, 0.25, "#2563eb"),
+            ParallelBandOverlay {
+                surface_id: Some("7".to_owned()),
+                ..ParallelBandOverlay::new(1, BandFlow::Sink, -0.25, "#16a34a")
+            },
+        ];
+        let mut pole = PoleCutOverlay::cut(2, -1, 1);
+        pole.order = 2;
+        scene.overlays.pole_cuts = vec![pole, PoleCutOverlay::surface(1, 1, 0)];
+        let svg = scene.render(&labels).unwrap();
+        assert!(!svg.contains("feMorphology") && !svg.contains("<filter"));
+        let document = Document::parse(&svg).unwrap();
+
+        let regions: Vec<_> = document
+            .descendants()
+            .filter(|node| node.attribute("data-linnet-region") == Some("true"))
+            .collect();
+        let [shown, hidden] = regions[..] else {
+            panic!("two regions: {svg}");
+        };
+        assert_eq!(shown.attribute("data-region-id"), Some("E<1>"));
+        assert_eq!(shown.attribute("data-region-level"), Some("2"));
+        assert_eq!(shown.attribute("data-region-nodes"), Some("0,1"));
+        assert_eq!(shown.attribute("data-region-edges"), Some("1,2"));
+        assert_eq!(shown.attribute("fill-rule"), Some("evenodd"));
+        assert!(shown.attribute("d").unwrap().contains('C'));
+        assert!(shown.attribute("style").is_none());
+        assert_eq!(hidden.attribute("style"), Some("display:none"));
+        assert_eq!(hidden.attribute("stroke"), Some("none"));
+        assert_eq!(hidden.attribute("data-region-nodes"), Some("1"));
+        // Regions lie behind every edge.
+        let first_edge = document
+            .descendants()
+            .position(|node| node.attribute("data-linnet-carrier").is_some())
+            .unwrap();
+        let region_at = document
+            .descendants()
+            .position(|node| node == hidden)
+            .unwrap();
+        assert!(region_at < first_edge);
+
+        let bands: Vec<_> = document
+            .descendants()
+            .filter(|node| node.attribute("data-linnet-band") == Some("true"))
+            .collect();
+        assert_eq!(bands.len(), 2);
+        assert_eq!(bands[0].attribute("data-band-edge"), Some("2"));
+        assert_eq!(bands[0].attribute("data-band-flow"), Some("both"));
+        assert_eq!(bands[1].attribute("data-band-flow"), Some("sink"));
+        assert_eq!(bands[1].attribute("data-band-surface"), Some("7"));
+        for band in &bands {
+            let path = band.first_element_child().unwrap();
+            assert!(path.attribute("d").unwrap().contains('C'));
+            assert_eq!(path.attribute("stroke-width"), Some("2.4"));
+        }
+        // The split edge 2 paints two parallel runs, one per half.
+        assert_eq!(
+            bands[0]
+                .first_element_child()
+                .unwrap()
+                .attribute("d")
+                .unwrap()
+                .matches('M')
+                .count(),
+            2
+        );
+
+        let poles: Vec<_> = document
+            .descendants()
+            .filter(|node| node.attribute("data-linnet-pole") == Some("true"))
+            .collect();
+        let [cut, surface] = poles[..] else {
+            panic!("two pole markers: {svg}");
+        };
+        assert_eq!(cut.attribute("data-pole-edge"), Some("2"));
+        assert_eq!(cut.attribute("data-pole-sign"), Some("-1"));
+        assert_eq!(cut.attribute("data-pole-role"), Some("cut"));
+        assert_eq!(cut.attribute("data-boundary-incidence"), Some("1"));
+        assert_eq!(cut.attribute("data-gap-width"), Some("0.58"));
+        assert_eq!(cut.attribute("data-pole-order"), Some("2"));
+        let chevrons: Vec<_> = cut.children().filter(|n| n.has_tag_name("path")).collect();
+        assert_eq!(chevrons.len(), 2);
+        for chevron in chevrons {
+            assert_eq!(chevron.attribute("d").unwrap().matches('L').count(), 2);
+        }
+        assert!(cut
+            .children()
+            .any(|node| node.has_tag_name("text") && node.text() == Some("order 2")));
+        assert_eq!(surface.attribute("data-pole-role"), Some("surface"));
+        assert_eq!(surface.attribute("data-boundary-incidence"), Some("0"));
+        for tick in surface.children().filter(|n| n.has_tag_name("path")) {
+            assert_eq!(tick.attribute("d").unwrap().matches('L').count(), 1);
+        }
+
+        // Pole cuts open Kurvst split gaps on their edges, no masks.
+        assert!(!svg.contains("<mask"));
+        let gaps = overlays::cut_edge_gaps(&scene);
+        assert_eq!(
+            gaps.get(&2).map(|gap| gap.width),
+            Some(PoleCutOverlay::CUT_GAP)
+        );
+        assert_eq!(
+            gaps.get(&1).map(|gap| gap.width),
+            Some(PoleCutOverlay::POLE_GAP)
+        );
+        let (_, edges) = drawn_bubble(&scene, &labels, PoleCutOverlay::CUT_GAP);
+        let parts = &edges.iter().find(|e| e.record == 2).unwrap().parts;
+        let open = curves::end_frame(&parts[0], false).unwrap().point;
+        let close = curves::end_frame(&parts[1], true).unwrap().point;
+        let opening = (open[0] - close[0]).hypot(open[1] - close[1]);
+        assert!(opening > 0.5 && opening <= 0.58 + 1e-6, "{opening}");
+
+        // Bands never cover the particle-flow arrowhead of edge 2.
+        let arrowhead = document
+            .descendants()
+            .position(|node| {
+                node.has_tag_name("path") && node.attribute("fill") == Some(output::INK)
+            })
+            .unwrap();
+        let last_band = document
+            .descendants()
+            .position(|node| node == bands[1])
+            .unwrap();
+        assert!(arrowhead > last_band, "{arrowhead} <= {last_band}");
+        // Their stroked outlines are label obstacles; hidden ones are not.
+        let drawn = drawn_bubble(&scene, &labels, 0.0);
+        let graph = DrawnGraph {
+            scene: &scene,
+            typeset: &labels,
+            laid: &drawn.0,
+            edges: &drawn.1,
+        };
+        let outlines = overlays::region_elements(&graph);
+        assert_eq!(outlines.len(), 2);
+        assert_eq!(overlays::region_strokes(&outlines).len(), 1);
+    }
+
+    #[test]
+    fn dashed_cuts_and_inspected_poles_keep_distinct_gaps() {
+        let mut scene = bubble(false);
+        for edge in [1, 2] {
+            scene.edges[edge].stroke.dash = Dash::Dashed(2.6, 3.8);
+        }
+        scene.overlays.pole_cuts = vec![
+            PoleCutOverlay::cut(2, 1, 1),
+            PoleCutOverlay::surface(1, 1, 1),
+        ];
+        let gaps = overlays::cut_edge_gaps(&scene);
+        assert_eq!(gaps.get(&2).map(|gap| gap.width), Some(0.78));
+        assert_eq!(gaps.get(&1).map(|gap| gap.width), Some(0.34));
+        // The painted split faces are as far apart as the gaps.
+        let labels = typeset(&scene);
+        let svg = scene.render(&labels).unwrap();
+        let document = Document::parse(&svg).unwrap();
+        for (edge, gap) in [("2", 0.78), ("1", 0.34)] {
+            let marker = document
+                .descendants()
+                .find(|node| node.attribute("data-pole-edge") == Some(edge))
+                .unwrap();
+            let tips: Vec<Point> = marker
+                .children()
+                .filter(|node| node.has_tag_name("path"))
+                .map(|face| {
+                    // The chevron tip: the middle point of `M L L`.
+                    let path = BezPath::from_svg(face.attribute("d").unwrap()).unwrap();
+                    match path.elements()[1] {
+                        kurbo::PathEl::LineTo(tip) => tip,
+                        _ => panic!("a chevron"),
+                    }
+                })
+                .collect();
+            let [open, close] = tips[..] else {
+                panic!("two faces on {edge}");
+            };
+            // Both chevrons point along the edge: their tips are one gap apart.
+            let opening = open.distance(close) / UNIT;
+            assert!((opening - gap).abs() < 0.1, "{edge}: {opening} vs {gap}");
+        }
+    }
+
+    #[test]
+    fn short_edges_keep_both_split_halves_between_large_vertices() {
+        // A straight edge of length 2 between vertices trimming 0.8 each: a
+        // dashed cut gap of 0.78 would swallow both halves.
+        let mut curve = BezPath::new();
+        curve.move_to((0.0, 0.0));
+        curve.curve_to((2.0 / 3.0, 0.0), (4.0 / 3.0, 0.0), (2.0, 0.0));
+        let (_, parts) = Drawing::split_edge(&curve, 0.8, 0.8, true, SplitGap::new(0.78)).unwrap();
+        let [source, sink] = &parts[..] else {
+            panic!("two halves");
+        };
+        let open = curves::end_frame(source, false).unwrap().point;
+        let close = curves::end_frame(sink, true).unwrap().point;
+        assert!(curves::length(source) > 0.05 && curves::length(sink) > 0.05);
+        let opening = close[0] - open[0];
+        assert!(
+            opening > 0.0 && opening <= SPLIT_GAP_SHARE * 0.4 + 2.0 * curves::ACCURACY,
+            "{opening}"
+        );
+        // Long edges keep the requested gap.
+        let (_, parts) = Drawing::split_edge(&curve, 0.1, 0.1, true, SplitGap::new(0.78)).unwrap();
+        let open = curves::end_frame(&parts[0], false).unwrap().point;
+        let close = curves::end_frame(&parts[1], true).unwrap().point;
+        assert!((close[0] - open[0] - 0.78).abs() < 2.0 * curves::ACCURACY);
+
+        // The same short dashed edge, cut and inspected: the pole shrinks with
+        // the cut instead of both collapsing onto the cap.
+        let opening = |role: PoleRole, gap| {
+            let split = role.split_gap(gap, PoleCutOverlay::CUT_GAP, true);
+            let (_, parts) = Drawing::split_edge(&curve, 0.8, 0.8, true, split).unwrap();
+            let [source, sink] = &parts[..] else {
+                panic!("two halves");
+            };
+            assert!(curves::length(source) > 0.05 && curves::length(sink) > 0.05);
+            curves::end_frame(sink, true).unwrap().point[0]
+                - curves::end_frame(source, false).unwrap().point[0]
+        };
+        let cut = opening(PoleRole::Cut, PoleCutOverlay::CUT_GAP);
+        let pole = opening(PoleRole::Surface, PoleCutOverlay::POLE_GAP);
+        assert!(
+            (cut - SPLIT_GAP_SHARE * 0.4).abs() < 2.0 * curves::ACCURACY,
+            "{cut}"
+        );
+        assert!(cut > pole && pole < cut * 0.6, "{cut} vs {pole}");
+        let nominal = PoleRole::Surface.effective_gap(PoleCutOverlay::POLE_GAP, true)
+            / PoleRole::Cut.effective_gap(PoleCutOverlay::CUT_GAP, true);
+        assert!((pole / cut - nominal).abs() < 0.02, "{}", pole / cut);
+
+        // Rendered: huge vertices on a dashed bubble with a cut and an LTD bank
+        // still give every variant both halves and finite split faces.
+        let mut scene = bubble(false);
+        for node in &mut scene.nodes {
+            node.radius = 0.9;
+        }
+        scene.edges[2].stroke.dash = Dash::Dashed(2.6, 3.8);
+        scene.overlays.pole_cuts = vec![PoleCutOverlay::cut(2, 1, 1)];
+        scene.overlays.energy_layers =
+            Some(EnergyLayerConfig::ltd(vec![EnergyContour::partition(
+                "0",
+                vec![0],
+            )]));
+        let labels = typeset(&scene);
+        let svg = scene.render(&labels).unwrap();
+        let document = Document::parse(&svg).unwrap();
+        let halves: Vec<_> = document
+            .descendants()
+            .filter(|node| node.has_attribute("data-ltd-halfedge"))
+            .collect();
+        assert_eq!(halves.len(), 2 * 3 * 2 + 2);
+        for half in halves {
+            let path = BezPath::from_svg(half.attribute("d").unwrap()).unwrap();
+            assert!(curves::length(&path) > 1e-3, "{:?}", half.attributes());
+        }
+        let frame = document
+            .descendants()
+            .find(|node| node.attribute("data-midpoint-edge") == Some("2"))
+            .unwrap();
+        for key in ["data-cut-src-x", "data-cut-snk-y", "data-pole-src-angle"] {
+            let value: f64 = frame.attribute(key).unwrap().parse().unwrap();
+            assert!(value.is_finite(), "{key}");
+        }
+        let marker = document
+            .descendants()
+            .find(|node| node.attribute("data-pole-edge") == Some("2"))
+            .unwrap();
+        assert_eq!(
+            marker
+                .children()
+                .filter(|node| node.has_tag_name("path"))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn asymmetric_trims_split_paired_edges_at_the_visible_middle() {
+        // Length 2, trimmed 1.1 at the source and 0.2 at the sink: the source
+        // trim passes the untrimmed middle, yet 0.7 stays visible.
+        let mut curve = BezPath::new();
+        curve.move_to((0.0, 0.0));
+        curve.curve_to((2.0 / 3.0, 0.0), (4.0 / 3.0, 0.0), (2.0, 0.0));
+        let (_, parts) = Drawing::split_edge(&curve, 1.1, 0.2, true, SplitGap::new(0.3)).unwrap();
+        let [source, sink] = &parts[..] else {
+            panic!("two halves");
+        };
+        let (source_length, sink_length) = (curves::length(source), curves::length(sink));
+        let tolerance = 2.0 * curves::ACCURACY;
+        assert!((source_length - 0.2).abs() < tolerance, "{source_length}");
+        assert!((sink_length - 0.2).abs() < tolerance, "{sink_length}");
+        let open = curves::end_frame(source, false).unwrap().point;
+        let close = curves::end_frame(sink, true).unwrap().point;
+        assert!((open[0] - 1.3).abs() < tolerance && (close[0] - 1.6).abs() < tolerance);
+
+        // Rendered: one vertex past the middle of a bubble edge, the other
+        // small. The LTD bank still frames the middle and every split face.
+        let mut scene = bubble(false);
+        let labels = typeset(&scene);
+        let (laid, _) = drawn_bubble(&scene, &labels, 0.0);
+        let record = laid.edges.iter().position(|edge| edge.edge == 2).unwrap();
+        let length = curves::length(&curves::routed_curve(&laid.carriers[record]).unwrap());
+        scene.nodes[0].radius = 0.55 * length;
+        scene.nodes[1].radius = 0.1 * length;
+        scene.edges[2].stroke.dash = Dash::Dashed(2.6, 3.8);
+        scene.overlays.energy_layers =
+            Some(EnergyLayerConfig::ltd(vec![EnergyContour::partition(
+                "0",
+                vec![0],
+            )]));
+        let svg = scene.render(&labels).unwrap();
+        let document = Document::parse(&svg).unwrap();
+        let frame = document
+            .descendants()
+            .find(|node| node.attribute("data-midpoint-edge") == Some("2"))
+            .expect("a midpoint frame");
+        for face in ["cut-src", "cut-snk", "pole-src", "pole-snk"] {
+            for axis in ["x", "y", "angle"] {
+                let key = format!("data-{face}-{axis}");
+                let value: f64 = frame.attribute(key.as_str()).unwrap().parse().unwrap();
+                assert!(value.is_finite(), "{key}");
+            }
+        }
+        for half in document.descendants().filter(|node| {
+            node.attribute("data-edge") == Some("2") && node.has_attribute("data-ltd-halfedge")
+        }) {
+            let path = BezPath::from_svg(half.attribute("d").unwrap()).unwrap();
+            assert!(curves::length(&path) > 1e-3, "{:?}", half.attributes());
+        }
+    }
+
+    #[test]
+    fn energy_label_guards_reserve_outer_outlines_and_pole_marks() {
+        let scene = bubble(false);
+        let labels = typeset(&scene);
+        let (laid, edges) = drawn_bubble(&scene, &labels, 0.0);
+        let graph = DrawnGraph {
+            scene: &scene,
+            typeset: &labels,
+            laid: &laid,
+            edges: &edges,
+        };
+        // An LTD explorer paints a marker across the middle of each internal
+        // edge: its opened cut and both chevrons stay free of labels. Without
+        // partitions, it has no outline to guard.
+        let guards = energy::label_guards(&graph, &EnergyLayerConfig::ltd(Vec::new())).unwrap();
+        assert!(guards.strokes.is_empty());
+        assert_eq!(guards.obstacles.len(), 2);
+        for (obstacle, edge) in guards.obstacles.iter().zip([1, 2]) {
+            let [x, y] = curves::end_frame(&graph.edge(edge).unwrap().parts[0], false)
+                .unwrap()
+                .point;
+            let reach = PoleCutOverlay::CUT_GAP / 2.0 + 2.4 / UNIT;
+            assert!(obstacle.left < x - reach && obstacle.right > x + reach);
+            assert!(obstacle.bottom < y - reach && obstacle.top > y + reach);
+        }
+        // A CFF explorer's outer perimeter: one stroke per level a maximal
+        // vertex set is drawn at; the nested set adds none.
+        let cff = EnergyLayerConfig::cff(vec![
+            EnergyContour::surface("a", vec![0, 1], 0),
+            EnergyContour::surface("b", vec![0], 3),
+            EnergyContour::surface("a", vec![1, 0], 1),
+        ]);
+        let guards = energy::label_guards(&graph, &cff).unwrap();
+        assert!(guards.obstacles.is_empty());
+        let extents: Vec<Rect> = guards
+            .strokes
+            .iter()
+            .map(|stroke| stroke.path.bounding_box())
+            .collect();
+        assert_eq!(extents.len(), 2);
+        assert!(extents[0].area() < extents[1].area());
+        // Separate vertices' outlines cut across the edges between them, whose
+        // labels cannot clear those crossings; the shared perimeter encloses
+        // every internal edge instead.
+        let apart = EnergyLayerConfig::cff(vec![
+            EnergyContour::surface("v0", vec![0], 0),
+            EnergyContour::surface("v1", vec![1], 0),
+        ]);
+        let guards = energy::label_guards(&graph, &apart).unwrap();
+        assert_eq!(guards.strokes.len(), 1);
+        let perimeter = &guards.strokes[0].path;
+        for edge in [1, 2] {
+            let [x, y] = curves::end_frame(&graph.edge(edge).unwrap().parts[0], false)
+                .unwrap()
+                .point;
+            assert_ne!(perimeter.winding(Point::new(x, y)), 0);
+            let single = graph
+                .region(&[0], RegionScope::Internal, None, 0.6)
+                .unwrap();
+            assert_eq!(single.path.winding(Point::new(x, y)), 0);
+        }
+        // An explorer's guarded outlines add their own strokes, cut-ins and
+        // all: the outline around v0 alone leaves v1 outside.
+        let mut opening = EnergyContour::surface("v0", vec![0], 0);
+        opening.guard = true;
+        let guarded =
+            EnergyLayerConfig::cff(vec![opening, EnergyContour::surface("v1", vec![1], 0)]);
+        let guards = energy::label_guards(&graph, &guarded).unwrap();
+        assert_eq!(guards.strokes.len(), 2);
+        let own = &guards.strokes[1].path;
+        let [x0, y0] = laid.node(0);
+        let [x1, y1] = laid.node(1);
+        assert_ne!(own.winding(Point::new(x0, y0)), 0);
+        assert_eq!(own.winding(Point::new(x1, y1)), 0);
+        // LTD partitions share a perimeter too, around every half-edge their
+        // vertices own; the pole marks stay reserved.
+        let ltd = EnergyLayerConfig::ltd(vec![
+            EnergyContour::partition("0", vec![0]),
+            EnergyContour::partition("1", vec![1]),
+        ]);
+        let guards = energy::label_guards(&graph, &ltd).unwrap();
+        assert_eq!((guards.strokes.len(), guards.obstacles.len()), (1, 2));
+        let perimeter = &guards.strokes[0].path;
+        for edge in [1, 2] {
+            let [x, y] = curves::end_frame(&graph.edge(edge).unwrap().parts[0], false)
+                .unwrap()
+                .point;
+            assert_ne!(perimeter.winding(Point::new(x, y)), 0);
+        }
+    }
+
+    #[test]
+    fn leg_labels_step_past_outlines_crossing_their_tips() {
+        let legs = |scene: &Scene| {
+            let labels = typeset(scene);
+            let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
+            let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
+            let drawing = Drawing::new(scene, &labels, Laid::new(&run).unwrap()).unwrap();
+            drawing
+                .placements
+                .iter()
+                .filter(|placement| [0, 3].contains(&placement.edge))
+                .map(|placement| placement.candidates.len())
+                .collect::<Vec<_>>()
+        };
+        let mut scene = bubble(false);
+        assert_eq!(legs(&scene), vec![1, 1]);
+        scene.overlays.regions = vec![RegionOverlay::new(vec![0, 1], 0.45)];
+        assert_eq!(legs(&scene), vec![labels::CROWDED_ENDPOINT_TIERS.len(); 2]);
+    }
+
+    #[test]
+    fn momentum_labels_step_past_outlines_along_their_arrows() {
+        let candidates = |scene: &Scene| {
+            let labels = typeset(scene);
+            let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
+            let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
+            let drawing = Drawing::new(scene, &labels, Laid::new(&run).unwrap()).unwrap();
+            drawing
+                .placements
+                .iter()
+                .find(|placement| placement.arrow_carriers.is_some())
+                .map(|placement| placement.candidates.len())
+                .unwrap()
+        };
+        let mut scene = bubble(true);
+        let open = candidates(&scene);
+        scene.overlays.regions = vec![RegionOverlay::new(vec![0, 1], 0.45)];
+        let crowded = candidates(&scene);
+        // Each extra tier adds the same sparse positions on both sides.
+        let extra = labels::CROWDED_MOMENTUM_TIERS.len() - labels::MOMENTUM_TIERS.len();
+        assert!(crowded > open);
+        assert_eq!((crowded - open) % extra, 0);
+    }
+
+    #[test]
+    fn energy_banks_are_built_once_for_the_chosen_drawing() {
+        let mut scene = bubble(true);
+        scene.overlays.energy_layers = Some(EnergyLayerConfig::cff(vec![
+            EnergyContour::surface("outer", vec![0, 1], 1),
+            EnergyContour::surface("inner", vec![0], 0),
+            EnergyContour::surface("outer", vec![0, 1], 0),
+        ]));
+        let labels = typeset(&scene);
+        let graph = TypstGraph::from_spec(scene.graph.clone()).unwrap();
+        let run = ImpredRun::seeded(graph, &Value::Object(scene.layout.clone())).unwrap();
+        let drawing = Drawing::new(&scene, &labels, Laid::new(&run).unwrap()).unwrap();
+        // Layout passes only trace the outer perimeter, for label placement.
+        assert!(!drawing
+            .layers
+            .iter()
+            .any(|element| matches!(element, Element::Bank { .. })));
+        let svg = drawing.svg(&scene, &labels).unwrap();
+        let document = Document::parse(&svg).unwrap();
+        let contours: Vec<_> = document
+            .descendants()
+            .filter(|node| node.has_attribute("data-contour-surface"))
+            .collect();
+        assert_eq!(contours.len(), 3);
+        assert_eq!(svg, scene.render(&labels).unwrap());
+        // The bank belongs to the chosen pass's own layout.
+        let graph = DrawnGraph {
+            scene: &scene,
+            typeset: &labels,
+            laid: &drawing.laid,
+            edges: &drawing.edges,
+        };
+        let config = scene.overlays.energy_layers.as_ref().unwrap();
+        let fresh = energy::bank(&graph, config).unwrap();
+        assert_eq!(
+            output::svg(&labels, &drawing.layers, Some(&fresh), &drawing.targets),
+            svg
+        );
+    }
+
+    /// Every bank outline carrying `key` lies inside the canvas, so the initial
+    /// camera shows it unclipped. Returns their bounds and the viewBox.
+    fn assert_outlines_fit(document: &Document<'_>, key: &str) -> (kurbo::Rect, kurbo::Rect) {
+        let numbers: Vec<f64> = document
+            .root_element()
+            .attribute("viewBox")
+            .unwrap()
+            .split(' ')
+            .map(|value| value.parse().unwrap())
+            .collect();
+        let [x, y, width, height] = numbers[..] else {
+            panic!("a four-number viewBox");
+        };
+        let outlines: Vec<_> = document
+            .descendants()
+            .filter(|node| node.has_attribute(key))
+            .map(|node| BezPath::from_svg(node.attribute("d").unwrap()).unwrap())
+            .collect();
+        assert!(!outlines.is_empty());
+        let mut union = kurbo::Rect::new(
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for outline in &outlines {
+            union = union.union(kurbo::Shape::bounding_box(outline));
+        }
+        assert!(union.x0 >= x && union.y0 >= y, "{union:?} in {numbers:?}");
+        assert!(
+            union.x1 <= x + width && union.y1 <= y + height,
+            "{union:?} in {numbers:?}"
+        );
+        (union, kurbo::Rect::new(x, y, x + width, y + height))
+    }
+
+    #[test]
+    fn energy_outlines_widen_the_canvas_to_stay_unclipped() {
+        let mut scene = bubble(false);
+        let labels = typeset(&scene);
+        let mut wide = EnergyContour::partition("wide", vec![0, 1]);
+        wide.radius = Some(12.0);
+        for config in [
+            EnergyLayerConfig::cff(vec![EnergyContour {
+                radius: Some(12.0),
+                ..EnergyContour::surface("wide", vec![0, 1], 0)
+            }]),
+            EnergyLayerConfig::ltd(vec![wide]),
+        ] {
+            let key = match config.mode {
+                EnergyLayerMode::Cff => "data-contour-surface",
+                EnergyLayerMode::Ltd => "data-partition-key",
+            };
+            scene.overlays.energy_layers = Some(config);
+            let svg = scene.render(&labels).unwrap();
+            let (outline, canvas) = assert_outlines_fit(&Document::parse(&svg).unwrap(), key);
+            // An offset past the pinned legs (at ±10) reaches beyond every
+            // painted mark, so the outline alone sets the canvas, up to its
+            // fixed padding. The title sits above the canvas.
+            let margins = [
+                outline.x0 - canvas.x0,
+                canvas.x1 - outline.x1,
+                canvas.y1 - outline.y1,
+            ];
+            assert!(
+                margins.iter().all(|&margin| margin < 12.0),
+                "{key}: {margins:?}"
+            );
+        }
+    }
+
+    /// Attribute values of bank entries carrying `name`.
+    fn bank_values<'a>(bank: Node<'a, 'a>, name: &str) -> Vec<&'a str> {
+        bank.children()
+            .filter_map(|node| node.attribute(name))
+            .collect()
+    }
+
+    #[test]
+    fn cff_energy_bank_precomputes_bands_midpoints_and_surface_contours() {
+        let mut scene = bubble(false);
+        let labels = typeset(&scene);
+        let view_box = |svg: &str| {
+            Document::parse(svg)
+                .unwrap()
+                .root_element()
+                .attribute("viewBox")
+                .unwrap()
+                .to_owned()
+        };
+        let plain = view_box(&scene.render(&labels).unwrap());
+        // Bands and half-edges lie within the painted graph: they never resize it.
+        scene.overlays.energy_layers = Some(EnergyLayerConfig::cff(Vec::new()));
+        assert_eq!(view_box(&scene.render(&labels).unwrap()), plain);
+        scene.overlays.energy_layers = Some(EnergyLayerConfig::cff(vec![
+            EnergyContour::surface("s1", vec![0, 1], 0),
+            EnergyContour::surface("s2", vec![0], 1),
+        ]));
+        let svg = scene.render(&labels).unwrap();
+        assert!(!svg.contains("feMorphology") && !svg.contains("<filter"));
+        let document = Document::parse(&svg).unwrap();
+        assert_outlines_fit(&document, "data-contour-surface");
+        let banks: Vec<_> = document
+            .descendants()
+            .filter(|node| node.has_attribute("data-linnet-energy-geometry"))
+            .collect();
+        let [bank] = banks[..] else {
+            panic!("one bank: {svg}");
+        };
+        assert_eq!(bank.attribute("data-linnet-energy-geometry"), Some("cff"));
+        assert_eq!(bank.attribute("style"), Some("display:none"));
+        assert_eq!(bank.attribute("aria-hidden"), Some("true"));
+
+        // Two internal edges with two halves each, and one half per leg.
+        let minis: Vec<_> = bank
+            .children()
+            .filter(|node| node.has_attribute("data-mini-halfedge"))
+            .collect();
+        assert_eq!(minis.len(), 6);
+        for mini in &minis {
+            assert!(mini.attribute("d").unwrap().contains('C'));
+            assert!(mini.has_attribute("data-edge") && mini.has_attribute("data-owner"));
+        }
+        let bands: Vec<_> = bank
+            .children()
+            .filter(|node| node.has_attribute("data-band-edge"))
+            .collect();
+        assert_eq!(bands.len(), 2 * 2 * BAND_SLOTS.len() * 2);
+        let slots: BTreeSet<_> = bands
+            .iter()
+            .filter_map(|b| b.attribute("data-slot"))
+            .collect();
+        assert_eq!(slots.len(), 9);
+        assert!(slots.contains("-1.5") && slots.contains("2"));
+        for band in &bands {
+            assert!(band.attribute("d").unwrap().contains('C'));
+            assert!(matches!(
+                band.attribute("data-band-spacing"),
+                Some("standard" | "mini")
+            ));
+            assert!(matches!(
+                band.attribute("data-flow"),
+                Some("source" | "sink")
+            ));
+        }
+        let mut owners = bank_values(bank, "data-owner");
+        owners.sort_unstable();
+        owners.dedup();
+        assert_eq!(owners, vec!["0", "1"]);
+
+        assert_eq!(bank_values(bank, "data-midpoint-edge"), vec!["1", "2"]);
+        for frame in bank
+            .children()
+            .filter(|n| n.has_attribute("data-midpoint-edge"))
+        {
+            for key in ["data-x", "data-y", "data-angle"] {
+                assert!(frame
+                    .attribute(key)
+                    .unwrap()
+                    .parse::<f64>()
+                    .unwrap()
+                    .is_finite());
+            }
+        }
+
+        let contours: Vec<_> = bank
+            .children()
+            .filter(|node| node.has_attribute("data-contour-surface"))
+            .collect();
+        let [outer, inner] = contours[..] else {
+            panic!("two surface contours: {svg}");
+        };
+        assert_eq!(outer.attribute("data-contour-nodes"), Some("0,1"));
+        assert_eq!(outer.attribute("data-contour-edges"), Some("1,2"));
+        assert_eq!(outer.attribute("data-contour-level"), Some("0"));
+        assert_eq!(inner.attribute("data-contour-surface"), Some("s2"));
+        assert_eq!(inner.attribute("data-contour-level"), Some("1"));
+        assert_eq!(inner.attribute("data-contour-edges"), Some(""));
+        assert!(outer.attribute("d").unwrap().contains('C'));
+        // Nothing in the bank is painted outside it.
+        assert!(document
+            .descendants()
+            .filter(|node| node.has_attribute("data-band-edge"))
+            .all(|node| node.parent() == Some(bank)));
+    }
+
+    #[test]
+    fn vertex_clearing_regions_match_energy_contours() {
+        let mut scene = bubble(false);
+        let labels = typeset(&scene);
+        let layers = EnergyLayerConfig::cff(vec![EnergyContour::surface("s", vec![0, 1], 1)]);
+        let mut region = RegionOverlay::new(
+            vec![0, 1],
+            layers.contour_padding + layers.contour_level_step,
+        );
+        region.clear_vertices = true;
+        let mut center = region.clone();
+        center.clear_vertices = false;
+        scene.overlays.regions = vec![region, center];
+        scene.overlays.energy_layers = Some(layers);
+        let svg = scene.render(&labels).unwrap();
+        let document = Document::parse(&svg).unwrap();
+        let paths: Vec<_> = document
+            .descendants()
+            .filter(|node| {
+                node.has_attribute("data-linnet-region")
+                    || node.has_attribute("data-contour-surface")
+            })
+            .filter_map(|node| node.attribute("d"))
+            .collect();
+        let [cleared, centered, contour] = paths[..] else {
+            panic!("two regions and one contour: {svg}");
+        };
+        // A static region painted with `clear_vertices` is the explorer's contour.
+        assert_eq!(cleared, contour);
+        assert_ne!(cleared, centered);
+    }
+
+    #[test]
+    fn ltd_energy_bank_precomputes_split_halves_frames_and_partitions() {
+        let mut scene = bubble(false);
+        scene.edges[1].stroke.dash = Dash::Dashed(2.6, 3.8);
+        let labels = typeset(&scene);
+        scene.overlays.energy_layers = Some(EnergyLayerConfig::ltd(vec![
+            EnergyContour::partition("0", vec![0]),
+            EnergyContour::partition("1", vec![1]),
+        ]));
+        let svg = scene.render(&labels).unwrap();
+        assert!(!svg.contains("<mask") && !svg.contains("feMorphology"));
+        let document = Document::parse(&svg).unwrap();
+        assert_outlines_fit(&document, "data-partition-key");
+        let bank = document
+            .descendants()
+            .find(|node| node.attribute("data-linnet-energy-geometry") == Some("ltd"))
+            .unwrap();
+        let halves: Vec<_> = bank
+            .children()
+            .filter(|node| node.has_attribute("data-ltd-halfedge"))
+            .collect();
+        // Internal edges: three variants of two halves; legs: one full half.
+        assert_eq!(halves.len(), 2 * 3 * 2 + 2);
+        let variant = |name: &str| {
+            halves
+                .iter()
+                .filter(|node| node.attribute("data-variant") == Some(name))
+                .count()
+        };
+        assert_eq!(
+            (variant("full"), variant("cut"), variant("pole")),
+            (6, 4, 4)
+        );
+        // Splits shorten the halves. The dashed edge widens both of its gaps
+        // past its dash pitch, the cut more than the inspected pole.
+        for edge in ["1", "2"] {
+            let paths: BTreeSet<_> = halves
+                .iter()
+                .filter(|node| {
+                    node.attribute("data-edge") == Some(edge)
+                        && node.attribute("data-flow") == Some("source")
+                })
+                .map(|node| node.attribute("d").unwrap())
+                .collect();
+            assert_eq!(paths.len(), 3, "edge {edge}");
+        }
+        let frames: Vec<_> = bank
+            .children()
+            .filter(|node| node.has_attribute("data-midpoint-edge"))
+            .collect();
+        assert_eq!(frames.len(), 2);
+        let number = |node: Node<'_, '_>, key: &str| -> f64 {
+            node.attribute(key).unwrap().parse().unwrap()
+        };
+        // The end (or start) of a variant's half, in SVG coordinates.
+        let end = |edge: &str, variant: &str, flow: &str| {
+            let half = halves
+                .iter()
+                .find(|node| {
+                    node.attribute("data-edge") == Some(edge)
+                        && node.attribute("data-variant") == Some(variant)
+                        && node.attribute("data-flow") == Some(flow)
+                })
+                .unwrap();
+            let path = BezPath::from_svg(half.attribute("d").unwrap()).unwrap();
+            let segments = curves::cubics(&path);
+            if flow == "source" {
+                segments.last().unwrap().p3
+            } else {
+                segments.first().unwrap().p0
+            }
+        };
+        let mut gaps = BTreeMap::new();
+        for frame in frames {
+            let edge = frame.attribute("data-midpoint-edge").unwrap();
+            for key in [
+                "data-x",
+                "data-angle",
+                "data-cycle-x",
+                "data-cycle-y",
+                "data-cycle-angle",
+            ] {
+                assert!(number(frame, key).is_finite());
+            }
+            // Split faces sit exactly where the cut and pole halves stop.
+            for variant in ["cut", "pole"] {
+                let mut faces = Vec::new();
+                for (face, flow) in [("src", "source"), ("snk", "sink")] {
+                    let at = Point::new(
+                        number(frame, &format!("data-{variant}-{face}-x")),
+                        number(frame, &format!("data-{variant}-{face}-y")),
+                    );
+                    assert!(number(frame, &format!("data-{variant}-{face}-angle")).is_finite());
+                    assert!(
+                        at.distance(end(edge, variant, flow)) < 0.01,
+                        "{edge} {variant}"
+                    );
+                    faces.push(at);
+                }
+                gaps.insert((edge, variant), faces[0].distance(faces[1]) / UNIT);
+            }
+        }
+        // Dashed: a 0.78 cut against a 0.34 pole; solid: 0.58 against 0.24,
+        // up to the curvature of the bubble's arcs.
+        for (key, nominal) in [
+            (("1", "cut"), 0.78),
+            (("1", "pole"), 0.34),
+            (("2", "cut"), 0.58),
+            (("2", "pole"), 0.24),
+        ] {
+            let gap = gaps[&key];
+            assert!(
+                gap <= nominal + 1e-3 && gap > 0.9 * nominal,
+                "{key:?}: {gap}"
+            );
+        }
+        let partitions: Vec<_> = bank
+            .children()
+            .filter(|node| node.has_attribute("data-partition-key"))
+            .collect();
+        assert_eq!(partitions.len(), 2);
+        assert_eq!(partitions[0].attribute("data-partition-nodes"), Some("0"));
+        assert_eq!(
+            partitions[0].attribute("data-partition-edges"),
+            Some("0,1,2")
+        );
+        assert_eq!(
+            partitions[1].attribute("data-partition-edges"),
+            Some("1,2,3")
+        );
+        assert!(partitions[0].attribute("d").unwrap().contains('C'));
+    }
+
+    #[test]
+    fn energy_configs_round_trip_through_json() {
+        let config = EnergyLayerConfig::ltd(vec![EnergyContour::partition("p", vec![0, 2])]);
+        let json = serde_json::to_string(&config).unwrap();
+        let restored: EnergyLayerConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, config);
+        let minimal: EnergyLayerConfig =
+            serde_json::from_str(r#"{"mode":"ltd","contours":[{"key":"a","nodes":[1]}]}"#).unwrap();
+        assert_eq!(minimal.mode, EnergyLayerMode::Ltd);
+        assert_eq!(minimal.contours[0].scope, RegionScope::Internal);
+        assert_eq!(
+            minimal.band_spacing,
+            EnergyLayerConfig::default().band_spacing
+        );
+        let pole: PoleCutOverlay = serde_json::from_value(serde_json::json!({
+            "edge": 1, "role": "surface", "pole_sign": -1, "incidence": 0,
+            "gap": 0.24, "color": "#000000", "order": 1
+        }))
+        .unwrap();
+        assert_eq!(pole.role, PoleRole::Surface);
+    }
+
+    #[test]
+    fn impred_trace_captures_seed_steps_and_conformal_wrap() {
+        let mut scene = bubble(true);
+        scene
+            .layout
+            .insert("impred-steps".into(), serde_json::json!(40));
+        scene.overlays.cuts.push(CutOverlay::new(vec![1, 2]));
+        let trace = scene
+            .record_layout_trace(&TraceOptions {
+                progress_every: 2,
+                max_frames: 40,
+                include_annulus_morph: true,
+                annulus_morph_frames: 12,
+            })
+            .unwrap();
+        assert_eq!(trace.nodes.len(), 2);
+        assert_eq!(trace.edges.len(), 4);
+        assert!(trace.frames.len() >= 15, "frames={}", trace.frames.len());
+        assert_eq!(trace.frames[0].phase, "EC-planar seed");
+        assert_eq!(trace.frames[0].iteration, 0);
+        assert_eq!(trace.frames.last().unwrap().phase, "Conformal wrap");
+        // The live annulus opens the same Option A gap across the blue seam as static.
+        assert_eq!(
+            trace.overlays.seam_split_gap,
+            Some(crate::overlays::DEFAULT_CUT_GAP)
+        );
+        let json = serde_json::to_string(&trace).unwrap();
+        assert!(json.contains("\"seam-split-gap\":0.4"), "{json}");
     }
 }

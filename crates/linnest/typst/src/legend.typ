@@ -63,6 +63,8 @@
   padding: 0.08,
   /// Vertical baseline shift passed to `box`. -> length | ratio
   baseline: 22%,
+  /// Emit SVG/HTML interactive graph-inspector links (disabled by default for swatches). -> auto | bool
+  identity-targets: false,
   /// Optional `draw-after` callback for annotating the swatch edge. -> none | function
   draw-after: none,
 ) = _impl.edge-swatch(
@@ -75,6 +77,7 @@
   length: length,
   padding: padding,
   baseline: baseline,
+  identity-targets: identity-targets,
   draw-after: draw-after,
 )
 
@@ -120,7 +123,6 @@
 /// ```example
 /// #legend.key(
 ///   title: [Diagram Key],
-///   divider-height: 28pt,
 ///   (
 ///     (
 ///       title: [Edges],
@@ -132,7 +134,7 @@
 ///       title: [Cuts],
 ///       items: (
 ///         (legend.swatch(width: 1.5, {
-///           overlays.rooted-cut-ray(-1.0, 0.0, angle: 0deg, length: 1.4)
+///           overlays.rooted-cut-ray((-1.0, 0.0), angle: 0deg, length: 1.4)
 ///         }), [rooted cut ray]),
 ///       ),
 ///     ),
@@ -157,8 +159,8 @@
   header-size: 7.6pt,
   /// Horizontal gutter between columns and hairline dividers. -> length
   column-gutter: 7pt,
-  /// Height of vertical hairline dividers between columns. -> length
-  divider-height: 92pt,
+  /// Vertical divider height; `auto` uses native full-height `grid.vline`. -> auto | length
+  divider-height: auto,
   /// Vertical space above the key block. -> length
   above: 6pt,
   /// Vertical space below the key block. -> length

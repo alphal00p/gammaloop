@@ -1,9 +1,74 @@
 """Optional notebook and headless adapters for the native prepared scene."""
 
+import hashlib
+from collections import OrderedDict
 from functools import lru_cache
 from threading import RLock
 
 _widget_lock = RLock()
+_metric_cache_lock = RLock()
+_METRIC_CACHE = OrderedDict()
+_METRIC_CACHE_MAX = 4096
+_PROBE_VERSION = 1
+
+
+def _metric_cache_key(request, mathml):
+    style = request.get("font_style") or {}
+    return (
+        _PROBE_VERSION,
+        request.get("font_key") or "",
+        request.get("coordinate_system") or "",
+        tuple(sorted(style.items())),
+        mathml,
+    )
+
+
+def _metric_cache_lookup(request):
+    labels = request.get("labels") or []
+    if not labels:
+        return None
+    metrics = []
+    with _metric_cache_lock:
+        for label in labels:
+            key = _metric_cache_key(request, label["mathml"])
+            metric = _METRIC_CACHE.get(key)
+            if metric is None:
+                return None
+            _METRIC_CACHE.move_to_end(key)
+            metrics.append({"id": label["id"], **metric})
+    return {"id": request["id"], "metrics": metrics}
+
+
+def _metric_cache_record(request, receipt):
+    labels = request.get("labels") or []
+    metrics = receipt.get("metrics") or []
+    if len(labels) != len(metrics):
+        return
+    by_id = {label["id"]: label["mathml"] for label in labels}
+    with _metric_cache_lock:
+        for item in metrics:
+            mathml = by_id.get(item.get("id"))
+            if mathml is None:
+                continue
+            key = _metric_cache_key(request, mathml)
+            _METRIC_CACHE[key] = {
+                "width": float(item["width"]),
+                "height": float(item["height"]),
+                "baseline": float(item["baseline"]),
+            }
+            _METRIC_CACHE.move_to_end(key)
+            while len(_METRIC_CACHE) > _METRIC_CACHE_MAX:
+                _METRIC_CACHE.popitem(last=False)
+
+
+def _runtime_hash(js, css):
+    if not js and not css:
+        return ""
+    h = hashlib.sha256()
+    h.update((js or "").encode("utf-8"))
+    h.update(b"\0")
+    h.update((css or "").encode("utf-8"))
+    return h.hexdigest()
 
 
 def available(module):
@@ -41,7 +106,7 @@ def scripts(templates, interactive):
             super().__init__()
             self.active = False
             self.parts = []
-            self.sources = [interactive]
+            self.sources = [interactive] if interactive else []
 
         def handle_starttag(self, tag, attrs):
             self.active = tag == "script" and not dict(attrs).get("type")
@@ -128,7 +193,15 @@ def _strip_font_block(html, font_css):
     return html
 
 
-def marimo_widget(view, request, javascript, completed=None, scripts=()):
+def marimo_widget(
+    view,
+    request,
+    javascript,
+    completed=None,
+    scripts=(),
+    runtime_js="",
+    runtime_css="",
+):
     """Host a live diagram widget directly on Marimo's comm without importing anywidget."""
     from uuid import uuid4
 
@@ -145,6 +218,7 @@ def marimo_widget(view, request, javascript, completed=None, scripts=()):
     ) = backend
 
     esm = _diagram_esm(javascript)
+    runtime_key = _runtime_hash(runtime_js, runtime_css)
 
     class MarimoDiagramWidget:
         _esm = esm
@@ -152,13 +226,34 @@ def marimo_widget(view, request, javascript, completed=None, scripts=()):
         def __init__(self, owner, initial, html, script_sources):
             initial = dict(initial)
             self._font_css = initial.pop("font_css")
+            self._runtime_key = runtime_key
+            self._runtime_js = runtime_js
+            self._runtime_css = runtime_css
+            if runtime_key:
+                initial["runtime_key"] = runtime_key
             self._view = owner
             self._views = set()
             self._callbacks = []
+            optimistic = False
+            if html is None and initial.get("pending", True):
+                assumed = _metric_cache_lookup(initial)
+                if assumed is not None:
+                    try:
+                        html = owner._widget_html(assumed)
+                        initial["assumed_metrics"] = assumed["metrics"]
+                        optimistic = True
+                    except Exception:  # noqa: BLE001 -- Fall back to normal browser measure.
+                        html = None
+                if html is None:
+                    try:
+                        html = owner._widget_html()
+                    except Exception:  # noqa: BLE001 -- Leave empty if fallback fails.
+                        html = None
             rendered = (
                 {
                     "id": initial["id"],
                     "html": _strip_font_block(html, self._font_css),
+                    **({"optimistic": True} if optimistic else {}),
                 }
                 if html is not None
                 else {}
@@ -167,6 +262,7 @@ def marimo_widget(view, request, javascript, completed=None, scripts=()):
                 "request": initial,
                 "rendered": rendered,
                 "font": {},
+                "runtime": {},
                 "scripts": list(script_sources),
             }
             self._model_id = uuid4().hex
@@ -212,6 +308,14 @@ def marimo_widget(view, request, javascript, completed=None, scripts=()):
         @font.setter
         def font(self, value):
             self._set_trait("font", value)
+
+        @property
+        def runtime(self):
+            return self._state["runtime"]
+
+        @runtime.setter
+        def runtime(self, value):
+            self._set_trait("runtime", value)
 
         @property
         def scripts(self):
@@ -271,6 +375,27 @@ def marimo_widget(view, request, javascript, completed=None, scripts=()):
             elif action == "font" and self._view is not None:
                 if content.get("key") == self.request["font_key"]:
                     self.font = {"key": self.request["font_key"], "css": self._font_css}
+            elif action == "runtime" and self._view is not None:
+                if self._runtime_key and content.get("key") == self._runtime_key:
+                    self.runtime = {
+                        "key": self._runtime_key,
+                        "js": self._runtime_js,
+                        "css": self._runtime_css,
+                    }
+            elif action == "confirm" and self._view is not None:
+                receipt = content.get("measurements", {})
+                if (
+                    not isinstance(receipt, dict)
+                    or not self.request.get("pending", True)
+                    or receipt.get("id") != self.request["id"]
+                ):
+                    return
+                try:
+                    self._view.measured(measurements=receipt)
+                    _metric_cache_record(self.request, receipt)
+                    self.request = {**self.request, "pending": False}
+                except Exception:  # noqa: BLE001, S110 -- Optimistic paint stays visible.
+                    pass
             elif action == "measure" and self._view is not None:
                 receipt = content.get("measurements", {})
                 if (
@@ -281,10 +406,16 @@ def marimo_widget(view, request, javascript, completed=None, scripts=()):
                     return
                 try:
                     snapshot = self._view.measured(measurements=receipt)
+                    _metric_cache_record(self.request, receipt)
                     self.request = {**self.request, "pending": False}
+                    widget_html = (
+                        self._view._widget_html(receipt)
+                        if self._runtime_key
+                        else snapshot.to_html()
+                    )
                     self.rendered = {
                         "id": self.request["id"],
-                        "html": _strip_font_block(snapshot.to_html(), self._font_css),
+                        "html": _strip_font_block(widget_html, self._font_css),
                     }
                 except Exception as error:  # noqa: BLE001 -- Report failures in the widget.
                     # A reentrant/concurrent completion may already have won.
@@ -300,6 +431,8 @@ def marimo_widget(view, request, javascript, completed=None, scripts=()):
                 self.on_msg(self._receive, remove=True)
                 self._view = None
                 self._font_css = ""
+                self._runtime_js = ""
+                self._runtime_css = ""
             self.comm.close()
 
     return marimo.ui.anywidget(MarimoDiagramWidget(view, request, completed, scripts))

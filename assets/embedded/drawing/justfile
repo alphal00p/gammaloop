@@ -3,15 +3,18 @@ steps := "100"
 epochs := "30"
 seed := "42"
 
-# Number of columns per amplitude or xs
+# Number of columns and rows per amplitude or cross-section grid page.
 columns := "3"
 rows := "5"
 
-drawing_styles := "--style drawings/templates/edge-style.typ --style drawings/templates/layout.typ --style drawings/templates/layout-core.typ --style drawings/templates/physics-edge-style.typ --style drawings/templates/impl/physics-edge-style.typ --style drawings/templates/visual-alphabet.typ --style drawings/templates/crates/linnest/typst/src/lib.typ --style drawings/templates/crates/linnest/typst/src/graph.typ --style drawings/templates/crates/linnest/typst/src/subgraph.typ --style drawings/templates/crates/linnest/typst/src/draw.typ --style drawings/templates/crates/linnest/typst/src/curve.typ --style drawings/templates/crates/linnest/typst/src/overlays.typ --style drawings/templates/crates/linnest/typst/src/impl/overlays.typ --style drawings/templates/crates/linnest/typst/src/legend.typ --style drawings/templates/crates/linnest/typst/src/impl/legend.typ --style drawings/templates/crates/linnest/typst/linnest.wasm --style drawings/templates/crates/linnest/typst/ec-layout.wasm --style drawings/templates/crates/kurvst/typst/src/lib.typ --style drawings/templates/crates/kurvst/typst/kurvst.wasm"
+# Clinnet scans the whole template directory recursively for `.typ`/`.wasm` cache dependencies.
+drawing_styles := "--style-dir drawings/templates"
 drawing_templates := "--figure-template drawings/templates/figure.typ --grid-template drawings/templates/grid.typ"
 
-# Output names used by the drawing mode demo recipes
+# Output names used by the drawing mode recipes.
 draw_default_output := "drawings-default.pdf"
+draw_html_output := "drawings.html"
+draw_annulus_output := "drawings-annulus.pdf"
 draw_debug_output := "drawings-debug.pdf"
 draw_momentum_output := "drawings-momentum.pdf"
 draw_momentum_labels_output := "drawings-momentum-labels.pdf"
@@ -37,7 +40,7 @@ momentum_line_paint := "red"
 momentum_line_thickness := "1.0pt"
 
 # Internal drawing helper. EXTRA_INPUTS are passed straight to linnet, so
-# recipes below can demonstrate drawing modes without hiding the underlying CLI.
+# recipes below compose modes cleanly without hiding the underlying CLI.
 _draw-output OUTPUT *EXTRA_INPUTS:
 	linnet \
 	  --build-dir drawings draw . \
@@ -50,13 +53,21 @@ _draw-output OUTPUT *EXTRA_INPUTS:
 	  --input rows={{rows}} \
 	  -o {{OUTPUT}} {{EXTRA_INPUTS}}
 
-# Generate drawings from dot files taking into account steps and columns.
+# Generate drawings PDF from dot files taking into account steps and columns.
 # Amplitudes order external legs by edge id. Cross sections pair both sides by
 # their `is_cut` tag; an unsplit forward-scattering graph is opened at each sewn
-# initial-state edge first (`--input split-initial-state=false` keeps it sewn).
-# Override detection by passing `--input` with `amplitude-mode=true|false` or
-# `cross-section-mode=true|false`.
+# initial-state edge first (`--input split-initial-state=false` keeps it sewn)
+# and shows blue initial-state seam rays (`--input show-seam-cuts=false` hides them).
+# Override detection with `--input amplitude-mode=true|false`,
+# `--input cross-section-mode=true|false`, or `--input annulus=true`.
 draw *EXTRA_INPUTS: (_draw-output "drawings.pdf" EXTRA_INPUTS)
+
+# Generate a self-contained interactive HTML SVG gallery (`drawings.html`)
+# with search, folder filters, hover/click inspection, and light/dark theme.
+draw-html *EXTRA_INPUTS: (_draw-output draw_html_output "--format html" EXTRA_INPUTS)
+
+# Render cross-sections on the canonical conformal annulus (`drawings-annulus.pdf`).
+draw-annulus *EXTRA_INPUTS: (_draw-output draw_annulus_output "--input annulus=true" EXTRA_INPUTS)
 
 # Generate the plain particle-style drawings.
 draw-default *EXTRA_INPUTS: (_draw-output draw_default_output EXTRA_INPUTS)
@@ -69,12 +80,12 @@ draw-momentum *EXTRA_INPUTS:
 	linnet \
 	  --build-dir drawings draw . \
 	  {{drawing_templates}} \
+	  {{drawing_styles}} \
 	  --input 'momentum-arrows={{momentum_arrows}}' \
 	  --input 'momentum-arrow-mark={{momentum_mark}}' \
 	  --input 'momentum-arrow-paint={{momentum_paint}}' \
 	  --input 'momentum-arrow-thickness={{momentum_thickness}}' \
 	  --input 'show-node-index={{show_node_index}}' \
-	  {{drawing_styles}} \
 	  --input steps={{steps}} \
 	  --input epochs={{epochs}} \
 	  --input seed={{seed}} \
@@ -87,6 +98,7 @@ draw-momentum-labels *EXTRA_INPUTS:
 	linnet \
 	  --build-dir drawings draw . \
 	  {{drawing_templates}} \
+	  {{drawing_styles}} \
 	  --input 'momentum-arrows={{momentum_arrows}}' \
 	  --input 'momentum-arrow-mark={{momentum_mark}}' \
 	  --input 'momentum-arrow-paint={{momentum_paint}}' \
@@ -95,7 +107,6 @@ draw-momentum-labels *EXTRA_INPUTS:
 	  --input 'show-node-index={{show_node_index}}' \
 	  --input 'show-half-edge-index={{show_half_edge_index}}' \
 	  --input 'show-particle={{show_particle}}' \
-	  {{drawing_styles}} \
 	  --input steps={{steps}} \
 	  --input epochs={{epochs}} \
 	  --input seed={{seed}} \
@@ -108,12 +119,12 @@ draw-momentum-lines *EXTRA_INPUTS:
 	linnet \
 	  --build-dir drawings draw . \
 	  {{drawing_templates}} \
+	  {{drawing_styles}} \
 	  --input 'momentum-arrows={{momentum_arrows}}' \
 	  --input 'momentum-arrow-mark={{momentum_line_mark}}' \
 	  --input 'momentum-arrow-paint={{momentum_line_paint}}' \
 	  --input 'momentum-arrow-thickness={{momentum_line_thickness}}' \
 	  --input 'show-node-index={{show_node_index}}' \
-	  {{drawing_styles}} \
 	  --input steps={{steps}} \
 	  --input epochs={{epochs}} \
 	  --input seed={{seed}} \
@@ -124,7 +135,7 @@ draw-momentum-lines *EXTRA_INPUTS:
 # Build one PDF per bundled drawing mode.
 draw-modes: draw-default draw-momentum draw-momentum-labels draw-momentum-lines
 
-# Generate a single figure from dot files
+# Generate a single figure from dot files and rebuild the grid.
 draw-single FIGURE *EXTRA_INPUTS:
 	linnet \
 	  --build-dir drawings redraw-figure {{FIGURE}} \

@@ -32,9 +32,15 @@
   length: 1.44,
   padding: 0.08,
   baseline: 22%,
+  identity-targets: false,
   draw-after: none,
 ) = {
   let half = length / 2
+  let clean-data = edge-data
+  let resolved-orientation = orientation
+  if "orientation" in clean-data {
+    resolved-orientation = clean-data.remove("orientation")
+  }
   let g = graph-api.build({
     graph-api.node(<a>, pos: graph-api.pos(x: graph-api.pin(-half), y: graph-api.pin(0)))
     graph-api.node(<b>, pos: graph-api.pos(x: graph-api.pin(half), y: graph-api.pin(0)))
@@ -42,8 +48,8 @@
       <e>,
       graph-api.source(<a>),
       graph-api.sink(<b>),
-      orientation: orientation,
-      ..edge-data,
+      orientation: resolved-orientation,
+      ..clean-data,
     )
   })
   let styled = graph-api.style(
@@ -56,6 +62,7 @@
   let solved = layout-api.layout(styled, steps: 0, epochs: 0)
   let draw-args = (
     padding: padding,
+    identity-targets: identity-targets,
     draw-after: draw-after,
   )
   if edge-style != auto {
@@ -89,6 +96,7 @@
   let col-count = section.at("columns", default: 1)
   let row-gutter = section.at("row-gutter", default: 4.2pt)
   let col-gutter = section.at("column-gutter", default: 5.5pt)
+  let label-track = if section.at("width", default: 1fr) == auto { auto } else { 1fr }
   let body-blocks = ()
 
   if section.at("title", default: none) != none {
@@ -103,7 +111,7 @@
       cells.push(item.at(1))
     }
     grid(
-      columns: (auto, 1fr) * cols,
+      columns: (auto, label-track) * cols,
       column-gutter: cg,
       row-gutter: rg,
       align: left + horizon,
@@ -144,30 +152,33 @@
   title-size: 8.6pt,
   header-size: 7.6pt,
   column-gutter: 7pt,
-  divider-height: 92pt,
+  divider-height: auto,
   above: 6pt,
   below: 10pt,
 ) = {
   let col-specs = ()
   let col-cells = ()
+  let align-specs = ()
+  let use-native-vline = divider-height == auto
+
   for (i, sec) in sections.enumerate() {
     if i > 0 {
-      col-specs.push(auto)
-      col-cells.push(line(
-        start: (0pt, 0pt),
-        end: (0pt, divider-height),
-        stroke: 0.4pt + luma(228),
-      ))
+      if use-native-vline {
+        col-cells.push(grid.vline(stroke: 0.4pt + luma(228)))
+      } else {
+        col-specs.push(auto)
+        align-specs.push(center + horizon)
+        col-cells.push(line(
+          start: (0pt, 0pt),
+          end: (0pt, divider-height),
+          stroke: 0.4pt + luma(228),
+        ))
+      }
     }
     col-specs.push(sec.at("width", default: 1fr))
+    align-specs.push(left + top)
     col-cells.push(_render-section(sec, accent, header-size))
   }
-
-  let align-specs = col-specs.map(spec => if spec == auto {
-    center + horizon
-  } else {
-    left + top
-  })
 
   let header-items = if title == none {
     ()
@@ -196,7 +207,7 @@
         set par(justify: false, leading: 0.45em)
         grid(
           columns: col-specs,
-          column-gutter: column-gutter,
+          column-gutter: if use-native-vline { column-gutter * 2 } else { column-gutter },
           row-gutter: 4pt,
           align: align-specs,
           ..col-cells,

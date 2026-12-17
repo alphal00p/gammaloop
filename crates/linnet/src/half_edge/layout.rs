@@ -8,7 +8,11 @@ pub mod force;
 
 pub mod impred;
 
+pub mod stochastic_fire;
+
 pub mod layered;
+
+mod rng;
 
 impl<E, V, H> HedgeGraph<E, V, H> {
     // pub fn layout(

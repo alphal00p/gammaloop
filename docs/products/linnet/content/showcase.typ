@@ -47,8 +47,8 @@ the example packages.
 
 - #link("guides/python-rendering/")[Rendering graphs from Python]: custom drawing selectors,
   layout choices, and arbitrary Python dataclass payloads preserved by identity.
-- #link("playground/")[Live Python playground]: edit DOT and watch the streaming force solver
-  update geometry frame by frame.
+- #link("playground/")[Linnet playground]: edit DOT in the browser and watch Linnest's native
+  WebAssembly solver update geometry frame by frame.
 - #link("guides/algorithms/")[Graph algorithms] and #link("reference/python/")[Python API reference]:
   complete reference for Rust and Python graph operations.
 - #product-link("feynkit", page: "guides/showcases/", label: "FeynKit notebook showcases"):

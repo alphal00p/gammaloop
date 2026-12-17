@@ -1,17 +1,63 @@
 use cgmath::{EuclideanSpace, InnerSpace, Point2, Point3, Vector2, Vector3, Zero};
 
 use crate::half_edge::involution::{EdgeIndex, EdgeVec, Flow, Hedge, HedgeVec};
+use crate::half_edge::layout::rng::LayoutRng;
 use crate::half_edge::layout::spring::{
     apply_edge_shift_with_groups, apply_route_point_shift, apply_vertex_shift_with_groups,
-    directional_force_shift, Constraint, HasPointConstraint, LayoutPointIndex, LayoutState,
-    PointConstraint, SpringChargeEnergy,
+    binary_unit, directional_force_shift, mean_vector, Constraint, HasPointConstraint,
+    LayoutPointIndex, LayoutState, PointConstraint, SpringChargeEnergy,
 };
 use crate::half_edge::nodestore::Topology;
 use crate::half_edge::subgraph::SubSetLike;
 use crate::half_edge::swap::Swap;
 use crate::half_edge::{NodeIndex, NodeVec};
-use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
+use thiserror::Error;
+
+/// Schedule fraction whose cooled step a drag keeps the rest of the layout at.
+pub(super) const DRAG_WARMTH: f64 = 0.3;
+/// Where the schedule resumes once a drag ends: a short, cool tail that lets the
+/// neighborhood of the dropped point settle.
+pub(super) const DRAG_RELEASE: f64 = 0.6;
+
+// FIRE, the Fast Inertial Relaxation Engine (Bitzek et al., PRL 97, 170201, 2006),
+// with the semi-implicit integrator of FIRE 2.0 (Guénolé et al., Comput. Mater.
+// Sci. 175, 109584, 2020). The constants are the published defaults, except for
+// a stronger starting mixing and a lower step ceiling: a drawing is watched
+// while it settles, and both keep its points from overshooting visibly.
+/// Velocity-to-force mixing right after a restart.
+const FIRE_ALPHA_START: f64 = 0.2;
+/// Decay of the mixing per accelerating iteration.
+const FIRE_F_ALPHA: f64 = 0.99;
+/// Growth of the time step per accelerating iteration.
+const FIRE_F_INC: f64 = 1.1;
+/// Shrinking of the time step when the motion turns uphill.
+const FIRE_F_DEC: f64 = 0.5;
+/// Downhill iterations after a restart before the time step may grow.
+const FIRE_N_MIN: usize = 5;
+/// Largest time step, relative to the cooled one.
+pub(super) const FIRE_DT_MAX: f64 = 1.5;
+/// Smallest time step, relative to the cooled one.
+pub(super) const FIRE_DT_MIN: f64 = 0.02;
+/// How many times the size fit may grow or shrink the start by
+/// [`SIZE_FIT_FACTOR`] while it looks for the size the energy prefers.
+const SIZE_FIT_BRACKET: usize = 8;
+/// Growth of the start per bracketing step of the size fit.
+const SIZE_FIT_FACTOR: f64 = 1.5;
+/// Bisections of the bracketed size, each halving its logarithmic uncertainty.
+const SIZE_FIT_BISECTIONS: usize = 12;
+/// Newton steps that center the start. The centering pull is linear, so one
+/// suffices unless other forces change with the position of the whole drawing.
+const CENTERING_STEPS: usize = 3;
+/// Most iterations that relax the starting depths before the plane moves.
+const DEPTH_SETTLING_LIMIT: usize = 200;
+/// Depth moves, relative to the natural length, below which starting depths
+/// count as settled.
+const DEPTH_SETTLING_TOL: f64 = 1e-3;
+/// Variance across the line of free starting vertices, relative to the variance
+/// along it, below which they count as collinear.
+const COLLINEAR: f64 = 1e-6;
+
 #[derive(Debug, Clone, Copy)]
 pub struct ForceLayoutConfig {
     pub steps: usize,
@@ -34,6 +80,25 @@ pub struct ForceLayoutConfig {
 }
 
 impl ForceLayoutConfig {
+    /// The step that FIRE starts from: `step`, at most the explicit-Euler
+    /// stability limit `1 / k_spring` of the springs, beyond which a step only
+    /// shakes the plane between the movement clamps. A step is a squared time
+    /// step, so a point at rest first moves by the step times its force. A step
+    /// that stays infinite moves nothing.
+    fn start_step(self, k_spring: f64) -> f64 {
+        let stable = if k_spring > 0.0 {
+            1.0 / k_spring
+        } else {
+            f64::INFINITY
+        };
+        let step = self.step.max(0.0).min(stable);
+        if step.is_finite() {
+            step
+        } else {
+            0.0
+        }
+    }
+
     fn repulsion_scale(self, iteration: usize, total_iterations: usize) -> f64 {
         let finish = self.repulsion_growth * total_iterations.saturating_sub(1) as f64;
         if iteration as f64 >= finish || self.initial_repulsion == 1.0 {
@@ -80,11 +145,60 @@ where
     route_z: HedgeVec<Vec<f64>>,
     z_bound: f64,
     iteration: usize,
-    step_size: f64,
+    /// Fraction of the starting step the cooling schedule has reached.
+    cooling: f64,
+    fire: Fire,
     flattening_finish: f64,
     total_iterations: usize,
     done: bool,
     last_max_move: f64,
+    // Interactive state. Untouched, the session runs exactly its schedule.
+    drags: Vec<Drag>,
+    held: NodeVec<bool>,
+    // Once steered, the layout stays on the plane at full repulsion.
+    planar: bool,
+    budget: usize,
+    // Nothing to move: no budget or no active points.
+    idle: bool,
+}
+
+/// How a [`ForceLayoutSession`] places its start before the first step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartPlacement {
+    /// Scale and center a free start to the size the energy prefers.
+    Fit,
+    /// Keep the size and place of the start.
+    Keep,
+    /// Continue the start exactly as it is, on the plane: no jitter against
+    /// symmetry, no fitting and no auxiliary depth. An earlier drawing resumes
+    /// this way without moving before the first step.
+    Warm,
+}
+
+/// A point that a force step moves: a vertex, an edge control point, or an
+/// interior route point of a half-edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Site {
+    Node(NodeIndex),
+    Edge(EdgeIndex),
+    Route(Hedge, usize),
+}
+
+/// A point pulled toward the pointer, each axis toward its coordinate if any.
+#[derive(Debug, Clone, Copy)]
+struct Drag {
+    point: LayoutPointIndex,
+    target: [Option<f64>; 2],
+}
+
+/// Why a vertex cannot be held in place or released; see
+/// [`ForceLayoutSession::set_pinned`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ForcePinError {
+    #[error("vertex {0} is outside the graph")]
+    OutOfBounds(usize),
+    #[error("vertex {0} shares a coordinate with other points and cannot be held alone")]
+    Grouped(usize),
 }
 
 #[derive(Debug, Clone)]
@@ -104,16 +218,84 @@ where
     N: Topology + Clone,
 {
     pub fn new(
+        state: LayoutState<'a, E, V, H, N>,
+        energy: SpringChargeEnergy,
+        cfg: ForceLayoutConfig,
+    ) -> Self {
+        Self::with_placement(state, energy, cfg, StartPlacement::Fit)
+    }
+
+    /// A session like [`Self::new`] whose start is placed by `placement`.
+    /// [`StartPlacement::Keep`] suits a drawing that is already in shape, such
+    /// as a basin of basin hopping, where fitting its size would cost several
+    /// energy evaluations and move held vertices.
+    /// A session that continues `state` exactly where it is, warm from schedule
+    /// fraction `warm_u` as [`Self::reheat`] resumes a finished one. Unlike
+    /// [`Self::new`], the start is neither jittered, nor fitted to the size the
+    /// energy prefers, nor lifted off the plane, so the first frame is `state`.
+    ///
+    /// ```
+    /// # use cgmath::Point2;
+    /// # use linnet::half_edge::builder::HedgeGraphBuilder;
+    /// # use linnet::half_edge::layout::force::{ForceLayoutConfig, ForceLayoutSession};
+    /// # use linnet::half_edge::layout::spring::{ParamTuning, PointConstraint, SpringChargeEnergy};
+    /// # use linnet::half_edge::{HedgeGraph, NodeIndex};
+    /// let mut builder = HedgeGraphBuilder::<PointConstraint, PointConstraint>::new();
+    /// let a = builder.add_node(PointConstraint::default());
+    /// let b = builder.add_node(PointConstraint::default());
+    /// builder.add_edge(a, b, PointConstraint::default(), false);
+    /// let graph: HedgeGraph<_, _> = builder.build();
+    /// let energy = SpringChargeEnergy::from_graph(2, 4.0, 4.0, ParamTuning::default());
+    /// // A drawing far from the size the energy prefers.
+    /// let start = vec![Point2::new(11.0, 13.0), Point2::new(15.0, 13.0)];
+    /// let state = graph.new_layout_state(
+    ///     start.clone().into(),
+    ///     vec![Point2::new(13.0, 13.0)].into(),
+    ///     energy.spring_length,
+    ///     0.0,
+    ///     false,
+    /// );
+    /// let cfg = ForceLayoutConfig {
+    ///     steps: 20,
+    ///     epochs: 4,
+    ///     step: 0.5,
+    ///     cool: 0.8,
+    ///     max_delta: 0.4,
+    ///     early_tol: 1e-6,
+    ///     seed: 1,
+    ///     depth_scale: 1.0,
+    ///     flattening_end: 0.5,
+    ///     initial_repulsion: 1.0,
+    ///     repulsion_growth: 0.0,
+    /// };
+    /// let mut session = ForceLayoutSession::warm(state, energy, cfg, 0.5);
+    /// assert_eq!(session.snapshot().vertex_points[NodeIndex(0)], start[0]);
+    /// let frame = session.step(1);
+    /// assert!(frame.max_move <= 0.4 * energy.spring_length + 1e-12);
+    /// ```
+    pub fn warm(
+        state: LayoutState<'a, E, V, H, N>,
+        energy: SpringChargeEnergy,
+        cfg: ForceLayoutConfig,
+        warm_u: f64,
+    ) -> Self {
+        let mut session = Self::with_placement(state, energy, cfg, StartPlacement::Warm);
+        session.reheat(warm_u);
+        session
+    }
+
+    pub(super) fn with_placement(
         mut state: LayoutState<'a, E, V, H, N>,
         energy: SpringChargeEnergy,
         cfg: ForceLayoutConfig,
+        placement: StartPlacement,
     ) -> Self {
         assert!(cfg.depth_scale.is_finite() && cfg.depth_scale >= 0.0);
         assert!((0.0..=1.0).contains(&cfg.flattening_end));
         assert!((0.0..=1.0).contains(&cfg.initial_repulsion));
         assert!((0.0..=1.0).contains(&cfg.repulsion_growth));
         state.synchronize_grouped_coordinates();
-        let mut rng = SmallRng::seed_from_u64(cfg.seed);
+        let mut rng = LayoutRng::seed_from_u64(cfg.seed);
         let workset = ForceWorkSet::new(&state);
         let total_iterations = cfg.steps.saturating_mul(cfg.epochs);
         let step_size = cfg.step.max(0.0);
@@ -132,8 +314,16 @@ where
         .into_iter()
         .any(|strength| strength != 0.0)
             || energy.external_pull != 0.0 && !state.external_flows_are_mixed();
-        let jitter = 1e-3 * energy.spring_length * step_size;
-        if total_iterations > 0 && jitter > 0.0 && radial_forces {
+        // At most a spring length, however large the step: a longer jitter
+        // would scatter the start beyond any spring's reach.
+        let jitter = (1e-3 * energy.spring_length * step_size).min(energy.spring_length.abs());
+        if placement != StartPlacement::Warm
+            && total_iterations > 0
+            && jitter.is_finite()
+            && jitter > 0.0
+            && radial_forces
+        {
+            spread_collinear_start(&mut state, &mut rng, &workset);
             apply_initial_jitter(&mut state, &mut rng, jitter, &workset);
         }
         let z_spread = 10.0 * energy.spring_length.abs();
@@ -163,8 +353,10 @@ where
             .fold(z_spread, |bound, z| bound.max(z.abs()));
         let no_active_points = workset.active_nodes.is_empty() && workset.active_edges.is_empty();
 
+        let held = vec![false; node_z.len().0].into();
         let forces = ForceBuffers::new(&state);
-        Self {
+        let fire = Fire::new(&state, cfg.start_step(energy.k_spring).sqrt());
+        let mut session = Self {
             state,
             energy,
             cfg,
@@ -175,12 +367,338 @@ where
             route_z,
             z_bound,
             iteration: 0,
-            step_size,
+            cooling: 1.0,
+            fire,
             flattening_finish: cfg.flattening_end * total_iterations.saturating_sub(1) as f64,
             total_iterations,
             done: total_iterations == 0 || no_active_points,
             last_max_move: 0.0,
+            drags: Vec::new(),
+            held,
+            planar: placement == StartPlacement::Warm,
+            budget: total_iterations,
+            idle: total_iterations == 0 || no_active_points,
+        };
+        if !session.idle && session.cooled_dt() > 0.0 {
+            // A fixed axis gives the drawing its place and size.
+            if placement == StartPlacement::Fit && radial_forces && !session.anchored() {
+                session.fit_size();
+                session.center_start();
+            }
+            if session.scale(0) != 0.0 {
+                session.settle_depth();
+            }
         }
+        session
+    }
+
+    /// The depth multiplier of `iteration`: virtual depth breaks symmetry, but its
+    /// separation disappears in the drawing. It collapses smoothly within the
+    /// cooling schedule, leaving the remaining iterations to relax projected
+    /// overlaps on the exact plane without a restart.
+    fn scale(&self, iteration: usize) -> f64 {
+        if self.planar || iteration as f64 >= self.flattening_finish {
+            0.0
+        } else {
+            let u = iteration as f64 / self.flattening_finish;
+            self.cfg.depth_scale * (1.0 - u).powi(2) * (1.0 + 2.0 * u)
+        }
+    }
+
+    /// How far the schedule has brought the energy to its final form at the
+    /// depth `scale` and `repulsion_scale`: 0 at the start, 1 once the depth is
+    /// gone and the repulsion has grown in full.
+    fn schedule_share(&self, scale: f64, repulsion_scale: f64) -> f64 {
+        let depth = if self.cfg.depth_scale == 0.0 {
+            1.0
+        } else {
+            1.0 - scale / self.cfg.depth_scale
+        };
+        let repulsion = if self.cfg.initial_repulsion == 1.0 {
+            1.0
+        } else {
+            (repulsion_scale - self.cfg.initial_repulsion) / (1.0 - self.cfg.initial_repulsion)
+        };
+        depth.min(repulsion).clamp(0.0, 1.0)
+    }
+
+    /// The energy with every repulsive coefficient multiplied by
+    /// `repulsion_scale`, while springs and pulling stay fixed.
+    fn repelled_energy(&self, repulsion_scale: f64) -> SpringChargeEnergy {
+        let mut energy = self.energy;
+        energy.c_vv *= repulsion_scale;
+        energy.c_ev *= repulsion_scale;
+        energy.c_ee_local *= repulsion_scale;
+        energy.dangling_charge *= repulsion_scale;
+        energy.dangling_centroid_charge *= repulsion_scale;
+        energy
+    }
+
+    /// Whether a fixed axis of an active point holds the drawing in place.
+    fn anchored(&self) -> bool {
+        let fixed = |constraints: &PointConstraint| {
+            matches!(constraints.x, Constraint::Fixed) || matches!(constraints.y, Constraint::Fixed)
+        };
+        self.workset
+            .active_nodes
+            .iter()
+            .any(|&node| fixed(self.state.graph[node].point_constraint()))
+            || self
+                .workset
+                .active_edges
+                .iter()
+                .any(|&edge| fixed(self.state.graph[edge].point_constraint()))
+    }
+
+    /// Scale the freely movable points about their centroid to the size the
+    /// planar energy prefers, where its forces neither push them apart nor pull
+    /// them together on balance. A start at another size first rushes in or out
+    /// as a whole while it takes its shape, then comes back part of the way. A
+    /// start more than [`SIZE_FIT_BRACKET`] growths away from that size, an
+    /// energy without one, or a start so far out that its centroid, a scaled
+    /// position or the forces there overflow, keeps its size.
+    fn fit_size(&mut self) {
+        let points: Vec<_> = self
+            .workset
+            .movable_nodes
+            .iter()
+            .map(|&node| LayoutPointIndex::Node(node))
+            .chain(
+                self.workset
+                    .movable_edges
+                    .iter()
+                    .map(|&edge| LayoutPointIndex::Edge(edge)),
+            )
+            .filter(|&point| {
+                let constraints = match point {
+                    LayoutPointIndex::Node(node) => self.state.graph[node].point_constraint(),
+                    LayoutPointIndex::Edge(edge) => self.state.graph[edge].point_constraint(),
+                };
+                can_shift_axis(constraints.x, point) && can_shift_axis(constraints.y, point)
+            })
+            .collect();
+        if points.len() < 2 {
+            return;
+        }
+        let position = |state: &LayoutState<'a, E, V, H, N>, point| match point {
+            LayoutPointIndex::Node(node) => state.vertex_points[node],
+            LayoutPointIndex::Edge(edge) => state.edge_points[edge],
+        };
+        let centroid = Point2::from_vec(mean_vector(
+            points
+                .iter()
+                .map(|&point| position(&self.state, point).to_vec()),
+        ));
+        let offsets: Vec<_> = points
+            .iter()
+            .map(|&point| position(&self.state, point) - centroid)
+            .collect();
+        if !offsets
+            .iter()
+            .all(|offset| offset.x.is_finite() && offset.y.is_finite())
+        {
+            return;
+        }
+        let energy = self.repelled_energy(self.cfg.repulsion_scale(0, self.total_iterations));
+        // How strongly the forces push the points apart at `size` times their
+        // starting offsets: minus the derivative of the energy along the scaling.
+        // `None` where a scaled position, its shift or that push overflows; the
+        // points then stay where they were when a scaled position overflows.
+        let expansion = |session: &mut Self, size: f64| -> Option<f64> {
+            let shifts = points
+                .iter()
+                .zip(&offsets)
+                .map(|(&point, &offset)| {
+                    let shift = centroid + offset * size - position(&session.state, point);
+                    (shift.x.is_finite() && shift.y.is_finite()).then_some(shift)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            for (&point, &shift) in points.iter().zip(&shifts) {
+                match point {
+                    LayoutPointIndex::Node(node) => {
+                        apply_vertex_shift_with_groups(&mut session.state, node, shift)
+                    }
+                    LayoutPointIndex::Edge(edge) => {
+                        apply_edge_shift_with_groups(&mut session.state, edge, shift)
+                    }
+                };
+            }
+            session.forces.compute(
+                &session.state,
+                &energy,
+                (&session.node_z, &session.edge_z, &session.route_z),
+                0.0,
+                &session.workset,
+            );
+            let push = points
+                .iter()
+                .zip(&offsets)
+                .map(|(&point, offset)| {
+                    let force = match point {
+                        LayoutPointIndex::Node(node) => session.forces.vertices[node],
+                        LayoutPointIndex::Edge(edge) => session.forces.edges[edge],
+                    };
+                    force.x * offset.x + force.y * offset.y
+                })
+                .sum::<f64>();
+            push.is_finite().then_some(push)
+        };
+        // An overflowing push at the starting size leaves the points where they
+        // start.
+        let Some(outward) = expansion(self, 1.0).map(|push| push > 0.0) else {
+            return;
+        };
+        let (mut small, mut large) = (1.0_f64, 1.0_f64);
+        let mut bracketed = Some(false);
+        for _ in 0..SIZE_FIT_BRACKET {
+            bracketed = if outward {
+                (small, large) = (large, large * SIZE_FIT_FACTOR);
+                expansion(self, large).map(|push| push <= 0.0)
+            } else {
+                (small, large) = (small / SIZE_FIT_FACTOR, small);
+                expansion(self, small).map(|push| push >= 0.0)
+            };
+            if bracketed != Some(false) {
+                break;
+            }
+        }
+        if bracketed != Some(true) {
+            expansion(self, 1.0);
+            return;
+        }
+        for _ in 0..SIZE_FIT_BISECTIONS {
+            let size = (small * large).sqrt();
+            match expansion(self, size) {
+                Some(push) if push > 0.0 => small = size,
+                Some(_) => large = size,
+                None => {
+                    expansion(self, 1.0);
+                    return;
+                }
+            }
+        }
+        if expansion(self, (small * large).sqrt()).is_none() {
+            expansion(self, 1.0);
+        }
+    }
+
+    /// Move the whole start to where the centering pull balances every other
+    /// force on it as a whole. Only that weak pull holds an unanchored drawing in
+    /// place, so an off-center start drifts there as one, and an inertial solver
+    /// would feed that drift into the drawing's own shape.
+    fn center_start(&mut self) {
+        let nodes = self.workset.active_nodes.len() as f64;
+        if self.energy.c_center <= 0.0 || nodes == 0.0 {
+            return;
+        }
+        let energy = self.repelled_energy(self.cfg.repulsion_scale(0, self.total_iterations));
+        for _ in 0..CENTERING_STEPS {
+            self.forces.compute(
+                &self.state,
+                &energy,
+                (&self.node_z, &self.edge_z, &self.route_z),
+                0.0,
+                &self.workset,
+            );
+            // Forces between points cancel in the sum, and the centering pull on
+            // every vertex grows by c_center per unit of shift.
+            let net = self
+                .workset
+                .movable_nodes
+                .iter()
+                .map(|&node| self.forces.vertices[node])
+                .chain(
+                    self.workset
+                        .movable_edges
+                        .iter()
+                        .map(|&edge| self.forces.edges[edge]),
+                )
+                .chain(
+                    self.workset
+                        .movable_routes
+                        .iter()
+                        .map(|&(hedge, point)| self.forces.routes[hedge][point]),
+                )
+                .fold(Vector2::zero(), |sum, force| {
+                    sum + Vector2::new(force.x, force.y)
+                });
+            let shift = net / (self.energy.c_center * nodes);
+            // Overflowing forces leave no balance to move to.
+            if !(shift.x.is_finite() && shift.y.is_finite()) {
+                return;
+            }
+            for &node in &self.workset.movable_nodes {
+                let constraints = self.state.graph[node].point_constraint();
+                let point = LayoutPointIndex::Node(node);
+                let own = Vector2::new(
+                    if can_shift_axis(constraints.x, point) {
+                        shift.x
+                    } else {
+                        0.0
+                    },
+                    if can_shift_axis(constraints.y, point) {
+                        shift.y
+                    } else {
+                        0.0
+                    },
+                );
+                apply_vertex_shift_with_groups(&mut self.state, node, own);
+            }
+            for &edge in &self.workset.movable_edges {
+                let constraints = self.state.graph[edge].point_constraint();
+                let point = LayoutPointIndex::Edge(edge);
+                let own = Vector2::new(
+                    if can_shift_axis(constraints.x, point) {
+                        shift.x
+                    } else {
+                        0.0
+                    },
+                    if can_shift_axis(constraints.y, point) {
+                        shift.y
+                    } else {
+                        0.0
+                    },
+                );
+                apply_edge_shift_with_groups(&mut self.state, edge, own);
+            }
+            for &(hedge, point) in &self.workset.movable_routes {
+                apply_route_point_shift(&mut self.state, hedge, point, shift);
+            }
+        }
+    }
+
+    /// Relax the random starting depths while the plane holds still. They start
+    /// up to ten natural lengths apart, so every spring would first pull the
+    /// drawing together in the plane, only for repulsion to push it apart again
+    /// as the depth collapses. Settled depths keep the random order that breaks
+    /// symmetry, but only the separation that the springs accept. Interior route
+    /// points stay on the plane, where they start.
+    fn settle_depth(&mut self) {
+        let scale = self.scale(0);
+        let energy = self.repelled_energy(self.cfg.repulsion_scale(0, self.total_iterations));
+        let tolerance = DEPTH_SETTLING_TOL * self.energy.spring_length;
+        let cooled_dt = self.cooled_dt();
+        for _ in 0..DEPTH_SETTLING_LIMIT {
+            self.forces.compute(
+                &self.state,
+                &energy,
+                (&self.node_z, &self.edge_z, &self.route_z),
+                scale,
+                &self.workset,
+            );
+            self.forces.keep_depth();
+            self.fire.integrate(
+                &self.forces,
+                &self.workset,
+                FIRE_DT_MIN * cooled_dt,
+                FIRE_DT_MAX * cooled_dt,
+            );
+            if self.move_points(scale) < tolerance {
+                break;
+            }
+        }
+        self.fire.restart();
+        self.fire.dt = cooled_dt;
     }
 
     pub fn step(&mut self, iterations: usize) -> ForceLayoutSnapshot {
@@ -193,7 +711,10 @@ where
         self.snapshot()
     }
 
+    /// Run the schedule to its end. A drag would outlast any budget, so this
+    /// lets go of it first, as [`Self::clear_drag`] does.
     pub fn run_to_end(&mut self) {
+        self.clear_drag();
         while !self.done {
             self.advance();
         }
@@ -205,9 +726,243 @@ where
             edge_points: self.state.edge_points.clone(),
             route_points: self.state.route_points.clone(),
             iteration: self.iteration,
-            done: self.done,
+            done: self.done(),
             max_move: self.last_max_move,
         }
+    }
+
+    /// Whether further steps would change nothing: the schedule has ended and
+    /// nothing is dragged. Dragging, releasing a drag and [`Self::reheat`]
+    /// clear this at once, before the next [`Self::step`]. See the example on
+    /// [`Self::set_drag_node`].
+    #[must_use]
+    pub fn done(&self) -> bool {
+        self.done && self.drags.is_empty()
+    }
+
+    /// Pull vertex `node` toward `target` on the following steps, while the rest
+    /// of the layout relaxes on the plane around it. Fixed axes stay, and a
+    /// grouped axis moves its whole group. Unknown vertices and non-finite
+    /// targets are ignored.
+    ///
+    /// ```
+    /// # use cgmath::Point2;
+    /// # use linnet::half_edge::builder::HedgeGraphBuilder;
+    /// # use linnet::half_edge::layout::force::{ForceLayoutConfig, ForceLayoutSession};
+    /// # use linnet::half_edge::layout::spring::{ParamTuning, PointConstraint, SpringChargeEnergy};
+    /// # use linnet::half_edge::{HedgeGraph, NodeIndex};
+    /// # let mut builder = HedgeGraphBuilder::<PointConstraint, PointConstraint>::new();
+    /// # let a = builder.add_node(PointConstraint::default());
+    /// # let b = builder.add_node(PointConstraint::default());
+    /// # builder.add_edge(a, b, PointConstraint::default(), false);
+    /// # let graph: HedgeGraph<_, _> = builder.build();
+    /// # let energy = SpringChargeEnergy::from_graph(2, 4.0, 4.0, ParamTuning::default());
+    /// # let state = graph.new_layout_state(
+    /// #     vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)].into(),
+    /// #     vec![Point2::new(0.5, 0.0)].into(),
+    /// #     energy.spring_length,
+    /// #     0.0,
+    /// #     false,
+    /// # );
+    /// # let cfg = ForceLayoutConfig {
+    /// #     steps: 20, epochs: 5, step: 0.05, cool: 0.85, max_delta: 1.0, early_tol: 1e-9,
+    /// #     seed: 1, depth_scale: 0.0, flattening_end: 0.0, initial_repulsion: 1.0,
+    /// #     repulsion_growth: 0.0,
+    /// # };
+    /// let mut session = ForceLayoutSession::new(state, energy, cfg);
+    /// session.run_to_end();
+    /// session.set_drag_node(NodeIndex(0), Point2::new(-3.0, 2.0));
+    /// assert!(!session.done());
+    /// let frame = session.step(40);
+    /// assert!((frame.vertex_points[NodeIndex(0)] - Point2::new(-3.0, 2.0)).x.abs() < 1e-9);
+    /// session.clear_drag();
+    /// session.set_pinned(NodeIndex(0), true)?;
+    /// session.run_to_end();
+    /// assert!(session.is_pinned(NodeIndex(0)));
+    /// assert_eq!(session.snapshot().vertex_points[NodeIndex(0)], Point2::new(-3.0, 2.0));
+    /// session.clear_pins();
+    /// session.reheat(0.25);
+    /// assert!(!session.done());
+    /// # Ok::<(), linnet::half_edge::layout::force::ForcePinError>(())
+    /// ```
+    pub fn set_drag_node(&mut self, node: NodeIndex, target: Point2<f64>) {
+        if node.0 < self.state.vertex_points.len().0 {
+            self.drag(vec![Drag {
+                point: LayoutPointIndex::Node(node),
+                target: [Some(target.x), Some(target.y)],
+            }]);
+        }
+    }
+
+    /// Pull the control point of `edge` toward `target`: the middle of an
+    /// internal edge or the free tip of a dangling one. See [`Self::set_drag_node`].
+    pub fn set_drag_edge(&mut self, edge: EdgeIndex, target: Point2<f64>) {
+        if edge.0 < self.state.edge_points.len().0 {
+            self.drag(vec![Drag {
+                point: LayoutPointIndex::Edge(edge),
+                target: [Some(target.x), Some(target.y)],
+            }]);
+        }
+    }
+
+    /// Pull the tips of two dangling edges, such as the copies of a leg glued
+    /// across a seam, to heights `heights`, one for each edge, leaving their
+    /// horizontal positions to the layout. See [`Self::set_drag_node`].
+    pub fn set_drag_seam_pair(&mut self, edges: [EdgeIndex; 2], heights: [f64; 2]) {
+        if edges
+            .iter()
+            .all(|edge| edge.0 < self.state.edge_points.len().0)
+        {
+            self.drag(
+                edges
+                    .into_iter()
+                    .zip(heights)
+                    .map(|(edge, y)| Drag {
+                        point: LayoutPointIndex::Edge(edge),
+                        target: [None, Some(y)],
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    fn drag(&mut self, drags: Vec<Drag>) {
+        let finite = drags
+            .iter()
+            .flat_map(|drag| drag.target)
+            .flatten()
+            .all(f64::is_finite);
+        if self.idle || !finite {
+            return;
+        }
+        self.drags = drags;
+        self.planar = true;
+        self.done = false;
+        self.keep_warm();
+    }
+
+    /// Let go of whatever is dragged, leaving a short, cool relaxation tail; see
+    /// the example on [`Self::set_drag_node`].
+    pub fn clear_drag(&mut self) {
+        if !self.drags.is_empty() {
+            self.drags.clear();
+            self.reheat(DRAG_RELEASE);
+        }
+    }
+
+    /// Hold `node` where it is, or release it. Unlike a fixed position from the
+    /// graph, a held vertex can be released again; releasing does not resume a
+    /// finished layout by itself, see [`Self::reheat`]. The example on
+    /// [`Self::set_drag_node`] pins a dropped vertex.
+    ///
+    /// # Errors
+    /// Fails for vertices outside the graph and for vertices that share a
+    /// grouped coordinate, which the group, not the vertex, places.
+    pub fn set_pinned(&mut self, node: NodeIndex, pinned: bool) -> Result<(), ForcePinError> {
+        if node.0 >= self.held.len().0 {
+            return Err(ForcePinError::OutOfBounds(node.0));
+        }
+        let constraints = self.state.graph[node].point_constraint();
+        if [constraints.x, constraints.y]
+            .into_iter()
+            .any(|constraint| matches!(constraint, Constraint::Grouped(..)))
+        {
+            return Err(ForcePinError::Grouped(node.0));
+        }
+        self.held[node] = pinned;
+        Ok(())
+    }
+
+    /// Move `node` to `target` at once and hold it there, as a drag to `target`
+    /// followed by [`Self::set_pinned`] would. Fixed axes stay, and a non-finite
+    /// target leaves the vertex where it is.
+    ///
+    /// # Errors
+    /// Fails like [`Self::set_pinned`].
+    pub fn hold_at(&mut self, node: NodeIndex, target: Point2<f64>) -> Result<(), ForcePinError> {
+        self.set_pinned(node, true)?;
+        if target.x.is_finite() && target.y.is_finite() {
+            let shift = target - self.state.vertex_points[node];
+            self.state
+                .drag_constrained(LayoutPointIndex::Node(node), shift);
+        }
+        Ok(())
+    }
+
+    /// Whether `node` is held by [`Self::set_pinned`], as in the example on
+    /// [`Self::set_drag_node`].
+    #[must_use]
+    pub fn is_pinned(&self, node: NodeIndex) -> bool {
+        node.0 < self.held.len().0 && self.held[node]
+    }
+
+    /// Release every vertex held by [`Self::set_pinned`]; see the example on
+    /// [`Self::set_drag_node`].
+    pub fn clear_pins(&mut self) {
+        for (_, held) in self.held.iter_mut() {
+            *held = false;
+        }
+    }
+
+    /// Resume the cooling schedule on the plane from fraction `warm_u` in
+    /// `[0, 1)`: the step cools as it would have by then, and the rest of the
+    /// iteration budget remains. The relaxation restarts from rest, so no
+    /// momentum carries over into the new equilibrium. Depth is gone for good,
+    /// so a finished layout moves into it without unfolding again. See the
+    /// example on [`Self::set_drag_node`].
+    pub fn reheat(&mut self, warm_u: f64) {
+        if self.idle {
+            return;
+        }
+        let warm_u = if warm_u.is_nan() {
+            0.0
+        } else {
+            warm_u.clamp(0.0, 0.95)
+        };
+        self.planar = true;
+        self.done = false;
+        self.cooling = self.warm_cooling(warm_u);
+        self.fire.restart();
+        self.fire.dt = self.cooled_dt();
+        let remaining = ((1.0 - warm_u) * self.budget as f64).ceil() as usize;
+        self.total_iterations = self.iteration + remaining.max(1);
+    }
+
+    /// The fraction of the starting step the schedule cools to by `warm_u`.
+    fn warm_cooling(&self, warm_u: f64) -> f64 {
+        self.cfg.cool.max(0.0).powf(warm_u * self.cfg.epochs as f64)
+    }
+
+    /// The time step of the current cooling: the root of the cooled step.
+    fn cooled_dt(&self) -> f64 {
+        (self.cfg.start_step(self.energy.k_spring) * self.cooling).sqrt()
+    }
+
+    /// Keep a drag's surroundings at least as warm as [`DRAG_WARMTH`], so the
+    /// layout follows the pointer instead of a cooled-down step.
+    fn keep_warm(&mut self) {
+        self.cooling = self.cooling.max(self.warm_cooling(DRAG_WARMTH));
+        self.fire.dt = self.fire.dt.max(self.cooled_dt());
+    }
+
+    /// Move a dragged point toward its target by at most the movement clamp.
+    /// Returns how far it moved.
+    fn pull(&mut self, drag: Drag) -> f64 {
+        let position = |state: &LayoutState<'a, E, V, H, N>| match drag.point {
+            LayoutPointIndex::Node(node) => state.vertex_points[node],
+            LayoutPointIndex::Edge(edge) => state.edge_points[edge],
+        };
+        let before = position(&self.state);
+        let [x, y] = drag.target;
+        let wanted = Vector3::new(
+            x.map_or(0.0, |x| x - before.x),
+            y.map_or(0.0, |y| y - before.y),
+            0.0,
+        );
+        let shift = clamp_shift3(wanted, self.cfg.max_delta);
+        self.state
+            .drag_constrained(drag.point, Vector2::new(shift.x, shift.y));
+        (position(&self.state) - before).magnitude()
     }
 
     pub fn into_state(mut self) -> LayoutState<'a, E, V, H, N> {
@@ -221,25 +976,16 @@ where
     }
 
     fn advance(&mut self) {
-        // Virtual depth breaks symmetry, but its separation disappears in the drawing.
-        // Collapse smoothly within the original cooling schedule, leaving the remaining
-        // iterations to relax projected overlaps on the exact plane without a restart.
         let iteration = self.iteration;
-        let scale = if iteration as f64 >= self.flattening_finish {
-            0.0
-        } else {
-            let u = iteration as f64 / self.flattening_finish;
-            self.cfg.depth_scale * (1.0 - u).powi(2) * (1.0 + 2.0 * u)
-        };
+        let scale = self.scale(iteration);
         // Continue from a compact layout to the final repulsion, without changing
         // coordinates, spring lengths, endpoint pull, or the cooling schedule.
-        let repulsion_scale = self.cfg.repulsion_scale(iteration, self.total_iterations);
-        let mut energy = self.energy;
-        energy.c_vv *= repulsion_scale;
-        energy.c_ev *= repulsion_scale;
-        energy.c_ee_local *= repulsion_scale;
-        energy.dangling_charge *= repulsion_scale;
-        energy.dangling_centroid_charge *= repulsion_scale;
+        let repulsion_scale = if self.planar {
+            1.0
+        } else {
+            self.cfg.repulsion_scale(iteration, self.total_iterations)
+        };
+        let energy = self.repelled_energy(repulsion_scale);
         self.forces.compute(
             &self.state,
             &energy,
@@ -247,9 +993,6 @@ where
             scale,
             &self.workset,
         );
-        let forces_v = &mut self.forces.vertices;
-        let forces_e = &mut self.forces.edges;
-        let forces_r = &self.forces.routes;
         if self.state.directional_force != 0.0 {
             for &idx in &self.workset.movable_nodes {
                 let bias = directional_force_shift(
@@ -258,7 +1001,7 @@ where
                     self.state.vertex_points[idx],
                     self.state.directional_force,
                 );
-                forces_v[idx] += Vector3::new(bias.x, bias.y, 0.0);
+                self.forces.vertices[idx] += Vector3::new(bias.x, bias.y, 0.0);
             }
             for &idx in &self.workset.movable_edges {
                 let bias = directional_force_shift(
@@ -267,39 +1010,138 @@ where
                     self.state.edge_points[idx],
                     self.state.directional_force,
                 );
-                forces_e[idx] += Vector3::new(bias.x, bias.y, 0.0);
+                self.forces.edges[idx] += Vector3::new(bias.x, bias.y, 0.0);
             }
         }
+        // Only the pointer moves a dragged axis: an ordinary force along it
+        // could cancel the clamped pull and stall the point short of the
+        // pointer, and momentum would carry it past. The force reaches the axis
+        // through the point that carries it.
+        for drag in &self.drags {
+            let carriers = match drag.point {
+                LayoutPointIndex::Node(node) => self.workset.node_targets[node],
+                LayoutPointIndex::Edge(edge) => self.workset.edge_targets[edge],
+            };
+            for (axis, (target, carrier)) in drag.target.into_iter().zip(carriers).enumerate() {
+                let (force, velocity) = match (target, carrier) {
+                    (Some(_), Some(LayoutPointIndex::Node(node))) => {
+                        (&mut self.forces.vertices[node], &mut self.fire.nodes[node])
+                    }
+                    (Some(_), Some(LayoutPointIndex::Edge(edge))) => {
+                        (&mut self.forces.edges[edge], &mut self.fire.edges[edge])
+                    }
+                    _ => continue,
+                };
+                force[axis] = 0.0;
+                velocity[axis] = 0.0;
+            }
+        }
+        for &idx in &self.workset.movable_nodes {
+            if self.held[idx] {
+                self.forces.vertices[idx] = Vector3::zero();
+                self.fire.nodes[idx] = Vector3::zero();
+            }
+        }
+        // Momentum is only meaningful on a fixed energy: while the schedule still
+        // collapses depth or grows repulsion, the minimum moves under the points
+        // and full inertia would carry them past it. Until the energy is final,
+        // the points keep only the share of their velocity that the schedule
+        // has completed, at the cooled step: steepest descent at the start,
+        // easing into the glide instead of lurching into it once the energy is
+        // final.
+        let cooled_dt = self.cooled_dt();
+        if scale != 0.0 || repulsion_scale != 1.0 {
+            self.fire.brake(self.schedule_share(scale, repulsion_scale));
+            self.fire.dt = cooled_dt;
+        }
+        self.fire.integrate(
+            &self.forces,
+            &self.workset,
+            FIRE_DT_MIN * cooled_dt,
+            FIRE_DT_MAX * cooled_dt,
+        );
+        let mut max_move = self.move_points(scale);
+        // The pointer has the last word over a dragged point's own forces.
+        for index in 0..self.drags.len() {
+            max_move = max_move.max(self.pull(self.drags[index]));
+        }
+        let dragging = !self.drags.is_empty();
 
+        self.iteration += 1;
+        let epoch_end = self.cfg.steps != 0 && self.iteration.is_multiple_of(self.cfg.steps);
+        // A drag outlasts the budget; releasing it grants a new one.
+        let budget_end = self.iteration >= self.total_iterations && !dragging;
+        // A restarted point moves by less than its force would carry it, so the
+        // forces, scaled by the cooled step, must be as small as the moves.
+        let step = cooled_dt * cooled_dt;
+        let stationary = step <= 0.0
+            || max_move.max(step * self.forces.max_force(&self.workset)) < self.cfg.early_tol;
+        // Continuous forces cannot easily exchange points sharing a constrained
+        // line. Try the same discrete coordinate move as annealing once planar,
+        // including before an apparent convergence or the final budgeted step.
+        // Exchanges would make a dragged point jump away from the pointer.
+        let swap_move = if scale == 0.0 && !dragging && (epoch_end || budget_end || stationary) {
+            self.state
+                .improve_constrained_lines(&energy, Some(&self.held))
+        } else {
+            0.0
+        };
+        // An exchange jumps points: their momentum belongs to the old order.
+        if swap_move > 0.0 {
+            self.fire.restart();
+        }
+        max_move = max_move.max(swap_move);
+        self.last_max_move = max_move;
+        // Even a zero/underflowed step must reach the final planar force settings.
+        // An accepted exchange gets another chance to settle or improve ordering.
+        if !dragging
+            && (scale == 0.0 && repulsion_scale == 1.0 && stationary && swap_move == 0.0
+                || budget_end)
+        {
+            self.done = true;
+        }
+        if epoch_end {
+            self.cooling = (self.cooling * self.cfg.cool).max(0.0);
+        }
+        if dragging {
+            self.keep_warm();
+        }
+    }
+
+    /// Move every free point by its FIRE velocity over the current time step,
+    /// in depth too while `scale` keeps it, and return the longest move.
+    fn move_points(&mut self, scale: f64) -> f64 {
+        let max_delta = self.cfg.max_delta;
+        let dt = self.fire.dt;
         let mut max_move = 0.0_f64;
         for &idx in &self.workset.movable_nodes {
-            let mut shift3 = clamp_shift3(forces_v[idx] * self.step_size, self.cfg.max_delta);
-            if scale != 0.0 && self.workset.movable_node_depth[idx] {
-                let z = (self.node_z[idx] + shift3.z).clamp(-self.z_bound, self.z_bound);
-                shift3.z = z - self.node_z[idx];
-                self.node_z[idx] = z;
+            if self.held[idx] {
+                continue;
             }
-            apply_vertex_shift_with_groups(&mut self.state, idx, Vector2::new(shift3.x, shift3.y));
-            max_move = max_move.max(shift3.magnitude());
+            let depth = scale != 0.0 && self.workset.movable_node_depth[idx];
+            let mut shift = Fire::shift(&mut self.fire.nodes[idx], dt, max_delta, depth);
+            if depth {
+                self.node_z[idx] = Fire::bound_depth(&mut shift, self.node_z[idx], self.z_bound);
+            }
+            apply_vertex_shift_with_groups(&mut self.state, idx, Vector2::new(shift.x, shift.y));
+            max_move = max_move.max(shift.magnitude());
         }
         for &idx in &self.workset.movable_edges {
-            let mut shift3 = clamp_shift3(forces_e[idx] * self.step_size, self.cfg.max_delta);
-            if scale != 0.0 && self.workset.movable_edge_depth[idx] {
-                let z = (self.edge_z[idx] + shift3.z).clamp(-self.z_bound, self.z_bound);
-                shift3.z = z - self.edge_z[idx];
-                self.edge_z[idx] = z;
+            let depth = scale != 0.0 && self.workset.movable_edge_depth[idx];
+            let mut shift = Fire::shift(&mut self.fire.edges[idx], dt, max_delta, depth);
+            if depth {
+                self.edge_z[idx] = Fire::bound_depth(&mut shift, self.edge_z[idx], self.z_bound);
             }
-            apply_edge_shift_with_groups(&mut self.state, idx, Vector2::new(shift3.x, shift3.y));
-            max_move = max_move.max(shift3.magnitude());
+            apply_edge_shift_with_groups(&mut self.state, idx, Vector2::new(shift.x, shift.y));
+            max_move = max_move.max(shift.magnitude());
         }
-
         for &(hedge, point) in &self.workset.movable_routes {
-            let shift = clamp_shift3(forces_r[hedge][point] * self.step_size, self.cfg.max_delta);
-            let mut actual = Vector3::zero();
-            if scale != 0.0 && !self.state.edge_depth_pins[self.state.graph[&hedge]] {
-                let z = (self.route_z[hedge][point] + shift.z).clamp(-self.z_bound, self.z_bound);
-                actual.z = z - self.route_z[hedge][point];
-                self.route_z[hedge][point] = z;
+            let depth = scale != 0.0 && !self.state.edge_depth_pins[self.state.graph[&hedge]];
+            let velocity = &mut self.fire.routes[hedge][point];
+            let mut shift = Fire::shift(velocity, dt, max_delta, depth);
+            if depth {
+                let z = &mut self.route_z[hedge][point];
+                *z = Fire::bound_depth(&mut shift, *z, self.z_bound);
             }
             let before = self.state.route_points[hedge][point];
             apply_route_point_shift(
@@ -309,55 +1151,236 @@ where
                 Vector2::new(shift.x, shift.y),
             );
             let delta = self.state.route_points[hedge][point] - before;
-            actual.x = delta.x;
-            actual.y = delta.y;
-            max_move = max_move.max(actual.magnitude());
+            max_move = max_move.max(Vector3::new(delta.x, delta.y, shift.z).magnitude());
         }
-
-        self.iteration += 1;
-        let epoch_end = self.cfg.steps != 0 && self.iteration.is_multiple_of(self.cfg.steps);
-        let budget_end = self.iteration >= self.total_iterations;
-        let stationary = max_move < self.cfg.early_tol || self.step_size <= 0.0;
-        // Continuous forces cannot easily exchange points sharing a constrained
-        // line. Try the same discrete coordinate move as annealing once planar,
-        // including before an apparent convergence or the final budgeted step.
-        let swap_move = if scale == 0.0 && (epoch_end || budget_end || stationary) {
-            self.state.improve_constrained_lines(&energy)
-        } else {
-            0.0
-        };
-        max_move = max_move.max(swap_move);
-        self.last_max_move = max_move;
-        // Even a zero/underflowed step must reach the final planar force settings.
-        // An accepted exchange gets another chance to settle or improve ordering.
-        if scale == 0.0 && repulsion_scale == 1.0 && stationary && swap_move == 0.0 || budget_end {
-            self.done = true;
-        }
-        if epoch_end {
-            self.step_size = (self.step_size * self.cfg.cool).max(0.0);
-        }
+        max_move
     }
 }
 
-struct ForceWorkSet {
-    active_nodes: Vec<NodeIndex>,
-    active_edges: Vec<EdgeIndex>,
-    movable_nodes: Vec<NodeIndex>,
-    movable_edges: Vec<EdgeIndex>,
-    movable_routes: Vec<(Hedge, usize)>,
-    movable_node_depth: NodeVec<bool>,
-    movable_edge_depth: EdgeVec<bool>,
+/// FIRE's inertial state: a velocity for every point a force step moves, the
+/// adaptive time step, and how strongly velocities turn toward the forces.
+///
+/// Each iteration accelerates the points by their forces and mixes every
+/// velocity a little toward its force direction. While the forces keep doing
+/// work on the motion, the time step grows and the mixing fades, so the layout
+/// glides downhill like a heavy ball; the moment the motion turns uphill, every
+/// point stops and the step shrinks. Velocities are in plane units per unit
+/// time, so a point starting from rest first moves by `dt²` times its force: the
+/// step of steepest descent.
+pub(super) struct Fire {
+    nodes: NodeVec<Vector3<f64>>,
+    edges: EdgeVec<Vector3<f64>>,
+    routes: HedgeVec<Vec<Vector3<f64>>>,
+    pub(super) dt: f64,
+    alpha: f64,
+    /// Accelerating iterations since the last restart.
+    downhill: usize,
+}
+
+impl Fire {
+    pub(super) fn new<E, V, H, N>(state: &LayoutState<'_, E, V, H, N>, dt: f64) -> Self
+    where
+        E: HasPointConstraint,
+        V: HasPointConstraint,
+        N: Topology + Clone,
+    {
+        Self {
+            nodes: vec![Vector3::zero(); state.vertex_points.len().0].into(),
+            edges: vec![Vector3::zero(); state.edge_points.len().0].into(),
+            routes: state
+                .graph
+                .new_hedgevec(|h, _| vec![Vector3::zero(); state.route_points[h].len()]),
+            dt,
+            alpha: FIRE_ALPHA_START,
+            downhill: 0,
+        }
+    }
+
+    /// Stop every point and steer fully toward the forces again.
+    pub(super) fn restart(&mut self) {
+        for (_, velocity) in self.nodes.iter_mut() {
+            *velocity = Vector3::zero();
+        }
+        for (_, velocity) in self.edges.iter_mut() {
+            *velocity = Vector3::zero();
+        }
+        for (_, velocities) in self.routes.iter_mut() {
+            velocities.fill(Vector3::zero());
+        }
+        self.alpha = FIRE_ALPHA_START;
+        self.downhill = 0;
+    }
+
+    /// Stop after a step that turned uphill or was rejected, and shrink the
+    /// time step, to no less than `floor`.
+    pub(super) fn reject(&mut self, floor: f64) {
+        self.dt = (self.dt * FIRE_F_DEC).max(floor);
+        self.restart();
+    }
+
+    /// Keep the fraction `carry` of every point's velocity, and steer fully
+    /// toward the forces again.
+    pub(super) fn brake(&mut self, carry: f64) {
+        for (_, velocity) in self.nodes.iter_mut() {
+            *velocity *= carry;
+        }
+        for (_, velocity) in self.edges.iter_mut() {
+            *velocity *= carry;
+        }
+        for (_, velocities) in self.routes.iter_mut() {
+            for velocity in velocities {
+                *velocity *= carry;
+            }
+        }
+        self.alpha = FIRE_ALPHA_START;
+        self.downhill = 0;
+    }
+
+    /// Visit the force and velocity of every point a step moves.
+    fn for_each(
+        &mut self,
+        forces: &ForceBuffers,
+        workset: &ForceWorkSet,
+        mut visit: impl FnMut(Vector3<f64>, &mut Vector3<f64>),
+    ) {
+        for &node in &workset.movable_nodes {
+            visit(forces.vertices[node], &mut self.nodes[node]);
+        }
+        for &edge in &workset.movable_edges {
+            visit(forces.edges[edge], &mut self.edges[edge]);
+        }
+        for &(hedge, point) in &workset.movable_routes {
+            visit(forces.routes[hedge][point], &mut self.routes[hedge][point]);
+        }
+    }
+
+    /// The velocity of `site`.
+    pub(super) fn velocity(&self, site: Site) -> Vector3<f64> {
+        match site {
+            Site::Node(node) => self.nodes[node],
+            Site::Edge(edge) => self.edges[edge],
+            Site::Route(hedge, index) => self.routes[hedge][index],
+        }
+    }
+
+    pub(super) fn velocity_mut(&mut self, site: Site) -> &mut Vector3<f64> {
+        match site {
+            Site::Node(node) => &mut self.nodes[node],
+            Site::Edge(edge) => &mut self.edges[edge],
+            Site::Route(hedge, index) => &mut self.routes[hedge][index],
+        }
+    }
+
+    /// Adapt the time step to the power the forces put into the current motion,
+    /// within `floor..=ceiling`, then accelerate every point by its force
+    /// (semi-implicit Euler) and turn its velocity toward it. The force solver
+    /// keeps the time step between fixed fractions of the cooled one; a thermal
+    /// solver raises the floor with its temperature.
+    pub(super) fn integrate(
+        &mut self,
+        forces: &ForceBuffers,
+        workset: &ForceWorkSet,
+        floor: f64,
+        ceiling: f64,
+    ) {
+        let (mut power, mut speed) = (0.0, 0.0);
+        self.for_each(forces, workset, |force, velocity| {
+            power += force.dot(*velocity);
+            speed += velocity.magnitude2();
+        });
+        // A layout at rest has nothing to judge yet.
+        if speed > 0.0 {
+            if power > 0.0 {
+                self.downhill += 1;
+                if self.downhill > FIRE_N_MIN {
+                    self.dt *= FIRE_F_INC;
+                    self.alpha *= FIRE_F_ALPHA;
+                }
+            } else {
+                self.reject(floor);
+            }
+        }
+        self.dt = self.dt.max(floor.min(ceiling)).min(ceiling);
+
+        let dt = self.dt;
+        let (mut force_norm, mut speed_norm) = (0.0, 0.0);
+        self.for_each(forces, workset, |force, velocity| {
+            *velocity += force * dt;
+            force_norm += force.magnitude2();
+            speed_norm += velocity.magnitude2();
+        });
+        if force_norm > 0.0 {
+            let alpha = self.alpha;
+            let steer = alpha * (speed_norm / force_norm).sqrt();
+            self.for_each(forces, workset, |force, velocity| {
+                *velocity = *velocity * (1.0 - alpha) + force * steer;
+            });
+        }
+    }
+
+    /// The move of a point with `velocity` over the time step `dt`, at most
+    /// `max_delta` long; a longer move slows the point down to the clamp.
+    /// Without `depth`, the point stays in its plane. Depth keeps no momentum:
+    /// it would carry points through each other's plane and swing their
+    /// projections, so each step moves it by the current force alone.
+    pub(super) fn shift(
+        velocity: &mut Vector3<f64>,
+        dt: f64,
+        max_delta: f64,
+        depth: bool,
+    ) -> Vector3<f64> {
+        if !depth {
+            velocity.z = 0.0;
+        }
+        let mut shift = *velocity * dt;
+        let length = shift.magnitude();
+        if !length.is_finite() {
+            // An overflowed move keeps only the direction of the motion, at
+            // the clamp, and the point starts over from rest.
+            let direction = unit_direction(*velocity);
+            *velocity = Vector3::zero();
+            return overflowed_shift(direction, max_delta);
+        }
+        if max_delta > 0.0 && length > max_delta {
+            *velocity *= max_delta / length;
+            shift *= max_delta / length;
+        }
+        velocity.z = 0.0;
+        shift
+    }
+
+    /// The depth `z` moved by `shift.z` within `bound`; `shift.z` becomes the
+    /// actual move.
+    pub(super) fn bound_depth(shift: &mut Vector3<f64>, z: f64, bound: f64) -> f64 {
+        let bounded = (z + shift.z).clamp(-bound, bound);
+        shift.z = bounded - z;
+        bounded
+    }
+}
+
+/// The points of a layout that forces act on and move, fixed for a session.
+pub(super) struct ForceWorkSet {
+    pub(super) active_nodes: Vec<NodeIndex>,
+    pub(super) active_edges: Vec<EdgeIndex>,
+    /// Vertices that move along an axis they carry themselves, or in depth.
+    pub(super) movable_nodes: Vec<NodeIndex>,
+    pub(super) movable_edges: Vec<EdgeIndex>,
+    pub(super) movable_routes: Vec<(Hedge, usize)>,
+    pub(super) movable_node_depth: NodeVec<bool>,
+    pub(super) movable_edge_depth: EdgeVec<bool>,
     force_nodes: Vec<NodeIndex>,
     force_node: NodeVec<bool>,
     force_edge: EdgeVec<bool>,
-    node_targets: NodeVec<[Option<LayoutPointIndex>; 2]>,
-    edge_targets: EdgeVec<[Option<LayoutPointIndex>; 2]>,
-    incident_hedges: NodeVec<Vec<Hedge>>,
+    /// The point that carries each planar axis of a vertex, if any.
+    pub(super) node_targets: NodeVec<[Option<LayoutPointIndex>; 2]>,
+    /// The point that carries each planar axis of an edge control point, if any.
+    pub(super) edge_targets: EdgeVec<[Option<LayoutPointIndex>; 2]>,
+    pub(super) incident_hedges: NodeVec<Vec<Hedge>>,
     dangling_edges: Vec<EdgeIndex>,
 }
 
 impl ForceWorkSet {
-    fn new<'a, E, V, H, N>(state: &LayoutState<'a, E, V, H, N>) -> Self
+    pub(super) fn new<'a, E, V, H, N>(state: &LayoutState<'a, E, V, H, N>) -> Self
     where
         E: HasPointConstraint,
         V: HasPointConstraint,
@@ -479,12 +1502,53 @@ fn can_receive_force(constraints: &PointConstraint, index: LayoutPointIndex) -> 
     constraints.x.force_target(index).is_some() || constraints.y.force_target(index).is_some()
 }
 
+/// The unit direction of `vector`, even where its length overflows. A zero
+/// vector, or one with an infinite or `NaN` component, has none.
+fn unit_direction(vector: Vector3<f64>) -> Option<Vector3<f64>> {
+    let scaled = vector / vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
+    scaled.magnitude().is_finite().then(|| scaled.normalize())
+}
+
+/// The unit direction of the plane `vector`, even where its squared length
+/// underflows or overflows. A zero vector, or one with an infinite or `NaN`
+/// component, has none.
+///
+/// Wherever the squared length is a normal number this is
+/// [`InnerSpace::normalize`] bit for bit; elsewhere it rescales by the larger
+/// component first and takes the length with [`f64::hypot`].
+pub(super) fn plane_unit_direction(vector: Vector2<f64>) -> Option<Vector2<f64>> {
+    if vector.magnitude2().is_normal() {
+        return Some(vector.normalize());
+    }
+    let largest = vector.x.abs().max(vector.y.abs());
+    if !(vector.x.is_finite() && vector.y.is_finite() && largest > 0.0) {
+        return None;
+    }
+    let scaled = vector / largest;
+    Some(scaled / scaled.x.hypot(scaled.y))
+}
+
+/// The move that replaces one whose length overflowed: `max_delta` along
+/// `direction`, or none without a direction or a finite positive clamp, so that
+/// no move is ever non-finite.
+fn overflowed_shift(direction: Option<Vector3<f64>>, max_delta: f64) -> Vector3<f64> {
+    match direction {
+        Some(unit) if max_delta > 0.0 && max_delta.is_finite() => unit * max_delta,
+        _ => Vector3::zero(),
+    }
+}
+
+/// `shift` at most `max_delta` long, unless `max_delta` is not positive; see
+/// [`overflowed_shift`] for a shift whose length overflows.
 fn clamp_shift3(shift: Vector3<f64>, max_delta: f64) -> Vector3<f64> {
+    let mag = shift.magnitude();
+    if !mag.is_finite() {
+        return overflowed_shift(unit_direction(shift), max_delta);
+    }
     if max_delta <= 0.0 {
         return shift;
     }
 
-    let mag = shift.magnitude();
     if mag > max_delta {
         shift * (max_delta / mag)
     } else {
@@ -530,9 +1594,103 @@ fn apply_initial_jitter<'a, E, V, H, N>(
     }
 }
 
+/// Spread free vertices that all start on one line across the plane, alternately
+/// to either side by up to half their spread along it. Forces between points on
+/// a line act along it, so otherwise only the jitter would lift them off, which
+/// takes most of the schedule, and depth cannot help: it separates points along
+/// neither planar axis. Vertices with a fixed or shared axis keep their start.
+fn spread_collinear_start<'a, E, V, H, N>(
+    state: &mut LayoutState<'a, E, V, H, N>,
+    rng: &mut impl Rng,
+    workset: &ForceWorkSet,
+) where
+    E: HasPointConstraint,
+    V: HasPointConstraint,
+    N: Topology + Clone,
+{
+    let free: Vec<_> = workset
+        .movable_nodes
+        .iter()
+        .copied()
+        .filter(|&node| {
+            let constraints = state.graph[node].point_constraint();
+            let point = LayoutPointIndex::Node(node);
+            can_shift_axis(constraints.x, point) && can_shift_axis(constraints.y, point)
+        })
+        .collect();
+    if free.len() < 3 {
+        return;
+    }
+    let count = free.len() as f64;
+    let mean = mean_vector(free.iter().map(|&node| state.vertex_points[node].to_vec()));
+    // The covariance of offsets in a binary unit of the largest one, whose
+    // squares cannot overflow however far out the vertices lie, and which
+    // rescales every rounding exactly.
+    let largest = free
+        .iter()
+        .map(|&node| {
+            let offset = state.vertex_points[node].to_vec() - mean;
+            offset.x.abs().max(offset.y.abs())
+        })
+        .fold(0.0, f64::max);
+    if !largest.is_finite() {
+        return;
+    }
+    let unit = binary_unit(largest);
+    let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+    for &node in &free {
+        let offset = (state.vertex_points[node].to_vec() - mean) / unit;
+        xx += offset.x * offset.x;
+        xy += offset.x * offset.y;
+        yy += offset.y * offset.y;
+    }
+    // Principal variances of the free vertices, from their 2x2 covariance.
+    let half_trace = 0.5 * (xx + yy) / count;
+    let root = ((0.5 * (xx - yy) / count).powi(2) + (xy / count).powi(2)).sqrt();
+    let (along_variance, across_variance) = (half_trace + root, half_trace - root);
+    if along_variance <= 0.0 || across_variance > COLLINEAR * along_variance {
+        return;
+    }
+    // The principal axis keeps its direction where its components are so small
+    // that their squares underflow, and falls back to the wider coordinate axis
+    // where it has none.
+    let wider_axis = if xx >= yy {
+        Vector2::unit_x()
+    } else {
+        Vector2::unit_y()
+    };
+    let along = if xy != 0.0 {
+        plane_unit_direction(Vector2::new(along_variance * count - yy, xy)).unwrap_or(wider_axis)
+    } else {
+        wider_axis
+    };
+    let across = Vector2::new(-along.y, along.x) * (0.5 * unit * along_variance.sqrt());
+    if !(across.x.is_finite() && across.y.is_finite()) {
+        return;
+    }
+    let mut order: Vec<_> = free
+        .into_iter()
+        .map(|node| ((state.vertex_points[node].to_vec() - mean).dot(along), node))
+        .collect();
+    order.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    for (index, (_, node)) in order.into_iter().enumerate() {
+        let side = if index % 2 == 0 { 1.0 } else { -1.0 };
+        let shift = across * (side * rng.gen_range(0.5..=1.0));
+        apply_vertex_shift_with_groups(state, node, shift);
+    }
+}
+
 type ProjectedEdgeChargeSample = (Option<(Hedge, usize)>, Point3<f64>, f64);
 
-struct ForceBuffers {
+/// The analytic generalized forces of the smooth [`SpringChargeEnergy`]
+/// (without the crossing penalty) on the lifted positions `(x, y, scale * z)`
+/// of a layout, with reusable scratch storage.
+///
+/// At `scale = 0` the forces are the negative planar energy gradient; depth
+/// components follow the chain rule of the effective depth. A grouped axis is
+/// one degree of freedom, whose force is the sum over its group at the point
+/// that carries it.
+pub(super) struct ForceBuffers {
     vertices: NodeVec<Vector3<f64>>,
     edges: EdgeVec<Vector3<f64>>,
     routes: HedgeVec<Vec<Vector3<f64>>>,
@@ -545,7 +1703,7 @@ struct ForceBuffers {
 }
 
 impl ForceBuffers {
-    fn new<E, V, H, N>(state: &LayoutState<'_, E, V, H, N>) -> Self
+    pub(super) fn new<E, V, H, N>(state: &LayoutState<'_, E, V, H, N>) -> Self
     where
         E: HasPointConstraint,
         V: HasPointConstraint,
@@ -576,7 +1734,61 @@ impl ForceBuffers {
         }
     }
 
-    fn compute<'a, E, V, H, N>(
+    /// Keep only the depth forces of vertices and edge control points, so a step
+    /// moves them in depth alone and leaves the plane and route points still.
+    fn keep_depth(&mut self) {
+        for (_, force) in self.vertices.iter_mut() {
+            *force = Vector3::new(0.0, 0.0, force.z);
+        }
+        for (_, force) in self.edges.iter_mut() {
+            *force = Vector3::new(0.0, 0.0, force.z);
+        }
+        for (_, forces) in self.routes.iter_mut() {
+            forces.fill(Vector3::zero());
+        }
+    }
+
+    /// The force on `site`.
+    pub(super) fn at(&self, site: Site) -> Vector3<f64> {
+        match site {
+            Site::Node(node) => self.vertices[node],
+            Site::Edge(edge) => self.edges[edge],
+            Site::Route(hedge, index) => self.routes[hedge][index],
+        }
+    }
+
+    pub(super) fn at_mut(&mut self, site: Site) -> &mut Vector3<f64> {
+        match site {
+            Site::Node(node) => &mut self.vertices[node],
+            Site::Edge(edge) => &mut self.edges[edge],
+            Site::Route(hedge, index) => &mut self.routes[hedge][index],
+        }
+    }
+
+    /// The largest force on any point a step moves.
+    pub(super) fn max_force(&self, workset: &ForceWorkSet) -> f64 {
+        workset
+            .movable_nodes
+            .iter()
+            .map(|&node| self.vertices[node].magnitude())
+            .chain(
+                workset
+                    .movable_edges
+                    .iter()
+                    .map(|&edge| self.edges[edge].magnitude()),
+            )
+            .chain(
+                workset
+                    .movable_routes
+                    .iter()
+                    .map(|&(hedge, point)| self.routes[hedge][point].magnitude()),
+            )
+            .fold(0.0, f64::max)
+    }
+
+    /// Compute the forces of `energy` on `state`, lifted by the raw `depths`
+    /// of its vertices, edge control points and route points times `scale`.
+    pub(super) fn compute<'a, E, V, H, N>(
         &mut self,
         state: &LayoutState<'a, E, V, H, N>,
         energy: &SpringChargeEnergy,
@@ -793,13 +2005,12 @@ impl ForceBuffers {
         if (energy.dangling_centroid_charge != 0.0 || energy.external_pull != 0.0)
             && !workset.active_nodes.is_empty()
         {
-            let centroid = workset
-                .active_nodes
-                .iter()
-                .fold(Vector2::zero(), |sum, &node| {
-                    sum + state.vertex_points[node].to_vec()
-                })
-                / workset.active_nodes.len() as f64;
+            let centroid = mean_vector(
+                workset
+                    .active_nodes
+                    .iter()
+                    .map(|&node| state.vertex_points[node].to_vec()),
+            );
             let horizontal = state.external_flows_are_mixed();
             let mut reaction = Vector2::zero();
             for hedge in state.ext.included_iter() {
@@ -944,12 +2155,27 @@ fn center_gravity_force(point: Point3<f64>, c_center: f64) -> Vector3<f64> {
     (Point3::origin() - point) * c_center
 }
 
-fn init_node_z(
+/// `spread` as a half-width that `gen_range` can sample: non-negative, zero for
+/// `NaN`, and at most a quarter of the largest finite float, since sampling
+/// scales the whole width up slightly.
+fn sample_half_width(spread: f64) -> f64 {
+    if spread.is_nan() {
+        0.0
+    } else {
+        spread.abs().min(f64::MAX / 4.0)
+    }
+}
+
+/// Raw starting depths of the vertices: explicit depths where given, random
+/// ones within `±spread` for the other vertices whose depth moves, in index
+/// order, and the plane for the rest.
+pub(super) fn init_node_z(
     rng: &mut impl Rng,
     depths: &NodeVec<Option<f64>>,
     spread: f64,
     movable: &NodeVec<bool>,
 ) -> NodeVec<f64> {
+    let spread = sample_half_width(spread);
     let mut out = NodeVec::with_capacity(depths.len().0);
     for (idx, z) in depths.iter() {
         out.push(z.unwrap_or_else(|| {
@@ -963,12 +2189,14 @@ fn init_node_z(
     out
 }
 
-fn init_edge_z(
+/// Raw starting depths of the edge control points, as [`init_node_z`].
+pub(super) fn init_edge_z(
     rng: &mut impl Rng,
     depths: &EdgeVec<Option<f64>>,
     spread: f64,
     movable: &EdgeVec<bool>,
 ) -> EdgeVec<f64> {
+    let spread = sample_half_width(spread);
     let mut out = EdgeVec::with_capacity(depths.len().0);
     for (idx, z) in depths.iter() {
         out.push(z.unwrap_or_else(|| {
@@ -992,6 +2220,45 @@ mod tests {
     use crate::half_edge::layout::test::PendingIdentification;
     use crate::half_edge::subgraph::{ModifySubSet, SuBitGraph};
     use crate::half_edge::HedgeGraph;
+
+    /// A plane direction survives components whose squares underflow or
+    /// overflow, and matches `normalize` bit for bit elsewhere.
+    #[test]
+    fn plane_unit_direction_survives_extreme_lengths() {
+        assert_eq!(
+            plane_unit_direction(Vector2::new(0.0, 5.88e-201)),
+            Some(Vector2::unit_y())
+        );
+        assert_eq!(
+            plane_unit_direction(Vector2::new(-f64::MIN_POSITIVE * 1e-10, 0.0)),
+            Some(-Vector2::unit_x())
+        );
+        let huge = plane_unit_direction(Vector2::new(3e200, 4e200)).unwrap();
+        assert!(
+            (huge - Vector2::new(0.6, 0.8)).magnitude() < 1e-15,
+            "{huge:?}"
+        );
+        let tiny = plane_unit_direction(Vector2::new(3e-200, -4e-200)).unwrap();
+        assert!(
+            (tiny - Vector2::new(0.6, -0.8)).magnitude() < 1e-15,
+            "{tiny:?}"
+        );
+        let widest = plane_unit_direction(Vector2::new(f64::MAX, -f64::MAX)).unwrap();
+        assert!(
+            (widest - Vector2::new(1.0, -1.0) / 2f64.sqrt()).magnitude() < 1e-15,
+            "{widest:?}"
+        );
+        for vector in [Vector2::new(0.3, -1.7), Vector2::new(1e-150, 2e-150)] {
+            assert_eq!(plane_unit_direction(vector), Some(vector.normalize()));
+        }
+        for vector in [
+            Vector2::zero(),
+            Vector2::new(f64::INFINITY, 0.0),
+            Vector2::new(f64::NAN, 1.0),
+        ] {
+            assert_eq!(plane_unit_direction(vector), None, "{vector:?}");
+        }
+    }
 
     type LayoutForces = (
         NodeVec<Vector3<f64>>,
@@ -2332,7 +3599,10 @@ mod tests {
         );
         assert_eq!(state.vertex_points[NodeIndex(0)], Point2::new(20.0, 30.0));
         assert_eq!(state.edge_points[EdgeIndex(0)], Point2::new(25.0, 35.0));
-        assert!((state.edge_points[EdgeIndex(1)].x - 45.0).abs() < 1e-6);
+        // Every iteration moves the free leg at least the first step, 0.1 * 3, and
+        // at most the clamp, 0.5, as the constant pull accelerates it.
+        let x = state.edge_points[EdgeIndex(1)].x;
+        assert!((45.0 - 1e-9..=65.0 + 1e-9).contains(&x), "{x}");
         assert_eq!(state.edge_points[EdgeIndex(1)].y, 32.0);
     }
 
@@ -2812,23 +4082,43 @@ mod tests {
                             initial_repulsion: 1.0,
                             repulsion_growth: 0.7,
                         };
-                        let mut expected = state.clone();
-                        if !scales.is_empty() {
-                            let workset = ForceWorkSet::new(&expected);
-                            apply_initial_jitter(
-                                &mut expected,
-                                &mut SmallRng::seed_from_u64(cfg.seed),
-                                1e-3 * energy.spring_length * cfg.step,
-                                &workset,
-                            );
-                        }
-                        let mut raw_z = 2.0;
+                        let mut session = ForceLayoutSession::new(state, energy, cfg);
                         let mut step = cfg.step;
+                        let mut velocity = Vector3::zero();
+                        let mut iterations = 0;
                         for (iteration, scale) in scales.iter().enumerate() {
                             let scale = scale * depth_scale;
-                            let point = expected.vertex_points[node];
-                            expected.vertex_points[node] -= point.to_vec() * step;
-                            raw_z -= raw_z * scale * scale * step;
+                            let point = session.state.vertex_points[node];
+                            let raw_z = session.node_z[node];
+                            let frame = session.step(1);
+                            iterations += 1;
+                            // While the depth flattens, the point keeps the share of
+                            // its plane velocity that the flattening has completed,
+                            // speeds up by its force over the cooled time step, and
+                            // turns toward that force by the starting mixing. Depth
+                            // moves without momentum.
+                            if scale != 0.0 {
+                                let dt = step.sqrt();
+                                let force =
+                                    Vector3::new(-point.x, -point.y, -raw_z * scale * scale);
+                                velocity = velocity * (1.0 - scale / depth_scale) + force * dt;
+                                if force.magnitude2() > 0.0 {
+                                    velocity = velocity * (1.0 - FIRE_ALPHA_START)
+                                        + force.normalize()
+                                            * (FIRE_ALPHA_START * velocity.magnitude());
+                                }
+                                let expected = point + velocity.truncate() * dt;
+                                assert!(
+                                    (frame.vertex_points[node] - expected).magnitude() < 1e-12,
+                                    "{cfg:?}"
+                                );
+                                let expected_z = raw_z + velocity.z * dt;
+                                velocity.z = 0.0;
+                                assert!(
+                                    (session.node_z[node] - expected_z).abs() < 1e-12,
+                                    "{cfg:?}"
+                                );
+                            }
                             if scale == 0.0 && (early_tol > 0.0 || step <= 0.0) {
                                 break;
                             }
@@ -2836,16 +4126,8 @@ mod tests {
                                 step = (step * cool).max(0.0);
                             }
                         }
-                        force_directed_layout(&mut state, &energy, cfg);
-                        assert!(
-                            (state.vertex_points[node] - expected.vertex_points[node]).magnitude()
-                                < 1e-12,
-                            "{cfg:?}"
-                        );
-                        assert!(
-                            (state.vertex_depths[node].unwrap() - raw_z).abs() < 1e-12,
-                            "{cfg:?}"
-                        );
+                        assert!(session.done(), "{cfg:?}");
+                        assert_eq!(session.snapshot().iteration, iterations, "{cfg:?}");
                     }
                 }
             }
@@ -2917,9 +4199,46 @@ mod tests {
         }
     }
 
+    /// Overflowing depth spreads and moves stay finite instead of panicking or
+    /// spreading a `NaN`.
+    #[test]
+    fn overflowing_spreads_and_moves_stay_finite() {
+        let mut rng = LayoutRng::seed_from_u64(7);
+        for spread in [f64::INFINITY, f64::MAX, f64::NAN, -3.0] {
+            let node_z = init_node_z(
+                &mut rng,
+                &vec![None; 3].into(),
+                spread,
+                &vec![true; 3].into(),
+            );
+            let edge_z = init_edge_z(
+                &mut rng,
+                &vec![None; 3].into(),
+                spread,
+                &vec![true; 3].into(),
+            );
+            assert!(node_z.iter().all(|(_, z)| z.is_finite()));
+            assert!(edge_z.iter().all(|(_, z)| z.is_finite()));
+        }
+        let huge = Vector3::new(f64::MAX, -f64::MAX, 0.0);
+        let clamped = clamp_shift3(huge, 0.5);
+        assert!((clamped.magnitude() - 0.5).abs() < 1e-12 && clamped.x > 0.0 && clamped.y < 0.0);
+        for shift in [
+            Vector3::new(f64::INFINITY, 0.0, 0.0),
+            Vector3::new(f64::NAN, 1.0, 0.0),
+        ] {
+            assert_eq!(clamp_shift3(shift, 0.5), Vector3::zero());
+        }
+        assert_eq!(clamp_shift3(huge, 0.0), Vector3::zero());
+        let mut velocity = Vector3::new(1e300, 1e300, 0.0);
+        let shift = Fire::shift(&mut velocity, 1e10, 0.5, false);
+        assert!((shift.magnitude() - 0.5).abs() < 1e-12);
+        assert_eq!(velocity, Vector3::zero());
+    }
+
     #[test]
     fn constrained_points_start_on_virtual_layout_plane() {
-        let mut rng = SmallRng::seed_from_u64(7);
+        let mut rng = LayoutRng::seed_from_u64(7);
         // Unspecified entries without a directly movable planar axis stay on the
         // layout plane instead of being stranded at random z. Explicit depths are
         // independent of XY constraints, and hard pins are never randomized.
@@ -2946,6 +4265,130 @@ mod tests {
         assert_eq!(node_z[NodeIndex(4)], -40.0);
         assert_eq!(edge_z[EdgeIndex(3)], -30.0);
         assert_eq!(edge_z[EdgeIndex(4)], 40.0);
+    }
+
+    /// Drags move grouped members through their reference, pins refuse grouped
+    /// vertices, and a reheated session resumes on the plane at full repulsion.
+    #[test]
+    fn steered_sessions_drag_groups_hold_pins_and_resume_planar() {
+        let reference = LayoutPointIndex::Node(NodeIndex(0));
+        let column = PointConstraint {
+            x: Constraint::Grouped(reference, ShiftDirection::Any),
+            y: Constraint::Free,
+        };
+        let mut builder = HedgeGraphBuilder::<PointConstraint, PointConstraint>::new();
+        let a = builder.add_node(column);
+        let b = builder.add_node(column);
+        let c = builder.add_node(PointConstraint::default());
+        builder.add_edge(a, b, PointConstraint::default(), false);
+        builder.add_edge(b, c, PointConstraint::default(), false);
+        builder.add_edge(c, a, PointConstraint::default(), false);
+        let graph: HedgeGraph<_, _> = builder.build();
+        let state = graph.new_layout_state(
+            vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(0.0, 2.0),
+                Point2::new(2.0, 1.0),
+            ]
+            .into(),
+            vec![
+                Point2::new(0.0, 1.0),
+                Point2::new(1.0, 1.5),
+                Point2::new(1.0, 0.5),
+            ]
+            .into(),
+            1.0,
+            0.0,
+            false,
+        );
+        let energy = SpringChargeEnergy::from_graph(3, 4.0, 4.0, ParamTuning::default());
+        let cfg = ForceLayoutConfig {
+            steps: 20,
+            epochs: 10,
+            step: 0.8,
+            cool: 0.85,
+            max_delta: 0.5,
+            early_tol: 0.0,
+            seed: 3,
+            depth_scale: 1.0,
+            flattening_end: 0.5,
+            initial_repulsion: 1.0,
+            repulsion_growth: 0.0,
+        };
+        let mut session = ForceLayoutSession::new(state, energy, cfg);
+        session.step(10);
+        assert!(!session.planar && session.node_z[c] != 0.0);
+
+        // The member pulls its whole column, and the pointer outlasts the budget.
+        session.set_drag_node(b, Point2::new(-3.0, 4.0));
+        let frame = session.step(400);
+        assert!(!frame.done && session.planar);
+        assert_eq!(frame.vertex_points[b], Point2::new(-3.0, 4.0));
+        assert_eq!(frame.vertex_points[a].x, -3.0);
+        // Steered steps are stable on the plane: the clamp is no longer hit.
+        assert!(session.cfg.start_step(energy.k_spring) * session.cooling <= 1.0 / energy.k_spring);
+        session.clear_drag();
+        assert!(!session.done());
+
+        assert_eq!(session.set_pinned(a, true), Err(ForcePinError::Grouped(0)));
+        assert_eq!(
+            session.set_pinned(NodeIndex(9), true),
+            Err(ForcePinError::OutOfBounds(9))
+        );
+        session.set_pinned(c, true).unwrap();
+        let held = session.snapshot().vertex_points[c];
+        session.run_to_end();
+        assert!(session.done() && session.is_pinned(c));
+        assert_eq!(session.snapshot().vertex_points[c], held);
+
+        session.clear_pins();
+        assert!(!session.is_pinned(c));
+        let before = session.snapshot();
+        session.reheat(0.25);
+        assert!(!session.done());
+        let after = session.step(1);
+        assert_eq!(after.iteration, before.iteration + 1);
+        assert!(!after.done);
+        session.run_to_end();
+        assert!(session.done());
+    }
+
+    /// Running to the end lets go of a drag, which would otherwise hold the
+    /// schedule open forever.
+    #[test]
+    fn running_to_the_end_lets_go_of_a_drag() {
+        let mut builder = HedgeGraphBuilder::<PointConstraint, PointConstraint>::new();
+        let a = builder.add_node(PointConstraint::default());
+        let b = builder.add_node(PointConstraint::default());
+        builder.add_edge(a, b, PointConstraint::default(), false);
+        let graph: HedgeGraph<_, _> = builder.build();
+        let state = graph.new_layout_state(
+            vec![Point2::new(0.0, 0.0), Point2::new(2.0, 0.0)].into(),
+            vec![Point2::new(1.0, 0.0)].into(),
+            1.0,
+            0.0,
+            false,
+        );
+        let energy = SpringChargeEnergy::from_graph(2, 4.0, 4.0, ParamTuning::default());
+        let cfg = ForceLayoutConfig {
+            steps: 20,
+            epochs: 2,
+            step: 0.8,
+            cool: 0.85,
+            max_delta: 0.5,
+            early_tol: 0.0,
+            seed: 3,
+            depth_scale: 0.0,
+            flattening_end: 0.5,
+            initial_repulsion: 1.0,
+            repulsion_growth: 0.0,
+        };
+        let mut session = ForceLayoutSession::new(state, energy, cfg);
+        session.set_drag_node(b, Point2::new(5.0, 1.0));
+        assert!(!session.step(100).done, "a drag outlasts the schedule");
+        session.set_drag_node(b, Point2::new(5.0, 1.0));
+        session.run_to_end();
+        assert!(session.done() && session.drags.is_empty());
     }
 
     #[test]
@@ -3096,5 +4539,215 @@ mod tests {
             compacted.vertex_depths
         );
         assert_eq!(pending.edge_points, compacted.edge_points);
+    }
+
+    /// A free start on one line opens across the plane at once, at the size and
+    /// in the place where its forces balance as a whole, and the inertial solver
+    /// then settles it well before its budget, without bouncing back and forth.
+    #[test]
+    fn free_line_starts_open_centered_and_settle_early() {
+        let mut builder = HedgeGraphBuilder::<PointConstraint, PointConstraint>::new();
+        let nodes: Vec<_> = (0..5)
+            .map(|_| builder.add_node(PointConstraint::default()))
+            .collect();
+        for (index, &node) in nodes.iter().enumerate() {
+            let next = nodes[(index + 1) % nodes.len()];
+            builder.add_edge(node, next, PointConstraint::default(), false);
+        }
+        let graph: HedgeGraph<_, _> = builder.build();
+        let line = |offset: f64| -> Vec<_> {
+            (0..5)
+                .map(|index| Point2::new(40.0 + 6.0 * (index as f64 + offset), 40.0))
+                .collect()
+        };
+        let state = graph.new_layout_state(line(0.0).into(), line(0.5).into(), 1.0, 0.0, false);
+        let energy = SpringChargeEnergy::from_graph(5, 4.0, 4.0, ParamTuning::default());
+        let cfg = ForceLayoutConfig {
+            steps: 100,
+            epochs: 30,
+            step: 0.05,
+            cool: 0.85,
+            max_delta: 0.4 * energy.spring_length,
+            early_tol: 1e-6 * energy.spring_length,
+            seed: 1,
+            depth_scale: 1.0,
+            flattening_end: 0.5,
+            initial_repulsion: 1.0,
+            repulsion_growth: 0.7,
+        };
+        let mut session = ForceLayoutSession::new(state, energy, cfg);
+
+        let start = session.snapshot().vertex_points;
+        let center = start
+            .iter()
+            .fold(Vector2::zero(), |sum, (_, point)| sum + point.to_vec())
+            / 5.0;
+        let (mut across, mut along) = (0.0_f64, 0.0_f64);
+        for (_, point) in start.iter() {
+            along = along.max((point.x - center.x).abs());
+            across = across.max((point.y - center.y).abs());
+        }
+        assert!(across > 0.1 * along, "{start:?}");
+        // The centering pull balances at the origin, and a pentagon of springs
+        // is far smaller than the line it started as.
+        assert!(
+            center.magnitude() < 0.1 * energy.spring_length,
+            "{center:?}"
+        );
+        assert!(along < 3.0 * energy.spring_length, "{start:?}");
+
+        let mut last = start;
+        let mut step = [Vector2::zero(); 5];
+        while !session.done() {
+            let frame = session.step(1);
+            for (index, (node, point)) in frame.vertex_points.iter().enumerate() {
+                let moved = *point - last[node];
+                assert!(
+                    frame.iteration <= 50
+                        || moved.magnitude() <= 1e-2
+                        || moved.dot(step[index])
+                            >= -0.5 * moved.magnitude() * step[index].magnitude(),
+                    "iteration {}",
+                    frame.iteration
+                );
+                step[index] = moved;
+            }
+            last = frame.vertex_points;
+        }
+        // Flat after 1500 iterations, it stops long before its budget of 3000.
+        let iteration = session.snapshot().iteration;
+        assert!(iteration < 2400, "{iteration}");
+    }
+
+    /// The pentagon of [`free_line_starts_open_centered_and_settle_early`] on
+    /// its far line: vertices on the line, edge points half a slot along it.
+    struct FarPentagon {
+        graph: HedgeGraph<PointConstraint, PointConstraint>,
+        vertices: Vec<Point2<f64>>,
+        edges: Vec<Point2<f64>>,
+        energy: SpringChargeEnergy,
+    }
+
+    /// The [`FarPentagon`], with an energy of `tuning`.
+    fn far_pentagon(tuning: ParamTuning) -> FarPentagon {
+        let mut builder = HedgeGraphBuilder::<PointConstraint, PointConstraint>::new();
+        let nodes: Vec<_> = (0..5)
+            .map(|_| builder.add_node(PointConstraint::default()))
+            .collect();
+        for (index, &node) in nodes.iter().enumerate() {
+            let next = nodes[(index + 1) % nodes.len()];
+            builder.add_edge(node, next, PointConstraint::default(), false);
+        }
+        let line = |offset: f64| -> Vec<_> {
+            (0..5)
+                .map(|index| Point2::new(40.0 + 6.0 * (index as f64 + offset), 40.0 + index as f64))
+                .collect()
+        };
+        let energy = SpringChargeEnergy::from_graph(5, 4.0, 4.0, tuning);
+        FarPentagon {
+            graph: builder.build(),
+            vertices: line(0.0),
+            edges: line(0.5),
+            energy,
+        }
+    }
+
+    fn far_config(energy: &SpringChargeEnergy, step: f64) -> ForceLayoutConfig {
+        ForceLayoutConfig {
+            steps: 100,
+            epochs: 30,
+            step,
+            cool: 0.85,
+            max_delta: 0.4 * energy.spring_length,
+            early_tol: 1e-6 * energy.spring_length,
+            seed: 1,
+            depth_scale: 1.0,
+            flattening_end: 0.5,
+            initial_repulsion: 1.0,
+            repulsion_growth: 0.7,
+        }
+    }
+
+    /// A warm session continues exactly where its state is, on the plane: where
+    /// a fresh session fits and centers the far line first, the warm one shows
+    /// it unchanged and then moves within the clamp.
+    #[test]
+    fn warm_sessions_start_exactly_at_their_state() {
+        let FarPentagon {
+            graph,
+            vertices,
+            edges,
+            energy,
+        } = far_pentagon(ParamTuning::default());
+        let cfg = far_config(&energy, 0.05);
+        let state = graph.new_layout_state(
+            vertices.clone().into(),
+            edges.clone().into(),
+            1.0,
+            0.0,
+            false,
+        );
+        let fresh = ForceLayoutSession::new(state.clone(), energy, cfg).snapshot();
+        assert_ne!(fresh.vertex_points[NodeIndex(0)], vertices[0]);
+
+        let mut session = ForceLayoutSession::warm(state, energy, cfg, 0.55);
+        let first = session.snapshot();
+        assert_eq!(first.iteration, 0);
+        assert!(!first.done && session.planar);
+        assert_eq!(
+            first
+                .vertex_points
+                .iter()
+                .map(|(_, point)| *point)
+                .collect::<Vec<_>>(),
+            vertices
+        );
+        assert_eq!(
+            first
+                .edge_points
+                .iter()
+                .map(|(_, point)| *point)
+                .collect::<Vec<_>>(),
+            edges
+        );
+        let frame = session.step(1);
+        assert!(frame.max_move <= cfg.max_delta + 1e-12);
+        for (node, point) in frame.vertex_points.iter() {
+            assert!((*point - first.vertex_points[node]).magnitude() <= cfg.max_delta + 1e-12);
+        }
+    }
+
+    /// An infinite or undefined step neither panics in the jitter nor spreads
+    /// to the coordinates, with or without springs to bound it.
+    #[test]
+    fn unusable_steps_keep_the_drawing_finite() {
+        for k_spring in [ParamTuning::default().k_spring, 0.0] {
+            let FarPentagon {
+                graph,
+                vertices,
+                edges,
+                energy,
+            } = far_pentagon(ParamTuning {
+                k_spring,
+                ..ParamTuning::default()
+            });
+            for step in [f64::INFINITY, f64::NAN] {
+                let state = graph.new_layout_state(
+                    vertices.clone().into(),
+                    edges.clone().into(),
+                    1.0,
+                    0.0,
+                    false,
+                );
+                let mut session = ForceLayoutSession::new(state, energy, far_config(&energy, step));
+                let frame = session.step(50);
+                assert!(
+                    (frame.vertex_points.iter().map(|(_, point)| point))
+                        .chain(frame.edge_points.iter().map(|(_, point)| point))
+                        .all(|point| point.x.is_finite() && point.y.is_finite()),
+                    "k_spring {k_spring}, step {step}"
+                );
+            }
+        }
     }
 }

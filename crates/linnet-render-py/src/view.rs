@@ -381,6 +381,16 @@ impl PyDiagramView {
         metrics: Option<&[LabelMetrics]>,
         css: &str,
     ) -> PyResult<PyDiagramRender> {
+        self.capture_inner(py, metrics, css, false)
+    }
+
+    fn capture_inner(
+        &self,
+        py: Python<'_>,
+        metrics: Option<&[LabelMetrics]>,
+        css: &str,
+        widget_compact: bool,
+    ) -> PyResult<PyDiagramRender> {
         let mut offset = 0;
         let (diagrams, collection) = match self.source.as_ref() {
             Source::Scenes(scenes) => {
@@ -421,7 +431,13 @@ impl PyDiagramView {
                     let svg = scene.render(&typeset).map_err(PyRuntimeError::new_err)?;
                     // Identity, focus and selection belong to each channel's SVG.
                     // The combined outer viewport must not own their targets.
-                    figures.push(Scene::interactive_svg(&svg).map_err(PyRuntimeError::new_err)?);
+                    let decorated = if widget_compact {
+                        Scene::interactive_svg_widget(&svg)
+                    } else {
+                        Scene::interactive_svg(&svg)
+                    }
+                    .map_err(PyRuntimeError::new_err)?;
+                    figures.push(decorated);
                 }
                 let mut svg = Scene::combine_svgs(&figures).map_err(PyRuntimeError::new_err)?;
                 if scenes.len() > 1 {
@@ -431,7 +447,7 @@ impl PyDiagramView {
                         1,
                     );
                 }
-                if !css.is_empty() {
+                if !css.is_empty() && !widget_compact {
                     svg = svg.replacen(
                         '>',
                         &format!("><style data-linnet-font=\"true\"><![CDATA[{css}]]></style>"),
@@ -451,7 +467,16 @@ impl PyDiagramView {
                 for view in views {
                     let count = view.label_count();
                     diagrams.push(if let Some(metrics) = metrics {
-                        view.complete(py, &metrics[offset..offset + count], css)?
+                        if widget_compact {
+                            view.capture_inner(
+                                py,
+                                Some(&metrics[offset..offset + count]),
+                                "",
+                                true,
+                            )?
+                        } else {
+                            view.complete(py, &metrics[offset..offset + count], css)?
+                        }
                     } else {
                         view.outlined(py)?
                     });
@@ -743,6 +768,40 @@ impl PyDiagramView {
     pub fn to_svg_pages(&self, py: Python<'_>) -> PyResult<Vec<String>> {
         self.snapshot(py, None)?.to_svg_pages()
     }
+    /// Internal compact HTML renderer for live Marimo widgets (omits embedded
+    /// font CSS and interactive JS/CSS runtime, deduplicates detail payloads,
+    /// and never mutates `self.completed` on optimistic previews).
+    #[pyo3(name = "_widget_html", signature = (measurements=None))]
+    pub fn widget_html(
+        &self,
+        py: Python<'_>,
+        measurements: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<String> {
+        if let Some(measurements) = measurements {
+            let metrics = self.receipt(py, measurements)?;
+            return self.capture_inner(py, Some(&metrics), "", true)?.to_html();
+        }
+        if let Some(done) = self.completed.get() {
+            return self
+                .capture_inner(py, Some(&done.metrics), "", true)?
+                .to_html();
+        }
+        if self.label_count() == 0 {
+            return self.capture_inner(py, Some(&[]), "", true)?.to_html();
+        }
+        let mut labels = Vec::new();
+        self.labels(&mut labels);
+        let metrics = labels
+            .iter()
+            .map(|label| {
+                label.estimated_metrics().map_err(|error| {
+                    PyValueError::new_err(error.to_string()).with_rust_cause(&error)
+                })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        self.capture_inner(py, Some(&metrics), "", true)?.to_html()
+    }
+
     /// Return static HTML with its shared font resource; see [`Self`].
     ///
     /// # Errors
@@ -775,7 +834,7 @@ impl PyDiagramView {
     /// # Errors
     /// Propagates font/request errors and Python import or widget setup errors.
     pub fn widget(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let (request, completed, scripts) = self.widget_inputs(py)?;
+        let (request, completed, scripts) = self.widget_inputs(py, true)?;
         Self::python(py)?
             .call_method1(
                 "widget",
@@ -859,7 +918,11 @@ impl PyDiagramView {
             .call_method0("marimo_comm_available")?
             .extract::<bool>()?
         {
-            let (request, completed, scripts) = self.widget_inputs(py)?;
+            // Live Marimo sessions run browser measurement immediately; skip the
+            // redundant Pass #1 estimated layout + throwaway SVG when pending.
+            let include_estimated = self.completed.get().is_some() || self.label_count() == 0;
+            let (request, completed, scripts) =
+                self.widget_inputs_compact(py, include_estimated)?;
             Self::python(py)?
                 .call_method1(
                     "marimo_widget",
@@ -869,6 +932,8 @@ impl PyDiagramView {
                         include_str!("view.js"),
                         completed,
                         scripts,
+                        include_str!("../../linnest/src/svg/interactive.js"),
+                        include_str!("../../linnest/src/svg/interactive.css"),
                     ),
                 )
                 .map(Bound::unbind)
@@ -897,8 +962,16 @@ impl PyDiagramView {
 }
 
 impl PyDiagramView {
-    fn widget_inputs(&self, py: Python<'_>) -> PyResult<(Py<PyDict>, Option<String>, Py<PyAny>)> {
-        let completed = Some(self.to_html(py)?);
+    fn widget_inputs(
+        &self,
+        py: Python<'_>,
+        include_estimated: bool,
+    ) -> PyResult<(Py<PyDict>, Option<String>, Py<PyAny>)> {
+        let completed = if include_estimated {
+            Some(self.to_html(py)?)
+        } else {
+            None
+        };
         let request = self.measurement_request(py)?;
         request
             .bind(py)
@@ -922,6 +995,45 @@ impl PyDiagramView {
                     include_str!("../../linnest/src/svg/interactive.js"),
                 ),
             )?
+            .unbind();
+        Ok((request, completed, scripts))
+    }
+
+    /// Compact inputs for `marimo_widget`: uses compact widget HTML (no font or
+    /// interactive JS/CSS embedded) and puts only template-specific scripts in
+    /// `scripts` (the shared interactive JS/CSS runtime is cached by hash).
+    fn widget_inputs_compact(
+        &self,
+        py: Python<'_>,
+        include_completed: bool,
+    ) -> PyResult<(Py<PyDict>, Option<String>, Py<PyAny>)> {
+        let completed = if include_completed {
+            Some(self.widget_html(py, None)?)
+        } else {
+            None
+        };
+        let request = self.measurement_request(py)?;
+        request
+            .bind(py)
+            .set_item("pending", self.completed.get().is_none())?;
+        if completed
+            .as_ref()
+            .is_some_and(|html| html.contains("linnet-math-label"))
+            && request
+                .bind(py)
+                .get_item("font_key")?
+                .and_then(|v| v.extract::<String>().ok())
+                .unwrap_or_default()
+                .is_empty()
+        {
+            let font = Self::font_resource(py)?;
+            request.bind(py).set_item("font_css", &font.css)?;
+            request.bind(py).set_item("font_key", &font.key)?;
+        }
+        let mut templates = Vec::new();
+        self.templates(&mut templates);
+        let scripts = Self::python(py)?
+            .call_method1("scripts", (templates, ""))?
             .unbind();
         Ok((request, completed, scripts))
     }
@@ -1581,6 +1693,7 @@ with sync_playwright() as driver:
             label: None,
             rectangular: false,
             fill: "none".into(),
+            literal_fill: false,
             stroke: stroke.clone(),
             details: Details::default(),
         };
@@ -1596,6 +1709,7 @@ with sync_playwright() as driver:
                     flow: None,
                     momentum: false,
                     momentum_offset: EdgeDrawing::DEFAULT_MOMENTUM_OFFSET,
+                    split_gap: 0.0,
                     label: None,
                     details: Details::default(),
                 }],
@@ -1606,6 +1720,7 @@ with sync_playwright() as driver:
                 layout_passes: Vec::new(),
                 layout_edges: None,
                 label_feedback: false,
+                overlays: Default::default(),
             }).collect();
         PyDiagramView::from_scenes(py, scenes, None)
     }

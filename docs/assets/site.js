@@ -1431,10 +1431,18 @@
     updateTalks();
   }
 
-  // Unbounded Compact Linnet Chalk-Slice hero pile (35% layered overlap, red cuts).
-  const heroSliceStage = document.querySelector("[data-hero-slice]");
-  if (heroSliceStage) {
-    const svg = heroSliceStage.querySelector("[data-hero-slice-svg]");
+  // Linnet Chalk-Slice hero pile. The first frame draws the Linnest layouts that
+  // the portal inlines from assets/hero-graphs.json, so it needs no fetch. Once
+  // the Linnet playground kernel has loaded, on idle or at the first pointer, a
+  // sliced diagram relaxes with longer springs on its cut propagators; until
+  // then it cleaves rigidly. Cuts follow Linnest's alphabet: a split gap where
+  // the cut crosses a propagator, a dashed cut line, and a flag toward the final
+  // state when the cut separates the incoming from the outgoing legs.
+  const initHeroSlice = (signal) => {
+    const heroSliceStage = document.querySelector("[data-hero-slice]");
+    const svg = heroSliceStage?.querySelector("[data-hero-slice-svg]");
+    if (!svg || "heroSliceReady" in heroSliceStage.dataset) return;
+    heroSliceStage.dataset.heroSliceReady = "";
     const readout = heroSliceStage.querySelector("[data-hero-slice-readout]");
     const modeBtn = heroSliceStage.querySelector("[data-hero-slice-mode]");
     const scatterBtn = heroSliceStage.querySelector("[data-hero-slice-scatter]");
@@ -1442,201 +1450,33 @@
     const heroSection = heroSliceStage.closest(".portal-hero");
     const mobileQuery = window.matchMedia("(max-width: 52rem)");
     const coarseQuery = window.matchMedia("(pointer: coarse), (hover: none)");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const listen = { signal };
 
-    const quadPt = (x1, y1, cx, cy, x2, y2, t) => {
-      const mt = 1 - t;
-      return [mt * mt * x1 + 2 * mt * t * cx + t * t * x2, mt * mt * y1 + 2 * mt * t * cy + t * t * y2];
-    };
-    const quadTan = (x1, y1, cx, cy, x2, y2, t) => {
-      const dx = 2 * (1 - t) * (cx - x1) + 2 * t * (x2 - cx);
-      const dy = 2 * (1 - t) * (cy - y1) + 2 * t * (y2 - cy);
-      const len = Math.hypot(dx, dy) || 1;
-      return [dx / len, dy / len];
-    };
-    const controlPoint = (x1, y1, x2, y2, bend) => {
-      const mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5;
-      return bend ? [mx - (y2 - y1) * bend, my + (x2 - x1) * bend] : [mx, my];
-    };
-    const sampleCurve = (x1, y1, x2, y2, bend, steps = 14) => {
-      const [cx, cy] = controlPoint(x1, y1, x2, y2, bend);
-      const pts = [];
-      for (let i = 0; i <= steps; i += 1) pts.push(quadPt(x1, y1, cx, cy, x2, y2, i / steps));
-      return pts;
-    };
-    const curveLength = (x1, y1, cx, cy, x2, y2) => {
-      let len = 0, px = x1, py = y1;
-      for (let i = 1; i <= 14; i += 1) {
-        const [nx, ny] = quadPt(x1, y1, cx, cy, x2, y2, i / 14);
-        len += Math.hypot(nx - px, ny - py);
-        px = nx; py = ny;
-      }
-      return len;
-    };
-    const curvedGluonPath = (x1, y1, x2, y2, bend, amp, pitch) => {
-      const [cx, cy] = controlPoint(x1, y1, x2, y2, bend);
-      const len = curveLength(x1, y1, cx, cy, x2, y2);
-      if (len < 7) return `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`;
-      const loops = Math.max(3, Math.round(len / pitch));
-      const steps = loops * 14;
-      let d = "";
-      for (let i = 0; i <= steps; i += 1) {
-        const t = i / steps;
-        const [bx, by] = quadPt(x1, y1, cx, cy, x2, y2, t);
-        const [tx, ty] = quadTan(x1, y1, cx, cy, x2, y2, t);
-        const nx = -ty, ny = tx;
-        const env = Math.sin(Math.min(1, t * loops * 1.5) * Math.PI * 0.5)
-          * Math.sin(Math.min(1, (1 - t) * loops * 1.5) * Math.PI * 0.5);
-        const phi = t * loops * Math.PI * 2;
-        const along = -Math.sin(phi) * amp * 0.70 * env;
-        const perp = ((1 - Math.cos(phi)) * 0.5 - 0.5) * amp * 1.65 * env;
-        d += `${i === 0 ? "M" : "L"}${(bx + tx * along + nx * perp).toFixed(1)} ${(by + ty * along + ny * perp).toFixed(1)}`;
-      }
-      return d;
-    };
-    const curvedPhotonPath = (x1, y1, x2, y2, bend, amp, pitch) => {
-      const [cx, cy] = controlPoint(x1, y1, x2, y2, bend);
-      const len = curveLength(x1, y1, cx, cy, x2, y2);
-      if (len < 7) return `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`;
-      const waves = Math.max(2, Math.round(len / pitch));
-      const steps = waves * 10;
-      let d = "";
-      for (let i = 0; i <= steps; i += 1) {
-        const t = i / steps;
-        const [bx, by] = quadPt(x1, y1, cx, cy, x2, y2, t);
-        const [tx, ty] = quadTan(x1, y1, cx, cy, x2, y2, t);
-        const nx = -ty, ny = tx;
-        const env = Math.sin(Math.min(1, t * waves * 1.9) * Math.PI * 0.5)
-          * Math.sin(Math.min(1, (1 - t) * waves * 1.9) * Math.PI * 0.5);
-        const perp = Math.sin(t * waves * Math.PI * 2) * amp * env;
-        d += `${i === 0 ? "M" : "L"}${(bx + nx * perp).toFixed(1)} ${(by + ny * perp).toFixed(1)}`;
-      }
-      return d;
-    };
-    const curvedArrowPoly = (x1, y1, x2, y2, bend, size) => {
-      const [cx, cy] = controlPoint(x1, y1, x2, y2, bend);
-      if (curveLength(x1, y1, cx, cy, x2, y2) < 12) return "";
-      const [mx, my] = quadPt(x1, y1, cx, cy, x2, y2, 0.5);
-      const [ux, uy] = quadTan(x1, y1, cx, cy, x2, y2, 0.5);
-      const nx = -uy, ny = ux;
-      const tipX = mx + ux * size * 1.15, tipY = my + uy * size * 1.15;
-      const b1X = mx - ux * size * 0.90 + nx * size * 0.78, b1Y = my - uy * size * 0.90 + ny * size * 0.78;
-      const b2X = mx - ux * size * 0.90 - nx * size * 0.78, b2Y = my - uy * size * 0.90 - ny * size * 0.78;
-      return `${tipX.toFixed(1)},${tipY.toFixed(1)} ${b1X.toFixed(1)},${b1Y.toFixed(1)} ${b2X.toFixed(1)},${b2Y.toFixed(1)}`;
-    };
-    const edgePath = (type, x1, y1, x2, y2, bend, wp) => {
-      if (type === "gluon") return curvedGluonPath(x1, y1, x2, y2, bend, wp.coilAmp, wp.coilPitch);
-      if (type === "photon") return curvedPhotonPath(x1, y1, x2, y2, bend, wp.waveAmp, wp.wavePitch);
-      if (bend) {
-        const [cx, cy] = controlPoint(x1, y1, x2, y2, bend);
-        return `M${x1.toFixed(1)} ${y1.toFixed(1)}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-      }
-      return `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`;
-    };
-
-    const WP = {
-      massless: 1.75, massive: 2.55, cutStroke: 2.95,
-      nodeR: 3.7, nodeStroke: 1.85, arrowSize: 4.3,
-      coilAmp: 4.4, coilPitch: 8.6, waveAmp: 3.4, wavePitch: 10.2,
-    };
+    const WP = { massless: 1.75, massive: 2.55, nodeR: 3.7, nodeStroke: 1.85 };
     const PILE_CFG = {
       clearance: 0.62,
       scaleBoost: 1.18,
       layerOp: [0.44, 0.68, 0.86, 1.00],
       desktopLayerOp: [0.34, 0.58, 0.84, 1.00],
     };
-
-    const SPECS = {
-      doubleTri: {
-        name: "γ* → q q̄ (+g)", order: "2L",
-        nodes: [[-1.18, 0, true, "γ*"], [-0.64, 0], [0, -0.58], [0, 0.58], [0.64, 0], [1.18, 0, true, "γ*"]],
-        edges: [[0, 1, "photon", 0], [1, 2, "fermion", -0.18], [2, 3, "gluon", 0.08], [3, 1, "fermion", -0.18], [2, 4, "fermion", -0.18], [4, 3, "fermion", -0.18], [4, 5, "photon", 0]],
-        cuts: [[[-0.36, -0.86], [0.36, 0.86]], [[-0.34, -0.88], [-0.34, 0.88]], [[0.34, -0.88], [0.34, 0.88]]],
-      },
-      gghhh: {
-        name: "gg → HHH", order: "1L",
-        nodes: [[-1.18, -0.48, true, "g"], [-1.18, 0.48, true, "g"], [-0.50, -0.48], [-0.50, 0.48], [0.16, 0.62], [0.58, 0], [0.16, -0.62], [1.14, -0.68, true, "H"], [1.22, 0, true, "H"], [1.14, 0.68, true, "H"]],
-        edges: [[0, 2, "gluon", 0], [1, 3, "gluon", 0], [2, 3, "fermion", 0.12], [3, 4, "fermion", 0.12], [4, 5, "fermion", 0.12], [5, 6, "fermion", 0.12], [6, 2, "fermion", 0.12], [6, 7, "higgs", 0], [5, 8, "higgs", 0], [4, 9, "higgs", 0]],
-        cuts: [[[-0.14, -0.88], [-0.14, 0.88]], [[-0.28, -0.84], [0.48, 0.78]]],
-      },
-      tripleBox: {
-        name: "γγ → γγ", order: "3L",
-        nodes: [[-1.32, -0.54, true, "γ"], [-1.32, 0.54, true, "γ"], [-0.78, -0.44], [-0.78, 0.44], [-0.26, -0.47], [-0.26, 0.47], [0.26, -0.47], [0.26, 0.47], [0.78, -0.44], [0.78, 0.44], [1.32, -0.54, true, "γ"], [1.32, 0.54, true, "γ"]],
-        edges: [[0, 2, "photon", 0], [1, 3, "photon", 0], [2, 3, "fermion", 0.12], [2, 4, "fermion", -0.08], [5, 3, "fermion", -0.08], [4, 5, "gluon", 0], [4, 6, "fermion", -0.06], [7, 5, "fermion", -0.06], [6, 7, "gluon", 0], [6, 8, "fermion", -0.08], [9, 7, "fermion", -0.08], [8, 9, "fermion", -0.12], [8, 10, "photon", 0], [9, 11, "photon", 0]],
-        cuts: [[[-0.54, -0.78], [0.54, 0.78]], [[0, -0.78], [0, 0.78]]],
-      },
-      pentabox: {
-        name: "q q̄ → γγγ", order: "2L",
-        nodes: [[-1.18, -0.46, true, "q"], [-1.18, 0.46, true, "q̄"], [-0.58, -0.44], [-0.58, 0.44], [-0.02, -0.48], [-0.02, 0.48], [0.56, -0.40], [0.78, 0], [0.56, 0.40], [1.18, -0.60, true, "γ"], [1.26, 0, true, "γ"], [1.18, 0.60, true, "γ"]],
-        edges: [[0, 2, "fermion", 0], [3, 1, "fermion", 0], [2, 3, "gluon", 0.10], [2, 4, "fermion", -0.08], [5, 3, "fermion", -0.08], [4, 5, "gluon", 0], [4, 6, "fermion", -0.10], [6, 7, "fermion", -0.10], [7, 8, "fermion", -0.10], [8, 5, "fermion", -0.10], [6, 9, "photon", 0], [7, 10, "photon", 0], [8, 11, "photon", 0]],
-        cuts: [[[-0.32, -0.78], [0.30, 0.78]], [[0.30, -0.78], [0.30, 0.78]]],
-      },
-      doubleBox: {
-        name: "gg → gg", order: "2L",
-        nodes: [[-1.18, -0.54, true, "g"], [-1.18, 0.54, true, "g"], [-0.60, -0.44], [-0.60, 0.44], [0, -0.46], [0, 0.46], [0.60, -0.44], [0.60, 0.44], [1.18, -0.54, true, "g"], [1.18, 0.54, true, "g"]],
-        edges: [[0, 2, "gluon", 0], [1, 3, "gluon", 0], [2, 3, "gluon", 0.12], [2, 4, "gluon", -0.10], [3, 5, "gluon", 0.10], [4, 5, "gluon", 0], [4, 6, "gluon", -0.10], [5, 7, "gluon", 0.10], [6, 7, "gluon", -0.12], [6, 8, "gluon", 0], [7, 9, "gluon", 0]],
-        cuts: [[[-0.34, -0.78], [0.34, 0.78]], [[-0.30, -0.78], [-0.30, 0.78]]],
-      },
-      hgg: {
-        name: "H → γγ", order: "1L",
-        nodes: [[-1.08, 0, true, "H"], [-0.48, 0], [0.40, -0.54], [0.40, 0.54], [1.08, -0.62, true, "γ"], [1.08, 0.62, true, "γ"]],
-        edges: [[0, 1, "higgs", 0], [1, 2, "fermion", -0.18], [2, 3, "fermion", -0.16], [3, 1, "fermion", -0.18], [2, 4, "photon", 0], [3, 5, "photon", 0]],
-        cuts: [[[0, -0.80], [0, 0.80]], [[-0.16, -0.74], [0.58, 0.34]]],
-      },
-      epem: {
-        name: "e⁺e⁻ → b b̄", order: "1L",
-        nodes: [[-1.12, -0.44, true, "e⁻"], [-1.12, 0.44, true, "e⁺"], [-0.56, 0], [0.02, 0], [0.54, -0.46], [0.54, 0.46], [1.10, -0.58, true, "b"], [1.10, 0.58, true, "b̄"]],
-        edges: [[0, 2, "fermion", 0], [2, 1, "fermion", 0], [2, 3, "photon", 0], [3, 4, "fermion", -0.14], [4, 5, "gluon", -0.22], [5, 3, "fermion", -0.14], [4, 6, "fermion", 0], [7, 5, "fermion", 0]],
-        cuts: [[[0.30, -0.78], [0.30, 0.78]]],
-      },
-      sunrise: {
-        name: "2L sunrise", order: "2L",
-        nodes: [[-1.12, 0, true, "p"], [-0.56, 0], [0.56, 0], [1.12, 0, true, "p"]],
-        edges: [[0, 1, "higgs", 0], [1, 2, "fermion", -0.55], [1, 2, "gluon", 0], [2, 1, "fermion", -0.55], [2, 3, "higgs", 0]],
-        cuts: [[[0, -0.78], [0, 0.78]]],
-      },
-      bubble: {
-        name: "g → q q̄ → g", order: "1L",
-        nodes: [[-1.06, 0, true, "g"], [-0.48, 0], [0.48, 0], [1.06, 0, true, "g"]],
-        edges: [[0, 1, "gluon", 0], [1, 2, "fermion", -0.48], [2, 1, "fermion", -0.48], [2, 3, "gluon", 0]],
-        cuts: [[[0, -0.74], [0, 0.74]]],
-      },
-      crossedBox: {
-        name: "2L non-planar", order: "2L",
-        nodes: [[-1.16, -0.52, true, "γ"], [-1.16, 0.52, true, "γ"], [-0.56, -0.46], [-0.56, 0.46], [0.10, -0.50], [0.10, 0.50], [0.64, -0.44], [0.64, 0.44], [1.18, -0.52, true, "γ"], [1.18, 0.52, true, "γ"]],
-        edges: [[0, 2, "photon", 0], [1, 3, "photon", 0], [2, 3, "fermion", 0.14], [2, 4, "fermion", -0.10], [5, 3, "fermion", -0.10], [4, 7, "fermion", 0.08], [6, 5, "fermion", 0.08], [4, 6, "gluon", -0.22], [5, 7, "gluon", 0.22], [6, 8, "photon", 0], [7, 9, "photon", 0]],
-        cuts: [[[0.36, -0.78], [0.36, 0.78]], [[-0.22, -0.78], [0.42, 0.78]]],
-      },
-      kite: {
-        name: "2L kite", order: "2L",
-        nodes: [[-1.10, 0, true, "γ"], [-0.54, 0], [0, -0.52], [0, 0.52], [0.54, 0], [1.10, 0, true, "γ"]],
-        edges: [[0, 1, "photon", 0], [1, 2, "fermion", -0.24], [2, 4, "fermion", -0.24], [4, 3, "fermion", -0.24], [3, 1, "fermion", -0.24], [2, 3, "photon", 0.22], [4, 5, "photon", 0]],
-        cuts: [[[-0.28, -0.78], [0.28, 0.78]], [[0, -0.78], [0, 0.78]]],
-      },
-      box1L: {
-        name: "γγ → γγ", order: "1L",
-        nodes: [[-1.12, -0.58, true, "γ"], [-1.12, 0.58, true, "γ"], [-0.48, -0.48], [-0.48, 0.48], [0.48, -0.48], [0.48, 0.48], [1.12, -0.58, true, "γ"], [1.12, 0.58, true, "γ"]],
-        edges: [[0, 2, "photon", 0], [1, 3, "photon", 0], [2, 4, "fermion", -0.14], [4, 5, "fermion", -0.14], [5, 3, "fermion", -0.14], [3, 2, "fermion", -0.14], [4, 6, "photon", 0], [5, 7, "photon", 0]],
-        cuts: [[[0, -0.82], [0, 0.82]], [[-0.62, -0.62], [0.62, 0.62]]],
-      },
-      ggH: {
-        name: "gg → H", order: "1L",
-        nodes: [[-1.08, -0.60, true, "g"], [-1.08, 0.60, true, "g"], [-0.40, -0.52], [-0.40, 0.52], [0.48, 0], [1.08, 0, true, "H"]],
-        edges: [[0, 2, "gluon", 0], [1, 3, "gluon", 0], [2, 3, "fermion", 0.16], [3, 4, "fermion", 0.18], [4, 2, "fermion", 0.18], [4, 5, "higgs", 0]],
-        cuts: [[[0, -0.80], [0, 0.80]]],
-      },
-      ttBox: {
-        name: "q q̄ → t t̄", order: "1L",
-        nodes: [[-1.12, -0.54, true, "q"], [-1.12, 0.54, true, "q̄"], [-0.46, -0.46], [-0.46, 0.46], [0.46, -0.46], [0.46, 0.46], [1.12, -0.54, true, "t"], [1.12, 0.54, true, "t̄"]],
-        edges: [[0, 2, "fermion", 0], [3, 1, "fermion", 0], [2, 3, "fermion", 0.14], [2, 4, "gluon", -0.12], [3, 5, "gluon", 0.12], [4, 5, "fermion", -0.14], [4, 6, "fermion", 0], [7, 5, "fermion", 0]],
-        cuts: [[[0, -0.80], [0, 0.80]]],
-      },
-      doubleBubble: {
-        name: "2L double bubble", order: "2L",
-        nodes: [[-1.18, 0, true, "g"], [-0.68, 0], [0, 0], [0.68, 0], [1.18, 0, true, "g"]],
-        edges: [[0, 1, "gluon", 0], [1, 2, "fermion", -0.50], [2, 1, "fermion", -0.50], [2, 3, "fermion", -0.50], [3, 2, "fermion", -0.50], [3, 4, "gluon", 0]],
-        cuts: [[[-0.34, -0.72], [-0.34, 0.72]], [[0.34, -0.72], [0.34, 0.72]]],
-      },
-    };
+    // Linnest's cut alphabet in layout units (crates/linnest/src/overlays.rs),
+    // for a freehand cut drawn before the kernel can: the cut line's overhang
+    // past its outermost gaps, and the hoist, fly and scale of its flag.
+    const CUT = { overhang: 1.15, hoist: 5.8 / 13.5, fly: 5.0 / 13.5, flag: 0.88 };
+    // A sliced diagram relaxes with longer springs on its cut propagators, a
+    // few solver steps per animation frame; without the kernel it cleaves.
+    // Healing relaxes it without them and blends into its first layout over
+    // `heal` frames, since a continued solve rests a little wider.
+    const RELAX = { spring: "1.55", iterations: 5, frames: 40, heal: 28 };
+    const CLEAVE = 4.6;
+    // A cut diagram moves at most this close to the stage's edges, so its cut
+    // line and flag stay in view; it moves back once healed.
+    const CUT_MARGIN = 8;
+    // A click this soon after a pointer went down, up or away on the stage
+    // ends that gesture, which already cut.
+    const POINTER_CLICK_MS = 1000;
+    const SVG_NS = "http://www.w3.org/2000/svg";
 
     const MASTER_LIST = [
       { key: "bubble", scale: 44, layer: 0 },
@@ -1663,6 +1503,289 @@
       { key: "hgg", scale: 48, layer: 0 },
     ];
 
+    const f1 = (value) => value.toFixed(1);
+    const unit = ([x, y]) => {
+      const length = Math.hypot(x, y) || 1;
+      return [x / length, y / length];
+    };
+
+    // Linnest path data as segments with absolute points: the kernel writes
+    // absolute M, L, Q, C and Z, the bundle relative l, q, c and z after each M.
+    const ARITY = { M: 2, L: 2, Q: 4, C: 6 };
+    const segments = (d) => {
+      const tokens = d.match(/[MLQCZ]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || [];
+      const out = [];
+      let index = 0, command = "", relative = false, x = 0, y = 0, startX = 0, startY = 0;
+      while (index < tokens.length) {
+        const token = tokens[index];
+        if (/^[a-z]$/i.test(token)) {
+          command = token.toUpperCase();
+          relative = token !== command;
+          index += 1;
+          if (command === "Z") {
+            out.push(["Z", []]);
+            x = startX; y = startY;
+          }
+          continue;
+        }
+        const arity = ARITY[command];
+        if (!arity) { index += 1; continue; }
+        if (index + arity > tokens.length) break;
+        const points = [];
+        for (let k = 0; k < arity; k += 2) {
+          const px = Number(tokens[index + k]), py = Number(tokens[index + k + 1]);
+          points.push(relative ? [x + px, y + py] : [px, py]);
+        }
+        index += arity;
+        [x, y] = points[points.length - 1];
+        out.push([command, points]);
+        // Coordinates repeated after a move continue it as lines.
+        if (command === "M") { startX = x; startY = y; command = "L"; }
+      }
+      return out;
+    };
+    // The subpaths of segments; a move to where the last one ends continues it.
+    const subpaths = (segs) => {
+      const pieces = [];
+      let end = null;
+      for (const segment of segs) {
+        const [command, points] = segment;
+        const at = points[points.length - 1];
+        if (command !== "M" || !end || Math.hypot(at[0] - end[0], at[1] - end[1]) > 1e-3) {
+          if (command === "M" || !pieces.length) pieces.push([]);
+          pieces[pieces.length - 1].push(segment);
+        }
+        if (at) end = at;
+      }
+      return pieces;
+    };
+    // Points along segments, with every curve flattened.
+    const flatten = (segs) => {
+      const points = [];
+      const push = ([px, py]) => {
+        const last = points[points.length - 1];
+        if (!last || Math.abs(last[0] - px) > 1e-6 || Math.abs(last[1] - py) > 1e-6) points.push([px, py]);
+      };
+      let start = [0, 0];
+      for (const [command, controls] of segs) {
+        const from = points[points.length - 1] ?? start;
+        if (command === "M") start = controls[0];
+        if (command === "Z") {
+          push(start);
+        } else if (command === "Q" || command === "C") {
+          const [x, y] = from;
+          const [a, b, e = b] = controls;
+          for (let k = 1; k <= 10; k += 1) {
+            const t = k / 10, m = 1 - t;
+            const w = command === "Q" ? [m * m, 2 * m * t, 0, t * t] : [m * m * m, 3 * m * m * t, 3 * m * t * t, t * t * t];
+            push([
+              w[0] * x + w[1] * a[0] + w[2] * b[0] + w[3] * e[0],
+              w[0] * y + w[1] * a[1] + w[2] * b[1] + w[3] * e[1],
+            ]);
+          }
+        } else {
+          push(controls[0]);
+        }
+      }
+      return points;
+    };
+    // Affine maps [a, b, c, d, e, f] take (x, y) to (a x + c y + e, b x + d y + f);
+    // they carry Bézier segments exactly.
+    const apply = (m, [x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+    const compose = (m, n) => [
+      m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1],
+      m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
+      m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5],
+    ];
+    const translate = ([x, y]) => [1, 0, 0, 1, x, y];
+    // Moves `a` by `da` and `b` by `db`, and everything else as its projection
+    // on the chord between them, so a stroke stretches along with its ends.
+    const stretch = (a, b, da, db) => {
+      const ux = b[0] - a[0], uy = b[1] - a[1], n = ux * ux + uy * uy;
+      if (n < 1e-12) return translate(da);
+      const gx = ux / n, gy = uy / n, wx = db[0] - da[0], wy = db[1] - da[1];
+      const at = gx * a[0] + gy * a[1];
+      return [1 + wx * gx, wy * gx, wx * gy, 1 + wy * gy, da[0] - wx * at, da[1] - wy * at];
+    };
+    const mapSegments = (segs, m) => segs.map(([command, points]) => [command, points.map((point) => apply(m, point))]);
+    const pathD = (segs) => segs.map(([command, points]) => command + points.map(([x, y]) => `${f1(x)} ${f1(y)}`).join(" ")).join("");
+
+    // Cumulative arc lengths of a polyline.
+    const arcs = (points) => {
+      const lengths = [0];
+      for (let i = 1; i < points.length; i += 1) {
+        lengths.push(lengths[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+      }
+      return lengths;
+    };
+    const pointAt = (points, lengths, s) => {
+      const total = lengths[lengths.length - 1];
+      if (points.length < 2 || !(total > 0)) return [points[0][0], points[0][1]];
+      const at = Math.max(0, Math.min(total, s));
+      let low = 0, high = lengths.length - 1;
+      while (high - low > 1) {
+        const mid = (low + high) >> 1;
+        if (lengths[mid] <= at) low = mid;
+        else high = mid;
+      }
+      const t = (at - lengths[low]) / (lengths[high] - lengths[low] || 1);
+      return [points[low][0] + (points[high][0] - points[low][0]) * t, points[low][1] + (points[high][1] - points[low][1]) * t];
+    };
+
+    const lineD = (points) => points.map(([x, y], i) => `${i ? "L" : "M"}${f1(x)} ${f1(y)}`).join("");
+    // A smooth curve through `points`, as cubic Bézier pieces.
+    const curveD = (points) => {
+      let d = `M${f1(points[0][0])} ${f1(points[0][1])}`;
+      for (let i = 0; i + 1 < points.length; i += 1) {
+        const p0 = points[Math.max(0, i - 1)], p1 = points[i], p2 = points[i + 1];
+        const p3 = points[Math.min(points.length - 1, i + 2)];
+        d += `C${f1(p1[0] + (p2[0] - p0[0]) / 6)} ${f1(p1[1] + (p2[1] - p0[1]) / 6)} `
+          + `${f1(p2[0] - (p3[0] - p1[0]) / 6)} ${f1(p2[1] - (p3[1] - p1[1]) / 6)} ${f1(p2[0])} ${f1(p2[1])}`;
+      }
+      return d;
+    };
+    // Centroid and principal direction of `points`, pointing up the page; a
+    // single point runs across `tangent`.
+    const principal = (points, tangent) => {
+      const n = points.length;
+      const cx = points.reduce((sum, p) => sum + p[0], 0) / n;
+      const cy = points.reduce((sum, p) => sum + p[1], 0) / n;
+      let axis = [-tangent[1], tangent[0]];
+      if (n > 1) {
+        let sxx = 0, syy = 0, sxy = 0;
+        for (const [x, y] of points) {
+          sxx += (x - cx) ** 2; syy += (y - cy) ** 2; sxy += (x - cx) * (y - cy);
+        }
+        const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+        axis = [Math.cos(angle), Math.sin(angle)];
+      }
+      if (axis[1] > 1e-6 || (Math.abs(axis[1]) <= 1e-6 && axis[0] < 0)) axis = [-axis[0], -axis[1]];
+      return [[cx, cy], axis];
+    };
+    // Where segment (x1, y1)-(x2, y2) crosses (x3, y3)-(x4, y4), as a fraction of
+    // the second one.
+    const crossing = (x1, y1, x2, y2, x3, y3, x4, y4) => {
+      const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+      if (Math.abs(den) < 1e-9) return null;
+      const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den;
+      const u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / den;
+      return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? u : null;
+    };
+
+    // Linnest's drawing of a graph, in layout units: each edge as its pieces,
+    // two around the gap where a cut splits it, with its flow arrow; and the
+    // marks of its cut, the dashed curve and the flag toward the final state.
+    const strokeArt = (d, head) => ({ pieces: subpaths(segments(d)), head: head ? segments(head) : null });
+    const marksArt = (curve, flag) => (curve ? { curve: segments(curve), flag: flag ? segments(flag) : null } : null);
+    // A kernel frame as a layout: positions, centre lines and drawing.
+    const frameLayout = (frame) => {
+      const curve = frame.over.find((shape) => shape.fill === "none");
+      const flag = frame.over.find((shape) => shape.fill !== "none");
+      return {
+        nodes: frame.nodes,
+        anchors: frame.edges,
+        paths: frame.paths.map((path) => flatten(segments(path.hit ?? path.d))),
+        art: {
+          edges: frame.paths.map((path) => strokeArt(path.d, path.head)),
+          marks: marksArt(curve?.d, flag?.d),
+        },
+      };
+    };
+
+    // One bundle entry with what drawing and cutting it needs: the side each
+    // path starts on, the vertices of the incoming and outgoing legs, Linnest's
+    // strokes whole and split, and the canonical cuts with their marks.
+    const prepare = (entry) => {
+      const [cx, cy, scale] = entry.frame;
+      const paths = entry.edges.map((edge) => flatten(segments(edge.path)));
+      const near = (point, node) => Math.hypot(point[0] - entry.nodes[node][0], point[1] - entry.nodes[node][1]);
+      const edges = entry.edges.map((edge, index) => {
+        const points = paths[index];
+        const first = points[0], last = points[points.length - 1];
+        const internal = edge.source != null && edge.sink != null;
+        const vertex = edge.source ?? edge.sink;
+        // Whether the path runs along the DOT orientation: source to sink, or
+        // from the free end into the vertex of an incoming leg.
+        const forward = internal
+          ? near(first, edge.source) <= near(first, edge.sink)
+          : (near(first, vertex) <= near(last, vertex)) === (edge.source != null);
+        return { ...edge, internal, vertex, forward };
+      });
+      const legVertices = (incoming) => [...new Set(edges
+        .filter((edge) => !edge.internal && (edge.sink != null) === incoming)
+        .map((edge) => edge.vertex))];
+      const anchors = entry.edges.map((edge) => edge.anchor);
+      const cuts = entry.cuts.map((cut) => ({
+        edges: cut.edges,
+        marks: marksArt(cut.curve, cut.flag),
+        // The opening cut, relaxed apart as the kernel would.
+        relaxed: cut.relaxed && {
+          nodes: cut.relaxed.nodes,
+          anchors: cut.relaxed.anchors,
+          paths: cut.relaxed.edges.map((edge) => flatten(segments(edge.path))),
+          art: {
+            edges: cut.relaxed.edges.map((edge) => strokeArt(edge.d ?? edge.path, edge.head)),
+            marks: marksArt(cut.relaxed.curve, cut.relaxed.flag),
+          },
+        },
+      }));
+      const local = ([x, y]) => [(x - cx) * scale, (cy - y) * scale];
+      const markPoints = (marks) => (marks ? [...flatten(marks.curve), ...(marks.flag ? flatten(marks.flag) : [])] : []);
+      return {
+        ...entry,
+        edges,
+        cuts,
+        // Where the canonical cuts reach, at rest or relaxed: their lines run
+        // past the graph, and their flags further.
+        cutPoints: cuts.flatMap((cut) => [...markPoints(cut.marks), ...markPoints(cut.relaxed?.art.marks)]).map(local),
+        incoming: legVertices(true),
+        outgoing: legVertices(false),
+        // At rest, the drawing depends on the cut: see `restArt`.
+        layout: { nodes: entry.nodes, anchors, paths, art: null },
+        strokes: entry.edges.map((edge) => ({
+          whole: strokeArt(edge.d ?? edge.path, edge.head),
+          split: edge.split && { pieces: edge.split.map(segments), head: edge.splitHead ? segments(edge.splitHead) : null },
+        })),
+        localPoints: [...entry.nodes, ...anchors].map(([x, y]) => [(x - cx) * scale, (cy - y) * scale]),
+      };
+    };
+
+    // The drawing at rest: split where `cut` crosses, with the marks of the
+    // canonical cut it is, if any.
+    const restArt = (spec, cut) => {
+      const edges = spec.strokes.map((stroke, index) => (cut?.edges.has(index) && stroke.split) || stroke.whole);
+      const canonical = cut && spec.cuts.find((candidate) => candidate.edges.length === cut.edges.size
+        && candidate.edges.every((index) => cut.edges.has(index)));
+      return { edges, marks: canonical?.marks ?? null };
+    };
+
+    // The vertices the incoming legs still reach without the `cut` edges, and
+    // whether the outgoing legs all lie beyond them.
+    const separation = (spec, cut) => {
+      const neighbors = spec.nodes.map(() => []);
+      spec.edges.forEach((edge, index) => {
+        if (!edge.internal || cut.has(index)) return;
+        neighbors[edge.source].push(edge.sink);
+        neighbors[edge.sink].push(edge.source);
+      });
+      const initial = new Set();
+      const stack = [...spec.incoming];
+      while (stack.length) {
+        const vertex = stack.pop();
+        if (initial.has(vertex)) continue;
+        initial.add(vertex);
+        stack.push(...neighbors[vertex]);
+      }
+      const separating = spec.incoming.length > 0 && spec.outgoing.length > 0
+        && !spec.outgoing.some((vertex) => initial.has(vertex));
+      return { separating, initial };
+    };
+
+    let specs = null;
+    const adoptBundle = (bundle) => {
+      if (Array.isArray(bundle?.graphs)) specs = new Map(bundle.graphs.map((entry) => [entry.key, prepare(entry)]));
+    };
+
     const mulberry32 = (seed) => {
       let a = seed >>> 0;
       return () => {
@@ -1673,15 +1796,15 @@
       };
     };
 
-    const graphHalfExtents = (key, scale, rotDeg) => {
+    // Half extents of a graph's vertices and edge handles on the page, and
+    // with `cuts` of its canonical cut lines and flags too.
+    const graphHalfExtents = (spec, scale, rotDeg, cuts = false) => {
       const rad = (rotDeg * Math.PI) / 180;
       const ca = Math.cos(rad), sa = Math.sin(rad);
       let mx = 0, my = 0;
-      for (const [lx, ly] of SPECS[key].nodes) {
-        const wx = Math.abs(lx * ca - ly * sa) * scale;
-        const wy = Math.abs(lx * sa + ly * ca) * scale;
-        if (wx > mx) mx = wx;
-        if (wy > my) my = wy;
+      for (const [lx, ly] of cuts ? [...spec.localPoints, ...spec.cutPoints] : spec.localPoints) {
+        mx = Math.max(mx, Math.abs(lx * ca - ly * sa) * scale);
+        my = Math.max(my, Math.abs(lx * sa + ly * ca) * scale);
       }
       return [mx + 6, my + 6];
     };
@@ -1753,7 +1876,11 @@
       lastLineRects = excl;
       const areaT = isMobile ? 0 : Math.max(0, Math.min(1, (W * H - 900 * 440) / (1312 * 560 - 900 * 440)));
       const extraCount = isMobile ? 0 : Math.round(areaT * EXTRA_POOL.length);
-      const list = extraCount ? [...EXTRA_POOL.slice(0, extraCount), ...MASTER_LIST] : MASTER_LIST;
+      // `slot` names an entry across rebuilds, whichever extras the area adds.
+      const list = [
+        ...EXTRA_POOL.slice(0, extraCount).map((raw, i) => ({ ...raw, slot: `extra${i}` })),
+        ...MASTER_LIST.map((raw, i) => ({ ...raw, slot: `master${i}` })),
+      ].filter((raw) => specs.has(raw.key));
       const sizeNorm = isMobile
         ? Math.min(1.0, W / 420)
         : Math.max(0.92, Math.min(1.38, Math.sqrt((W * H) / (860 * 420))));
@@ -1826,10 +1953,13 @@
         const isHero = i === heroIdx;
         const rot = isHero ? (rand() - 0.5) * 24 : (rand() - 0.5) * 62;
         const scaled = raw.scale * scaleBoost * sizeNorm;
-        const [hx, hy] = graphHalfExtents(raw.key, scaled, rot);
+        const [hx, hy] = graphHalfExtents(specs.get(raw.key), scaled, rot);
+        // The stage keeps room for the cut lines and flags of the hero, which
+        // opens cut; any other diagram moves into view once it is cut.
+        const [kx, ky] = graphHalfExtents(specs.get(raw.key), scaled, rot, true);
         return {
           ...raw, effScale: scaled, op: layerOp[raw.layer],
-          cx: pts[i][0], cy: pts[i][1], rot, hx, hy, isHero,
+          cx: pts[i][0], cy: pts[i][1], rot, hx, hy, kx, ky, isHero,
         };
       });
 
@@ -1875,10 +2005,10 @@
               }
             }
           }
-          const padL = a.isHero ? a.hx + 14 : a.hx * (isMobile ? 0.78 : 0.65);
-          const padR = a.isHero ? a.hx + 16 : a.hx * edgeBleedR;
-          const padT = a.isHero ? a.hy + 14 : a.hy * (isMobile ? 0.72 : 0.54);
-          const padB = a.isHero ? a.hy + 34 : a.hy * (isMobile ? 0.72 : 0.60) + (isMobile ? 18 : 16);
+          const padL = a.isHero ? Math.max(a.hx + 14, a.kx + CUT_MARGIN) : a.hx * (isMobile ? 0.78 : 0.65);
+          const padR = a.isHero ? Math.max(a.hx + 16, a.kx + CUT_MARGIN) : a.hx * edgeBleedR;
+          const padT = a.isHero ? Math.max(a.hy + 14, a.ky + CUT_MARGIN) : a.hy * (isMobile ? 0.72 : 0.54);
+          const padB = a.isHero ? Math.max(a.hy + 34, a.ky + CUT_MARGIN) : a.hy * (isMobile ? 0.72 : 0.60) + (isMobile ? 18 : 16);
           const minX = isMobile ? padL : (a.isHero ? copyRight + a.hx + 10 : padL);
           const maxX = W - padR;
           const minY = padT;
@@ -1896,29 +2026,6 @@
       return items;
     };
 
-    const segIntersect = (x1, y1, x2, y2, x3, y3, x4, y4) => {
-      const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
-      if (Math.abs(den) < 1e-6) return null;
-      const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den;
-      const u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / den;
-      return (t >= 0 && t <= 1 && u >= 0 && u <= 1)
-        ? { x: x1 + t * (x2 - x1), y: y1 + t * (y2 - y1) }
-        : null;
-    };
-    const curveSegIntersect = (x1, y1, x2, y2, ax, ay, bx, by, bend) => {
-      const pts = sampleCurve(ax, ay, bx, by, bend, 14);
-      for (let i = 0; i < pts.length - 1; i += 1) {
-        const hit = segIntersect(x1, y1, x2, y2, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
-        if (hit) return hit;
-      }
-      return null;
-    };
-    const localToWorld = (cfg, lx, ly) => {
-      const rad = (cfg.rot * Math.PI) / 180;
-      const ca = Math.cos(rad), sa = Math.sin(rad);
-      return [(lx * ca - ly * sa) * cfg.effScale + cfg.cx, (lx * sa + ly * ca) * cfg.effScale + cfg.cy];
-    };
-
     let scatterSeed = 23;
     let viewW = 1000, viewH = 460;
     let graphs = [];
@@ -1928,63 +2035,645 @@
     let hoveredIdx = -1;
     let animRaf = null;
     let lastSizeKey = "";
+    let kernel = null;
+    let kernelRequested = false;
+    // The diagram with keyboard focus, and the one that Tab reaches in the pile.
+    let focusedG = null;
+    let rovingG = null;
+    // The stage's layers: the copy's mask, the diagrams, and the blade.
+    let defsLayer = null, pileLayer = null, bladeLayer = null;
+    let pileOrder = "";
+    // When a pointer last went down, up or away on the stage.
+    let lastPointer = -Infinity;
 
-    const testCut = (g, x1, y1, x2, y2) => {
-      const hits = [], cutSet = new Set();
-      g.edges.forEach((e, idx) => {
-        const a = g.nodes[e.a], b = g.nodes[e.b];
-        if (a.ext || b.ext) return;
-        const pt = curveSegIntersect(x1, y1, x2, y2, a.x, a.y, b.x, b.y, e.bend);
-        if (pt) { cutSet.add(idx); hits.push(pt); }
+    // Where a diagram sits on the page: its placement, moved to keep its cut
+    // in view.
+    const centerOf = (g) => [g.cfg.cx + g.nudge[0], g.cfg.cy + g.nudge[1]];
+    // Layout units of a graph's drawing to page pixels and back, for shifts.
+    const toWorld = (g, [x, y]) => {
+      const [cx, cy, scale] = g.spec.frame;
+      const [px, py] = centerOf(g);
+      const lx = (x - cx) * scale, ly = (cy - y) * scale;
+      return [(lx * g.ca - ly * g.sa) * g.cfg.effScale + px, (lx * g.sa + ly * g.ca) * g.cfg.effScale + py];
+    };
+    const toLayoutShift = (g, [dx, dy]) => {
+      const scale = g.spec.frame[2] * g.cfg.effScale;
+      return [(dx * g.ca + dy * g.sa) / scale, (dx * g.sa - dy * g.ca) / scale];
+    };
+    // `toWorld` as an affine map, which carries Linnest's curves exactly.
+    const pageMap = (g) => {
+      const [cx, cy, scale] = g.spec.frame;
+      const [px, py] = centerOf(g);
+      const k = scale * g.cfg.effScale;
+      return [
+        k * g.ca, k * g.sa, k * g.sa, -k * g.ca,
+        px - k * (g.ca * cx + g.sa * cy), py - k * (g.sa * cx - g.ca * cy),
+      ];
+    };
+    const IDENTITY = [1, 0, 0, 1, 0, 0];
+
+    // Per-vertex page offsets of a rigid cleave, if one shows.
+    const cleaveShifts = (g) => {
+      if (!g.rigid || g.cleave < 0.05) return null;
+      const [nx, ny] = g.rigid.normal;
+      return g.rigid.side.map((side) => [nx * side * g.cleave, ny * side * g.cleave]);
+    };
+    // The shifts at the start and end of edge `index`'s path.
+    const endShifts = (g, index, shift) => {
+      const edge = g.spec.edges[index];
+      if (!edge.internal) return [shift[edge.vertex], shift[edge.vertex]];
+      return edge.forward ? [shift[edge.source], shift[edge.sink]] : [shift[edge.sink], shift[edge.source]];
+    };
+    // Moves a path with its vertices, blending along it from one end's shift to
+    // the other's.
+    const shiftPath = (points, [from, to]) => {
+      const lengths = arcs(points), total = lengths[lengths.length - 1] || 1;
+      return points.map(([x, y], i) => {
+        const w = lengths[i] / total;
+        return [x + from[0] + (to[0] - from[0]) * w, y + from[1] + (to[1] - from[1]) * w];
       });
-      return { cutSet, hits };
+    };
+    // The ends of edge `index` in `layout`, in the order its path runs: its
+    // vertices, or the vertex and the free tip of a leg.
+    const ends = (spec, layout, index) => {
+      const edge = spec.edges[index];
+      if (!edge.internal) {
+        const vertex = layout.nodes[edge.vertex], tip = layout.anchors[index];
+        return edge.forward === (edge.source != null) ? [vertex, tip] : [tip, vertex];
+      }
+      const [from, to] = edge.forward ? [edge.source, edge.sink] : [edge.sink, edge.source];
+      return [layout.nodes[from], layout.nodes[to]];
+    };
+    // Maps that move an edge's pieces with its ends: a whole stroke stretches
+    // between them, and each half of a split one goes with its own end.
+    const pieceMaps = (pieces, [a, b], [da, db]) => (pieces.length > 1
+      ? [translate(da), translate(db)]
+      : [stretch(a, b, da, db)]);
+
+    // Page geometry of a graph: its vertices, and the centre line of each edge,
+    // which a blade crosses.
+    const geometry = (g) => {
+      const shift = cleaveShifts(g);
+      const nodes = g.layout.nodes.map((point, vertex) => {
+        const [x, y] = toWorld(g, point);
+        return shift ? [x + shift[vertex][0], y + shift[vertex][1]] : [x, y];
+      });
+      const edges = g.layout.paths.map((path, index) => {
+        const points = path.map((point) => toWorld(g, point));
+        return shift ? shiftPath(points, endShifts(g, index, shift)) : points;
+      });
+      return { nodes, edges };
     };
 
-    const startAnim = () => {
-      if (animRaf) return;
-      const tick = () => {
-        let active = false;
-        for (const g of graphs) {
-          const diff = g.cleaveTarget - g.cleave;
-          if (Math.abs(diff) > 0.06) { g.cleave += diff * 0.22; active = true; }
-          else g.cleave = g.cleaveTarget;
-        }
-        renderAll();
-        if (active) animRaf = requestAnimationFrame(tick);
-        else animRaf = null;
+    // Linnest's drawing of the graph's geometry, in layout units, with a map
+    // for each piece of each edge: the kernel's frame or the bundle's, as drawn,
+    // or during a heal the uncut drawing it started from, else the one at rest,
+    // stretched onto the blend.
+    const artOf = (g) => {
+      const fixed = (art) => ({ ...art, edges: art.edges.map((edge) => ({ ...edge, maps: edge.pieces.map(() => IDENTITY) })) });
+      if (g.layout.art) return fixed(g.layout.art);
+      if (g.layout === g.spec.layout) return fixed(restArt(g.spec, g.cut));
+      const whole = g.healing?.from?.art?.edges.every((edge) => edge.pieces.length === 1);
+      const from = whole ? g.healing.from : g.spec.layout;
+      const art = from.art ?? restArt(g.spec, null);
+      return {
+        marks: null,
+        edges: art.edges.map((edge, index) => {
+          const [a, b] = ends(g.spec, from, index);
+          const [toA, toB] = ends(g.spec, g.layout, index);
+          const moves = [[toA[0] - a[0], toA[1] - a[1]], [toB[0] - b[0], toB[1] - b[1]]];
+          return { ...edge, maps: pieceMaps(edge.pieces, [a, b], moves) };
+        }),
       };
-      animRaf = requestAnimationFrame(tick);
     };
 
-    const applyCut = (g, x1, y1, x2, y2, instant = false) => {
-      const { cutSet, hits } = testCut(g, x1, y1, x2, y2);
-      if (!cutSet.size) return 0;
-      const dx = x2 - x1, dy = y2 - y1;
-      const len = Math.hypot(dx, dy) || 1;
-      const ux = dx / len, uy = dy / len;
-      const projs = hits.map((h) => (h.x - x1) * ux + (h.y - y1) * uy);
-      const pad = Math.min(18, g.cfg.effScale * 0.30);
-      const pMin = Math.min(...projs) - pad, pMax = Math.max(...projs) + pad;
-      g.cutLine = [x1 + ux * pMin, y1 + uy * pMin, x1 + ux * pMax, y1 + uy * pMax];
-      g.cutEdges = cutSet;
-      g.hits = hits;
-      g.cleaveTarget = 4.6;
-      if (instant) g.cleave = 4.6;
-      else startAnim();
-      return cutSet.size;
+    // Where the halves of a split edge face each other: the middle of the gap,
+    // and the direction across it.
+    const gapOf = (halves) => {
+      const tips = halves.map((segs) => [segs[0][1][0], segs[segs.length - 1][1].at(-1)]);
+      let best = null;
+      for (const a of tips[0]) {
+        for (const b of tips[1]) {
+          const width = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (!best || width < best.width) best = { width, a, b };
+        }
+      }
+      const { a, b } = best;
+      return { at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], tangent: unit([b[0] - a[0], b[1] - a[1]]) };
+    };
+
+    // A dashed cut line through the gaps, past them by Linnest's overhang, with
+    // a flag at its upper end toward the final state when the cut separates the
+    // states: the marks of a freehand cut that the kernel has not drawn yet.
+    const cutMarks = (g, gaps, nodes, initial, separating) => {
+      const [origin, axis] = principal(gaps.map((gap) => gap.at), gaps[0].tangent);
+      const sorted = gaps.map((gap) => gap.at).sort((a, b) =>
+        ((a[0] - origin[0]) * axis[0] + (a[1] - origin[1]) * axis[1])
+        - ((b[0] - origin[0]) * axis[0] + (b[1] - origin[1]) * axis[1]));
+      const unitPx = g.spec.frame[2] * g.cfg.effScale;
+      const over = Math.max(8, CUT.overhang * unitPx);
+      const last = sorted.length - 1;
+      const startDir = last ? unit([sorted[1][0] - sorted[0][0], sorted[1][1] - sorted[0][1]]) : axis;
+      const endDir = last ? unit([sorted[last][0] - sorted[last - 1][0], sorted[last][1] - sorted[last - 1][1]]) : axis;
+      const start = [sorted[0][0] - startDir[0] * over, sorted[0][1] - startDir[1] * over];
+      const end = [sorted[last][0] + endDir[0] * over, sorted[last][1] + endDir[1] * over];
+      let flag = "";
+      const finals = nodes.filter((_, vertex) => !initial.has(vertex));
+      if (separating && finals.length) {
+        const hoist = Math.max(4.5, CUT.hoist * CUT.flag * unitPx);
+        const fly = Math.max(3.8, CUT.fly * CUT.flag * unitPx);
+        const fx = finals.reduce((sum, p) => sum + p[0], 0) / finals.length;
+        const fy = finals.reduce((sum, p) => sum + p[1], 0) / finals.length;
+        let [nx, ny] = [-endDir[1], endDir[0]];
+        if ((fx - end[0]) * nx + (fy - end[1]) * ny < 0) [nx, ny] = [-nx, -ny];
+        flag = `${lineD([
+          end,
+          [end[0] - endDir[0] * hoist, end[1] - endDir[1] * hoist],
+          [end[0] - endDir[0] * hoist * 0.5 + nx * fly, end[1] - endDir[1] * hoist * 0.5 + ny * fly],
+        ])}Z`;
+      }
+      return { curve: curveD([start, ...sorted, end]), flag, start };
+    };
+
+    const cutTitle = (g) => (g.cut.separating ? `${g.cut.edges.size}-body cut` : `Cut (${g.cut.edges.size})`);
+
+    // Cached page drawing of a graph; it changes only with its geometry. Every
+    // stroke is Linnest's, through affine maps: onto the page, and apart along
+    // a rigid cleave.
+    const drawing = (g) => {
+      const key = `${g.version}:${g.cleave.toFixed(2)}:${g.nudge.map(f1).join(",")}`;
+      if (g.drawn?.key === key) return g.drawn;
+      const geom = geometry(g);
+      const art = artOf(g);
+      const page = pageMap(g);
+      const shift = cleaveShifts(g)?.map((offset) => toLayoutShift(g, offset));
+      const gaps = new Map();
+      const edges = art.edges.map((edge, index) => {
+        const cleave = shift
+          ? pieceMaps(edge.pieces, ends(g.spec, g.layout, index), endShifts(g, index, shift))
+          : edge.pieces.map(() => IDENTITY);
+        const maps = edge.maps.map((base, k) => compose(page, compose(cleave[k], base)));
+        const pieces = edge.pieces.map((segs, k) => mapSegments(segs, maps[k]));
+        if (pieces.length > 1) gaps.set(index, gapOf(pieces));
+        return {
+          ds: pieces.map(pathD),
+          split: pieces.length > 1,
+          // A split edge carries its arrow on its first half, as Linnest draws it.
+          arrow: edge.head ? pathD(mapSegments(edge.head, maps[0])) : "",
+        };
+      });
+      let cut = null;
+      if (!g.cut) {
+        // Healing: the marks go at once, the strokes close as the layout does.
+      } else if (art.marks) {
+        const curve = mapSegments(art.marks.curve, page);
+        const flag = art.marks.flag ? pathD(mapSegments(art.marks.flag, page)) : "";
+        cut = { curve: pathD(curve), flag, start: curve[0][1][0] };
+      } else if (g.cut) {
+        const cutGaps = [...g.cut.edges].map((index) => gaps.get(index)).filter(Boolean);
+        if (cutGaps.length) cut = cutMarks(g, cutGaps, geom.nodes, g.cut.initial, g.cut.separating);
+      }
+      if (cut) cut.box = bounds([...flatten(segments(cut.curve)), ...flatten(segments(cut.flag))]);
+      const box = bounds([...geom.nodes, ...geom.edges.flat()], cut?.box);
+      g.drawn = { key, geom, edges, gaps, cut, box };
+      return g.drawn;
+    };
+
+    // The box `[x0, y0, x1, y1]` around `points` and the box `with`.
+    const bounds = (points, within = null) => points.reduce(
+      ([x0, y0, x1, y1], [x, y]) => [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)],
+      within ?? [Infinity, Infinity, -Infinity, -Infinity],
+    );
+    // How far a diagram moves from its placement to keep the line and flag of
+    // its cut on the stage, `CUT_MARGIN` clear of every edge: none without a
+    // cut, and centred on a stage too small for them.
+    const nudgeFor = (g, cut) => {
+      if (!cut || !Number.isFinite(cut.box[0])) return [0, 0];
+      const fit = (low, high, size) => {
+        if (high - low > size - 2 * CUT_MARGIN) return (size - low - high) / 2;
+        if (low < CUT_MARGIN) return CUT_MARGIN - low;
+        if (high > size - CUT_MARGIN) return size - CUT_MARGIN - high;
+        return 0;
+      };
+      const [x0, y0, x1, y1] = cut.box;
+      return [fit(x0 - g.nudge[0], x1 - g.nudge[0], viewW), fit(y0 - g.nudge[1], y1 - g.nudge[1], viewH)];
+    };
+    // Along which axes the line or flag of a cut comes closer than
+    // `CUT_MARGIN` to an edge of the stage.
+    const offStage = (cut) => {
+      if (!cut || !Number.isFinite(cut.box[0])) return [false, false];
+      const [x0, y0, x1, y1] = cut.box;
+      return [[x0, x1, viewW], [y0, y1, viewH]]
+        .map(([low, high, size]) => low < CUT_MARGIN - 1e-6 || high > size - CUT_MARGIN + 1e-6);
+    };
+
+    // Propagators that a stroke crosses.
+    const hitEdges = (g, x1, y1, x2, y2) => {
+      const { geom } = drawing(g);
+      return new Set(g.spec.edges.flatMap((edge, index) => {
+        if (!edge.internal) return [];
+        const points = geom.edges[index];
+        const crossed = points.some((point, i) => i > 0
+          && crossing(x1, y1, x2, y2, points[i - 1][0], points[i - 1][1], point[0], point[1]) != null);
+        return crossed ? [index] : [];
+      }));
+    };
+
+    // The uncut geometry a rigid cleave displaces, and whether that geometry is
+    // already off the bundle's layout.
+    const restOf = (g) => (g.rigid
+      ? { layout: g.rigid.base, relaxed: g.rigid.relaxed }
+      : { layout: g.layout, relaxed: g.relaxed });
+    // Turn a shown cleave into geometry, so that what comes next starts there.
+    // The shift applies to the geometry the cleave started from, never to an
+    // already cleaved one, so baking twice moves nothing twice.
+    const bakeCleave = (g) => {
+      const shift = cleaveShifts(g);
+      if (shift) {
+        const layoutShift = shift.map((offset) => toLayoutShift(g, offset));
+        const { nodes, anchors, paths } = restOf(g).layout;
+        // Linnest's strokes go along, through the same maps as on the page; the
+        // cut's marks stay, as a cleave keeps the middle of every gap in place.
+        const art = artOf(g);
+        g.layout = {
+          art: {
+            marks: art.marks,
+            edges: art.edges.map((edge, index) => {
+              const cleave = pieceMaps(edge.pieces, ends(g.spec, g.layout, index), endShifts(g, index, layoutShift));
+              const maps = edge.maps.map((base, k) => compose(cleave[k], base));
+              return {
+                pieces: edge.pieces.map((segs, k) => mapSegments(segs, maps[k])),
+                head: edge.head && mapSegments(edge.head, maps[0]),
+              };
+            }),
+          },
+          nodes: nodes.map(([x, y], vertex) => [x + layoutShift[vertex][0], y + layoutShift[vertex][1]]),
+          anchors: anchors.map(([x, y], index) => {
+            const [from, to] = endShifts(g, index, layoutShift);
+            return [x + (from[0] + to[0]) / 2, y + (from[1] + to[1]) / 2];
+          }),
+          paths: paths.map((points, index) => shiftPath(points, endShifts(g, index, layoutShift))),
+        };
+        g.relaxed = true;
+      }
+      g.rigid = null;
+      g.cleave = 0;
+      g.cleaveTarget = 0;
+      g.version += 1;
+    };
+
+    const dropSession = (g) => {
+      if (!g.session) return;
+      try { kernel?.call("pg_drop", g.session.handle); } catch {}
+      g.session = null;
+    };
+    const loseKernel = (error) => {
+      console.warn("Hero diagrams: the Linnet kernel stopped, cuts cleave rigidly now.", error);
+      graphs.forEach(dropSession);
+      kernel = null;
+    };
+    // A solver frame becomes the geometry, or the layout a heal blends from.
+    const showFrame = (g, frame) => {
+      const layout = frameLayout(frame);
+      if (g.healing) {
+        g.healing.from = layout;
+        return;
+      }
+      g.layout = layout;
+      g.relaxed = true;
+      g.version += 1;
+    };
+    const resample = (points, count) => {
+      const lengths = arcs(points), total = lengths[lengths.length - 1];
+      return Array.from({ length: count }, (_, i) => pointAt(points, lengths, (total * i) / (count - 1)));
+    };
+    const blend = (a, b, w) => [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w];
+    const blendLayout = (a, b, w) => ({
+      nodes: a.nodes.map((point, i) => blend(point, b.nodes[i], w)),
+      anchors: a.anchors.map((point, i) => blend(point, b.anchors[i], w)),
+      paths: a.paths.map((path, i) => {
+        const count = Math.max(16, path.length, b.paths[i].length);
+        const rest = resample(b.paths[i], count);
+        return resample(path, count).map((point, k) => blend(point, rest[k], w));
+      }),
+    });
+    const stepSession = (g, iterations) => {
+      try {
+        const frame = kernel.request("pg_step", g.session.handle, iterations);
+        showFrame(g, frame);
+        g.session.frames += 1;
+        if (frame.done || g.session.frames >= RELAX.frames) dropSession(g);
+      } catch (error) {
+        loseKernel(error);
+      }
+    };
+    // Relax g from its current geometry with the Linnet kernel: apart along its
+    // cut, or back together without one. False if the kernel is not there.
+    const relax = (g) => {
+      if (!kernel) return false;
+      dropSession(g);
+      bakeCleave(g);
+      const request = {
+        dot: g.spec.dot,
+        solver: g.spec.solver,
+        start: { nodes: g.layout.nodes, edges: g.layout.anchors },
+      };
+      if (g.cut) {
+        request.edge_attributes = Object.fromEntries([...g.cut.edges]
+          .map((index) => [index, { cut: "R", "spring-length": RELAX.spring }]));
+      }
+      try {
+        const opened = kernel.open(request);
+        g.session = { handle: opened.handle, frames: 0 };
+        showFrame(g, opened.frame);
+      } catch (error) {
+        loseKernel(error);
+        return false;
+      }
+      if (reducedMotion.matches) {
+        while (g.session && kernel) stepSession(g, 60);
+      }
+      startAnim();
+      return true;
+    };
+
+    const cleaveRigidly = (g, instant) => {
+      const { geom, gaps: split } = drawing(g);
+      const gaps = [...g.cut.edges].map((index) => split.get(index)).filter(Boolean);
+      if (!gaps.length) return;
+      const [origin, axis] = principal(gaps.map((gap) => gap.at), gaps[0].tangent);
+      let normal = [-axis[1], axis[0]];
+      const across = ([x, y]) => (x - origin[0]) * normal[0] + (y - origin[1]) * normal[1];
+      let side;
+      if (g.cut.separating) {
+        const initial = geom.nodes.filter((_, vertex) => g.cut.initial.has(vertex));
+        const lean = initial.reduce((sum, point) => sum + across(point), 0);
+        if (lean > 0) normal = [-normal[0], -normal[1]];
+        side = geom.nodes.map((_, vertex) => (g.cut.initial.has(vertex) ? -1 : 1));
+      } else {
+        side = geom.nodes.map((point) => (across(point) >= 0 ? 1 : -1));
+      }
+      g.rigid = { side, normal, base: g.layout, relaxed: g.relaxed };
+      g.cleaveTarget = CLEAVE;
+      if (instant || reducedMotion.matches) g.cleave = CLEAVE;
+      g.version += 1;
+      startAnim();
+    };
+
+    // Cut the propagators in `edges` and pull the graph apart along them: the
+    // kernel relaxes it from wherever it is now, while a rigid cleave always
+    // starts from the drawing at rest, which Linnest split where the cut
+    // crosses, so slicing a cleaved diagram again does not push it further
+    // apart. A rigid cut made because the kernel is not there yet is
+    // `deferred`: it relaxes once the kernel arrives.
+    const setCut = (g, edges, instant = false) => {
+      const shown = g.cleave;
+      g.healing = null;
+      bakeCleave(g);
+      const { separating, initial } = separation(g.spec, edges);
+      g.cut = { edges, separating, initial, deferred: false };
+      g.version += 1;
+      if (instant || !relax(g)) {
+        dropSession(g);
+        g.layout = g.spec.layout;
+        g.relaxed = false;
+        g.cut.deferred = !instant;
+        g.version += 1;
+        cleaveRigidly(g, instant);
+        // The same cut again shows no jump; another one opens from as far.
+        if (!instant && !reducedMotion.matches) g.cleave = shown;
+      }
+      return edges.size;
+    };
+    const canonicalCut = (g, index, instant = false) => {
+      g.cycleIdx = index;
+      return setCut(g, new Set(g.spec.cuts[index].edges), instant);
+    };
+    // A diagram that opens cut shows its cut relaxed apart as the bundle has it
+    // from the kernel, or else cleaved rigidly.
+    const openCut = (g, index) => {
+      const { edges, relaxed } = g.spec.cuts[index];
+      if (!relaxed) return canonicalCut(g, index, true);
+      const cut = new Set(edges);
+      g.cycleIdx = index;
+      g.cut = { edges: cut, ...separation(g.spec, cut), deferred: false };
+      g.layout = relaxed;
+      g.relaxed = true;
+      g.version += 1;
+      return cut.size;
+    };
+    // Without motion, a healed diagram is at once back at rest, uncleaved.
+    const heal = (g) => {
+      const rigidOnly = Boolean(g.rigid) && !g.relaxed;
+      g.cut = null;
+      g.cycleIdx = -1;
+      g.version += 1;
+      if (reducedMotion.matches) {
+        dropSession(g);
+        Object.assign(g, {
+          rigid: null, cleave: 0, cleaveTarget: 0, healing: null, layout: g.spec.layout, relaxed: false,
+        });
+        return;
+      }
+      if (rigidOnly) {
+        g.cleaveTarget = 0;
+        startAnim();
+        return;
+      }
+      if (!g.relaxed) return;
+      bakeCleave(g);
+      g.healing = { frames: 0, from: g.layout };
+      relax(g);
+      startAnim();
+    };
+
+    // Without motion, a diagram is at once where it is heading: healed, relaxed
+    // to the end, and fully cleaved and moved into view.
+    const finishMotion = (g) => {
+      if (g.healing) {
+        g.healing = null;
+        dropSession(g);
+        g.layout = g.spec.layout;
+        g.relaxed = false;
+        g.version += 1;
+      }
+      while (g.session && kernel) stepSession(g, 60);
+      g.cleave = g.cleaveTarget;
+      if (!g.cleave) g.rigid = null;
+      g.nudge = g.nudgeTarget;
+    };
+    // Motion turned off mid-animation stops it where it was going.
+    reducedMotion.addEventListener("change", () => {
+      if (!reducedMotion.matches) return;
+      if (animRaf) cancelAnimationFrame(animRaf);
+      animRaf = null;
+      graphs.forEach(finishMotion);
+      renderAll();
+    }, listen);
+
+    const tick = () => {
+      animRaf = null;
+      if (reducedMotion.matches) {
+        graphs.forEach(finishMotion);
+        renderAll();
+        return;
+      }
+      let active = false;
+      for (const g of graphs) {
+        if (g.session && kernel) stepSession(g, RELAX.iterations);
+        if (g.healing) {
+          const healing = g.healing;
+          healing.frames += 1;
+          const w = Math.min(1, healing.frames / RELAX.heal);
+          g.version += 1;
+          if (w < 1) {
+            g.layout = blendLayout(healing.from, g.spec.layout, w * w * (3 - 2 * w));
+            active = true;
+          } else {
+            g.healing = null;
+            dropSession(g);
+            g.layout = g.spec.layout;
+            g.relaxed = false;
+          }
+        }
+        if (g.session) active = true;
+        const diff = g.cleaveTarget - g.cleave;
+        if (Math.abs(diff) > 0.06 && !reducedMotion.matches) {
+          g.cleave += diff * 0.22;
+          active = true;
+        } else {
+          g.cleave = g.cleaveTarget;
+          if (!g.cleave) g.rigid = null;
+        }
+        const [dx, dy] = [g.nudgeTarget[0] - g.nudge[0], g.nudgeTarget[1] - g.nudge[1]];
+        if (Math.hypot(dx, dy) > 0.25 && !reducedMotion.matches) {
+          g.nudge = [g.nudge[0] + dx * 0.2, g.nudge[1] + dy * 0.2];
+          active = true;
+        } else {
+          g.nudge = g.nudgeTarget;
+        }
+      }
+      renderAll();
+      if (active) startAnim();
+    };
+    const startAnim = () => {
+      if (!animRaf && !signal?.aborted) animRaf = requestAnimationFrame(tick);
+    };
+
+    const requestKernel = () => {
+      if (kernelRequested || signal?.aborted) return;
+      kernelRequested = true;
+      loadLinnetPlaygroundScript()
+        .then(() => window.LinnetPlayground?.kernel?.())
+        .then((loaded) => {
+          if (!loaded || signal?.aborted) return;
+          kernel = loaded;
+          // Cuts made while the kernel loaded cleaved rigidly: relax them now,
+          // from where their cleave shows them.
+          graphs.forEach((g) => {
+            if (!kernel || !g.cut?.deferred || g.session || g.healing) return;
+            g.cut.deferred = false;
+            relax(g);
+          });
+        })
+        .catch((error) => console.warn("Hero diagrams: no Linnet kernel, cuts cleave rigidly.", error));
+    };
+
+    // The accessible name of a diagram: its process, and how it is cut.
+    const graphLabel = (g) => {
+      const cuts = g.spec.cuts.length;
+      const state = !g.cut ? "uncut"
+        : g.cycleIdx >= 0 ? `${cutTitle(g)}, canonical cut ${g.cycleIdx + 1} of ${cuts}` : cutTitle(g);
+      return `${g.spec.name} (${g.spec.order}), ${state}; Enter or Space cycles its cuts`;
+    };
+    // Put `ordered` in that order without moving the element that has focus,
+    // which moving would lose.
+    const arrange = (parent, ordered) => {
+      const at = Math.max(0, ordered.indexOf(document.activeElement));
+      if (ordered[at].parentNode !== parent) parent.append(ordered[at]);
+      for (let i = at - 1; i >= 0; i -= 1) parent.insertBefore(ordered[i], ordered[i + 1]);
+      for (let i = at + 1; i < ordered.length; i += 1) ordered[i - 1].after(ordered[i]);
+    };
+    // Tab reaches one diagram of the pile, the last one focused; the arrow keys
+    // move between them from left to right.
+    const setRoving = (g) => {
+      rovingG = g;
+      graphs.forEach((other) => other.el?.setAttribute("tabindex", other === g ? "0" : "-1"));
+    };
+    // A diagram as a button: a click or Enter or Space cycles its cuts.
+    const graphElement = (g) => {
+      const el = document.createElementNS(SVG_NS, "g");
+      el.setAttribute("class", "g-unit");
+      el.setAttribute("data-graph", g.spec.key);
+      el.setAttribute("role", "button");
+      el.setAttribute("tabindex", "-1");
+      el.addEventListener("keydown", (event) => {
+        const idx = graphs.indexOf(g);
+        if (idx < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          if (event.repeat) return;
+          requestKernel();
+          cycleGraphCut(idx);
+          return;
+        }
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        const order = [...graphs].sort((a, b) => a.cfg.cx - b.cfg.cx || a.cfg.cy - b.cfg.cy);
+        order[(order.indexOf(g) + step + order.length) % order.length].el.focus({ preventScroll: true });
+      }, listen);
+      // Pointer gestures on the stage cut on their own, so a pointer's click
+      // that ends one does nothing here. Clicks from assistive technology or a
+      // script carry no pointer and cycle even right after a gesture.
+      el.addEventListener("click", (event) => {
+        const idx = graphs.indexOf(g);
+        const fromPointer = event.detail > 0 || Boolean(event.pointerType);
+        if (idx < 0 || (fromPointer && performance.now() - lastPointer < POINTER_CLICK_MS)) return;
+        event.preventDefault();
+        requestKernel();
+        cycleGraphCut(idx);
+      }, listen);
+      el.addEventListener("focus", () => {
+        focusedG = g;
+        setRoving(g);
+        if (g.cut) announceCut(g);
+        else setReadout("", `${g.spec.name} (${g.spec.order})`);
+        renderAll();
+      }, listen);
+      el.addEventListener("blur", () => {
+        if (focusedG !== g) return;
+        focusedG = null;
+        if (el.isConnected) renderAll();
+      }, listen);
+      return el;
+    };
+    // Give the pile its layers and each diagram its element, keeping the
+    // diagram that Tab reaches by its slot. Whether a diagram had focus.
+    const mountPile = () => {
+      const slot = (focusedG ?? rovingG)?.cfg.slot;
+      const hadFocus = Boolean(focusedG);
+      focusedG = null;
+      [defsLayer, pileLayer, bladeLayer] = ["defs", "g", "g"].map((tag) => document.createElementNS(SVG_NS, tag));
+      graphs.forEach((g) => { g.el = graphElement(g); });
+      pileOrder = "";
+      svg.replaceChildren(defsLayer, pileLayer, bladeLayer);
+      setRoving(graphs.find((g) => g.cfg.slot === slot) ?? graphs.find((g) => g.cfg.isHero) ?? graphs[0] ?? null);
+      return hadFocus;
     };
 
     const renderAll = () => {
-      if (!svg) return;
+      if (!pileLayer) return;
       const livePreview = new Map();
       if (blade && Math.hypot(blade.x2 - blade.x1, blade.y2 - blade.y1) > 6) {
         graphs.forEach((g, idx) => {
-          const res = testCut(g, blade.x1, blade.y1, blade.x2, blade.y2);
-          if (res.cutSet.size > 0) livePreview.set(idx, res);
+          const hits = hitEdges(g, blade.x1, blade.y1, blade.x2, blade.y2);
+          if (hits.size) livePreview.set(idx, hits);
         });
       }
+      const raised = (idx) => idx === hoveredIdx || graphs[idx] === focusedG || livePreview.has(idx);
       const drawOrder = graphs.map((_, i) => i).sort((a, b) => {
-        const rank = (i) => ((i === hoveredIdx || livePreview.has(i)) ? 3 : (graphs[i].cutEdges.size > 0 ? 2 : 1));
+        const rank = (i) => (raised(i) ? 3 : (graphs[i].cut ? 2 : 1));
         return rank(a) - rank(b) || a - b;
       });
       const anyHovered = hoveredIdx !== -1 && !blade;
@@ -1994,122 +2683,120 @@
         const holes = lastLineRects.map((r) => {
           const px = r.kind === "h1" ? 12 : 10;
           const py = r.kind === "h1" ? 6 : 5;
-          return `<rect x="${(r.x0 - px).toFixed(1)}" y="${(r.y0 - py).toFixed(1)}" width="${(r.x1 - r.x0 + px * 2).toFixed(1)}" height="${(r.y1 - r.y0 + py * 2).toFixed(1)}" rx="6" fill="#3d3d3d"/>`;
+          return `<rect x="${f1(r.x0 - px)}" y="${f1(r.y0 - py)}" width="${f1(r.x1 - r.x0 + px * 2)}" height="${f1(r.y1 - r.y0 + py * 2)}" rx="6" fill="#3d3d3d"/>`;
         }).join("");
-        maskDefs = `<defs><filter id="hero-mask-blur" x="-15%" y="-15%" width="130%" height="130%"><feGaussianBlur stdDeviation="9"/></filter><mask id="hero-text-mask" maskUnits="userSpaceOnUse"><rect x="0" y="0" width="${viewW}" height="${viewH}" fill="#fff"/><g filter="url(#hero-mask-blur)">${holes}</g></mask></defs>`;
+        maskDefs = `<filter id="hero-mask-blur" x="-15%" y="-15%" width="130%" height="130%"><feGaussianBlur stdDeviation="9"/></filter><mask id="hero-text-mask" maskUnits="userSpaceOnUse"><rect x="0" y="0" width="${viewW}" height="${viewH}" fill="#fff"/><g filter="url(#hero-mask-blur)">${holes}</g></mask>`;
       }
-      let html = maskDefs + (maskDefs ? '<g mask="url(#hero-text-mask)">' : "<g>");
+      if (defsLayer.innerHTML !== maskDefs) defsLayer.innerHTML = maskDefs;
+      if (maskDefs) pileLayer.setAttribute("mask", "url(#hero-text-mask)");
+      else pileLayer.removeAttribute("mask");
 
+      let moving = false;
       drawOrder.forEach((idx) => {
         const g = graphs[idx];
-        const prev = livePreview.get(idx);
-        const isTop = idx === hoveredIdx || Boolean(prev) || g.cutEdges.size > 0;
+        const preview = livePreview.get(idx);
+        const isTop = raised(idx) || Boolean(g.cut);
         let op = isTop ? 1 : g.op;
         if (isDesktop && !isTop && g.cfg.cx < viewW * 0.40) op *= 0.84;
         if (anyHovered && !isTop) op *= 0.62;
-        const scFactor = g.cfg.effScale / 58;
+        const sc = g.cfg.effScale / 58;
+        // A cut diagram moves into view, at once when first drawn or without
+        // motion, else a little every frame. Its cut never leaves the stage on
+        // the way: along an axis where this frame would take it out, the
+        // diagram moves in at once, and only easing back out is gradual.
+        let drawn = drawing(g);
+        g.nudgeTarget = nudgeFor(g, drawn.cut);
+        const instant = reducedMotion.matches || !g.shown;
+        const outside = offStage(drawn.cut);
+        const nudge = g.nudge.map((value, axis) => (instant || outside[axis] ? g.nudgeTarget[axis] : value));
+        if (nudge.some((value, axis) => value !== g.nudge[axis])) {
+          g.nudge = nudge;
+          drawn = drawing(g);
+        }
+        if (Math.hypot(g.nudgeTarget[0] - g.nudge[0], g.nudgeTarget[1] - g.nudge[1]) > 0.25) moving = true;
+        g.shown = true;
+        const { geom, edges, cut, box } = drawn;
+        const [gx, gy] = centerOf(g);
 
-        html += `<g class="g-unit" style="opacity:${op.toFixed(2)}">`;
-        const pts = g.nodes.map((n) => {
-          if (!g.cutLine || g.cleave < 0.05) return n;
-          const [x1, y1, x2, y2] = g.cutLine;
-          const dx = x2 - x1, dy = y2 - y1;
-          const len = Math.hypot(dx, dy) || 1;
-          const side = ((n.x - x1) * (-dy) + (n.y - y1) * dx) >= 0 ? 1 : -1;
-          return { ...n, x: n.x + (-dy / len) * side * g.cleave, y: n.y + (dx / len) * side * g.cleave };
-        });
-
-        if (idx === hoveredIdx && !g.cutEdges.size && !blade && g.spec.cuts[0]) {
-          const [p1, p2] = g.spec.cuts[0];
-          const [gx1, gy1] = localToWorld(g.cfg, p1[0] * 0.85, p1[1] * 0.85);
-          const [gx2, gy2] = localToWorld(g.cfg, p2[0] * 0.85, p2[1] * 0.85);
-          html += `<line class="cut-line ghost" x1="${gx1.toFixed(1)}" y1="${gy1.toFixed(1)}" x2="${gx2.toFixed(1)}" y2="${gy2.toFixed(1)}"/>`;
+        let html = "";
+        // A hovered diagram at rest hints at its first canonical cut with
+        // Linnest's own curve for it.
+        const hint = g.spec.cuts[0]?.marks;
+        if (idx === hoveredIdx && !g.cut && !blade && hint && g.layout === g.spec.layout && !cleaveShifts(g)) {
+          html += `<path class="cut-line ghost" d="${pathD(mapSegments(hint.curve, pageMap(g)))}"/>`;
         }
 
-        const localWp = {
-          coilAmp: WP.coilAmp * (0.76 + 0.24 * scFactor),
-          coilPitch: WP.coilPitch * (0.82 + 0.18 * scFactor),
-          waveAmp: WP.waveAmp * (0.78 + 0.22 * scFactor),
-          wavePitch: WP.wavePitch * (0.82 + 0.18 * scFactor),
-        };
-        const edgeDs = g.edges.map((e) => {
-          const a = pts[e.a], b = pts[e.b];
-          return edgePath(e.type, a.x, a.y, b.x, b.y, e.bend, localWp);
-        });
-
+        const width = (edge) => (edge.particle === "fermion" ? WP.massive : WP.massless) * (0.80 + 0.20 * sc);
         if (isTop) {
-          g.edges.forEach((e, ei) => {
-            const sw = (e.type === "fermion" ? WP.massive : WP.massless) * (0.80 + 0.20 * scFactor) + 4.4;
-            html += `<path class="e-halo" stroke-width="${sw.toFixed(1)}" d="${edgeDs[ei]}"/>`;
+          g.spec.edges.forEach((edge, index) => {
+            edges[index].ds.forEach((d) => {
+              html += `<path class="e-halo" stroke-width="${f1(width(edge) + 4.4)}" d="${d}"/>`;
+            });
           });
         }
-
-        g.edges.forEach((e, ei) => {
-          const a = pts[e.a], b = pts[e.b];
-          const isPrev = prev && prev.cutSet.has(ei);
-          const isCut = !prev && g.cutEdges.has(ei);
-          const isFermion = e.type === "fermion";
-          const cls = `e-path${isFermion ? " is-fermion" : ""}${e.type === "higgs" ? " dashed" : ""}${isPrev ? " is-preview" : isCut ? " is-cut" : ""}`;
-          const baseSw = isFermion ? WP.massive : WP.massless;
-          const sw = (isCut || isPrev) ? WP.cutStroke : baseSw * (0.80 + 0.20 * scFactor);
-          html += `<path class="${cls}" stroke-width="${sw.toFixed(2)}" d="${edgeDs[ei]}"/>`;
-          if (isFermion) {
-            const poly = curvedArrowPoly(a.x, a.y, b.x, b.y, e.bend, WP.arrowSize * (0.80 + 0.20 * scFactor));
-            if (poly) {
-              html += `<polygon class="e-arrow${isPrev ? " is-preview" : isCut ? " is-cut" : ""}" points="${poly}"/>`;
-            }
-          }
+        preview?.forEach((index) => {
+          html += `<path class="e-glow" stroke-width="${f1(width(g.spec.edges[index]) + 5.2)}" d="${lineD(geom.edges[index])}"/>`;
+        });
+        g.spec.edges.forEach((edge, index) => {
+          const { ds, split, arrow } = edges[index];
+          const cls = `e-path${edge.particle === "fermion" ? " is-fermion" : ""}${edge.particle === "higgs" ? " dashed" : ""}${split ? " is-split" : ""}`;
+          ds.forEach((d) => {
+            html += `<path class="${cls}" data-edge="${index}" stroke-width="${width(edge).toFixed(2)}" d="${d}"/>`;
+          });
+          if (arrow) html += `<path class="e-arrow" d="${arrow}"/>`;
         });
 
-        pts.forEach((n) => {
-          if (!n.ext) {
-            const r = WP.nodeR * (0.78 + 0.22 * scFactor);
-            const nsw = WP.nodeStroke * (0.80 + 0.20 * scFactor);
-            html += `<circle class="v-dot${isTop ? " is-hot" : ""}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${r.toFixed(1)}" stroke-width="${nsw.toFixed(2)}"/>`;
-          } else if (n.lbl && g.cfg.layer >= 2) {
-            const dx = n.x - g.cfg.cx, dy = n.y - g.cfg.cy;
+        const r = WP.nodeR * (0.78 + 0.22 * sc);
+        const nsw = WP.nodeStroke * (0.80 + 0.20 * sc);
+        geom.nodes.forEach(([x, y]) => {
+          html += `<circle class="v-dot" cx="${f1(x)}" cy="${f1(y)}" r="${f1(r)}" stroke-width="${nsw.toFixed(2)}"/>`;
+        });
+        if (g.cfg.layer >= 2) {
+          g.spec.edges.forEach((edge, index) => {
+            if (edge.internal || !edge.label) return;
+            const points = geom.edges[index];
+            const vertex = geom.nodes[edge.vertex];
+            const ends = [points[0], points[points.length - 1]];
+            const tip = ends.reduce((a, b) => (Math.hypot(b[0] - vertex[0], b[1] - vertex[1]) > Math.hypot(a[0] - vertex[0], a[1] - vertex[1]) ? b : a));
+            const dx = tip[0] - gx, dy = tip[1] - gy;
             const d = Math.hypot(dx, dy) || 1;
-            const lx = n.x + (dx / d) * 8.5, ly = n.y + (dy / d) * 8.5 + 3;
+            const lx = tip[0] + (dx / d) * 8.5, ly = tip[1] + (dy / d) * 8.5 + 3;
             if (lx > 8 && lx < viewW - 8 && ly > 12 && ly < viewH - 12) {
-              html += `<text class="ext-lbl" text-anchor="middle" x="${lx.toFixed(1)}" y="${ly.toFixed(1)}">${n.lbl}</text>`;
+              html += `<text class="ext-lbl" text-anchor="middle" x="${f1(lx)}" y="${f1(ly)}">${edge.label}</text>`;
             }
-          }
-        });
-
-        if (g.cutLine && !prev) {
-          const [x1, y1, x2, y2] = g.cutLine;
-          html += `<line class="cut-line" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
-          g.cutEdges.forEach((ei) => {
-            const e = g.edges[ei];
-            const a = pts[e.a], b = pts[e.b];
-            const h = curveSegIntersect(x1, y1, x2, y2, a.x, a.y, b.x, b.y, e.bend)
-              || { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
-            html += `<circle class="cut-ring" cx="${h.x.toFixed(1)}" cy="${h.y.toFixed(1)}" r="4.5"/>`;
-            html += `<circle class="cut-ring-core" cx="${h.x.toFixed(1)}" cy="${h.y.toFixed(1)}" r="1.9"/>`;
           });
-          const bx = y1 > y2 ? x1 : x2;
-          const by = Math.max(y1, y2) + 13;
-          const txt = g.cutEdges.size === 1 ? "1-cut" : `${g.cutEdges.size}-body cut`;
+        }
+
+        if (cut && !preview) {
+          html += `<path class="cut-line" d="${cut.curve}"/>`;
+          if (cut.flag) html += `<path class="cut-flag" d="${cut.flag}"/>`;
+          const txt = cutTitle(g);
           const pw = txt.length * 5.7 + 12;
-          const px = Math.max(6, Math.min(viewW - 6 - pw, bx - pw * 0.5));
-          const py = Math.max(12, Math.min(viewH - 34, by));
-          html += `<rect class="cut-pill-bg" x="${px.toFixed(1)}" y="${(py - 10.5).toFixed(1)}" width="${pw.toFixed(1)}" height="15" rx="2"/>`;
-          html += `<text class="cut-pill-txt" x="${(px + 6).toFixed(1)}" y="${py.toFixed(1)}">${txt}</text>`;
+          const px = Math.max(6, Math.min(viewW - 6 - pw, cut.start[0] - pw * 0.5));
+          const py = Math.max(12, Math.min(viewH - 34, cut.start[1] + 13));
+          html += `<rect class="cut-pill-bg" x="${f1(px)}" y="${f1(py - 10.5)}" width="${f1(pw)}" height="15" rx="2"/>`;
+          html += `<text class="cut-pill-txt" x="${f1(px + 6)}" y="${f1(py)}">${txt}</text>`;
         }
-
-        if (prev) {
-          prev.hits.forEach((h) => {
-            html += `<circle class="cut-ring" cx="${h.x.toFixed(1)}" cy="${h.y.toFixed(1)}" r="4.8"/>`;
-          });
+        // The keyboard focus ring, around the part of the diagram on the stage.
+        const [x0, y0] = [Math.max(2, box[0] - 7), Math.max(2, box[1] - 7)];
+        const [x1, y1] = [Math.min(viewW - 2, box[2] + 7), Math.min(viewH - 2, box[3] + 7)];
+        if (x1 > x0 && y1 > y0) {
+          html += `<rect class="g-focus" x="${f1(x0)}" y="${f1(y0)}" width="${f1(x1 - x0)}" height="${f1(y1 - y0)}" rx="8"/>`;
         }
-        html += "</g>";
+        g.el.setAttribute("style", `opacity:${op.toFixed(2)}`);
+        g.el.innerHTML = html;
+        const label = graphLabel(g);
+        if (g.el.getAttribute("aria-label") !== label) g.el.setAttribute("aria-label", label);
       });
-      html += "</g>";
-
-      if (blade) {
-        html += `<line class="cut-line live" x1="${blade.x1.toFixed(1)}" y1="${blade.y1.toFixed(1)}" x2="${blade.x2.toFixed(1)}" y2="${blade.y2.toFixed(1)}"/>`;
+      const order = drawOrder.join(",");
+      if (order !== pileOrder) {
+        arrange(pileLayer, drawOrder.map((idx) => graphs[idx].el));
+        pileOrder = order;
       }
-      svg.innerHTML = html;
+      bladeLayer.innerHTML = blade
+        ? `<line class="cut-line live" x1="${f1(blade.x1)}" y1="${f1(blade.y1)}" x2="${f1(blade.x2)}" y2="${f1(blade.y2)}"/>`
+        : "";
+      if (moving) startAnim();
     };
 
     const setReadout = (lead, rest) => {
@@ -2123,43 +2810,103 @@
         readout.textContent = rest || "";
       }
     };
+    const announceCut = (g) => setReadout(cutTitle(g), ` · ${g.spec.name} (${g.spec.order})`);
 
-    const rebuild = () => {
-      if (!svg) return;
+    // What the pile's placement depends on besides the seed: the stage's size
+    // in coarse steps, and on desktop the copy's line boxes it keeps clear of.
+    const sizeKey = () => {
+      const rect = heroSliceStage.getBoundingClientRect();
+      return `${mobileQuery.matches}-${Math.round((rect.width || 0) / 24)}-${Math.round((rect.height || 0) / 24)}`;
+    };
+    const copyKey = (rects) => rects.map((r) => [r.x0, r.y0, r.x1, r.y1].map(Math.round).join(",")).join(";");
+    let lastCopyKey = "";
+
+    // A diagram keeps what the visitor did to it when the pile is placed anew:
+    // its cut, its geometry in layout units, and a running solve or heal. A
+    // rigid cleave is recomputed, since its direction is in page units.
+    const carryState = (g, old) => {
+      const rest = restOf(old);
+      Object.assign(g, {
+        layout: rest.layout, relaxed: rest.relaxed, cut: old.cut, cycleIdx: old.cycleIdx,
+        session: old.session, healing: old.healing, version: old.version + 1,
+      });
+      old.session = null;
+      if (old.rigid && g.cut && old.cleaveTarget > 0) {
+        cleaveRigidly(g, false);
+        g.cleave = old.cleave;
+      }
+    };
+
+    // Diagrams that a narrower stage leaves out, by slot, as the visitor left
+    // them, until a wider stage shows them again. A new seed forgets them.
+    const slotStates = new Map();
+    // The uncut diagram, at the geometry it was first drawn with.
+    const forgetCut = (g) => Object.assign(g, {
+      cut: null, cycleIdx: -1, rigid: null, cleave: 0, cleaveTarget: 0, healing: null,
+      layout: g.spec.layout, relaxed: false, resume: false, version: g.version + 1,
+    });
+    // Set aside a diagram that leaves the stage: its solve ends, and so does a
+    // heal, but its cut and geometry stay. A cut that was still relaxing
+    // resumes when the diagram returns.
+    const setAside = (g) => {
+      g.resume = Boolean(g.session && g.cut);
+      dropSession(g);
+      if (!g.cut || g.healing) forgetCut(g);
+      return g;
+    };
+
+    // Place the pile for the stage as it is now. A new seed (`preserve` false)
+    // starts over from the precut diagrams; a resize or a late font keeps every
+    // diagram's cuts, heals and running solves, also of diagrams that only a
+    // wider stage shows.
+    const rebuild = (preserve = false) => {
+      if (!specs) return;
       const isMobile = mobileQuery.matches;
       const rect = heroSliceStage.getBoundingClientRect();
       const W = Math.max(300, Math.round(rect.width || (isMobile ? 390 : 1040)));
       const H = Math.max(220, Math.round(rect.height || (isMobile ? 272 : 460)));
-      lastSizeKey = `${isMobile}-${Math.round(W / 24)}-${Math.round(H / 24)}`;
+      lastSizeKey = sizeKey();
       viewW = W; viewH = H;
       svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
 
-      const items = generateLayout(scatterSeed, W, H, isMobile);
-      graphs = items.map((cfg, idx) => {
-        const spec = SPECS[cfg.key];
-        const nodes = spec.nodes.map(([x, y, ext, lbl]) => {
-          const [wx, wy] = localToWorld(cfg, x, y);
-          return { x: wx, y: wy, ext: Boolean(ext), lbl: lbl || "" };
-        });
-        const edges = spec.edges.map(([a, b, type, bend]) => ({ a, b, type, bend: bend || 0 }));
+      const previous = new Map(graphs.map((g) => [g.cfg.slot, g]));
+      if (!preserve) slotStates.clear();
+      const resumed = [];
+      graphs = generateLayout(scatterSeed, W, H, isMobile).map((cfg, id) => {
+        const spec = specs.get(cfg.key);
+        const rad = (cfg.rot * Math.PI) / 180;
         const g = {
-          id: idx, cfg, spec, nodes, edges, op: cfg.op,
-          cutLine: null, cutEdges: new Set(), hits: [],
-          cleave: 0, cleaveTarget: 0, cycleIdx: -1,
+          id, cfg, spec, op: cfg.op, ca: Math.cos(rad), sa: Math.sin(rad),
+          layout: spec.layout, cut: null, cycleIdx: -1, rigid: null, cleave: 0, cleaveTarget: 0,
+          session: null, healing: null, relaxed: false, version: 0, drawn: null,
+          nudge: [0, 0], nudgeTarget: [0, 0], shown: false, el: null,
         };
-        if (typeof cfg.precut === "number" && spec.cuts[cfg.precut]) {
-          const [p1, p2] = spec.cuts[cfg.precut];
-          const [x1, y1] = localToWorld(cfg, p1[0], p1[1]);
-          const [x2, y2] = localToWorld(cfg, p2[0], p2[1]);
-          applyCut(g, x1, y1, x2, y2, true);
-          g.cycleIdx = cfg.precut;
-        }
+        const old = preserve ? previous.get(cfg.slot) ?? slotStates.get(cfg.slot) : null;
+        slotStates.delete(cfg.slot);
+        if (old?.spec === spec) {
+          carryState(g, old);
+          if (old.resume || (g.cut?.deferred && kernel)) resumed.push(g);
+        } else if (typeof cfg.precut === "number" && spec.cuts[cfg.precut]) openCut(g, cfg.precut);
         return g;
       });
+      const shown = new Set(graphs.map((g) => g.cfg.slot));
+      previous.forEach((old, slot) => {
+        if (preserve && !shown.has(slot)) slotStates.set(slot, setAside(old));
+        else dropSession(old);
+      });
+      // A returning cut relaxes on with the kernel, from where it was left.
+      resumed.forEach((g) => {
+        if (relax(g)) g.cut.deferred = false;
+      });
+      lastCopyKey = copyKey(lastLineRects);
+      const hadFocus = mountPile();
       hoveredIdx = -1;
       renderAll();
-      const cutG = graphs.find((g) => g.cutEdges.size > 0);
-      if (cutG) setReadout(`${cutG.cutEdges.size}-body cut`, ` · ${cutG.spec.name} (${cutG.spec.order})`);
+      if (hadFocus) rovingG?.el.focus({ preventScroll: true });
+      if (graphs.some((g) => g.session || g.healing)) startAnim();
+      if (preserve) return;
+      const cutG = graphs.find((g) => g.cut);
+      if (cutG) announceCut(cutG);
     };
 
     const svgPt = (event) => {
@@ -2173,7 +2920,8 @@
       let best = -1, bestScore = Infinity;
       for (let idx = graphs.length - 1; idx >= 0; idx -= 1) {
         const g = graphs[idx];
-        const d = Math.hypot(p.x - g.cfg.cx, p.y - g.cfg.cy);
+        const [cx, cy] = centerOf(g);
+        const d = Math.hypot(p.x - cx, p.y - cy);
         if (d < g.cfg.effScale * 0.94) {
           const score = d - g.cfg.layer * 6;
           if (score < bestScore) { bestScore = score; best = idx; }
@@ -2187,18 +2935,13 @@
       if (!g) return;
       const next = g.cycleIdx + 1;
       if (next >= g.spec.cuts.length) {
-        g.cutLine = null; g.cutEdges = new Set(); g.hits = [];
-        g.cleaveTarget = 0; g.cycleIdx = -1;
+        heal(g);
         setReadout("", `${g.spec.name} healed`);
-        startAnim();
       } else {
-        const [p1, p2] = g.spec.cuts[next];
-        const [x1, y1] = localToWorld(g.cfg, p1[0], p1[1]);
-        const [x2, y2] = localToWorld(g.cfg, p2[0], p2[1]);
-        const count = applyCut(g, x1, y1, x2, y2, false);
-        g.cycleIdx = next;
-        setReadout(`${count}-body cut`, ` · ${g.spec.name} (${g.spec.order})`);
+        canonicalCut(g, next);
+        announceCut(g);
       }
+      renderAll();
     };
 
     const setSliceMode = (next, announce = false) => {
@@ -2216,142 +2959,180 @@
       }
     };
 
-    if (svg) {
-      svg.addEventListener("pointerdown", (event) => {
-        if (event.pointerType === "mouse" && event.button !== 0) return;
-        if (event.pointerType === "touch") {
-          heroSliceStage.dataset.touchSeen = "";
-          if (!sliceMode) {
-            if (touchTap && touchTap.id !== event.pointerId) {
-              touchTap = null;
-              return;
-            }
-            touchTap = {
-              id: event.pointerId,
-              clientX: event.clientX,
-              clientY: event.clientY,
-              moved: false,
-            };
+    svg.addEventListener("pointerenter", requestKernel, listen);
+    svg.addEventListener("pointerdown", (event) => {
+      lastPointer = performance.now();
+      requestKernel();
+      // One blade at a time: a second finger neither starts nor ends it.
+      if (blade && blade.pointerId !== event.pointerId) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (event.pointerType === "touch") {
+        heroSliceStage.dataset.touchSeen = "";
+        if (!sliceMode) {
+          if (touchTap && touchTap.id !== event.pointerId) {
+            touchTap = null;
             return;
           }
-        }
-        event.preventDefault();
-        try { svg.setPointerCapture(event.pointerId); } catch {}
-        const p = svgPt(event);
-        blade = { x1: p.x, y1: p.y, x2: p.x, y2: p.y, moved: false };
-        renderAll();
-      });
-      svg.addEventListener("pointermove", (event) => {
-        if (event.pointerType === "touch" && !sliceMode) {
-          if (touchTap && touchTap.id === event.pointerId) {
-            if (Math.hypot(event.clientX - touchTap.clientX, event.clientY - touchTap.clientY) > 10) {
-              touchTap.moved = true;
-            }
-          }
+          touchTap = {
+            id: event.pointerId,
+            clientX: event.clientX,
+            clientY: event.clientY,
+            moved: false,
+          };
           return;
         }
-        const p = svgPt(event);
-        if (blade) {
-          blade.x2 = p.x; blade.y2 = p.y;
-          if (Math.hypot(blade.x2 - blade.x1, blade.y2 - blade.y1) > 10) blade.moved = true;
-          renderAll();
-          return;
-        }
-        if (event.pointerType === "touch") return;
-        const hit = findNearestGraph(p);
-        if (hit !== hoveredIdx) {
-          hoveredIdx = hit;
-          if (hit >= 0) {
-            const g = graphs[hit];
-            if (g.cutEdges.size > 0) setReadout(`${g.cutEdges.size}-body cut`, ` · ${g.spec.name} (${g.spec.order})`);
-            else setReadout("", `${g.spec.name} (${g.spec.order})`);
-          }
-          renderAll();
-        }
-      });
-      svg.addEventListener("pointerleave", () => {
-        if (!blade && hoveredIdx !== -1) { hoveredIdx = -1; renderAll(); }
-      });
-      const finishBlade = () => {
-        if (!blade) return;
-        const b = blade;
-        blade = null;
-        if (!b.moved) {
-          const idx = findNearestGraph({ x: b.x1, y: b.y1 });
-          if (idx >= 0) {
-            cycleGraphCut(idx);
-            renderAll();
-            return;
-          }
-        } else {
-          let cutGraphs = 0, totalEdges = 0, lastG = null;
-          graphs.forEach((g) => {
-            const count = applyCut(g, b.x1, b.y1, b.x2, b.y2, false);
-            if (count > 0) { cutGraphs += 1; totalEdges += count; lastG = g; }
-          });
-          if (cutGraphs === 1 && lastG) {
-            setReadout(`${totalEdges}-body cut`, ` · ${lastG.spec.name} (${lastG.spec.order})`);
-          } else if (cutGraphs > 1) {
-            setReadout(`${cutGraphs} diagrams sliced`, ` · ${totalEdges} on-shell propagators`);
-          }
-        }
-        renderAll();
-      };
-      svg.addEventListener("pointerup", (event) => {
-        if (event.pointerType === "touch" && !sliceMode) {
-          const tap = touchTap;
-          touchTap = null;
-          if (tap && tap.id === event.pointerId && !tap.moved) {
-            const idx = findNearestGraph(svgPt(event));
-            if (idx >= 0) {
-              cycleGraphCut(idx);
-              renderAll();
-            }
-          }
-          return;
-        }
-        finishBlade();
-      });
-      svg.addEventListener("pointercancel", (event) => {
+      }
+      event.preventDefault();
+      try { svg.setPointerCapture(event.pointerId); } catch {}
+      const p = svgPt(event);
+      blade = { pointerId: event.pointerId, x1: p.x, y1: p.y, x2: p.x, y2: p.y, moved: false };
+      renderAll();
+    }, listen);
+    svg.addEventListener("pointermove", (event) => {
+      if (event.pointerType === "touch" && !sliceMode) {
         if (touchTap && touchTap.id === event.pointerId) {
-          touchTap = null;
+          if (Math.hypot(event.clientX - touchTap.clientX, event.clientY - touchTap.clientY) > 10) {
+            touchTap.moved = true;
+          }
+        }
+        return;
+      }
+      if (blade && blade.pointerId !== event.pointerId) return;
+      const p = svgPt(event);
+      if (blade) {
+        blade.x2 = p.x; blade.y2 = p.y;
+        if (Math.hypot(blade.x2 - blade.x1, blade.y2 - blade.y1) > 10) blade.moved = true;
+        renderAll();
+        return;
+      }
+      if (event.pointerType === "touch") return;
+      const hit = findNearestGraph(p);
+      if (hit !== hoveredIdx) {
+        hoveredIdx = hit;
+        if (hit >= 0) {
+          const g = graphs[hit];
+          if (g.cut) announceCut(g);
+          else setReadout("", `${g.spec.name} (${g.spec.order})`);
+        }
+        renderAll();
+      }
+    }, listen);
+    svg.addEventListener("pointerleave", () => {
+      if (!blade && hoveredIdx !== -1) { hoveredIdx = -1; renderAll(); }
+    }, listen);
+    const finishBlade = () => {
+      if (!blade) return;
+      const b = blade;
+      blade = null;
+      if (!b.moved) {
+        const idx = findNearestGraph({ x: b.x1, y: b.y1 });
+        if (idx >= 0) {
+          cycleGraphCut(idx);
           return;
         }
-        finishBlade();
-      });
-    }
+      } else {
+        let sliced = 0, propagators = 0, lastG = null;
+        graphs.forEach((g) => {
+          const hits = hitEdges(g, b.x1, b.y1, b.x2, b.y2);
+          if (!hits.size) return;
+          g.cycleIdx = -1;
+          setCut(g, hits);
+          sliced += 1; propagators += hits.size; lastG = g;
+        });
+        if (sliced === 1 && lastG) announceCut(lastG);
+        else if (sliced > 1) setReadout(`${sliced} diagrams sliced`, ` · ${propagators} on-shell propagators`);
+      }
+      renderAll();
+    };
+    svg.addEventListener("pointerup", (event) => {
+      lastPointer = performance.now();
+      if (event.pointerType === "touch" && !sliceMode) {
+        const tap = touchTap;
+        touchTap = null;
+        if (tap && tap.id === event.pointerId && !tap.moved) {
+          const idx = findNearestGraph(svgPt(event));
+          if (idx >= 0) cycleGraphCut(idx);
+        }
+        return;
+      }
+      if (blade?.pointerId === event.pointerId) finishBlade();
+    }, listen);
+    // A cancelled gesture (a scroll, a palm, the browser taking over) cuts nothing.
+    svg.addEventListener("pointercancel", (event) => {
+      lastPointer = performance.now();
+      if (touchTap && touchTap.id === event.pointerId) {
+        touchTap = null;
+        return;
+      }
+      if (blade?.pointerId !== event.pointerId) return;
+      blade = null;
+      try { svg.releasePointerCapture(event.pointerId); } catch {}
+      renderAll();
+    }, listen);
 
     [modeBtn, scatterBtn, healBtn].forEach((btn) => btn?.removeAttribute("tabindex"));
-    modeBtn?.addEventListener("click", () => setSliceMode(!sliceMode, true));
+    modeBtn?.addEventListener("click", () => setSliceMode(!sliceMode, true), listen);
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && sliceMode) setSliceMode(false, true);
-    });
+    }, listen);
     scatterBtn?.addEventListener("click", () => {
       scatterSeed = (scatterSeed * 1664525 + 1013904223) >>> 0;
       rebuild();
-    });
+    }, listen);
     healBtn?.addEventListener("click", () => {
-      graphs.forEach((g) => {
-        g.cutLine = null; g.cutEdges = new Set(); g.hits = [];
-        g.cleaveTarget = 0; g.cycleIdx = -1;
-      });
+      requestKernel();
+      graphs.forEach(heal);
+      // Diagrams set aside by a narrower stage come back healed too.
+      slotStates.forEach(forgetCut);
       const canFreehand = sliceMode || (!coarseQuery.matches && !("touchSeen" in heroSliceStage.dataset));
       setReadout("", canFreehand ? "drag across any diagram to cut" : "tap any diagram to cut");
-      startAnim();
-    });
+      renderAll();
+    }, listen);
 
     const maybeRebuild = () => {
-      const rect = heroSliceStage.getBoundingClientRect();
-      const k = `${mobileQuery.matches}-${Math.round((rect.width || 0) / 24)}-${Math.round((rect.height || 0) / 24)}`;
-      if (k !== lastSizeKey) rebuild();
+      if (sizeKey() !== lastSizeKey) rebuild(true);
     };
-    if (typeof ResizeObserver === "function") {
-      new ResizeObserver(maybeRebuild).observe(heroSliceStage);
+    const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(maybeRebuild) : null;
+    resizeObserver?.observe(heroSliceStage);
+    window.addEventListener("resize", maybeRebuild, listen);
+    // The kernel loads while the page is idle, or at the first pointer.
+    const idle = window.requestIdleCallback
+      ? { id: window.requestIdleCallback(requestKernel, { timeout: 4000 }), cancel: window.cancelIdleCallback }
+      : { id: setTimeout(requestKernel, 1500), cancel: clearTimeout };
+    signal?.addEventListener("abort", () => {
+      idle.cancel.call(window, idle.id);
+      resizeObserver?.disconnect();
+      if (animRaf) cancelAnimationFrame(animRaf);
+      animRaf = null;
+      graphs.forEach(dropSession);
+      slotStates.clear();
+      delete heroSliceStage.dataset.heroSliceReady;
+    }, { once: true });
+
+    const inline = heroSliceStage.querySelector("[data-hero-graphs]");
+    try {
+      if (inline) adoptBundle(JSON.parse(inline.textContent));
+    } catch (error) {
+      console.warn("Hero diagrams: the inlined layouts do not parse.", error);
     }
-    window.addEventListener("resize", maybeRebuild);
-    document.fonts?.ready?.then(() => rebuild());
-    rebuild();
-  }
+    if (specs) {
+      rebuild();
+    } else {
+      fetch(new URL("assets/hero-graphs.json", getDocsRoot()), { signal })
+        .then((response) => response.json())
+        .then((bundle) => {
+          adoptBundle(bundle);
+          rebuild();
+        })
+        .catch(() => {});
+    }
+    // A late font can move the copy the pile keeps clear of; place it again
+    // only then, and keep what the visitor cut or healed.
+    document.fonts?.ready?.then(() => {
+      if (signal?.aborted || !graphs.length) return;
+      if (sizeKey() !== lastSizeKey || copyKey(measureCopyExclusions(mobileQuery.matches)) !== lastCopyKey) rebuild(true);
+    });
+  };
 
   // Pointing at a package highlights the workflow plates that use it.
   const packageStrip = document.querySelector(".portal-packages");
@@ -2495,10 +3276,61 @@
   let codeBlocksPromise;
   let documentationCellsPromise;
   let docsCacheWorkerRegistered = false;
+  // The Linnet playground fetches its sheet, then its script, on the first page
+  // that hosts one. Every visit mounts a fresh playground on the script's cached
+  // WebAssembly kernel, and the page signal closes it when a soft navigation leaves.
+  // The homepage hero loads only the script, for the same kernel.
+  let linnetPlaygroundCss;
+  let linnetPlaygroundJs;
+  const loadPageAsset = (element) => new Promise((resolve, reject) => {
+    element.onload = resolve;
+    element.onerror = () => {
+      element.remove();
+      reject(new Error(`${element.src || element.href} did not load`));
+    };
+    document.head.append(element);
+  });
+  const loadLinnetPlaygroundScript = () => {
+    linnetPlaygroundJs ||= window.LinnetPlayground ? Promise.resolve() : (() => {
+      const script = document.createElement("script");
+      script.src = new URL("assets/linnet-playground.js", getDocsRoot()).href;
+      return loadPageAsset(script).catch((error) => {
+        linnetPlaygroundJs = undefined;
+        throw error;
+      });
+    })();
+    return linnetPlaygroundJs;
+  };
+  const initLinnetPlayground = (signal) => {
+    const hosts = [...document.querySelectorAll("[data-linnet-playground]")];
+    if (!hosts.length) return;
+    const cssHref = new URL("assets/linnet-playground.css", getDocsRoot()).href;
+    linnetPlaygroundCss ||= (() => {
+      if (document.head.querySelector(`link[rel="stylesheet"][href="${CSS.escape(cssHref)}"]`)) {
+        return Promise.resolve();
+      }
+      const stylesheet = document.createElement("link");
+      stylesheet.rel = "stylesheet";
+      stylesheet.href = cssHref;
+      return loadPageAsset(stylesheet).catch((error) => {
+        linnetPlaygroundCss = undefined;
+        throw error;
+      });
+    })();
+    linnetPlaygroundCss.then(loadLinnetPlaygroundScript).then(() => {
+      if (signal?.aborted) return;
+      hosts.forEach((host) => window.LinnetPlayground?.mount(host, { signal }));
+    }, (error) => {
+      console.error("Linnet playground:", error);
+    });
+  };
+
   let currentRenderedUrl = `${location.pathname}${location.search}`;
   const initPageContent = (signal) => {
     initScrollspy(signal);
     initNotebooks(signal);
+    initLinnetPlayground(signal);
+    initHeroSlice(signal);
 
     // Add quiet hover permalink anchors to docs section headings that lack one.
     document.querySelectorAll(".docs-article h2[id], .docs-article h3[id]").forEach((heading) => {

@@ -5,6 +5,7 @@ pub mod geom;
 mod graph_api;
 pub mod impred_projection;
 mod label_placement;
+pub mod overlays;
 #[cfg(feature = "svg")]
 pub mod svg;
 pub use label_placement::{
@@ -15,10 +16,21 @@ pub use label_placement::{
 };
 mod pin;
 mod streaming;
-pub use streaming::{ForceLayoutStream, LayoutFrame};
+pub use streaming::{
+    AnySteerable, BasinHoppingAlgorithm, BasinHoppingStream, ForceAlgorithm, ForceLayoutStream,
+    ImpredStream, LayoutFrame, SteerableAlgorithm, SteeredLayoutStream, StochasticFireAlgorithm,
+    StochasticFireStream,
+};
 #[cfg(test)]
 mod tests;
-#[cfg(all(target_arch = "wasm32", feature = "typst-plugin"))]
+#[cfg(all(target_arch = "wasm32", feature = "browser-impred"))]
+mod wasm_impred;
+#[cfg(all(target_arch = "wasm32", feature = "browser-playground"))]
+mod wasm_playground;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "typst-plugin", feature = "browser-playground")
+))]
 mod wasm_random;
 
 pub use api::{
@@ -54,11 +66,12 @@ use linnet::half_edge::layout::layered::{
     LayeredConfig, LayeredEdgeRoute, LayeredGeometry, LayeredOutput, LayeredProfile,
     LayeredRankAlign, LayeredRouteExit,
 };
-use linnet::half_edge::layout::simulatedanneale::{anneal, GeoSchedule, SAConfig};
+use linnet::half_edge::layout::simulatedanneale::{BasinHoppingConfig, BasinHoppingSession};
 use linnet::half_edge::layout::spring::{
-    Constraint, HasPointConstraint, LayoutPointIndex, LayoutState, ParamTuning,
-    PinnedLayoutNeighbor, PointConstraint, ShiftDirection, SpringChargeEnergy,
+    Constraint, HasPointConstraint, LayoutPointIndex, LayoutState, ParamTuning, PointConstraint,
+    ShiftDirection, SpringChargeEnergy,
 };
+use linnet::half_edge::layout::stochastic_fire::{StochasticFireConfig, StochasticFireSession};
 use linnet::half_edge::nodestore::{NodeForest, NodeStore, Topology};
 use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
 use linnet::half_edge::swap::Swap;
@@ -67,9 +80,9 @@ use linnet::parser::{
     CompassPt, DotEdgeData, DotGraph, DotHedgeData, DotVertexData, GlobalData, HedgeParseError,
 };
 
-use rand::rngs::SmallRng;
 use rkyv::with::{ArchiveWith, DeserializeWith, SerializeWith};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::BufWriter;
@@ -124,15 +137,42 @@ pub fn label_search(arg: &[u8], math: &[u8]) -> Result<Vec<u8>, String> {
     label_search_bytes(arg, math)
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "typst-plugin"))]
+#[wasm_func]
+pub fn overlays_annulus_transform(arg: &[u8]) -> Result<Vec<u8>, String> {
+    overlays::overlays_annulus_transform_bytes(arg)
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "typst-plugin"))]
+#[wasm_func]
+pub fn overlays_cut_geometry(arg: &[u8]) -> Result<Vec<u8>, String> {
+    overlays::overlays_cut_geometry_bytes(arg)
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "typst-plugin"))]
+#[wasm_func]
+pub fn overlays_rounded_hull(arg: &[u8]) -> Result<Vec<u8>, String> {
+    overlays::overlays_rounded_hull_bytes(arg)
+}
+
 // Custom getrandom implementation for WASM
-#[cfg(all(target_arch = "wasm32", feature = "typst-plugin"))]
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "typst-plugin", feature = "browser-playground")
+))]
 use getrandom::register_custom_getrandom;
-#[cfg(all(target_arch = "wasm32", feature = "typst-plugin"))]
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "typst-plugin", feature = "browser-playground")
+))]
 use wasm_random::custom_getrandom;
 
 use crate::geom::{tangent_angle_toward_c_side, GeomError};
 
-#[cfg(all(target_arch = "wasm32", feature = "typst-plugin"))]
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "typst-plugin", feature = "browser-playground")
+))]
 register_custom_getrandom!(custom_getrandom);
 
 fn dot_statement_value<'a>(
@@ -1193,9 +1233,13 @@ fn initial_point_constraint(
 }
 
 impl TypstGraph {
-    pub fn from_dot(dot: DotGraph, figment: &Figment) -> Self {
-        let config = LayoutConfig::from_figment(figment);
-        Self::from_dot_with_layout_config(dot, config)
+    /// The graph of `dot`, laid out by the settings of `figment`.
+    ///
+    /// # Errors
+    /// Fails for settings that do not parse.
+    pub fn from_dot(dot: DotGraph, figment: &Figment) -> Result<Self, String> {
+        let config = LayoutConfig::from_figment(figment)?;
+        Ok(Self::from_dot_with_layout_config(dot, config))
     }
 
     pub(crate) fn from_dot_with_layout_config(dot: DotGraph, config: LayoutConfig) -> Self {
@@ -1288,10 +1332,21 @@ impl TypstGraph {
     }
 }
 
-impl From<(DotGraph, Figment)> for TypstGraph {
-    fn from(value: (DotGraph, Figment)) -> Self {
+impl TryFrom<(DotGraph, Figment)> for TypstGraph {
+    type Error = String;
+
+    fn try_from(value: (DotGraph, Figment)) -> Result<Self, String> {
         TypstGraph::from_dot(value.0, &value.1)
     }
+}
+
+/// Edges that share a starting target; see [`TypstGraph::fanned_edge_targets`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum FanKind {
+    /// Parallel edges between two vertices.
+    Chord,
+    /// Self-loops and open legs of one vertex.
+    Local,
 }
 
 #[derive(Clone, Copy)]
@@ -1300,19 +1355,63 @@ pub struct TreeInitCfg {
     pub dx: f64, // ≈ 0.9 * L
 }
 
+/// The side of its vertex that a leg leaves from in a layered layout: north
+/// unless its compass port asks for south, east or west.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum LegSide {
+    North,
+    East,
+    South,
+    West,
+}
+
+impl LegSide {
+    fn of(compass: Option<&str>) -> Self {
+        match compass {
+            Some("s") => Self::South,
+            Some("e") => Self::East,
+            Some("w") => Self::West,
+            _ => Self::North,
+        }
+    }
+}
+
+/// How an iterative solver session starts from its state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SessionStart {
+    /// Lay the state out afresh: place, jitter and settle it before the
+    /// first step, as a batch layout does.
+    Fresh,
+    /// Continue the state exactly where it is, warm from schedule fraction
+    /// `warm_u`, as a reheat resumes a finished session.
+    Warm { warm_u: f64 },
+}
+
 #[derive(
     Debug, Clone, Copy, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
 )]
 #[archive(check_bytes)]
 #[serde(rename_all = "kebab-case")]
 enum LayoutAlgo {
+    /// Basin hopping: Metropolis hops between relaxed spring basins.
+    #[serde(alias = "basin-hopping")]
     Anneal,
     Dot,
     Force,
     Impred,
     #[serde(alias = "railroad")]
     StableLayered,
+    /// Annealed Langevin FIRE with a Metropolis gate on crossings.
+    StochasticFire,
     Tree,
+}
+
+impl LayoutAlgo {
+    /// Whether the algorithm relaxes the spring energy step by step, so that
+    /// its layouts can be streamed and steered.
+    fn is_iterative(self) -> bool {
+        matches!(self, Self::Anneal | Self::Force | Self::StochasticFire)
+    }
 }
 
 fn default_layout_algo() -> LayoutAlgo {
@@ -1541,6 +1640,12 @@ struct LayoutConfig {
     )]
     spring_length_scale: f64,
     #[serde(
+        default = "default_spring_length_scale",
+        alias = "external-length",
+        deserialize_with = "deserialize_f64"
+    )]
+    external_length_scale: f64,
+    #[serde(
         default = "default_flattening_end",
         deserialize_with = "deserialize_f64"
     )]
@@ -1578,11 +1683,6 @@ struct LayoutConfig {
         deserialize_with = "deserialize_f64"
     )]
     label_max_delta_scale: f64,
-    #[serde(
-        default = "default_incremental_energy",
-        deserialize_with = "deserialize_bool"
-    )]
-    incremental_energy: bool,
     #[serde(default = "default_layout_algo")]
     layout_algo: LayoutAlgo,
     #[serde(default = "default_layout_node_mode")]
@@ -1639,6 +1739,7 @@ impl Default for LayoutConfig {
             initial_repulsion: default_initial_repulsion(),
             repulsion_growth: default_repulsion_growth(),
             spring_length_scale: default_spring_length_scale(),
+            external_length_scale: default_spring_length_scale(),
             flattening_end: default_flattening_end(),
             label_steps: default_label_steps(),
             label_layout: default_label_layout(),
@@ -1649,7 +1750,6 @@ impl Default for LayoutConfig {
             label_spring: default_label_spring(),
             label_early_tol: default_label_early_tol(),
             label_max_delta_scale: default_label_max_delta_scale(),
-            incremental_energy: default_incremental_energy(),
             layout_algo: default_layout_algo(),
             layout_nodes: default_layout_node_mode(),
             subgraph_mode: default_layout_subgraph_mode(),
@@ -1668,16 +1768,76 @@ impl Default for LayoutConfig {
 }
 
 impl LayoutConfig {
-    fn from_figment(figment: &Figment) -> Self {
-        figment.extract::<Self>().unwrap_or_default()
+    /// The settings of `figment`, with the defaults of those it leaves out.
+    ///
+    /// # Errors
+    /// Fails for a setting that does not parse, rather than silently laying
+    /// out with the defaults of every other one.
+    fn from_figment(figment: &Figment) -> Result<Self, String> {
+        figment
+            .extract::<Self>()
+            .map_err(|error| format!("invalid layout settings: {error}"))
+    }
+
+    /// Every real-valued setting, by its DOT name. A solver needs each of them
+    /// finite: an infinite step or a `NaN` coupling spreads to every coordinate.
+    fn real_settings(&self) -> [(&'static str, f64); 40] {
+        let spring = &self.spring;
+        [
+            ("viewport-w", self.viewport_w),
+            ("viewport-h", self.viewport_h),
+            ("tree-dy", self.tree_dy),
+            ("tree-dx", self.tree_dx),
+            ("step", self.step),
+            ("temp", self.temp),
+            ("delta", self.delta),
+            ("directional-force", self.directional_force),
+            ("depth-scale", self.depth_scale),
+            ("initial-repulsion", self.initial_repulsion),
+            ("repulsion-growth", self.repulsion_growth),
+            ("spring-length-scale", self.spring_length_scale),
+            ("external-length-scale", self.external_length_scale),
+            ("flattening-end", self.flattening_end),
+            ("label-step", self.label_step),
+            (
+                "internal-label-length-scale",
+                self.internal_label_length_scale,
+            ),
+            (
+                "external-label-length-scale",
+                self.external_label_length_scale,
+            ),
+            ("label-charge", self.label_charge),
+            ("label-spring", self.label_spring),
+            ("label-early-tol", self.label_early_tol),
+            ("label-max-delta-scale", self.label_max_delta_scale),
+            ("route-edge-weight", self.route_edge_weight),
+            ("route-exit-weight", self.route_exit_weight),
+            ("route-label-width-scale", self.route_label_width_scale),
+            ("route-label-width-cap", self.route_label_width_cap),
+            ("length-scale", spring.length_scale),
+            ("k-spring", spring.k_spring),
+            ("beta", spring.beta),
+            ("gamma-dangling", spring.gamma_dangling),
+            ("gamma-dangling-centroid", spring.gamma_dangling_centroid),
+            ("external-pull", spring.external_pull),
+            ("external-pull-balance", spring.external_pull_balance),
+            ("external-pull-attachment", spring.external_pull_attachment),
+            ("gamma-ev", spring.gamma_ev),
+            ("gamma-ee", spring.gamma_ee),
+            ("g-center", spring.g_center),
+            ("crossing-penalty", spring.crossing_penalty),
+            ("eps", spring.eps),
+            ("cool", self.schedule.cool),
+            ("early-tol", self.schedule.early_tol),
+        ]
     }
 
     fn is_layout_statement_key(key: &str) -> bool {
         let normalized = key.replace('_', "-");
         matches!(
             normalized.as_str(),
-            "accept-floor"
-                | "beta"
+            "beta"
                 | "cool"
                 | "crossing-penalty"
                 | "delta"
@@ -1693,7 +1853,6 @@ impl LayoutConfig {
                 | "external-pull-attachment"
                 | "gamma-ee"
                 | "gamma-ev"
-                | "incremental-energy"
                 | "k-spring"
                 | "label-charge"
                 | "label-early-tol"
@@ -1719,7 +1878,6 @@ impl LayoutConfig {
                 | "sink-route-exit"
                 | "source-route-exit"
                 | "step"
-                | "step-shrink"
                 | "steps"
                 | "subgraph-mode"
                 | "temp"
@@ -1730,6 +1888,8 @@ impl LayoutConfig {
                 | "initial-repulsion"
                 | "repulsion-growth"
                 | "spring-length-scale"
+                | "external-length-scale"
+                | "external-length"
                 | "depth-scale"
                 | "flattening-end"
         )
@@ -1813,10 +1973,6 @@ fn default_label_early_tol() -> f64 {
 
 fn default_label_max_delta_scale() -> f64 {
     0.5
-}
-
-fn default_incremental_energy() -> bool {
-    true
 }
 
 fn default_route_edge_weight() -> f64 {
@@ -1934,10 +2090,6 @@ struct ScheduleConfig {
     epochs: usize,
     #[serde(default = "default_cool", deserialize_with = "deserialize_f64")]
     cool: f64,
-    #[serde(default = "default_accept_floor", deserialize_with = "deserialize_f64")]
-    accept_floor: f64,
-    #[serde(default = "default_step_shrink", deserialize_with = "deserialize_f64")]
-    step_shrink: f64,
     #[serde(default = "default_early_tol", deserialize_with = "deserialize_f64")]
     early_tol: f64,
 }
@@ -1948,23 +2100,8 @@ impl Default for ScheduleConfig {
             steps: default_steps(),
             epochs: default_epochs(),
             cool: default_cool(),
-            accept_floor: default_accept_floor(),
-            step_shrink: default_step_shrink(),
             early_tol: default_early_tol(),
         }
-    }
-}
-
-impl From<&ScheduleConfig> for GeoSchedule {
-    fn from(cfg: &ScheduleConfig) -> Self {
-        GeoSchedule::new(
-            cfg.steps,
-            cfg.epochs,
-            cfg.cool,
-            cfg.accept_floor,
-            cfg.step_shrink,
-            cfg.early_tol,
-        )
     }
 }
 
@@ -2028,16 +2165,18 @@ fn default_cool() -> f64 {
     0.85
 }
 
-fn default_accept_floor() -> f64 {
-    0.15
-}
-
-fn default_step_shrink() -> f64 {
-    0.21
-}
-
 fn default_early_tol() -> f64 {
     1e-6
+}
+
+/// `value` with the minus sign U+2212, which Typst's `str` writes for negative
+/// numbers, replaced by the ASCII hyphen-minus that Rust's number parsers read.
+fn ascii_minus(value: &str) -> Cow<'_, str> {
+    if value.contains('\u{2212}') {
+        Cow::Owned(value.replace('\u{2212}', "-"))
+    } else {
+        Cow::Borrowed(value)
+    }
 }
 
 fn deserialize_f64<'de, D>(deserializer: D) -> Result<f64, D::Error>
@@ -2069,7 +2208,7 @@ where
         where
             E: serde::de::Error,
         {
-            value.parse().map_err(E::custom)
+            ascii_minus(value).parse().map_err(E::custom)
         }
 
         fn visit_string<E>(self, value: String) -> Result<f64, E>
@@ -2124,7 +2263,7 @@ where
         where
             E: serde::de::Error,
         {
-            value.parse().map_err(E::custom)
+            ascii_minus(value).parse().map_err(E::custom)
         }
 
         fn visit_string<E>(self, value: String) -> Result<u64, E>
@@ -2179,7 +2318,7 @@ where
         where
             E: serde::de::Error,
         {
-            value.parse().map_err(E::custom)
+            ascii_minus(value).parse().map_err(E::custom)
         }
 
         fn visit_string<E>(self, value: String) -> Result<usize, E>
@@ -2191,45 +2330,6 @@ where
     }
 
     deserializer.deserialize_any(UsizeVisitor)
-}
-
-fn deserialize_bool<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: serde::de::Deserializer<'de>,
-{
-    struct BoolVisitor;
-
-    impl<'de> serde::de::Visitor<'de> for BoolVisitor {
-        type Value = bool;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-            formatter.write_str("a boolean or boolean string")
-        }
-
-        fn visit_bool<E>(self, value: bool) -> Result<bool, E> {
-            Ok(value)
-        }
-
-        fn visit_str<E>(self, value: &str) -> Result<bool, E>
-        where
-            E: serde::de::Error,
-        {
-            match value.trim().to_ascii_lowercase().as_str() {
-                "true" | "on" | "yes" | "1" => Ok(true),
-                "false" | "off" | "no" | "0" => Ok(false),
-                other => Err(E::custom(format!("invalid boolean string {other:?}"))),
-            }
-        }
-
-        fn visit_string<E>(self, value: String) -> Result<bool, E>
-        where
-            E: serde::de::Error,
-        {
-            self.visit_str(&value)
-        }
-    }
-
-    deserializer.deserialize_any(BoolVisitor)
 }
 
 fn deserialize_usize_vec<'de, D>(deserializer: D) -> Result<Vec<usize>, D::Error>
@@ -2373,10 +2473,7 @@ impl TypstGraph {
             return Ok(());
         }
 
-        let iterative = matches!(
-            self.layout_config.layout_algo,
-            LayoutAlgo::Anneal | LayoutAlgo::Force
-        );
+        let iterative = self.layout_config.layout_algo.is_iterative();
         let isolated = subgraph.is_some()
             && iterative
             && self.layout_config.subgraph_mode == LayoutSubgraphMode::Isolated;
@@ -2414,7 +2511,7 @@ impl TypstGraph {
                         };
                         (nodes, edges, self.layout_route_points())
                     }
-                    LayoutAlgo::Anneal | LayoutAlgo::Force => {
+                    LayoutAlgo::Anneal | LayoutAlgo::Force | LayoutAlgo::StochasticFire => {
                         self.partial_optimized_positions(tree_cfg, subgraph, &energy)
                     }
                     LayoutAlgo::Impred => unreachable!("ImPrEd seed dispatch checked above"),
@@ -2486,6 +2583,14 @@ impl TypstGraph {
     }
 
     fn validate_layout(&self) -> Result<(), String> {
+        if let Some((name, _)) = self
+            .layout_config
+            .real_settings()
+            .into_iter()
+            .find(|(_, value)| !value.is_finite())
+        {
+            return Err(format!("{name} must be a finite number"));
+        }
         for (name, value) in [
             ("initial-repulsion", self.layout_config.initial_repulsion),
             ("repulsion-growth", self.layout_config.repulsion_growth),
@@ -2498,6 +2603,11 @@ impl TypstGraph {
             || self.layout_config.spring_length_scale <= 0.0
         {
             return Err("spring-length-scale must be a positive finite multiplier".to_string());
+        }
+        if !self.layout_config.external_length_scale.is_finite()
+            || self.layout_config.external_length_scale <= 0.0
+        {
+            return Err("external-length-scale must be a positive finite multiplier".to_string());
         }
         for (name, value) in [
             ("external-pull", self.layout_config.spring.external_pull),
@@ -2519,6 +2629,9 @@ impl TypstGraph {
         }
         if !(0.0..=1.0).contains(&self.layout_config.flattening_end) {
             return Err("flattening-end must be a finite fraction between 0 and 1".to_string());
+        }
+        if !self.layout_config.temp.is_finite() || self.layout_config.temp < 0.0 {
+            return Err("temp must be a non-negative finite number".to_string());
         }
         for (kind, index, statements) in (0..self.node_bound())
             .map(|i| ("node", i, &self[NodeIndex(i)].statements))
@@ -2559,7 +2672,85 @@ impl TypstGraph {
                 ));
             }
         }
-        Ok(())
+        // The solvers measure these settings in spring lengths, or their
+        // squares, and the spring length may reach `MAX_SPRING_LENGTH`. The
+        // spring settings that derive it are valid by now.
+        let config = &self.layout_config;
+        let (_, energy) = self.tree_init_cfg(&ParamTuning::from(&config.spring), self.n_live());
+        for (name, value, power) in [
+            ("delta", config.delta, 1),
+            ("early-tol", config.schedule.early_tol, 1),
+            ("directional-force", config.directional_force, 1),
+            ("tree-dx", config.tree_dx, 1),
+            ("tree-dy", config.tree_dy, 1),
+            ("label-max-delta-scale", config.label_max_delta_scale, 1),
+            (
+                "internal-label-length-scale",
+                config.internal_label_length_scale,
+                1,
+            ),
+            (
+                "external-label-length-scale",
+                config.external_label_length_scale,
+                1,
+            ),
+            ("label-charge", config.label_charge, 2),
+        ] {
+            if !(value * energy.spring_length.powi(power)).is_finite() {
+                return Err(format!(
+                    "{name} overflows once scaled by the spring length; lower it or length-scale"
+                ));
+            }
+        }
+        self.validate_tree_spread(energy.spring_length)
+    }
+
+    /// Whether the tree spacings, scaled by `spring_length`, keep every start
+    /// position and every difference between two of them finite. A start places
+    /// at most one rank or sibling slot per point, so spacings well below the
+    /// range of `f64` over the point count pass at once. Larger ones pass only
+    /// for a fresh, free start whose tree placement, the start of
+    /// [`Self::new_positions`], spans a finite extent; a layered layout or a
+    /// start around fixed vertices offers no such placement to measure.
+    fn validate_tree_spread(&self, spring_length: f64) -> Result<(), String> {
+        let config = &self.layout_config;
+        let points = (self.node_bound() + self.n_edges() + 1) as f64;
+        let spacing = config.tree_dx.abs().max(config.tree_dy.abs()) * spring_length;
+        if (2.0 * points * spacing).is_finite() {
+            return Ok(());
+        }
+        let measurable = !self.layout_initialized
+            && !config.layout_nodes.nodes_are_fixed()
+            && !matches!(
+                config.layout_algo,
+                LayoutAlgo::Dot | LayoutAlgo::StableLayered
+            );
+        let finite_extent = measurable && {
+            let (nodes, edges) = self.new_positions(TreeInitCfg {
+                dx: config.tree_dx * spring_length,
+                dy: config.tree_dy * spring_length,
+            });
+            let points: Vec<_> = nodes
+                .iter()
+                .map(|(_, &point)| point)
+                .chain(edges.iter().map(|(_, &point)| point))
+                .collect();
+            (0..2).all(|axis| {
+                let values = || points.iter().map(|point| point[axis]);
+                let low = values().fold(f64::INFINITY, f64::min);
+                let high = values().fold(f64::NEG_INFINITY, f64::max);
+                values().all(f64::is_finite) && (points.is_empty() || (high - low).is_finite())
+            })
+        };
+        if finite_extent {
+            Ok(())
+        } else {
+            Err(
+                "tree-dx and tree-dy spread the start beyond the range of f64 once scaled by \
+                 the spring length; lower them or length-scale"
+                    .to_string(),
+            )
+        }
     }
 
     pub fn layout_energy_state(
@@ -2570,27 +2761,48 @@ impl TypstGraph {
     ) {
         let spring_params = ParamTuning::from(&self.layout_config.spring);
         let (tree_cfg, energy) = self.tree_init_cfg(&spring_params, self.n_live());
-        let (mut pos_n, mut pos_e) = self.initial_solver_positions(tree_cfg);
+        let (pos_n, pos_e) = self.initial_solver_positions(tree_cfg);
+        (self.solver_state(pos_n, pos_e, &energy), energy)
+    }
+
+    /// The solver state that starts from `pos_n` and `pos_e`, with grouped
+    /// coordinates aligned, the current route bends and the spring lengths of
+    /// every edge.
+    fn solver_state(
+        &self,
+        mut pos_n: NodeVec<Point2<f64>>,
+        mut pos_e: EdgeVec<Point2<f64>>,
+        energy: &SpringChargeEnergy,
+    ) -> LayoutState<'_, TypstEdge, TypstNode, TypstHedge, NodeForest> {
         self.apply_initial_grouped_constraints(&mut pos_n, &mut pos_e);
+        let spring_length = energy.spring_length;
         let mut state = self.graph.new_layout_state(
             pos_n,
             pos_e,
-            self.layout_config.delta * energy.spring_length,
+            self.layout_config.delta * spring_length,
+            // The iterative solvers integrate forces, which scale with the
+            // spring length.
             self.layout_config.directional_force
-                * if matches!(self.layout_config.layout_algo, LayoutAlgo::Force) {
-                    energy.spring_length
+                * if self.layout_config.layout_algo.is_iterative() {
+                    spring_length
                 } else {
                     1.0
                 },
-            self.layout_config.incremental_energy,
+            // The solvers evaluate whole energies, never cached deltas.
+            false,
         );
         state.route_points = self.initial_solver_route_points();
-        state.edge_spring_length_scales = self.new_edgevec(|edge, _, _| {
+        state.edge_spring_length_scales = self.new_edgevec(|edge, _, pair| {
+            let external = if matches!(pair, HedgePair::Unpaired { .. }) {
+                self.layout_config.external_length_scale
+            } else {
+                1.0
+            };
             self.layout_config.spring_length_scale
+                * external
                 * Self::positive_statement_f64(&edge.statements, "spring-length").unwrap_or(1.0)
         });
-
-        (state, energy)
+        state
     }
 
     fn tree_init_cfg(
@@ -2862,70 +3074,143 @@ impl TypstGraph {
 
     fn optimized_positions(
         &self,
-        mut pos_n: NodeVec<Point2<f64>>,
-        mut pos_e: EdgeVec<Point2<f64>>,
+        pos_n: NodeVec<Point2<f64>>,
+        pos_e: EdgeVec<Point2<f64>>,
         energy: &SpringChargeEnergy,
         selection: Option<(&NodeVec<bool>, &EdgeVec<bool>)>,
         active_subgraph: Option<&SuBitGraph>,
     ) -> LayoutPositions {
-        self.apply_initial_grouped_constraints(&mut pos_n, &mut pos_e);
-        let spring_length = energy.spring_length;
-        let mut state = self.graph.new_layout_state(
-            pos_n,
-            pos_e,
-            self.layout_config.delta * spring_length,
-            self.layout_config.directional_force
-                * if matches!(self.layout_config.layout_algo, LayoutAlgo::Force) {
-                    spring_length
-                } else {
-                    1.0
-                },
-            self.layout_config.incremental_energy,
-        );
-        state.route_points = self.initial_solver_route_points();
-        state.edge_spring_length_scales = self.new_edgevec(|edge, _, _| {
-            self.layout_config.spring_length_scale
-                * Self::positive_statement_f64(&edge.statements, "spring-length").unwrap_or(1.0)
-        });
+        let mut state = self.solver_state(pos_n, pos_e, energy);
         if let Some(active_subgraph) = active_subgraph {
             state = state.with_active_subgraph(active_subgraph.clone());
         }
 
-        match self.layout_config.layout_algo {
+        let state = match self.layout_config.layout_algo {
             LayoutAlgo::Anneal => {
-                let mut schedule = GeoSchedule::from(&self.layout_config.schedule);
-                let (out, _stats) = anneal::<_, _, _, _, SmallRng>(
-                    state,
-                    SAConfig {
-                        temp: self.layout_config.temp * spring_length.powi(2),
-                        step: self.layout_config.step * spring_length,
-                        seed: self.layout_config.seed,
-                    },
-                    &PinnedLayoutNeighbor,
-                    energy,
-                    &mut schedule,
-                );
-                (out.vertex_points, out.edge_points, out.route_points)
+                let mut session = self.basin_hopping_session(state, energy, SessionStart::Fresh);
+                session.run_to_end();
+                session.into_state()
             }
             LayoutAlgo::Force => {
-                let mut session = self.force_session(state, energy, selection);
+                let mut session = self.force_session(state, energy, selection, SessionStart::Fresh);
                 session.run_to_end();
-                let state = session.into_state();
-                (state.vertex_points, state.edge_points, state.route_points)
+                session.into_state()
+            }
+            LayoutAlgo::StochasticFire => {
+                let mut session =
+                    self.stochastic_fire_session(state, energy, selection, SessionStart::Fresh);
+                session.run_to_end();
+                session.into_state()
             }
             LayoutAlgo::Dot | LayoutAlgo::StableLayered | LayoutAlgo::Tree | LayoutAlgo::Impred => {
-                unreachable!()
+                unreachable!("only iterative algorithms optimize positions")
             }
-        }
+        };
+        (state.vertex_points, state.edge_points, state.route_points)
     }
 
+    /// The force solver on `state`, scheduled by the layout settings and started
+    /// as `start` says; see [`Self::set_solver_depths`] for `selection`.
     fn force_session<'a>(
         &self,
         mut state: LayoutState<'a, TypstEdge, TypstNode, TypstHedge, NodeForest>,
         energy: &SpringChargeEnergy,
         selection: Option<(&NodeVec<bool>, &EdgeVec<bool>)>,
+        start: SessionStart,
     ) -> ForceLayoutSession<'a, TypstEdge, TypstNode, TypstHedge, NodeForest> {
+        self.set_solver_depths(&mut state, selection);
         let spring_length = energy.spring_length;
+        let cfg = ForceLayoutConfig {
+            steps: self.layout_config.schedule.steps,
+            epochs: self.layout_config.schedule.epochs,
+            step: self.layout_config.step,
+            cool: self.layout_config.schedule.cool,
+            max_delta: self.layout_config.delta * spring_length,
+            early_tol: self.layout_config.schedule.early_tol * spring_length,
+            seed: self.layout_config.seed,
+            depth_scale: self.layout_config.depth_scale,
+            initial_repulsion: self.layout_config.initial_repulsion,
+            repulsion_growth: self.layout_config.repulsion_growth,
+            flattening_end: self.layout_config.flattening_end,
+        };
+        match start {
+            SessionStart::Fresh => ForceLayoutSession::new(state, *energy, cfg),
+            SessionStart::Warm { warm_u } => ForceLayoutSession::warm(state, *energy, cfg, warm_u),
+        }
+    }
+
+    /// Basin hopping on `state`, with `steps` hops whose temperature cools by
+    /// `cool` once per epoch, so `epochs` epochs span the hops. Kicks start at
+    /// `step` and moves per relaxation step stay below `delta`, both in units
+    /// of the spring length. Basin hopping stays on the plane, and starts as
+    /// `start` says.
+    fn basin_hopping_session<'a>(
+        &self,
+        state: LayoutState<'a, TypstEdge, TypstNode, TypstHedge, NodeForest>,
+        energy: &SpringChargeEnergy,
+        start: SessionStart,
+    ) -> BasinHoppingSession<'a, TypstEdge, TypstNode, TypstHedge, NodeForest> {
+        let schedule = &self.layout_config.schedule;
+        let epochs_per_hop = schedule.epochs as f64 / schedule.steps.max(1) as f64;
+        let cfg = BasinHoppingConfig {
+            hops: schedule.steps,
+            temp: self.layout_config.temp,
+            cool: schedule.cool.powf(epochs_per_hop),
+            step: self.layout_config.step,
+            max_delta: self.layout_config.delta,
+            seed: self.layout_config.seed,
+            ..BasinHoppingConfig::default()
+        };
+        match start {
+            SessionStart::Fresh => BasinHoppingSession::new(state, *energy, cfg),
+            SessionStart::Warm { warm_u } => BasinHoppingSession::warm(state, *energy, cfg, warm_u),
+        }
+    }
+
+    /// Stochastic FIRE on `state`, scheduled like [`Self::force_session`] and
+    /// heated to `temp` in units of the squared spring length and started as
+    /// `start` says.
+    fn stochastic_fire_session<'a>(
+        &self,
+        mut state: LayoutState<'a, TypstEdge, TypstNode, TypstHedge, NodeForest>,
+        energy: &SpringChargeEnergy,
+        selection: Option<(&NodeVec<bool>, &EdgeVec<bool>)>,
+        start: SessionStart,
+    ) -> StochasticFireSession<'a, TypstEdge, TypstNode, TypstHedge, NodeForest> {
+        self.set_solver_depths(&mut state, selection);
+        let spring_length = energy.spring_length;
+        let mut session = StochasticFireSession::new(
+            state,
+            *energy,
+            StochasticFireConfig {
+                steps: self.layout_config.schedule.steps,
+                epochs: self.layout_config.schedule.epochs,
+                step: self.layout_config.step,
+                cool: self.layout_config.schedule.cool,
+                temp: self.layout_config.temp,
+                max_delta: self.layout_config.delta * spring_length,
+                early_tol: self.layout_config.schedule.early_tol * spring_length,
+                seed: self.layout_config.seed,
+                depth_scale: self.layout_config.depth_scale,
+                flattening_end: self.layout_config.flattening_end,
+            },
+        );
+        // Stochastic FIRE places nothing before its first step: a reheat
+        // alone continues the state on the plane.
+        if let SessionStart::Warm { warm_u } = start {
+            session.reheat(warm_u);
+        }
+        session
+    }
+
+    /// Start the auxiliary depths of `state` from the `pos-z` statements, and
+    /// pin the depths marked `pos-z-mode="pin"`, of fixed vertices, and of
+    /// points outside `selection`.
+    fn set_solver_depths(
+        &self,
+        state: &mut LayoutState<'_, TypstEdge, TypstNode, TypstHedge, NodeForest>,
+        selection: Option<(&NodeVec<bool>, &EdgeVec<bool>)>,
+    ) {
         for i in 0..self.node_bound() {
             let index = NodeIndex(i);
             let statements = &self[index].statements;
@@ -2945,23 +3230,6 @@ impl TypstGraph {
                 || dot_statement_value(statements, "pos-z-mode")
                     .is_some_and(|mode| mode.trim().trim_matches('"') == "pin");
         }
-        ForceLayoutSession::new(
-            state,
-            *energy,
-            ForceLayoutConfig {
-                steps: self.layout_config.schedule.steps,
-                epochs: self.layout_config.schedule.epochs,
-                step: self.layout_config.step,
-                cool: self.layout_config.schedule.cool,
-                max_delta: self.layout_config.delta * spring_length,
-                early_tol: self.layout_config.schedule.early_tol * spring_length,
-                seed: self.layout_config.seed,
-                depth_scale: self.layout_config.depth_scale,
-                initial_repulsion: self.layout_config.initial_repulsion,
-                repulsion_growth: self.layout_config.repulsion_growth,
-                flattening_end: self.layout_config.flattening_end,
-            },
-        )
     }
 
     fn directional_target(value: f64, direction: ShiftDirection, fallback: f64) -> f64 {
@@ -3617,7 +3885,10 @@ impl TypstGraph {
         let layout_subgraph = match algo {
             LayoutAlgo::Tree => self.spanning_forest_of(&full),
             LayoutAlgo::Dot | LayoutAlgo::StableLayered => full.clone(),
-            LayoutAlgo::Anneal | LayoutAlgo::Force | LayoutAlgo::Impred => unreachable!(),
+            LayoutAlgo::Anneal
+            | LayoutAlgo::Force
+            | LayoutAlgo::Impred
+            | LayoutAlgo::StochasticFire => unreachable!(),
         };
         self.layout_positions_for_subgraph(cfg, algo, &layout_subgraph, &full, true)
     }
@@ -3631,7 +3902,10 @@ impl TypstGraph {
         let layout_subgraph = match algo {
             LayoutAlgo::Tree => self.spanning_forest_of(subgraph),
             LayoutAlgo::Dot | LayoutAlgo::StableLayered => subgraph.clone(),
-            LayoutAlgo::Anneal | LayoutAlgo::Force | LayoutAlgo::Impred => unreachable!(),
+            LayoutAlgo::Anneal
+            | LayoutAlgo::Force
+            | LayoutAlgo::Impred
+            | LayoutAlgo::StochasticFire => unreachable!(),
         };
         self.layout_positions_for_subgraph(cfg, algo, &layout_subgraph, subgraph, false)
     }
@@ -3657,7 +3931,10 @@ impl TypstGraph {
             LayoutAlgo::Dot | LayoutAlgo::StableLayered => {
                 self.dot_edge_layout_positions_from_current_nodes(cfg, selected_edges, false)
             }
-            LayoutAlgo::Anneal | LayoutAlgo::Force | LayoutAlgo::Impred => unreachable!(),
+            LayoutAlgo::Anneal
+            | LayoutAlgo::Force
+            | LayoutAlgo::Impred
+            | LayoutAlgo::StochasticFire => unreachable!(),
         };
         self.apply_initial_grouped_constraints(&mut pos_v, &mut pos_e);
         (pos_v, pos_e)
@@ -3893,7 +4170,10 @@ impl TypstGraph {
                 LayeredProfile::Stable,
                 true,
             ),
-            LayoutAlgo::Anneal | LayoutAlgo::Force | LayoutAlgo::Impred => unreachable!(),
+            LayoutAlgo::Anneal
+            | LayoutAlgo::Force
+            | LayoutAlgo::Impred
+            | LayoutAlgo::StochasticFire => unreachable!(),
         }
     }
 
@@ -4298,7 +4578,10 @@ impl TypstGraph {
         })
     }
 
-    fn positive_statement_f64(statements: &BTreeMap<String, String>, key: &str) -> Option<f64> {
+    pub(crate) fn positive_statement_f64(
+        statements: &BTreeMap<String, String>,
+        key: &str,
+    ) -> Option<f64> {
         let value = dot_statement_value(statements, key)?
             .trim()
             .trim_matches('"')
@@ -4421,19 +4704,7 @@ impl TypstGraph {
             );
         }
 
-        for (pair, _, _) in self.iter_edges() {
-            let eid = self[&pair.any_hedge()];
-            let target = match pair {
-                HedgePair::Paired { source, sink } | HedgePair::Split { source, sink, .. } => {
-                    let a = pos_v[self.node_id(source)];
-                    let b = pos_v[self.node_id(sink)];
-                    a.midpoint(b)
-                }
-                HedgePair::Unpaired { hedge, .. } => {
-                    let node = self.node_id(hedge);
-                    pos_v[node] + Vector2::new(0.0, cfg.dy * 0.5)
-                }
-            };
+        for (eid, &target) in self.fanned_edge_targets(cfg, &pos_v).iter() {
             let (start_x, start_y) = Self::layout_start_flags(
                 &self[eid].constraints,
                 self[eid].start_x,
@@ -4453,6 +4724,70 @@ impl TypstGraph {
 
         self.apply_initial_grouped_constraints(&mut pos_v, &mut pos_e);
         (pos_v, pos_e)
+    }
+
+    /// Edge targets around placed vertices: the midpoint of an edge's vertices,
+    /// and half a rank from the vertex of a self-loop or an open leg, on the side
+    /// away from its neighbors, or below a vertex without any. Edges that would
+    /// share a target fan out across it instead, a third of a column apart:
+    /// parallel edges across their chord, and the loops and legs of one vertex
+    /// side by side. A lone edge keeps its plain target.
+    fn fanned_edge_targets(
+        &self,
+        cfg: TreeInitCfg,
+        pos_v: &NodeVec<Point2<f64>>,
+    ) -> EdgeVec<Point2<f64>> {
+        let mut targets = self.new_edgevec(|_, _, _| Point2::origin());
+        // Parallel edges share their vertices in index order, loops and legs
+        // their vertex.
+        let mut groups = BTreeMap::<(FanKind, usize, usize), Vec<EdgeIndex>>::new();
+        // The sum of unit directions from each vertex to its neighbors.
+        let mut toward = self.new_nodevec(|_, _, _| Vector2::zero());
+        for (pair, _, _) in self.iter_edges() {
+            let eid = self[&pair.any_hedge()];
+            let key = match pair {
+                HedgePair::Paired { source, sink } | HedgePair::Split { source, sink, .. } => {
+                    let (a, b) = (self.node_id(source), self.node_id(sink));
+                    if a == b {
+                        (FanKind::Local, a.0, a.0)
+                    } else {
+                        let chord = pos_v[b] - pos_v[a];
+                        if chord.magnitude() > 0.0 {
+                            toward[a] += chord.normalize();
+                            toward[b] -= chord.normalize();
+                        }
+                        (FanKind::Chord, a.0.min(b.0), a.0.max(b.0))
+                    }
+                }
+                HedgePair::Unpaired { hedge, .. } => {
+                    let node = self.node_id(hedge).0;
+                    (FanKind::Local, node, node)
+                }
+            };
+            groups.entry(key).or_default().push(eid);
+        }
+        for ((kind, a, b), edges) in groups {
+            let (a, b) = (NodeIndex(a), NodeIndex(b));
+            let center = 0.5 * (edges.len() - 1) as f64;
+            for (index, eid) in edges.into_iter().enumerate() {
+                let offset = (index as f64 - center) * cfg.dx * 0.35;
+                targets[eid] = match kind {
+                    FanKind::Chord => {
+                        let (a, b) = (pos_v[a], pos_v[b]);
+                        a.midpoint(b) + Self::edge_route_normal(a, b) * offset
+                    }
+                    FanKind::Local => {
+                        let away = if toward[a].magnitude() > 1e-9 {
+                            -toward[a].normalize()
+                        } else {
+                            Vector2::unit_y()
+                        };
+                        pos_v[a] + away * (cfg.dy * 0.5) + Vector2::new(-away.y, away.x) * offset
+                    }
+                };
+            }
+        }
+        targets
     }
 
     fn edge_layout_positions_from_current_nodes(
@@ -4528,7 +4863,7 @@ impl TypstGraph {
         let mut targets = self.new_edgevec(|_, _, _| None::<Point2<f64>>);
         let mut paired_groups = BTreeMap::<(usize, usize), Vec<EdgeIndex>>::new();
         let mut same_rank_groups = BTreeMap::<i64, Vec<EdgeIndex>>::new();
-        let mut dangling_groups = BTreeMap::<(usize, Flow), Vec<EdgeIndex>>::new();
+        let mut dangling_groups = BTreeMap::<(usize, LegSide), Vec<EdgeIndex>>::new();
 
         for (pair, _, _) in self.iter_edges() {
             let eid = self[&pair.any_hedge()];
@@ -4553,9 +4888,12 @@ impl TypstGraph {
                             .push(eid);
                     }
                 }
-                HedgePair::Unpaired { hedge, flow } => {
+                HedgePair::Unpaired { hedge, .. } => {
+                    // Legs that leave from the same side share it, whatever
+                    // their flow: grouped by flow, they would stack.
                     let node = self.node_id(hedge);
-                    dangling_groups.entry((node.0, flow)).or_default().push(eid);
+                    let side = LegSide::of(self.graph[hedge].compasspt.as_deref());
+                    dangling_groups.entry((node.0, side)).or_default().push(eid);
                 }
             }
         }
@@ -4610,20 +4948,19 @@ impl TypstGraph {
             }
         }
 
-        for ((node, _flow), edges) in dangling_groups.iter_mut() {
+        for ((node, side), edges) in dangling_groups.iter_mut() {
             edges.sort_by_key(|edge| edge.0);
             let offsets =
                 self.centered_edge_label_offsets(edges, cfg.dx * 0.35, cfg.dx * 0.12, false);
             let anchor = pos_v[NodeIndex(*node)];
             for (&eid, offset) in edges.iter().zip(offsets) {
-                let hedge = self.graph[&eid].1.any_hedge();
                 // A free endpoint must stay on its requested side of the
                 // node, just as paired layered routes respect compass ports.
-                let delta = match self.graph[hedge].compasspt.as_deref() {
-                    Some("s") => Vector2::new(offset, -cfg.dy * 0.5),
-                    Some("e") => Vector2::new(cfg.dy * 0.5, offset),
-                    Some("w") => Vector2::new(-cfg.dy * 0.5, offset),
-                    _ => Vector2::new(offset, cfg.dy * 0.5),
+                let delta = match side {
+                    LegSide::South => Vector2::new(offset, -cfg.dy * 0.5),
+                    LegSide::East => Vector2::new(cfg.dy * 0.5, offset),
+                    LegSide::West => Vector2::new(-cfg.dy * 0.5, offset),
+                    LegSide::North => Vector2::new(offset, cfg.dy * 0.5),
                 };
                 targets[eid] = Some(anchor + delta);
             }
@@ -4891,7 +5228,10 @@ impl TypstGraph {
 
     pub fn parse(dot_str: &str) -> Result<Self, HedgeParseError<(), (), (), ()>> {
         let dot = DotGraph::from_string(dot_str)?;
-        Ok(TypstGraph::from_dot(dot, &default_figment()))
+        Ok(TypstGraph::from_dot_with_layout_config(
+            dot,
+            LayoutConfig::default(),
+        ))
     }
 
     pub fn to_cbor(&self) -> CBORTypstGraph {
