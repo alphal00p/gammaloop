@@ -57,6 +57,8 @@ thread_local! {
     pub(crate) static SCOPED_DUMMIES_WORK_NODES: Cell<usize> = const { Cell::new(0) };
     pub(crate) static SCOPED_DUMMIES_GRAPH_PROBES: Cell<usize> = const { Cell::new(0) };
     pub(crate) static BOUNDS_PROD_MERGES: Cell<usize> = const { Cell::new(0) };
+    /// Leaves filtered by `ExplicitIndexOccurrences::project_exactly`.
+    pub(crate) static SCOPED_PROJECTION_LEAVES: Cell<usize> = const { Cell::new(0) };
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1256,21 +1258,7 @@ impl BuiltOccurrenceExpr {
                         }
                     }
                 }
-                if flat_leaves.len() <= 16 {
-                    let mut pruned =
-                        Vec::<ExplicitIndexOccurrences>::with_capacity(flat_leaves.len());
-                    for candidate in flat_leaves {
-                        if pruned
-                            .iter()
-                            .any(|existing| candidate.is_bounded_by(existing))
-                        {
-                            continue;
-                        }
-                        pruned.retain(|existing| !existing.is_bounded_by(&candidate));
-                        pruned.push(candidate);
-                    }
-                    flat_leaves = pruned;
-                }
+                flat_leaves = ExplicitIndexOccurrences::prune_flat_alternatives(flat_leaves);
                 if complex_nodes.is_empty() && flat_leaves.len() <= 1 {
                     let mut only = flat_leaves.pop().unwrap_or_default();
                     only.selected_pair |= selected_pair;
@@ -1367,6 +1355,14 @@ impl ExplicitIndexOccurrences {
                     Self::compare(&ls, &rs).is_eq() && lt == rt && lb == rb && ld == rd
                 },
             )
+    }
+
+    /// Exact equality of the flat data, including representative orientations.
+    fn same_flat(&self, other: &Self) -> bool {
+        self.indices == other.indices
+            && self.overflow == other.overflow
+            && self.selected_pair == other.selected_pair
+            && self.same_collision_history(other)
     }
 
     pub(crate) fn has_same_expr(&self, other: &Self) -> bool {
@@ -2023,20 +2019,7 @@ impl ExplicitIndexOccurrences {
                 }
             }
         }
-        if flat_leaves.len() <= 16 {
-            let mut pruned = Vec::<Self>::with_capacity(flat_leaves.len());
-            for candidate in flat_leaves {
-                if pruned
-                    .iter()
-                    .any(|existing| candidate.is_bounded_by(existing))
-                {
-                    continue;
-                }
-                pruned.retain(|existing| !existing.is_bounded_by(&candidate));
-                pruned.push(candidate);
-            }
-            flat_leaves = pruned;
-        }
+        flat_leaves = Self::prune_flat_alternatives(flat_leaves);
         if complex_nodes.is_empty() && flat_leaves.len() <= 1 {
             return None;
         }
@@ -2057,6 +2040,74 @@ impl ExplicitIndexOccurrences {
         } else {
             Some(Arc::new(OccurrenceExpr::Alternatives(children)))
         }
+    }
+
+    /// Drop flat alternatives which another flat alternative bounds.
+    ///
+    /// Pairwise dominance is quadratic and only runs on at most 16 leaves,
+    /// keeping the first of identical leaves. Above that, identical leaves
+    /// first coalesce with a stable sort, keeping the first in order and with
+    /// it the representative orientations of its keys. Projections and
+    /// relabellings make distinct branches identical, so this keeps successive
+    /// operations from accumulating copies.
+    fn prune_flat_alternatives(mut leaves: Vec<Self>) -> Vec<Self> {
+        if leaves.len() > 16 {
+            let mut order = (0..leaves.len()).collect::<Vec<_>>();
+            order.sort_by(|&left, &right| leaves[left].cmp_branch(&leaves[right]));
+            let mut keep = vec![true; leaves.len()];
+            for pair in order.windows(2) {
+                if leaves[pair[0]].cmp_branch(&leaves[pair[1]]).is_eq() {
+                    keep[pair[1]] = false;
+                }
+            }
+            let mut keep = keep.into_iter();
+            leaves.retain(|_| keep.next().expect("one flag per leaf"));
+        }
+        if leaves.len() > 16 {
+            return leaves;
+        }
+        let mut pruned = Vec::<Self>::with_capacity(leaves.len());
+        for candidate in leaves {
+            if pruned
+                .iter()
+                .any(|existing| candidate.is_bounded_by(existing))
+            {
+                continue;
+            }
+            pruned.retain(|existing| !existing.is_bounded_by(&candidate));
+            pruned.push(candidate);
+        }
+        pruned
+    }
+
+    /// Total order on the flags and collision bounds of a flat branch. Equal
+    /// branches differ at most in the orientation of their representatives.
+    fn cmp_branch(&self, other: &Self) -> CmpOrdering {
+        self.selected_pair
+            .cmp(&other.selected_pair)
+            .then_with(|| match (self.overflow, other.overflow) {
+                (Some(left), Some(right)) => Self::compare(&left, &right),
+                (left, right) => left.is_some().cmp(&right.is_some()),
+            })
+            .then_with(|| self.indices.len().cmp(&other.indices.len()))
+            .then_with(|| {
+                self.oriented_entries()
+                    .zip(other.oriented_entries())
+                    .map(
+                        |(
+                            (left, total, base, dual),
+                            (right, other_total, other_base, other_dual),
+                        )| {
+                            Self::compare(&left, &right).then((total, base, dual).cmp(&(
+                                other_total,
+                                other_base,
+                                other_dual,
+                            )))
+                        },
+                    )
+                    .find(|ordering| ordering.is_ne())
+                    .unwrap_or(CmpOrdering::Equal)
+            })
     }
 
     pub(super) fn set_product_expr<'a>(&mut self, factors: impl IntoIterator<Item = &'a Self>) {
@@ -2124,17 +2175,28 @@ impl ExplicitIndexOccurrences {
             }
         }
         let mut values = AHashMap::<usize, BuiltOccurrenceExpr>::with_capacity(topo.len());
+        // Nodes whose leaves all map to themselves keep their identity, so
+        // pointer deduplication still recognises them beside their source.
+        let mut unchanged = AHashSet::<usize>::new();
         for &node in &topo {
             let ptr = Arc::as_ptr(node) as usize;
-            let evaluated = match node.as_ref() {
-                OccurrenceExpr::Leaf(leaf) => BuiltOccurrenceExpr::from_occurrences(leaf_fn(leaf)?),
+            let (evaluated, same) = match node.as_ref() {
+                OccurrenceExpr::Leaf(leaf) => {
+                    let mapped = leaf_fn(leaf)?;
+                    let same = mapped.expr.is_none() && mapped.same_flat(leaf);
+                    (BuiltOccurrenceExpr::from_occurrences(mapped), same)
+                }
                 OccurrenceExpr::Product(_) | OccurrenceExpr::Alternatives(_) => {
                     let mode = if matches!(node.as_ref(), OccurrenceExpr::Product(_)) {
                         OccurrenceMerge::Product
                     } else {
                         OccurrenceMerge::Alternatives
                     };
-                    let parts = flat_kids[&ptr]
+                    let kids = &flat_kids[&ptr];
+                    let same = kids
+                        .iter()
+                        .all(|child| unchanged.contains(&(Arc::as_ptr(child) as usize)));
+                    let parts = kids
                         .iter()
                         .map(|child| {
                             let cptr = Arc::as_ptr(child) as usize;
@@ -2147,11 +2209,48 @@ impl ExplicitIndexOccurrences {
                             }
                         })
                         .collect::<Vec<_>>();
-                    BuiltOccurrenceExpr::combine(parts, mode)
+                    if same {
+                        let mut selected_pair = false;
+                        let mut has_alternatives = matches!(mode, OccurrenceMerge::Alternatives);
+                        for part in &parts {
+                            match part {
+                                BuiltOccurrenceExpr::Flat(leaf) => {
+                                    selected_pair |= leaf.selected_pair;
+                                }
+                                BuiltOccurrenceExpr::Complex {
+                                    selected_pair: sp,
+                                    has_alternatives: ha,
+                                    ..
+                                } => {
+                                    selected_pair |= sp;
+                                    has_alternatives |= ha;
+                                }
+                            }
+                        }
+                        let reused = BuiltOccurrenceExpr::Complex {
+                            expr: Arc::clone(node),
+                            selected_pair,
+                            has_alternatives,
+                        };
+                        (reused, true)
+                    } else {
+                        (BuiltOccurrenceExpr::combine(parts, mode), false)
+                    }
                 }
             };
+            if same {
+                unchanged.insert(ptr);
+            }
             let shared = remaining_uses.get(&ptr).copied().unwrap_or(0) > 1;
-            values.insert(ptr, evaluated.share_if_needed(shared));
+            let evaluated = match evaluated {
+                BuiltOccurrenceExpr::Flat(leaf)
+                    if same && shared && (!leaf.is_empty() || leaf.overflow.is_some()) =>
+                {
+                    BuiltOccurrenceExpr::from_arc(node)
+                }
+                other => other.share_if_needed(shared),
+            };
+            values.insert(ptr, evaluated);
         }
         let mut result = values
             .remove(&(Arc::as_ptr(root) as usize))
@@ -2235,17 +2334,65 @@ impl ExplicitIndexOccurrences {
         Self::from_raw_entries(entries, OccurrenceMerge::Product, None, false)
     }
 
+    /// History of a product whose graph edges contract `left` with `right`.
+    ///
+    /// With both retained `interfaces`, the product of the two projections
+    /// records collisions between the exported ports. The result is always the
+    /// branch maximum with both source histories, so later collisions and
+    /// relabelling still observe every identity that either side bound,
+    /// including an overflow which only the root of a source records.
+    pub(crate) fn contracted(
+        left: &Self,
+        right: &Self,
+        interfaces: Option<(&PartialStructure, &PartialStructure)>,
+    ) -> Self {
+        let mut history = interfaces.map_or_else(Self::default, |(left_scope, right_scope)| {
+            let mut active = left.scoped(left_scope);
+            active.append(&right.scoped(right_scope));
+            active
+        });
+        history.branch_max(left);
+        history.branch_max(right);
+        history
+    }
+
     /// Export only identities which can meet the surrounding multiplicative scope.
+    ///
+    /// The projection is the branch maximum of the declared boundary and of
+    /// every additive branch of this history, each filtered to the boundary's
+    /// collision keys. An overflow which only the root records, as for
+    /// `Alternatives(x², y²) * x`, is lost when its key is filtered out.
     pub(crate) fn scoped(&self, interface: &PartialStructure) -> Self {
         let boundary = Self::from_interface(interface);
+        // Alternatives take maxima and products saturating sums per key and
+        // orientation, so the root summary bounds every branch, and filtering
+        // per key preserves that bound. When the boundary also bounds the
+        // filtered root, it dominates every filtered branch and no branch
+        // correlation remains observable. The filtered root keeps its flags
+        // and representatives, and a retained overflow is never bounded.
+        let mut summary = self.without_expr();
+        summary.retain_flat(&mut |slot| boundary.count(*slot) != 0);
+        if self.expr.is_none() || summary.is_bounded_by(&boundary) {
+            summary.branch_max(&boundary);
+            summary
+        } else {
+            self.project_exactly(&boundary)
+        }
+    }
+
+    /// Filter every leaf of the history to the keys of `boundary`, keeping the
+    /// additive structure, and take its branch maximum with `boundary`.
+    fn project_exactly(&self, boundary: &Self) -> Self {
         let mut result = self
             .transform_expr(&mut |leaf| {
+                #[cfg(test)]
+                SCOPED_PROJECTION_LEAVES.with(|count| count.set(count.get() + 1));
                 let mut filtered = leaf.without_expr();
                 filtered.retain_flat(&mut |slot| boundary.count(*slot) != 0);
                 Ok::<_, Infallible>(filtered)
             })
             .expect("infallible");
-        result.branch_max(&boundary);
+        result.branch_max(boundary);
         result
     }
 
@@ -13535,6 +13682,403 @@ mod tests {
                 "unchanged: {leaf}"
             );
             assert!(closed.proofs.leaf_interfaces.fact(leaf).is_some(), "{leaf}");
+        }
+    }
+
+    /// The history which `SymbolicTensor::merge` publishes for one edge, with
+    /// the number of leaves its projections filtered.
+    fn contracted_history(
+        left: &ExplicitIndexOccurrences,
+        left_interface: &PartialStructure,
+        right: &ExplicitIndexOccurrences,
+        right_interface: &PartialStructure,
+    ) -> (ExplicitIndexOccurrences, usize) {
+        let before = SCOPED_PROJECTION_LEAVES.with(Cell::get);
+        let history = ExplicitIndexOccurrences::contracted(
+            left,
+            right,
+            Some((left_interface, right_interface)),
+        );
+        let work = SCOPED_PROJECTION_LEAVES.with(Cell::get) - before;
+        history.validate().unwrap();
+        (history, work)
+    }
+
+    fn history_nodes(history: &ExplicitIndexOccurrences) -> usize {
+        history.expr.as_ref().map_or(0, |root| {
+            ExplicitIndexOccurrences::collect_flat_dag(root).1.len()
+        })
+    }
+
+    fn closed_pair(
+        rep: Representation<LibraryRep>,
+        index: AbstractIndex,
+    ) -> ExplicitIndexOccurrences {
+        let mut pair = ExplicitIndexOccurrences::default();
+        pair.add(rep.slot(index), 1);
+        pair.add(rep.dual().slot(index), 1);
+        pair
+    }
+
+    fn summary(history: &ExplicitIndexOccurrences) -> Vec<(AbstractIndex, usize, usize, usize)> {
+        history
+            .oriented_entries()
+            .map(|(slot, count, base, dual)| (slot.aind(), count, base, dual))
+            .collect()
+    }
+
+    // More independent contractions than the flat pruning limit of 16. Before
+    // these fixes, each projection of this chain kept a doubling number of
+    // equivalent empty alternatives (1,151 at 24 pairs).
+    const SUCCESSIVE_PAIRS: usize = 24;
+
+    #[test]
+    fn successive_closed_contractions_do_not_retain_equivalent_projections() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let closed = PartialStructure::from_logical_slots([]);
+        let indices = (0..SUCCESSIVE_PAIRS)
+            .map(|offset| AbstractIndex::Normal(99_600 + offset))
+            .collect::<Vec<_>>();
+        let mut history = ExplicitIndexOccurrences::default();
+        for &index in &indices {
+            let work;
+            (history, work) =
+                contracted_history(&history, &closed, &closed_pair(rep, index), &closed);
+            // Empty boundaries contribute no filtered branch.
+            assert_eq!(work, 0);
+            let projected = history.scoped(&closed);
+            assert!(projected.is_empty() && !projected.has_branch_expr());
+            assert!(
+                projected
+                    .same_summary(&history.project_exactly(&ExplicitIndexOccurrences::default()))
+            );
+        }
+        let nodes = history_nodes(&history);
+        assert!(nodes <= 2 * SUCCESSIVE_PAIRS + 2, "{nodes} history nodes");
+        // Every closed pair remains an alternative with both orientations.
+        assert_eq!(
+            summary(&history),
+            indices
+                .iter()
+                .map(|&index| (index, 2, 1, 1))
+                .collect::<Vec<_>>()
+        );
+        assert!(history.has_branch_expr());
+        assert!(history.overflow.is_none() && !history.selected_pair);
+    }
+
+    #[test]
+    fn successive_contractions_behind_an_open_port_keep_its_later_history() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let port = AbstractIndex::Normal(99_590);
+        let open = PartialStructure::from_logical_slots([rep.slot(PartialIndex::Explicit(port))]);
+        let boundary = ExplicitIndexOccurrences::from_interface(&open);
+        let closed = PartialStructure::from_logical_slots([]);
+        // A second occurrence, as of an external index also consumed inside a
+        // compound metric, leaves the one-port boundary short of the history,
+        // so every projection of it takes the exact path.
+        for initial in [1, 2] {
+            let mut history = ExplicitIndexOccurrences::default();
+            history.add(rep.slot(port), initial);
+            for offset in 0..SUCCESSIVE_PAIRS {
+                let pair = closed_pair(rep, AbstractIndex::Normal(99_600 + offset));
+                let (next, work) = contracted_history(&history, &open, &pair, &closed);
+                let (swapped, swapped_work) = contracted_history(&pair, &closed, &history, &open);
+                // Each order filters every leaf of the history at most once.
+                let leaves = history_nodes(&history).max(1);
+                assert!(
+                    work <= leaves && swapped_work <= leaves,
+                    "{work}, {swapped_work}"
+                );
+                assert!(swapped.same_summary(&next));
+                history = next;
+                let projected = history.scoped(&open);
+                assert!(!projected.has_branch_expr());
+                assert!(projected.same_summary(&history.project_exactly(&boundary)));
+                assert_eq!(summary(&projected), [(port, initial, initial, 0)]);
+            }
+            let nodes = history_nodes(&history);
+            assert!(nodes <= 2 * SUCCESSIVE_PAIRS + 2, "{nodes} history nodes");
+            assert_eq!(
+                history.oriented_counts(rep.slot(port)),
+                (initial, initial, 0)
+            );
+            assert_eq!(summary(&history).len(), SUCCESSIVE_PAIRS + 1);
+
+            // A later product closes a single port occurrence with its dual.
+            if initial == 1 {
+                let mut closing = ExplicitIndexOccurrences::default();
+                closing.add(rep.dual().slot(port), 1);
+                let dual = PartialStructure::from_logical_slots([rep
+                    .dual()
+                    .slot(PartialIndex::Explicit(port))]);
+                let (closed_port, _) = contracted_history(&history, &open, &closing, &dual);
+                assert_eq!(closed_port.oriented_counts(rep.slot(port)), (2, 1, 1));
+                assert!(closed_port.scoped(&closed).is_empty());
+            }
+
+            // Relabelling transports the port through every retained branch.
+            // Another use of the original label remains a fresh identity, and
+            // a key already closed in another branch does not collide.
+            let relabel = |target: AbstractIndex| {
+                history
+                    .mapped(|slot| {
+                        Ok::<_, Infallible>(if slot.aind() == port {
+                            slot.rep().slot(target)
+                        } else {
+                            slot
+                        })
+                    })
+                    .unwrap()
+            };
+            let relabelled_port = AbstractIndex::Normal(99_591);
+            let relabelled = relabel(relabelled_port);
+            assert_eq!(
+                relabelled.oriented_counts(rep.slot(relabelled_port)),
+                (initial, initial, 0)
+            );
+            assert_eq!(relabelled.count(rep.slot(port)), 0);
+            assert_eq!(summary(&relabelled).len(), SUCCESSIVE_PAIRS + 1);
+            let used = AbstractIndex::Normal(99_600);
+            let reused = relabel(used);
+            assert!(reused.overflow.is_none());
+            assert_eq!(reused.oriented_counts(rep.slot(used)), (2, initial, 1));
+            assert_eq!(summary(&reused).len(), SUCCESSIVE_PAIRS);
+        }
+    }
+
+    #[test]
+    fn uncovered_or_flagged_projections_keep_their_exact_history() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let port = AbstractIndex::Normal(99_580);
+        let first = AbstractIndex::Normal(99_581);
+        let second = AbstractIndex::Normal(99_582);
+        let open = PartialStructure::from_logical_slots([rep.slot(PartialIndex::Explicit(port))]);
+        let boundary = ExplicitIndexOccurrences::from_interface(&open);
+        let closed = PartialStructure::from_logical_slots([]);
+        let mut second_pair = ExplicitIndexOccurrences::default();
+        second_pair.add(rep.slot(second), 2);
+
+        // One branch uses the port with the opposite orientation.
+        let mut oriented = ExplicitIndexOccurrences::default();
+        oriented.add(rep.slot(port), 1);
+        oriented.add(rep.slot(first), 2);
+        let mut dual_branch = ExplicitIndexOccurrences::default();
+        dual_branch.add(rep.dual().slot(port), 1);
+        oriented.branch_max(&dual_branch);
+        assert!(oriented.has_branch_expr());
+        // One branch already uses the port's key twice, the other its dual.
+        let mut repeated = ExplicitIndexOccurrences::default();
+        repeated.add(rep.slot(port), 2);
+        repeated.add(rep.slot(second), 2);
+        repeated.branch_max(&dual_branch);
+        assert!(repeated.has_branch_expr());
+        for (history, expected) in [(&oriented, (1, 1, 1)), (&repeated, (2, 2, 1))] {
+            let before = SCOPED_PROJECTION_LEAVES.with(Cell::get);
+            let projected = history.scoped(&open);
+            assert!(SCOPED_PROJECTION_LEAVES.with(Cell::get) > before);
+            let exact = history.project_exactly(&boundary);
+            assert!(projected.has_branch_expr());
+            assert!(projected.has_same_expr(&exact) && projected.same_summary(&exact));
+            assert_eq!(projected.oriented_counts(rep.slot(port)), expected);
+            assert_eq!(projected.count(rep.slot(first)), 0);
+            assert_eq!(projected.count(rep.slot(second)), 0);
+        }
+
+        // A selected pair survives a projection which the boundary covers.
+        let mut selected = closed_pair(rep, first);
+        selected.branch_max(&second_pair);
+        assert!(selected.has_branch_expr());
+        selected.selected_pair = true;
+        let projected = selected.scoped(&closed);
+        assert!(projected.selected_pair && projected.is_empty());
+
+        // A pending overflow survives even though its key is closed.
+        let mut overflowing = ExplicitIndexOccurrences::default();
+        overflowing.add(rep.slot(first), 3);
+        overflowing.branch_max(&second_pair);
+        assert!(overflowing.has_branch_expr());
+        let projected = overflowing.scoped(&closed);
+        assert_eq!(projected.overflow.map(|slot| slot.aind()), Some(first));
+        assert!(projected.validate().is_err());
+
+        // A root-only overflow, as of `Alternatives(x², y²) * x`, reaches the
+        // contracted history from its source in either input order.
+        let mut squares = ExplicitIndexOccurrences::default();
+        squares.add(rep.slot(first), 2);
+        squares.branch_max(&second_pair);
+        squares.add(rep.slot(first), 1);
+        assert_eq!(squares.overflow.map(|slot| slot.aind()), Some(first));
+        for (left, right) in [(&squares, &second_pair), (&second_pair, &squares)] {
+            let history =
+                ExplicitIndexOccurrences::contracted(left, right, Some((&closed, &closed)));
+            assert_eq!(history.overflow.map(|slot| slot.aind()), Some(first));
+            assert!(history.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn projections_keep_the_first_representative_orientation() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let port = AbstractIndex::Normal(99_560);
+        let other = AbstractIndex::Normal(99_561);
+        let representative_is_base = |history: &ExplicitIndexOccurrences| {
+            history
+                .indices
+                .iter()
+                .find(|slot| slot.aind() == port)
+                .map(|slot| slot.rep().rep.is_base())
+        };
+        let base_port = rep.slot(PartialIndex::Explicit(port));
+        let closed = PartialStructure::from_logical_slots([]);
+        let single = PartialStructure::from_logical_slots([base_port]);
+        let both = PartialStructure::from_logical_slots([
+            base_port,
+            rep.dual().slot(PartialIndex::Explicit(port)),
+        ]);
+        // A mixed pair first observed with its dual orientation.
+        let mut pair = ExplicitIndexOccurrences::default();
+        pair.add(rep.dual().slot(port), 1);
+        pair.add(rep.slot(port), 1);
+        let mut branched = pair.clone();
+        let mut alternative = ExplicitIndexOccurrences::default();
+        alternative.add(rep.slot(other), 2);
+        branched.branch_max(&alternative);
+        assert!(branched.has_branch_expr());
+        for history in [&pair, &branched] {
+            assert_eq!(representative_is_base(history), Some(false));
+            // A single declared base port leaves the pair uncovered.
+            assert_eq!(
+                representative_is_base(&history.scoped(&single)),
+                Some(false)
+            );
+            for (left, left_scope, right, right_scope) in [
+                (history, &single, &alternative, &closed),
+                (&alternative, &closed, history, &single),
+            ] {
+                let (contracted, _) = contracted_history(left, left_scope, right, right_scope);
+                assert_eq!(representative_is_base(&contracted), Some(false));
+            }
+            // Both declared orientations cover the pair.
+            let covered = history.scoped(&both);
+            assert!(!covered.has_branch_expr());
+            assert_eq!(covered.oriented_counts(rep.slot(port)), (2, 1, 1));
+            assert_eq!(representative_is_base(&covered), Some(false));
+        }
+    }
+
+    #[test]
+    fn matrix_chain_behind_a_repeated_spectator_does_not_retain_projected_copies() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let spectator = rep.slot(AbstractIndex::Normal(99_570));
+        let link = |step: usize| AbstractIndex::Normal(99_700 + step);
+        let ports = |slots: [Slot<LibraryRep, AbstractIndex>; 2]| {
+            PartialStructure::from_logical_slots(
+                slots.map(|slot| slot.rep().slot(PartialIndex::Explicit(slot.aind()))),
+            )
+        };
+        // `x² a₀` exposes `x` once, so its boundary never covers the history.
+        let mut history = ExplicitIndexOccurrences::default();
+        history.add(spectator, 2);
+        history.add(rep.slot(link(0)), 1);
+        for step in 0..SUCCESSIVE_PAIRS {
+            let incoming = rep.dual().slot(link(step));
+            let outgoing = rep.slot(link(step + 1));
+            let mut matrix = ExplicitIndexOccurrences::default();
+            matrix.add(incoming, 1);
+            matrix.add(outgoing, 1);
+            (history, _) = contracted_history(
+                &history,
+                &ports([spectator, rep.slot(link(step))]),
+                &matrix,
+                &ports([incoming, outgoing]),
+            );
+            let nodes = history_nodes(&history);
+            // One alternative per link, beside the boundary and spectator leaves.
+            assert!(nodes <= step + 8, "step {step}: {nodes} history nodes");
+        }
+        assert_eq!(history.oriented_counts(spectator), (2, 2, 0));
+        assert_eq!(
+            history.oriented_counts(rep.slot(link(SUCCESSIVE_PAIRS))),
+            (1, 1, 0)
+        );
+        for step in 0..SUCCESSIVE_PAIRS {
+            assert_eq!(history.oriented_counts(rep.slot(link(step))), (2, 1, 1));
+        }
+        assert!(history.overflow.is_none() && !history.selected_pair);
+    }
+
+    #[test]
+    fn projections_of_equal_complex_histories_share_their_copies() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let [x, y, z] = [99_550, 99_551, 99_552].map(AbstractIndex::Normal);
+        let link = |step: usize| AbstractIndex::Normal(99_600 + step);
+        let ports = |slots: &[Slot<LibraryRep, AbstractIndex>]| {
+            PartialStructure::from_logical_slots(
+                slots
+                    .iter()
+                    .map(|slot| slot.rep().slot(PartialIndex::Explicit(slot.aind()))),
+            )
+        };
+        let open = |slots: &[Slot<LibraryRep, AbstractIndex>]| {
+            let mut history = ExplicitIndexOccurrences::default();
+            for &slot in slots {
+                history.add(slot, 1);
+            }
+            history
+        };
+        let closed = PartialStructure::from_logical_slots([]);
+        let [x, y, z, first] = [x, y, z, link(0)].map(|index| rep.slot(index));
+        // Fresh closed pairs, or a matrix chain moving the open link.
+        for chained in [false, true] {
+            // `Alternatives(x y, x x̄)` repeats `x`, so no later boundary covers
+            // it, and each projection rebuilds the branches beside `x y z`.
+            let (history, _) = contracted_history(
+                &closed_pair(rep, x.aind()),
+                &closed,
+                &open(&[x, y]),
+                &ports(&[x, y]),
+            );
+            let (mut history, _) = contracted_history(
+                &history,
+                &ports(&[x, y]),
+                &open(&[z, first]),
+                &ports(&[z, first]),
+            );
+            let mut port = first;
+            for step in 0..SUCCESSIVE_PAIRS {
+                let boundary = ports(&[x, y, z, port]);
+                let next = rep.slot(link(step + 1));
+                (history, _) = if chained {
+                    let incoming = rep.dual().slot(port.aind());
+                    port = next;
+                    let matrix = [incoming, next];
+                    contracted_history(&history, &boundary, &open(&matrix), &ports(&matrix))
+                } else {
+                    contracted_history(&history, &boundary, &closed_pair(rep, next.aind()), &closed)
+                };
+                // Rebuilding unchanged subgraphs doubled both chains at each
+                // step (about 164,000 nodes at step 14). Projections dropping
+                // each earlier link still rebuild one copy of every node
+                // holding it, so the matrix chain only stays quadratic.
+                let nodes = history_nodes(&history);
+                let bound = if chained {
+                    (step + 6) * (step + 6)
+                } else {
+                    2 * step + 16
+                };
+                assert!(nodes <= bound, "step {step}: {nodes} history nodes");
+            }
+            assert_eq!(history.oriented_counts(x), (2, 1, 1));
+            assert_eq!(history.oriented_counts(z), (1, 1, 0));
+            assert_eq!(history.oriented_counts(port), (1, 1, 0));
+            assert_eq!(summary(&history).len(), SUCCESSIVE_PAIRS + 4);
         }
     }
 }

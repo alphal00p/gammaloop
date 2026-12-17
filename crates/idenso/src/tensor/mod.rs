@@ -1422,17 +1422,19 @@ impl<Aind: AbsInd> StructureContract for SymbolicTensor<OrderedStructure<Library
         // Graph edges establish the contracted pairings. An index bound by
         // an earlier contraction must not attach to an independent later edge
         // that uses the same label, including powers written as repeated leaves.
-        let (interface, mut occurrences) = if let (Some(left), Some(right)) = (left, right) {
-            let mut active = left_history.scoped(&left);
-            active.append(&right_history.scoped(&right));
-            let interface = InterfaceInference::merge_explicit_interface_sequence(&[left, right])
-                .map_err(|error| StructureError::ParsingError(error.to_string()))?;
-            (Some(interface), active)
+        let occurrences = ExplicitIndexOccurrences::contracted(
+            left_history,
+            right_history,
+            left.as_ref().zip(right.as_ref()),
+        );
+        let interface = if let (Some(left), Some(right)) = (left, right) {
+            Some(
+                InterfaceInference::merge_explicit_interface_sequence(&[left, right])
+                    .map_err(|error| StructureError::ParsingError(error.to_string()))?,
+            )
         } else {
-            (None, ExplicitIndexOccurrences::default())
+            None
         };
-        occurrences.branch_max(left_history);
-        occurrences.branch_max(right_history);
         occurrences
             .validate()
             .map_err(|error| StructureError::ParsingError(error.to_string()))?;
