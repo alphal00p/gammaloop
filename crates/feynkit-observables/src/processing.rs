@@ -63,6 +63,7 @@ pub(crate) struct GroupBinContribution {
     pub(crate) projected_weight: f64,
     pub(crate) entry_count: usize,
     pub(crate) mitigated_fill_count: usize,
+    pub(crate) weighted_count: f64,
 }
 
 struct HistogramObservableConfig<'a> {
@@ -393,6 +394,7 @@ impl HistogramScratch {
                         bin.entry_count += 1;
                         bin.projected_weight += projected_weight * share;
                         bin.mitigated_fill_count += usize::from(share < 1.0);
+                        bin.weighted_count += share;
                     }
                     continue;
                 }
@@ -408,6 +410,7 @@ impl HistogramScratch {
                 if !cluster {
                     let bin = self.grouped_contributions.entry(bin_index).or_default();
                     bin.entry_count += 1;
+                    bin.weighted_count += 1.0;
                     bin.projected_weight += projected_weight;
                 } else {
                     self.pending_contributions.push(PendingBinContribution {
@@ -496,6 +499,8 @@ impl HistogramScratch {
                     grouped.projected_weight += contribution.projected_weight;
                     grouped.entry_count += 1;
                     grouped.mitigated_fill_count += usize::from(contribution.mitigated);
+                    // Cluster averaging moves weight, not entries: each keeps a share of one.
+                    grouped.weighted_count += 1.0;
                 }
             }
         }

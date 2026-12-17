@@ -137,6 +137,24 @@ Entry counts retain their original multiplicities; `mitigated_fill_count` counts
 non-singleton clusters and `mitigated_cluster_count` counts these clusters. Contributions
 from all groups of one draw are combined before its covariance or variance is accumulated.
 
+`edge_ramp_width` instead replaces every bin edge by a linear ramp. The width is measured in
+transformed bin widths. Omit it or set it to zero for sharp edges; a width of one gives
+triangular bins. The resulting histogram is the sharp one convolved with a box of that width,
+so a bin's share of an entry changes by at most `1 / width` per bin width. Negative and
+nonfinite widths are errors. The setting excludes `misbinning_max_normalized_distance` and
+applies to continuous histograms only.
+
+```toml
+edge_ramp_width = 1.0
+```
+
+An entry within half a width of an edge is shared between the bins on both sides, with shares
+summing to one up to rounding, and each bin receives its share of the projected weight. Under
+a ramp `entry_count` counts the entry in every bin it reaches, `mitigated_fill_count` counts
+fills with a share below one, and `weighted_count` sums the shares. `in_range_entry_count` remains
+the sum of the in-range bins' entry counts. Without a ramp every fill has a share of one, so
+`weighted_count` equals `entry_count`.
+
 The former `local_smoothing` option has been removed. To switch an analysis that used it,
 configure the desired mitigation rule and replay its draws. Smoothed checkpoints cannot
 be restored as cluster-mitigated statistics. Direct histogram accumulators now take only
@@ -364,9 +382,10 @@ The wire payload is Serde-compatible, including binary codecs; full snapshots ar
 worker transport format.
 
 Observable definitions, sample and delta transport, and statistics-only recovery use
-protocol version 5. Restoring data is different from reading settings for a fresh run:
-protocol 3 could bind that same distance to legacy-paired moments, and protocol 4 neither
-recorded closed upper edges and the CosTheta beam nor rejected the retired AFB quantity.
+protocol version 6. Restoring data is different from reading settings for a fresh run:
+protocol 3 could bind that same distance to legacy-paired moments, protocol 4 neither
+recorded closed upper edges and the CosTheta beam nor rejected the retired AFB quantity,
+and protocol 5 bins lack `weighted_count`.
 Older definitions and deltas are rejected. Start fresh receivers and replay original draws
 under the new definition. Never change a version or definition ID on already-mitigated data.
 Campaign checkpoints and contributions use independent-estimate version 3, whose layouts

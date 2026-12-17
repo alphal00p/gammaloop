@@ -2013,6 +2013,7 @@ mod histogram_rescaling_tests {
                 "sum_weights",
                 "sum_weights_squared",
                 "mitigated_fill_count",
+                "weighted_count",
             ] {
                 assert!(
                     bin.hasattr(name).unwrap(),
@@ -2103,9 +2104,14 @@ pub struct PyHistogramBinSnapshot {
     /// Sum of squared per-sample projected weights for this bin.
     #[pyo3(get)]
     pub sum_weights_squared: f64,
-    /// Number of original entries participating in non-singleton mitigation clusters.
+    /// Number of original entries participating in non-singleton mitigation clusters, or
+    /// shared by an edge ramp with a share below one.
     #[pyo3(get)]
     pub mitigated_fill_count: usize,
+    /// Sum of the shares of the entries filling this bin, excluding event weights. Equals
+    /// ``entry_count`` unless an edge ramp shares entries between bins.
+    #[pyo3(get)]
+    pub weighted_count: f64,
     centered_moment: Option<CenteredMoment>,
 }
 
@@ -3200,6 +3206,7 @@ impl PyHistogramBinSnapshot {
             sum_weights: bin.sum_weights,
             sum_weights_squared: bin.sum_weights_squared,
             mitigated_fill_count: bin.mitigated_fill_count,
+            weighted_count: bin.weighted_count,
             centered_moment,
         }
     }

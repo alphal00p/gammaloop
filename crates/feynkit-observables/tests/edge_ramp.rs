@@ -2,7 +2,8 @@ use bincode::{config, serde as bincode_serde};
 use feynkit_kinematics::FourMomentum;
 use feynkit_observables::{
     Event, EventMetadata, EventProcessingSettings, HistogramEstimator, HistogramSnapshot,
-    ObservableBundleDefinition, ObservableSettings, ObservableValueTransform,
+    ObservableBatchDelta, ObservableBundleDefinition, ObservableSettings, ObservableSnapshotBundle,
+    ObservableValueTransform,
 };
 use serde_json::json;
 use spenso::algebra::complex::Complex;
@@ -57,24 +58,36 @@ fn unit_ramps_share_entries_between_adjacent_bins_and_flows() {
     // In-range fills: the sum of the in-range bins' entry counts.
     assert_eq!(hist.statistics.in_range_entry_count, 5);
     assert_eq!(hist.statistics.mitigated_cluster_count, 0);
-    // The entry at a bin centre is not shared; every other one straddles a ramp.
-    for (bin, weight, entries, shared) in [
-        (&hist.underflow_bin, -2., 1, 1),
-        (&hist.bins[0], -6., 1, 1),
-        (&hist.bins[1], 9., 2, 1),
-        (&hist.bins[2], 3., 1, 1),
-        (&hist.bins[3], 12., 1, 1),
-        (&hist.overflow_bin, 6., 2, 1),
+    // The entry at a bin centre and the one deep in the overflow are not shared; every
+    // other one straddles a ramp. Shares, unlike entries, add up to the five entries.
+    for (bin, weight, entries, shared, shares) in [
+        (&hist.underflow_bin, -2., 1, 1, 0.25),
+        (&hist.bins[0], -6., 1, 1, 0.75),
+        (&hist.bins[1], 9., 2, 1, 1.25),
+        (&hist.bins[2], 3., 1, 1, 0.75),
+        (&hist.bins[3], 12., 1, 1, 0.75),
+        (&hist.overflow_bin, 6., 2, 1, 1.25),
     ] {
         assert_eq!(bin.sum_weights, weight);
         assert_eq!(bin.entry_count, entries);
         assert_eq!(bin.mitigated_fill_count, shared);
+        assert_eq!(bin.weighted_count, shares);
     }
+    let total_shares = hist
+        .bins
+        .iter()
+        .chain([&hist.underflow_bin, &hist.overflow_bin])
+        .map(|bin| bin.weighted_count)
+        .sum::<f64>();
+    assert_eq!(total_shares, 5.);
     assert_eq!(hist.integral_including_flows().unwrap().mean, Some(22.));
+    let coarse = hist.rebin(2).unwrap();
     assert_eq!(
-        hist.rebin(2).unwrap().statistical_status().estimator,
+        coarse.statistical_status().estimator,
         HistogramEstimator::EdgeRamp { width: 1. }
     );
+    assert_eq!(coarse.bins[0].weighted_count, 2.);
+    assert_eq!(coarse.bins[1].weighted_count, 1.5);
     let bytes = bincode_serde::encode_to_vec(hist, config::standard()).unwrap();
     let (restored, consumed): (HistogramSnapshot, _) =
         bincode_serde::decode_from_slice(&bytes, config::standard()).unwrap();
@@ -96,9 +109,20 @@ fn ramp_width_sets_the_shared_range_and_the_plateau() {
         for (bin, share) in hist.bins.iter().zip(shares) {
             assert_eq!(bin.sum_weights, 16. * share, "width {width}, value {value}");
             assert_eq!(bin.entry_count, usize::from(share > 0.));
-            assert_eq!(bin.mitigated_fill_count, usize::from(share > 0. && share < 1.));
+            assert_eq!(
+                bin.mitigated_fill_count,
+                usize::from(share > 0. && share < 1.)
+            );
+            assert_eq!(bin.weighted_count, share);
         }
-        assert_eq!(hist.underflow_bin.entry_count + hist.overflow_bin.entry_count, 0);
+        assert_eq!(
+            hist.underflow_bin.entry_count + hist.overflow_bin.entry_count,
+            0
+        );
+        assert_eq!(
+            hist.underflow_bin.weighted_count + hist.overflow_bin.weighted_count,
+            0.
+        );
     }
 }
 
@@ -167,7 +191,101 @@ fn ramp_settings_check_the_width_and_keep_distinct_estimator_identities() {
 
     let parsed: ObservableSettings = toml::from_str("quantity='x'\nedge_ramp_width=0.5").unwrap();
     assert_eq!(parsed.edge_ramp_width, Some(0.5));
-    assert!(toml::to_string(&parsed).unwrap().contains("edge_ramp_width = 0.5"));
+    assert!(
+        toml::to_string(&parsed)
+            .unwrap()
+            .contains("edge_ramp_width = 0.5")
+    );
     let plain: ObservableSettings = toml::from_str("quantity='x'").unwrap();
     assert!(!toml::to_string(&plain).unwrap().contains("edge_ramp_width"));
+}
+
+#[test]
+fn sharp_and_cluster_fills_give_every_entry_a_share_of_one() {
+    let entries = [
+        (-1., 1.),
+        (0.25, 1.),
+        (0.5, 2.),
+        (1.5, -1.),
+        (2.875, 4.),
+        (3.125, 1.),
+        (5., 2.),
+    ];
+    let mut cluster = ramp_settings(0.);
+    let observable = cluster.observables.get_mut("x").unwrap();
+    observable.edge_ramp_width = None;
+    observable.misbinning_max_normalized_distance = Some(0.5);
+    for (settings, mitigated) in [(ramp_settings(0.), 0), (cluster, 4)] {
+        let hist = filled(&settings, &entries);
+        let bins = || {
+            hist.bins
+                .iter()
+                .chain([&hist.underflow_bin, &hist.overflow_bin])
+        };
+        assert_eq!(
+            bins().map(|bin| bin.mitigated_fill_count).sum::<usize>(),
+            mitigated
+        );
+        for bin in bins() {
+            assert_eq!(bin.weighted_count, bin.entry_count as f64);
+        }
+    }
+}
+
+#[test]
+fn share_sums_survive_deltas_merges_removal_and_checkpoints() {
+    let definition = ObservableBundleDefinition::new(&ramp_settings(1.)).unwrap();
+    let mut worker = definition.worker();
+    let group: Vec<_> = [(1.5, 8.), (2.25, 4.), (0.25, -8.), (3.75, 16.)]
+        .map(|(value, weight)| weighted_entry(value, weight))
+        .into();
+    worker.accumulate_sample(&[group], &1.).unwrap();
+    let once = worker.snapshot_bundle().unwrap().histograms["x"].clone();
+    let shares = |hist: &HistogramSnapshot| {
+        hist.bins
+            .iter()
+            .chain([&hist.underflow_bin, &hist.overflow_bin])
+            .map(|bin| bin.weighted_count)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shares(&once), [0.75, 1.25, 0.75, 0.75, 0.25, 0.25]);
+
+    let delta = worker.take_delta();
+    let bytes = bincode_serde::encode_to_vec(&delta, config::standard()).unwrap();
+    let (decoded, consumed): (ObservableBatchDelta, _) =
+        bincode_serde::decode_from_slice(&bytes, config::standard()).unwrap();
+    assert_eq!(consumed, bytes.len());
+    assert_eq!(decoded, delta);
+
+    let mut receiver = definition.accumulator();
+    receiver.merge_delta(&decoded).unwrap();
+    receiver.merge_delta(&decoded).unwrap();
+    let twice = receiver.snapshot_bundle();
+    let doubled = shares(&once)
+        .iter()
+        .map(|share| 2. * share)
+        .collect::<Vec<_>>();
+    assert_eq!(shares(&twice.histograms["x"]), doubled);
+
+    let json = serde_json::to_string(&twice).unwrap();
+    let restored: ObservableSnapshotBundle = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored, twice);
+    let mut snapshot_merged = definition.accumulator();
+    snapshot_merged
+        .prepare_merge_snapshot(&restored)
+        .unwrap()
+        .commit();
+    assert_eq!(snapshot_merged.snapshot_bundle(), twice);
+
+    receiver.remove_delta(&decoded).unwrap();
+    assert_eq!(
+        shares(&receiver.snapshot_bundle().histograms["x"]),
+        shares(&once)
+    );
+    receiver.remove_delta(&decoded).unwrap();
+    assert!(
+        shares(&receiver.snapshot_bundle().histograms["x"])
+            .iter()
+            .all(|&share| share == 0.)
+    );
 }

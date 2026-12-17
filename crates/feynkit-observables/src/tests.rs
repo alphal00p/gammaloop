@@ -50,6 +50,7 @@ fn sample_histogram_snapshot() -> HistogramSnapshot {
             sum_weights_squared: 5.625,
             centered: in_range,
             mitigated_fill_count: 2,
+            weighted_count: 3.0,
         }],
         underflow_bin: HistogramBinSnapshot {
             x_min: None,
@@ -61,6 +62,7 @@ fn sample_histogram_snapshot() -> HistogramSnapshot {
             sum_weights_squared: 2.25,
             centered: CenteredMoment::from_parts(3, 0.5, 0.5, 1.5).unwrap(),
             mitigated_fill_count: 0,
+            weighted_count: 1.0,
         },
         overflow_bin: HistogramBinSnapshot {
             x_min: Some(10.0),
@@ -72,6 +74,7 @@ fn sample_histogram_snapshot() -> HistogramSnapshot {
             sum_weights_squared: 0.25,
             centered: CenteredMoment::from_parts(3, 1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0).unwrap(),
             mitigated_fill_count: 1,
+            weighted_count: 2.0,
         },
         statistics: HistogramStatisticsSnapshot {
             in_range_entry_count: 3,
@@ -240,6 +243,10 @@ fn histogram_snapshot_rescale_scales_weight_sums_only() {
     assert_eq!(
         scaled.bins[0].mitigated_fill_count,
         snapshot.bins[0].mitigated_fill_count
+    );
+    assert_eq!(
+        scaled.bins[0].weighted_count,
+        snapshot.bins[0].weighted_count
     );
     assert_eq!(scaled.bins[0].sum_weights, 7.5);
     assert_eq!(scaled.bins[0].sum_weights_squared, 22.5);

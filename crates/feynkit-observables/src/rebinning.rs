@@ -333,6 +333,7 @@ impl HistogramSnapshot {
                         .mitigated_fill_count
                         .checked_add(other.mitigated_fill_count)
                         .ok_or(ObservableError::InvalidCount)?;
+                    bin.weighted_count += other.weighted_count;
                 }
                 bin.centered = if ends[0] == 0 && ends[1] == self.bins.len() {
                     self.correlations
