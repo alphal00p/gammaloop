@@ -2,7 +2,7 @@
 use crate::{metadata::SpensoRepresentationName, structure::SpensoRepresentation};
 use idenso::{
     color::ColorSimplifySettings,
-    dirac::{GammaChainOrdering, GammaOutput, GammaSimplifySettings},
+    dirac::{GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings},
     tensor::simplification::{AlgebraContraction, AlgebraSettings},
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
@@ -43,6 +43,7 @@ pub(crate) fn algebra_settings(
     gamma0: Option<bool>,
     gamma_conjugate: Option<bool>,
     gamma_expand_three_gamma_epsilon: Option<bool>,
+    gamma_scheme: Option<&str>,
     color_evaluate_traces: Option<bool>,
     color_expand_fierz: Option<bool>,
     color_substitute_cof_dimension_invariants: Option<bool>,
@@ -84,6 +85,7 @@ pub(crate) fn algebra_settings(
                     "gamma_expand_three_gamma_epsilon",
                     gamma_expand_three_gamma_epsilon.is_some(),
                 ),
+                ("gamma_scheme", gamma_scheme.is_some()),
             ],
         ),
         (
@@ -147,6 +149,17 @@ pub(crate) fn algebra_settings(
     }
     if let Some(value) = gamma_expand_three_gamma_epsilon {
         gamma_settings.expand_three_gamma_epsilon = value;
+    }
+    if let Some(scheme) = gamma_scheme {
+        gamma_settings.scheme = match scheme {
+            "four_dimensional" => GammaScheme::FourDimensional,
+            "anticommuting_gamma5_pairs" => GammaScheme::AnticommutingGamma5Pairs,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "gamma_scheme must be 'four_dimensional' or 'anticommuting_gamma5_pairs'",
+                ));
+            }
+        };
     }
     let mut color_settings = ColorSimplifySettings::default();
     if let Some(value) = color_evaluate_traces {
