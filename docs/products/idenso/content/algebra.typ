@@ -239,6 +239,10 @@ invariant keeps its argument scope: embedding `F(khat^2)` must leave the compone
 contraction inside `F`. A summed product of two identical two-gamma traces has
 independent internal indices in each copy and reduces to `16 (4 + dh)`.
 
+The #product-link("idenso", page: "guides/gamma5-slices/", label: "gamma-five and slices notebook")
+runs these steps live: it compares every `gamma_scheme` and `epsilon_convention` on the same
+traces and follows a BMHV calculation from the split to the physical projection.
+
 == Shared structural contraction
 
 `contract()` reads the borrowed Spenso factor graph and applies Idenso’s shared component
