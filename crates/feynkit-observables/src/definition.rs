@@ -11,7 +11,7 @@ use crate::{
     DiscreteHistogramSettings, EventProcessingRuntime, EventProcessingSettings,
     HistogramAccumulatorState, HistogramEstimator, HistogramProcessInfo, HistogramSnapshot,
     HistogramSnapshotKind, ObservableAccumulatorBundle, ObservablePhase, ObservableValueTransform,
-    Result,
+    Result, SmoothDualError, SmoothDualSpec,
 };
 use bincode::config;
 use bincode::serde as bincode_serde;
@@ -253,6 +253,57 @@ impl ObservableBundleDefinition {
             .histograms
             .get(name)
             .map(HistogramObservable::is_outgoing_scale_invariant)
+    }
+
+    /// Histogram `name` as a smooth function of the outgoing momenta, for producers
+    /// that need its derivatives along a path in phase space. Integrals, metadata and
+    /// particle counts are [`SmoothDualSpec::Constant`]; moments of a particle
+    /// quantity with every entry selected are [`SmoothDualSpec::ParticleMoments`].
+    ///
+    /// # Errors
+    /// Returns [`SmoothDualError`] for an unknown histogram, one with selections, one
+    /// that reads jets, a continuous quantity, or an ordered entry selection.
+    ///
+    /// ```
+    /// use feynkit_observables::{
+    ///     EventProcessingSettings, FilterQuantity, HistogramBinPosition,
+    ///     ObservableBundleDefinition, SmoothDualError, SmoothDualSpec,
+    /// };
+    /// let settings: EventProcessingSettings = serde_json::from_str(r#"{
+    ///   "quantities": {
+    ///     "energy": {"type": "particle", "pdgs": [6], "quantity": "E",
+    ///                "computation": "moments", "moments": {"basis": "monomial", "degree": 1}},
+    ///     "count": {"type": "particle", "pdgs": [6], "computation": "count"},
+    ///     "pt": {"type": "particle", "pdgs": [6], "quantity": "PT"}
+    ///   },
+    ///   "observables": {
+    ///     "energy": {"quantity": "energy", "domain": {"type": "moments"}},
+    ///     "count": {"quantity": "count", "domain": {"type": "explicit_range", "min": 0, "max": 2}},
+    ///     "pt": {"quantity": "pt", "x_min": 0.0, "x_max": 1.0, "n_bins": 2}
+    ///   }
+    /// }"#)?;
+    /// let definition = ObservableBundleDefinition::new(&settings)?;
+    /// let SmoothDualSpec::ParticleMoments(energy) = definition.smooth_dual_spec("energy")? else {
+    ///     unreachable!("moments of a particle quantity are smooth");
+    /// };
+    /// assert_eq!(energy.quantity, FilterQuantity::Energy);
+    /// assert_eq!(
+    ///     energy.positions,
+    ///     [HistogramBinPosition::InRange(0), HistogramBinPosition::InRange(1)]
+    /// );
+    /// assert_eq!(definition.smooth_dual_spec("count")?, SmoothDualSpec::Constant);
+    /// assert!(matches!(
+    ///     definition.smooth_dual_spec("pt"),
+    ///     Err(SmoothDualError::ValueDependentBins(_))
+    /// ));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn smooth_dual_spec(&self, name: &str) -> StdResult<SmoothDualSpec, SmoothDualError> {
+        self.compiled
+            .histograms
+            .get(name)
+            .ok_or_else(|| SmoothDualError::UnknownObservable(name.to_owned()))?
+            .smooth_dual_spec(name)
     }
 
     /// Create a worker with empty sparse statistics and independent scratch buffers.

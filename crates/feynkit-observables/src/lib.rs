@@ -34,6 +34,7 @@ mod runtime;
 mod sample;
 mod selectors;
 mod settings;
+mod smooth;
 mod sparse;
 mod statistics;
 mod transport;
@@ -57,7 +58,10 @@ pub use independent::{
     IndependentHistogram, NormalizedHistogram, PreparedEstimateUpdate,
 };
 pub use memory::{ObservableMemoryEstimate, ObservableStorageUsage};
-pub use quantities::{ObservableCoordinate, ObservableEntry, ObservableScalar, QuantityEvaluator};
+pub use quantities::{
+    BeamReference, MomentBasis, ObservableCoordinate, ObservableEntry, ObservableScalar,
+    QuantityEvaluator,
+};
 pub use raw_updates::{PreparedRawMerge, PreparedRawRemoval};
 pub use rebinning_descriptor::RebinningDescriptor;
 pub use runtime::EventProcessingRuntime;
@@ -74,6 +78,7 @@ pub use settings::{
     QuantitySettings, SelectorDefinitionSettings, SelectorReduction, SelectorSettings,
     SelectorsSettings, ValueRangeSelectorSettings,
 };
+pub use smooth::{ParticleMomentsSpec, SmoothDualError, SmoothDualSpec};
 pub use sparse::{
     BinContribution, BinMomentDelta, CrossMomentDelta, DyadicMomentDelta, HistogramDelta,
     HistogramSample, ObservableBatchDelta, ObservableSample, PreparedObservableMerge,

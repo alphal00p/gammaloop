@@ -149,8 +149,17 @@ impl IntegralDefinition {
 
 /// Incoming particle that `CosTheta` is measured against.
 /// See [`crate::QuantityComputationSettings::beam_pdg`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(crate) enum BeamReference {
+///
+/// ```
+/// use feynkit_observables::BeamReference;
+/// let pdgs = [11, -11];
+/// let names = ["electron", "positron"];
+/// assert_eq!(BeamReference::Pdg(-11).find_in(&pdgs, &names), Some(&"positron"));
+/// assert_eq!(BeamReference::IncomingSlot(0).find_in(&pdgs, &names), Some(&"electron"));
+/// assert_eq!(BeamReference::Pdg(13).find_in(&pdgs, &names), None);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub enum BeamReference {
     /// Incoming particle at this position, used when no beam PDG is configured.
     IncomingSlot(usize),
     /// First incoming particle with this PDG, independent of the incoming order.
@@ -169,18 +178,27 @@ impl BeamReference {
         }
     }
 
+    /// The referenced particle among the incoming `momenta`, whose identities are
+    /// `pdgs` in the same order. See the type-level example.
+    pub fn find_in<'a, Momentum>(
+        self,
+        pdgs: &[isize],
+        momenta: &'a [Momentum],
+    ) -> Option<&'a Momentum> {
+        match self {
+            Self::IncomingSlot(slot) => momenta.get(slot),
+            Self::Pdg(pdg) => pdgs
+                .iter()
+                .zip(momenta)
+                .find_map(|(candidate, momentum)| (*candidate == pdg).then_some(momentum)),
+        }
+    }
+
     fn find<'a, Scalar: ObservableScalar>(
         self,
         event: &'a PreparedEvent<'_, Scalar>,
     ) -> Option<&'a FourMomentum<Scalar>> {
-        match self {
-            Self::IncomingSlot(slot) => event.incoming().get(slot),
-            Self::Pdg(pdg) => event
-                .incoming_pdgs()
-                .iter()
-                .zip(event.incoming())
-                .find_map(|(candidate, momentum)| (*candidate == pdg).then_some(momentum)),
-        }
+        self.find_in(event.incoming_pdgs(), event.incoming())
     }
 }
 
@@ -230,14 +248,29 @@ impl ScalarProjection {
 
 /// Compiled polynomials of a moments quantity; polynomial `i` fills discrete bin `i`.
 /// Monomials and Legendre polynomials are generated in the event precision.
-#[derive(Debug, Clone, Serialize)]
-pub(crate) enum MomentBasis {
-    Monomial {
-        count: usize,
-    },
-    Legendre {
-        count: usize,
-    },
+/// Producers read it from [`crate::ParticleMomentsSpec`].
+///
+/// ```
+/// use feynkit_observables::{MomentBasis, ObservableBundleDefinition, SmoothDualSpec};
+/// let settings = serde_json::from_str(r#"{
+///   "quantities": {"angle": {"type": "particle", "pdgs": [6], "quantity": "CosTheta",
+///     "computation": "moments", "moments": {"basis": "legendre", "degree": 2}}},
+///   "observables": {"angle": {"quantity": "angle", "domain": {"type": "moments"}}}
+/// }"#)?;
+/// let definition = ObservableBundleDefinition::new(&settings)?;
+/// let SmoothDualSpec::ParticleMoments(spec) = definition.smooth_dual_spec("angle")? else {
+///     unreachable!("moments of a particle quantity are smooth");
+/// };
+/// assert_eq!(spec.basis, MomentBasis::Legendre { count: 3 });
+/// assert_eq!(spec.basis.count(), 3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum MomentBasis {
+    /// `x^i` for `i < count`.
+    Monomial { count: usize },
+    /// Legendre polynomials `P_i(x)` for `i < count`.
+    Legendre { count: usize },
     /// Nonempty coefficient lists in ascending powers, exact from finite settings.
     Polynomials(Vec<Vec<Rational>>),
 }
@@ -287,7 +320,8 @@ impl MomentBasis {
         }
     }
 
-    fn count(&self) -> usize {
+    /// The number of moments, each filling one discrete bin. See the type-level example.
+    pub fn count(&self) -> usize {
         match self {
             MomentBasis::Monomial { count } | MomentBasis::Legendre { count } => *count,
             MomentBasis::Polynomials(polynomials) => polynomials.len(),
@@ -541,6 +575,25 @@ impl ObjectQuantityDefinition {
         self.computation.coordinate_kind()
     }
 
+    fn smooth_quantity(&self) -> StdResult<SmoothQuantity<'_>, NonSmoothQuantity> {
+        let QuantitySourceDefinition::Particle { pdgs } = &self.source else {
+            return Err(NonSmoothQuantity::JetSource);
+        };
+        match &self.computation {
+            ResolvedQuantityComputation::Count => Ok(SmoothQuantity::Constant),
+            ResolvedQuantityComputation::Moments { projection, basis } => {
+                Ok(SmoothQuantity::ParticleMoments {
+                    pdgs,
+                    projection,
+                    basis,
+                })
+            }
+            ResolvedQuantityComputation::Scalar(_) | ResolvedQuantityComputation::Pair { .. } => {
+                Err(NonSmoothQuantity::ValueDependentBins)
+            }
+        }
+    }
+
     /// Jet clustering may apply dimensionful cuts, so jets are never certified.
     fn is_outgoing_scale_invariant(&self, entry_selection: EntrySelection) -> bool {
         match self.source {
@@ -595,7 +648,36 @@ pub(crate) enum ObservableDefinition {
     Metadata(MetadataQuantityDefinition),
 }
 
+/// A quantity as a smooth function of the outgoing momenta, before its histogram
+/// layout. See [`crate::SmoothDualSpec`].
+pub(crate) enum SmoothQuantity<'a> {
+    Constant,
+    ParticleMoments {
+        pdgs: &'a [isize],
+        projection: &'a ScalarProjection,
+        basis: &'a MomentBasis,
+    },
+}
+
+/// Why a quantity is no smooth function of the outgoing momenta.
+pub(crate) enum NonSmoothQuantity {
+    JetSource,
+    ValueDependentBins,
+}
+
 impl ObservableDefinition {
+    /// See [`crate::ObservableBundleDefinition::smooth_dual_spec`]. Integrals and
+    /// metadata do not read momenta, and particle counts are fixed by the identities
+    /// of the outgoing particles.
+    pub(crate) fn smooth_quantity(&self) -> StdResult<SmoothQuantity<'_>, NonSmoothQuantity> {
+        match self {
+            ObservableDefinition::Integral(_) | ObservableDefinition::Metadata(_) => {
+                Ok(SmoothQuantity::Constant)
+            }
+            ObservableDefinition::ObjectQuantity(definition) => definition.smooth_quantity(),
+        }
+    }
+
     pub(crate) fn from_settings(
         settings: &QuantitySettings,
         clustering_registry: &mut CompiledClusteringRegistry,

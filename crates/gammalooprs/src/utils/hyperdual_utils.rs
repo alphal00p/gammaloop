@@ -58,6 +58,72 @@ pub(crate) struct CutCFFVariableIndices {
     pub right_threshold: Option<usize>,
 }
 
+impl CutCFFVariableIndices {
+    /// Variables of a bare LU residue jet: only the LU ray variable `t`.
+    pub(crate) const LU_RESIDUE: Self = Self {
+        lu_cut: Some(0),
+        left_threshold: None,
+        right_threshold: None,
+    };
+}
+
+/// Canonical multi-index of a Taylor monomial `eps_t^lu eps_L^left eps_R^right` in
+/// the LU and threshold variables. Jets of different residues order and omit their
+/// variables differently, see [`CutCFFVariableIndices`]; this index identifies the
+/// same monomial in all of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct MonomialOrder {
+    pub lu: usize,
+    pub left: usize,
+    pub right: usize,
+}
+
+impl MonomialOrder {
+    /// The constant monomial.
+    pub(crate) const CONSTANT: Self = Self {
+        lu: 0,
+        left: 0,
+        right: 0,
+    };
+
+    /// The monomial of one entry of a jet shape whose variables are `axes`.
+    pub(crate) fn of_entry(entry: &[usize], axes: CutCFFVariableIndices) -> Self {
+        let order = |axis: Option<usize>| axis.map_or(0, |axis| entry[axis]);
+        Self {
+            lu: order(axes.lu_cut),
+            left: order(axes.left_threshold),
+            right: order(axes.right_threshold),
+        }
+    }
+
+    /// The largest monomial of the residue `cut_cff_index`, whose jets carry `n - 1`
+    /// derivatives of each pole of order `n`.
+    pub(crate) fn max_of(cut_cff_index: &CutCFFIndex) -> Self {
+        let order = |pole: Option<usize>| pole.map_or(0, |pole| pole.saturating_sub(1));
+        Self {
+            lu: order(cut_cff_index.lu_cut_order),
+            left: order(cut_cff_index.left_threshold_order),
+            right: order(cut_cff_index.right_threshold_order),
+        }
+    }
+
+    /// Whether every exponent is at most the corresponding exponent of `other`.
+    pub(crate) fn divides(self, other: Self) -> bool {
+        self.lu <= other.lu && self.left <= other.left && self.right <= other.right
+    }
+
+    /// The position of this monomial in a jet shape whose variables are `axes`.
+    pub(crate) fn position_in<T>(
+        self,
+        jet: &HyperDual<T>,
+        axes: CutCFFVariableIndices,
+    ) -> Option<usize> {
+        jet.get_shape()
+            .into_iter()
+            .position(|entry| Self::of_entry(entry, axes) == self)
+    }
+}
+
 pub(crate) fn variable_indices_from_cut_cff_index(
     cut_cff_index: &CutCFFIndex,
 ) -> CutCFFVariableIndices {
@@ -344,6 +410,57 @@ pub(crate) fn extract_coefficient_t_duals<T: Clone + RefZero + Default>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn monomial_orders_identify_coefficients_across_residue_shapes() {
+        // An LU pole of order two with a right threshold of order three, so `t` is
+        // the first and `eps_R` the second jet variable.
+        let index = CutCFFIndex {
+            lu_cut_order: Some(2),
+            left_threshold_order: Some(1),
+            right_threshold_order: Some(3),
+        };
+        let axes = variable_indices_from_cut_cff_index(&index);
+        let jet = HyperDual::<F<f64>>::new(shape_from_cut_cff_index(&index).unwrap());
+        let max = MonomialOrder::max_of(&index);
+        assert_eq!(
+            max,
+            MonomialOrder {
+                lu: 1,
+                left: 0,
+                right: 2
+            }
+        );
+        let monomials = jet
+            .get_shape()
+            .into_iter()
+            .map(|entry| MonomialOrder::of_entry(entry, axes))
+            .collect::<Vec<_>>();
+        assert_eq!(monomials.len(), 6);
+        assert_eq!(monomials[0], MonomialOrder::CONSTANT);
+        for (position, monomial) in monomials.iter().enumerate() {
+            assert!(monomial.divides(max));
+            assert_eq!(monomial.position_in(&jet, axes), Some(position));
+        }
+        let left = MonomialOrder {
+            lu: 0,
+            left: 1,
+            right: 0,
+        };
+        assert!(!left.divides(max));
+        assert_eq!(left.position_in(&jet, axes), None);
+        // A bare LU residue keeps only `t`.
+        let lu = HyperDual::<F<f64>>::new(simple_n_deriv_shape(1));
+        assert_eq!(
+            MonomialOrder {
+                lu: 1,
+                left: 0,
+                right: 0
+            }
+            .position_in(&lu, CutCFFVariableIndices::LU_RESIDUE),
+            Some(1)
+        );
+    }
 
     #[test]
     fn mixed_derivative_shape_supports_constant_axes() {

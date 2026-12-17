@@ -57,13 +57,15 @@ use crate::subtraction::generate_rstar_t_dependence_evaluator;
 use crate::subtraction::lu_counterterm::{
     LUCTKinematicPoint, LUCounterTerm, LUCounterTermEvaluators, LUCountertermEvaluation,
     LUSharedOverlaps, LUThresholdHelperEvaluators, LUThresholdPieceCollector, LUVariantSubspaces,
+    unit_monomials,
 };
+use crate::subtraction::smooth_reference::dual::InverseRotation;
 use crate::subtraction::smooth_reference::{
     ExactExternalShifts, SmoothReferenceError, SmoothReferencePlan, SmoothWeightClass,
 };
 use crate::utils::hyperdual_utils::{
-    DualOrNot, extract_t_derivatives, extract_t_derivatives_complex, shape_from_cut_cff_index,
-    simple_n_deriv_shape,
+    CutCFFVariableIndices, DualOrNot, MonomialOrder, extract_t_derivatives,
+    extract_t_derivatives_complex, shape_from_cut_cff_index, simple_n_deriv_shape,
 };
 use crate::utils::newton_solver::{NewtonIterationResult, RadialRootIdentity};
 use crate::utils::serde_utils::SmartSerde;
@@ -108,8 +110,10 @@ pub mod load;
 mod sampling_state_tests;
 mod smooth;
 #[cfg(test)]
+mod smooth_reference_raised_tests;
+#[cfg(test)]
 mod smooth_reference_tests;
-use smooth::SmoothEventContext;
+use smooth::{RaisedWeight, SmoothEventContext};
 
 #[allow(clippy::excessive_precision)]
 const PICOBARN_CONVERSION: F<f64> = F(3.89379372171859372125651613062e8);
@@ -679,14 +683,27 @@ struct CutEventGenerationContext<'a> {
     channel_id: Option<SamplingChannelId>,
 }
 
+/// One final-state leg of a cut as it enters events. See
+/// [`CrossSectionGraphTerm::cut_legs`].
+struct CutLeg<T: FloatLike> {
+    edge: EdgeIndex,
+    /// Whether the event momentum is minus the graph-LMB momentum of the edge.
+    reversed: bool,
+    /// Event PDG: the antiparticle for a reversed leg, replaced by its covariant
+    /// representative.
+    pdg: isize,
+    /// Real mass of the edge, `None` for a massless particle.
+    mass: Option<F<T>>,
+}
+
 struct DeferredCutEvaluation<T: FloatLike> {
     cut_group_id: CutGroupId,
     kinematic_point: LUCTKinematicPoint<T>,
     bare_cut_total: Complex<F<T>>,
     threshold_counterterm_weights: Vec<Complex<F<T>>>,
     accepted_event: Option<GenericEvent<T>>,
-    /// Smooth reference observable of this cut group's own event.
-    smooth_bins: Option<Vec<Complex<F<T>>>>,
+    /// Smooth reference weighted bare residues of this cut group.
+    smooth_bare: Option<Vec<Complex<F<T>>>>,
 }
 
 impl CrossSectionGraphTerm {
@@ -1700,7 +1717,36 @@ impl CrossSectionGraphTerm {
             .kinematic_configuration
             .0
             .extend(rescaled_momenta.external_moms().clone());
+        new_event
+            .cut_info
+            .particle_pdgs
+            .0
+            .extend(self.event_incoming_pdgs(event_context.model));
 
+        for leg in self.cut_legs::<T>(event_context.model, cut)? {
+            let mut edge_spatial_momentum = self.graph.loop_momentum_basis.edge_signatures
+                [leg.edge]
+                .compute_three_momentum_from_four(
+                    rescaled_momenta.loop_moms(),
+                    momentum_sample.external_moms(),
+                );
+            if leg.reversed {
+                edge_spatial_momentum = -edge_spatial_momentum;
+            }
+            let cut_four_momentum = edge_spatial_momentum.into_on_shell_four_momentum(leg.mass);
+            debug!(
+                "event cut leg: edge={:?} pdg={} p={}",
+                leg.edge, leg.pdg, cut_four_momentum,
+            );
+            new_event.kinematic_configuration.1.push(cut_four_momentum);
+            new_event.cut_info.particle_pdgs.1.push(leg.pdg);
+        }
+
+        Ok(new_event)
+    }
+
+    /// PDGs of the incoming particles of events, ordered by their edges.
+    fn event_incoming_pdgs(&self, model: &Model) -> Vec<isize> {
         let mut incoming_pdgs = self
             .graph
             .underlying
@@ -1709,7 +1755,7 @@ impl CrossSectionGraphTerm {
                 let pdg: isize = edge_data
                     .data
                     .particle()
-                    .resolve(event_context.model)
+                    .resolve(model)
                     .pdg_code
                     .try_into()
                     .expect("PDG code must fit in an isize");
@@ -1717,14 +1763,17 @@ impl CrossSectionGraphTerm {
             })
             .collect::<Vec<_>>();
         incoming_pdgs.sort_by_key(|(edge_index, _)| edge_index.0);
-        new_event
-            .cut_info
-            .particle_pdgs
-            .0
-            .extend(incoming_pdgs.into_iter().map(|(_, pdg)| pdg));
+        incoming_pdgs.into_iter().map(|(_, pdg)| pdg).collect()
+    }
 
+    /// The final-state legs of `cut` in event order: every cut edge outside the
+    /// initial-state cut, oriented out of the left side of the cut.
+    ///
+    /// # Errors
+    /// Rejects a paired cut edge and a cut particle with a complex mass.
+    fn cut_legs<T: FloatLike>(&self, model: &Model, cut: &FinalizedCut) -> Result<Vec<CutLeg<T>>> {
         let initial_state_cut_edges = self.graph.get_edges_in_initial_state_cut();
-
+        let mut legs = Vec::new();
         for (p, eid, d) in self.graph.iter_edges_of(&cut.cut) {
             if initial_state_cut_edges.contains(&eid) {
                 continue;
@@ -1746,62 +1795,52 @@ impl CrossSectionGraphTerm {
                 }
             };
 
-            let mut edge_spatial_momentum = self.graph.loop_momentum_basis.edge_signatures[eid]
-                .compute_three_momentum_from_four(
-                    rescaled_momenta.loop_moms(),
-                    momentum_sample.external_moms(),
-                );
-
             let particle = d.data.particle();
             let edge_pdg: isize = particle
-                .resolve(event_context.model)
+                .resolve(model)
                 .pdg_code
                 .try_into()
                 .expect("PDG code must fit in an isize");
 
             let cut_pdg = match cut_flow {
                 Flow::Source => edge_pdg,
-                Flow::Sink => {
-                    edge_spatial_momentum = -edge_spatial_momentum;
-                    particle
-                        .antiparticle(event_context.model)
-                        .resolve(event_context.model)
-                        .pdg_code
-                        .try_into()
-                        .expect("PDG code must fit in an isize")
-                }
+                Flow::Sink => particle
+                    .antiparticle(model)
+                    .resolve(model)
+                    .pdg_code
+                    .try_into()
+                    .expect("PDG code must fit in an isize"),
             };
 
-            let mass_value =
-                if let Some(mass) = d.data.mass.value(event_context.model, &self.param_builder) {
-                    if !mass.im.is_zero() {
-                        return Err(eyre!(
-                            "Cut particles should have real-valued masses ({})",
-                            edge_pdg
-                        ));
-                    }
-                    Some(mass.re)
-                } else {
-                    None
-                };
-
-            let cut_four_momentum = edge_spatial_momentum.into_on_shell_four_momentum(mass_value);
+            let mass = if let Some(mass) = d.data.mass.value(model, &self.param_builder) {
+                if !mass.im.is_zero() {
+                    return Err(eyre!(
+                        "Cut particles should have real-valued masses ({})",
+                        edge_pdg
+                    ));
+                }
+                Some(mass.re)
+            } else {
+                None
+            };
 
             debug!(
-                "event cut leg: edge={eid:?} name={} pair={} graph_orientation={:?} cut_flow={:?} pdg={} p={}",
-                d.data.name, p, d.orientation, cut_flow, cut_pdg, cut_four_momentum,
+                "event cut leg: edge={eid:?} name={} pair={} graph_orientation={:?} cut_flow={:?} pdg={}",
+                d.data.name, p, d.orientation, cut_flow, cut_pdg,
             );
 
-            new_event.kinematic_configuration.1.push(cut_four_momentum);
-            new_event.cut_info.particle_pdgs.1.push(
-                self.covariant_cut_representatives
+            legs.push(CutLeg {
+                edge: eid,
+                reversed: matches!(cut_flow, Flow::Sink),
+                pdg: self
+                    .covariant_cut_representatives
                     .get(&cut_pdg)
                     .copied()
                     .unwrap_or(cut_pdg),
-            );
+                mass,
+            });
         }
-
-        Ok(new_event)
+        Ok(legs)
     }
 
     /// The origin of the generated loop momentum basis. `evaluate` rescales every
@@ -2921,6 +2960,24 @@ impl GraphTerm for CrossSectionGraphTerm {
         let mut smooth_totals = smooth
             .as_ref()
             .map(|plan| vec![Complex::new_re(momentum_sample.zero()); plan.bin_count]);
+        let inverse_rotation =
+            InverseRotation::new(context.rotation, &momentum_sample.zero().one());
+        let e_cm = F::<T>::from_f64(context.settings.kinematics.e_cm);
+        macro_rules! smooth_events {
+            ($plan:expr, $externals:expr, $runtime:expr) => {
+                SmoothEventContext {
+                    plan: $plan,
+                    runtime: $runtime,
+                    model: context.model,
+                    channel_id: context.sampling_channel,
+                    rotation: context.rotation,
+                    inverse_rotation: &inverse_rotation,
+                    masses: &masses,
+                    e_cm: e_cm.clone(),
+                    externals: $externals,
+                }
+            };
+        }
 
         crate::debug_tags!(#integration, #sample, #inspect;
             "loop moms: {}",
@@ -3293,15 +3350,20 @@ impl GraphTerm for CrossSectionGraphTerm {
             let (ray, solution) = lu_solutions
                 .remove(&cut_group_id)
                 .expect("all active LU cut roots were validated before evaluation");
-            let smooth_bins = match (
+            // The owner's observable at its LU root weights simple residues and every
+            // residue whose weight is constant along the LU ray; raised residues of a
+            // varying smooth observable are weighted by its jets instead.
+            let smooth_weight = match (
                 &smooth,
                 &smooth_externals,
                 context.event_processing_runtime.as_deref(),
             ) {
                 (Some(plan), Some(externals), Some(runtime)) => {
-                    self.raised_pole_certificate(externals, plan.scale_invariant)
-                        .certify_lu_order(max_occurrence, self.cut_group_edges(cut_group_id))
-                        .map_err(|reason| SmoothReferenceError::UncertifiedRaisedWeight {
+                    let certified = self
+                        .raised_pole_certificate(externals, plan.scale_invariant)
+                        .certify_lu_order(max_occurrence, self.cut_group_edges(cut_group_id));
+                    let weight = RaisedWeight::select(plan, certified).map_err(|reason| {
+                        SmoothReferenceError::UncertifiedRaisedWeight {
                             graph: self.graph.name.clone(),
                             owner: cut_group_id.0,
                             class: SmoothWeightClass::Residue,
@@ -3309,26 +3371,21 @@ impl GraphTerm for CrossSectionGraphTerm {
                             threshold_order: 1,
                             lu_order: max_occurrence,
                             reason,
-                        })?;
-                    let events = SmoothEventContext {
-                        plan,
-                        runtime,
-                        model: context.model,
-                        channel_id: context.sampling_channel,
-                        rotation: context.rotation,
-                        masses: &masses,
-                        e_cm: F::from_f64(context.settings.kinematics.e_cm),
-                        externals,
-                    };
-                    Some(self.smooth_event_bins(
-                        &events,
+                        }
+                    })?;
+                    let owner_bins = self.smooth_event_bins(
+                        &smooth_events!(plan, externals, runtime),
                         &solution,
                         momentum_sample,
                         cut_group.cuts[0],
-                    )?)
+                    )?;
+                    Some((weight, owner_bins))
                 }
                 _ => None,
             };
+            let mut smooth_bare = smooth_weight.as_ref().map(|(_, owner_bins)| {
+                vec![Complex::new_re(momentum_sample.zero()); owner_bins.len()]
+            });
 
             let prepared_event = prepare_buffered_event(
                 context.settings,
@@ -3497,29 +3554,44 @@ impl GraphTerm for CrossSectionGraphTerm {
 
                 debug!("pass 1 result {}", result);
 
-                let mut params_for_pass_two = vec![];
-                match result {
-                    DualOrNot::Dual(dual_result) => {
-                        params_for_pass_two
-                            .extend_from_slice(&extract_t_derivatives_complex(dual_result));
-                    }
-                    DualOrNot::NonDual(non_dual_result) => {
-                        params_for_pass_two.push(non_dual_result);
-                    }
-                }
-
-                match esurface_derivatives {
-                    DualOrNot::Dual(dual_e_surface) => {
-                        extract_t_derivatives(dual_e_surface)[1..]
-                            .iter()
-                            .for_each(|v| {
-                                params_for_pass_two.push(Complex::new_re(v.clone()));
-                            });
-                    }
+                let esurface_params = match esurface_derivatives {
+                    DualOrNot::Dual(dual_e_surface) => extract_t_derivatives(dual_e_surface)[1..]
+                        .iter()
+                        .map(|v| Complex::new_re(v.clone()))
+                        .collect_vec(),
                     DualOrNot::NonDual(non_dual_e_surface) => {
-                        params_for_pass_two.push(Complex::new_re(non_dual_e_surface));
+                        vec![Complex::new_re(non_dual_e_surface)]
                     }
-                }
+                };
+                // Pass two is linear in the pass-one jet `jet`.
+                let pass_two_params = |jet: DualOrNot<Complex<F<T>>>| {
+                    let mut params = match jet {
+                        DualOrNot::Dual(dual_result) => extract_t_derivatives_complex(dual_result),
+                        DualOrNot::NonDual(non_dual_result) => vec![non_dual_result],
+                    };
+                    params.extend_from_slice(&esurface_params);
+                    params
+                };
+                // Residues `B_r` of the unit monomials `eps_t^r` times the pass-one
+                // jet, for jet weights of a raised residue.
+                let jet_monomials = match (&smooth_weight, &result) {
+                    (Some((RaisedWeight::Jets(_), _)), DualOrNot::Dual(_)) => Some(
+                        unit_monomials(&result, CutCFFVariableIndices::LU_RESIDUE)
+                            .into_iter()
+                            .map(|(order, unit)| {
+                                let monomial = match (&result, unit) {
+                                    (DualOrNot::Dual(jet), DualOrNot::Dual(unit)) => {
+                                        DualOrNot::Dual(jet.clone() * unit)
+                                    }
+                                    _ => unreachable!("unit monomials of a jet are jets"),
+                                };
+                                (order, pass_two_params(monomial))
+                            })
+                            .collect_vec(),
+                    ),
+                    _ => None,
+                };
+                let params_for_pass_two = pass_two_params(result);
 
                 let pass_two_evaluator =
                     &mut self.cut_group_data.pass_two_evaluators[num_esurfaces - 1];
@@ -3529,9 +3601,53 @@ impl GraphTerm for CrossSectionGraphTerm {
                     &params_for_pass_two,
                     context.evaluation_metadata,
                 );
+                let jet_basis = jet_monomials.map(|monomials| {
+                    std::iter::once((MonomialOrder::CONSTANT, pass_two_result.clone()))
+                        .chain(monomials.into_iter().map(|(order, params)| {
+                            (
+                                order,
+                                evaluate_evaluator_single(
+                                    pass_two_evaluator,
+                                    &params,
+                                    context.evaluation_metadata,
+                                ),
+                            )
+                        }))
+                        .collect_vec()
+                });
 
                 debug!("pass_two_result: {:+16e}", pass_two_result);
                 //debug!("param builder for cut {}: \n{}", cut, self.param_builder);
+
+                if let (Some((weight, owner_bins)), Some(bare)) =
+                    (&smooth_weight, smooth_bare.as_mut())
+                {
+                    let contributions = match (weight, jet_basis) {
+                        (RaisedWeight::Jets(spec), Some(basis)) => {
+                            let (Some(plan), Some(externals), Some(runtime)) = (
+                                &smooth,
+                                &smooth_externals,
+                                context.event_processing_runtime.as_deref(),
+                            ) else {
+                                unreachable!("a smooth weight has a plan, externals and runtime");
+                            };
+                            self.smooth_bare_jet_contributions(
+                                &smooth_events!(plan, externals, runtime),
+                                spec,
+                                cut_group_id,
+                                &rescaled_momenta,
+                                &basis,
+                            )?
+                        }
+                        _ => owner_bins
+                            .iter()
+                            .map(|bin| bin.clone() * &pass_two_result)
+                            .collect(),
+                    };
+                    for (total, contribution) in bare.iter_mut().zip(contributions) {
+                        *total += contribution;
+                    }
+                }
 
                 let bare_contribution = pass_two_result;
                 bare_cut_total += bare_contribution.clone();
@@ -3544,7 +3660,7 @@ impl GraphTerm for CrossSectionGraphTerm {
                 bare_cut_total,
                 threshold_counterterm_weights,
                 accepted_event,
-                smooth_bins,
+                smooth_bare,
             });
         }
 
@@ -3574,12 +3690,64 @@ impl GraphTerm for CrossSectionGraphTerm {
             )?
         };
 
+        let smooth_active_groups = smooth.is_some().then(|| {
+            self.cut_group_data
+                .cut_groups
+                .iter_enumerated()
+                .filter(|(group, _)| self.counterterm.cut_group_is_active(*group))
+                .map(|(group, _)| group)
+                .collect_vec()
+        });
+
         for deferred in deferred_cut_evaluations {
             let cut_group_id = deferred.cut_group_id;
-            let mut pieces = deferred
-                .smooth_bins
-                .is_some()
-                .then(LUThresholdPieceCollector::default);
+            let owner_max_lu_order = self.cut_group_data.cut_groups[cut_group_id]
+                .related_esurface_group
+                .max_occurence;
+            let piece_filter = match (&smooth, &smooth_externals, &smooth_active_groups) {
+                (Some(plan), Some(externals), Some(active_groups))
+                    if deferred.smooth_bare.is_some() =>
+                {
+                    let classifier = smooth::SmoothPieceClassifier {
+                        graph_name: &self.graph.name,
+                        cut_group_data: &self.cut_group_data,
+                        cut_esurface: &self.cut_esurface,
+                        active_groups: active_groups.as_slice(),
+                        certificate: crate::subtraction::smooth_reference::RaisedPoleCertificate {
+                            lmbs: &self.lmbs,
+                            graph_lmb: &self.graph.loop_momentum_basis,
+                            externals,
+                            scale_invariant: plan.scale_invariant,
+                        },
+                    };
+                    Some(
+                        move |sides: &[crate::subtraction::lu_counterterm::LUThresholdSide],
+                              threshold_order: usize,
+                              lu_order: usize| {
+                            classifier.collection_mode(
+                                plan,
+                                cut_group_id,
+                                owner_max_lu_order,
+                                sides,
+                                threshold_order,
+                                lu_order,
+                            )
+                        },
+                    )
+                }
+                _ => None,
+            };
+            let mut pieces = piece_filter.as_ref().map(|filter| {
+                LUThresholdPieceCollector::with_filter(
+                    filter
+                        as &dyn Fn(
+                            &[crate::subtraction::lu_counterterm::LUThresholdSide],
+                            usize,
+                            usize,
+                        )
+                            -> crate::subtraction::lu_counterterm::SmoothPieceCollection,
+                )
+            });
             let record_threshold_decomposition = deferred.accepted_event.is_some()
                 && context.settings.general.store_additional_weights_in_event
                 && self.counterterm.metadata_registry.is_some();
@@ -3607,35 +3775,26 @@ impl GraphTerm for CrossSectionGraphTerm {
                         pieces.as_mut(),
                     )?
                 };
-            if let (Some(plan), Some(externals), Some(owner_bins), Some(totals), Some(runtime)) = (
+            if let (Some(plan), Some(externals), Some(bare), Some(totals), Some(runtime)) = (
                 &smooth,
                 &smooth_externals,
-                &deferred.smooth_bins,
+                &deferred.smooth_bare,
                 smooth_totals.as_mut(),
                 context.event_processing_runtime.as_deref(),
             ) {
-                let events = SmoothEventContext {
-                    plan,
-                    runtime,
-                    model: context.model,
-                    channel_id: context.sampling_channel,
-                    rotation: context.rotation,
-                    masses: &masses,
-                    e_cm: F::from_f64(context.settings.kinematics.e_cm),
-                    externals,
-                };
-                for (total, bin) in totals.iter_mut().zip(owner_bins) {
-                    *total += bin.clone() * &deferred.bare_cut_total;
+                let events = smooth_events!(plan, externals, runtime);
+                for (total, contribution) in totals.iter_mut().zip(bare) {
+                    *total += contribution;
                 }
                 for piece in pieces.into_iter().flat_map(|pieces| pieces.pieces) {
-                    if let Some(weights) = self.smooth_counterterm_weights(
+                    if let Some(contributions) = self.smooth_counterterm_contributions(
                         &events,
                         cut_group_id,
                         &piece,
                         context.evaluation_metadata,
                     )? {
-                        for (total, weight) in totals.iter_mut().zip(weights) {
-                            *total += weight * &piece.total;
+                        for (total, contribution) in totals.iter_mut().zip(contributions) {
+                            *total += contribution;
                         }
                     }
                 }

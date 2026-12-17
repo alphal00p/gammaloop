@@ -72,9 +72,10 @@ use crate::{
     utils::{
         ArbPrec, F, FloatLike,
         hyperdual_utils::{
-            DualOrNot, dualize_dual_t_to_dual_r_t, extract_coefficient_t_duals,
-            extract_t_derivatives, extract_t_derivatives_complex, new_constant,
-            shape_from_cut_cff_index, simple_n_deriv_shape, variable_indices_from_cut_cff_index,
+            CutCFFVariableIndices, DualOrNot, MonomialOrder, dualize_dual_t_to_dual_r_t,
+            extract_coefficient_t_duals, extract_t_derivatives, extract_t_derivatives_complex,
+            new_constant, shape_from_cut_cff_index, simple_n_deriv_shape,
+            variable_indices_from_cut_cff_index,
         },
         newton_solver::{NewtonIterationResult, RadialRootIdentity},
     },
@@ -376,6 +377,69 @@ fn weight_iterated_multiplier_pieces<T: FloatLike>(
         );
     }
     result
+}
+
+/// The pass-one jet of a single threshold helper evaluation, with any user multipliers
+/// applied to its local and integrated pieces.
+fn complete_single_helper<T: FloatLike>(
+    evaluation: SingleThresholdHelperEvaluation<T>,
+    coefficients: Option<&SingleMultiplierCoefficients<T>>,
+    outputs: LUThresholdHelperOutputs,
+    order: usize,
+    zero: &F<T>,
+) -> ThresholdHelperValue<T> {
+    if let Some(coefficients) = coefficients {
+        weight_single_multiplier_pieces(evaluation.into_pieces(), coefficients, order, zero)
+    } else if outputs == LUThresholdHelperOutputs::Pieces {
+        let pieces = evaluation.into_pieces();
+        let mut result = pieces.local;
+        result += pieces.integrated;
+        result
+    } else {
+        evaluation.into_legacy()
+    }
+}
+
+/// The pass-one jet of an iterated threshold helper evaluation, with any user
+/// multipliers applied to its four pieces.
+fn complete_iterated_helper<T: FloatLike>(
+    evaluation: IteratedThresholdHelperEvaluation<T>,
+    coefficients: Option<&IteratedMultiplierCoefficients<T>>,
+    outputs: LUThresholdHelperOutputs,
+    order: usize,
+    zero: &F<T>,
+) -> ThresholdHelperValue<T> {
+    if let Some(coefficients) = coefficients {
+        weight_iterated_multiplier_pieces(evaluation.into_pieces(), coefficients, order, zero)
+    } else if outputs == LUThresholdHelperOutputs::Pieces {
+        let pieces = evaluation.into_pieces();
+        let mut result = pieces.local_local;
+        result += pieces.local_integrated;
+        result += pieces.integrated_local;
+        result += pieces.integrated_integrated;
+        result
+    } else {
+        evaluation.into_legacy()
+    }
+}
+
+/// The contributions `(r, H[u_r f])` of the non-constant unit monomials of the
+/// residue jet `f` with variables `axes`, where `complete` evaluates and completes
+/// the threshold helper `H` of a pass-one jet. See [`LUThresholdPieceTotal`].
+fn monomial_contributions<T: FloatLike>(
+    f: &ThresholdHelperValue<T>,
+    axes: CutCFFVariableIndices,
+    mut complete: impl FnMut(&ThresholdHelperValue<T>) -> ThresholdHelperValue<T>,
+) -> Vec<(MonomialOrder, ThresholdHelperValue<T>)> {
+    unit_monomials(f, axes)
+        .into_iter()
+        .map(|(monomial, unit)| {
+            (
+                monomial,
+                complete(&multiply_dual_or_not_complex(f.clone(), &unit)),
+            )
+        })
+        .collect()
 }
 
 fn extract_zero_threshold_coefficient_t_dual<
@@ -1442,6 +1506,12 @@ pub(crate) struct LUThresholdSide {
 /// The subtracted total of one projected counterterm point, summed over its LU
 /// orders after pass two. Pass two is linear, so the totals of all points sum
 /// to the ordinary counterterm, and each can be weighted by a constant scalar.
+///
+/// A raised residue differentiates a weight that varies along its counterterm map.
+/// Since the threshold helper and pass two are linear in the pass-one jet `f`, the
+/// weighted total is `sum_r W^(r) C_r`, where `C_r` completes `u_r f` for the unit
+/// monomial `u_r` of the jet shape and `W^(r)` is the Taylor coefficient of the
+/// weight at the projected point.
 #[derive(Clone, Debug)]
 pub(crate) struct LUThresholdPieceTotal<T: FloatLike> {
     pub(crate) key: LUThresholdPieceKey,
@@ -1454,37 +1524,126 @@ pub(crate) struct LUThresholdPieceTotal<T: FloatLike> {
     /// Largest LU cut order among the contributing pieces.
     pub(crate) max_lu_order: usize,
     pub(crate) total: Complex<F<T>>,
+    /// `C_r` of each canonical monomial `r` of the contributing jet shapes. The
+    /// constant monomial carries `total`.
+    pub(crate) basis_totals: SmallVec<[(MonomialOrder, Complex<F<T>>); 4]>,
+    /// Jets of the projected loop momenta of the contributing raised residues, one per
+    /// jet shape that no other retained shape contains.
+    pub(crate) dual_projected_loop_moms: SmallVec<[DualProjectedMomenta<T>; 1]>,
+}
+
+/// The jet of a projected counterterm point in the variables of one residue shape,
+/// in the graph LMB and the probe-rotated frame.
+#[derive(Clone, Debug)]
+pub(crate) struct DualProjectedMomenta<T: FloatLike> {
+    /// The variables of the jets.
+    pub(crate) axes: CutCFFVariableIndices,
+    /// The largest monomial of the jets.
+    pub(crate) max_order: MonomialOrder,
+    pub(crate) loop_moms: LoopMomenta<HyperDual<F<T>>>,
+}
+
+/// Pass-one jets of one projected point, per canonical monomial.
+type MonomialPassOne<T> = SmallVec<[(MonomialOrder, DualOrNot<Complex<F<T>>>); 4]>;
+
+/// How [`LUThresholdPieceCollector`] should collect a threshold counterterm piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SmoothPieceCollection {
+    /// The piece's smooth weight is identically zero; skip collecting it.
+    Skip,
+    /// Scalar weighting suffices; record only the constant monomial total.
+    ScalarOnly,
+    /// Raised pole needs dual-jet basis contraction; collect all unit monomials and
+    /// projected momentum jets.
+    WithMonomials,
 }
 
 /// Collects [`LUThresholdPieceTotal`]s during [`LUCounterTerm::evaluate`].
-#[derive(Debug)]
-pub(crate) struct LUThresholdPieceCollector<T: FloatLike> {
+pub(crate) struct LUThresholdPieceCollector<'a, T: FloatLike> {
     pub(crate) pieces: Vec<LUThresholdPieceTotal<T>>,
-    pass_one: Vec<Option<DualOrNot<Complex<F<T>>>>>,
+    /// Pass-one sums of the current LU order of each point, per canonical monomial.
+    pass_one: Vec<MonomialPassOne<T>>,
+    /// Optional per-piece collection policy; when absent, every piece collects all monomials.
+    filter: Option<&'a dyn Fn(&[LUThresholdSide], usize, usize) -> SmoothPieceCollection>,
 }
 
-impl<T: FloatLike> Default for LUThresholdPieceCollector<T> {
+impl<T: FloatLike> std::fmt::Debug for LUThresholdPieceCollector<'_, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LUThresholdPieceCollector")
+            .field("pieces", &self.pieces)
+            .field("pass_one", &self.pass_one)
+            .field("has_filter", &self.filter.is_some())
+            .finish()
+    }
+}
+
+impl<T: FloatLike> Default for LUThresholdPieceCollector<'_, T> {
     fn default() -> Self {
         Self {
             pieces: Vec::new(),
             pass_one: Vec::new(),
+            filter: None,
         }
     }
 }
 
-impl<T: FloatLike> LUThresholdPieceCollector<T> {
-    /// Add a pass-one contribution of the current LU order to its point.
+impl<'a, T: FloatLike> LUThresholdPieceCollector<'a, T> {
+    /// Collect pieces using `filter` to skip zero-weight pieces and avoid extra
+    /// per-monomial helper/pass-two evaluations when scalar weighting suffices.
+    pub(crate) fn with_filter(
+        filter: &'a dyn Fn(&[LUThresholdSide], usize, usize) -> SmoothPieceCollection,
+    ) -> Self {
+        Self {
+            pieces: Vec::new(),
+            pass_one: Vec::new(),
+            filter: Some(filter),
+        }
+    }
+
+    fn collection_mode(
+        &self,
+        key: LUThresholdPieceKey,
+        sides: &[LUThresholdSide],
+        cut_cff_index: &CutCFFIndex,
+    ) -> SmoothPieceCollection {
+        let Some(filter) = self.filter else {
+            return SmoothPieceCollection::WithMonomials;
+        };
+        let threshold_order = cut_cff_index
+            .left_threshold_order
+            .into_iter()
+            .chain(cut_cff_index.right_threshold_order)
+            .max()
+            .unwrap_or(1);
+        let lu_order = cut_cff_index.lu_cut_order.unwrap_or(1);
+        let (max_threshold_order, max_lu_order) = self
+            .pieces
+            .iter()
+            .find(|piece| piece.key == key)
+            .map_or((threshold_order, lu_order), |piece| {
+                (
+                    piece.max_threshold_order.max(threshold_order),
+                    piece.max_lu_order.max(lu_order),
+                )
+            });
+        filter(sides, max_threshold_order, max_lu_order)
+    }
+
+    /// Add the pass-one contributions `(r, u_r f)` of one residue of the current LU
+    /// order to its point `projected`, starting with the constant monomial.
     fn add(
         &mut self,
         key: LUThresholdPieceKey,
-        describe: impl FnOnce() -> (SmallVec<[LUThresholdSide; 2]>, MomentumSample<T>),
+        sides: SmallVec<[LUThresholdSide; 2]>,
+        projected: &MomentumSample<T>,
         cut_cff_index: &CutCFFIndex,
-        pass_one: DualOrNot<Complex<F<T>>>,
+        collect_dual_momenta: bool,
+        contributions: impl IntoIterator<Item = (MonomialOrder, DualOrNot<Complex<F<T>>>)>,
     ) {
         let index = match self.pieces.iter().position(|piece| piece.key == key) {
             Some(index) => index,
             None => {
-                let (sides, mut projected_point) = describe();
+                let mut projected_point = projected.clone();
                 projected_point.sample.dual_loop_moms = None;
                 let zero = projected_point.zero();
                 self.pieces.push(LUThresholdPieceTotal {
@@ -1494,8 +1653,10 @@ impl<T: FloatLike> LUThresholdPieceCollector<T> {
                     max_threshold_order: 0,
                     max_lu_order: 0,
                     total: Complex::new_re(zero),
+                    basis_totals: SmallVec::new(),
+                    dual_projected_loop_moms: SmallVec::new(),
                 });
-                self.pass_one.push(None);
+                self.pass_one.push(SmallVec::new());
                 self.pieces.len() - 1
             }
         };
@@ -1510,20 +1671,75 @@ impl<T: FloatLike> LUThresholdPieceCollector<T> {
         piece.max_lu_order = piece
             .max_lu_order
             .max(cut_cff_index.lu_cut_order.unwrap_or(1));
-        match &mut self.pass_one[index] {
-            Some(sum) => *sum += pass_one,
-            slot => *slot = Some(pass_one),
+        if collect_dual_momenta {
+            let max_order = MonomialOrder::max_of(cut_cff_index);
+            if let Some(loop_moms) = projected.sample.dual_loop_moms.as_ref()
+                && !piece
+                    .dual_projected_loop_moms
+                    .iter()
+                    .any(|retained| max_order.divides(retained.max_order))
+            {
+                piece
+                    .dual_projected_loop_moms
+                    .retain(|retained| !retained.max_order.divides(max_order));
+                piece.dual_projected_loop_moms.push(DualProjectedMomenta {
+                    axes: variable_indices_from_cut_cff_index(cut_cff_index),
+                    max_order,
+                    loop_moms: loop_moms.clone(),
+                });
+            }
         }
-    }
-
-    /// Complete the current LU order of every point through pass two.
-    fn finish_order(&mut self, mut residue: impl FnMut(DualOrNot<Complex<F<T>>>) -> Complex<F<T>>) {
-        for (piece, pass_one) in self.pieces.iter_mut().zip(&mut self.pass_one) {
-            if let Some(pass_one) = pass_one.take() {
-                piece.total += residue(pass_one);
+        let slots = &mut self.pass_one[index];
+        for (monomial, pass_one) in contributions {
+            match slots.iter_mut().find(|(slot, _)| *slot == monomial) {
+                Some((_, sum)) => *sum += pass_one,
+                None => slots.push((monomial, pass_one)),
             }
         }
     }
+
+    /// Complete the current LU order of every point and monomial through pass two.
+    fn finish_order(&mut self, mut residue: impl FnMut(DualOrNot<Complex<F<T>>>) -> Complex<F<T>>) {
+        for (piece, slots) in self.pieces.iter_mut().zip(&mut self.pass_one) {
+            for (monomial, pass_one) in slots.drain(..) {
+                let completed = residue(pass_one);
+                if monomial == MonomialOrder::CONSTANT {
+                    piece.total += completed.clone();
+                }
+                match piece
+                    .basis_totals
+                    .iter_mut()
+                    .find(|(slot, _)| *slot == monomial)
+                {
+                    Some((_, total)) => *total += completed,
+                    None => piece.basis_totals.push((monomial, completed)),
+                }
+            }
+        }
+    }
+}
+
+/// The unit monomials `u_r` of the shape of a raised pass-one jet other than the
+/// constant, each with its canonical monomial, see [`LUThresholdPieceTotal`]. A
+/// simple residue has none.
+pub(crate) fn unit_monomials<T: FloatLike>(
+    jet: &DualOrNot<Complex<F<T>>>,
+    axes: CutCFFVariableIndices,
+) -> Vec<(MonomialOrder, DualOrNot<Complex<F<T>>>)> {
+    let DualOrNot::Dual(jet) = jet else {
+        return Vec::new();
+    };
+    let zero = jet.values[0].re.zero();
+    jet.get_shape()
+        .into_iter()
+        .enumerate()
+        .skip(1)
+        .map(|(position, entry)| {
+            let mut unit = new_constant(jet, &Complex::new_re(zero.clone()));
+            unit.values[position] = Complex::new_re(zero.one());
+            (MonomialOrder::of_entry(entry, axes), DualOrNot::Dual(unit))
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2139,7 +2355,7 @@ impl LUCounterTerm {
         evaluation_meta_data: &mut EvaluationMetaData,
         record_components: bool,
         shared_overlaps: Option<&LUSharedOverlaps<T>>,
-        mut pieces: Option<&mut LUThresholdPieceCollector<T>>,
+        mut pieces: Option<&mut LUThresholdPieceCollector<'_, T>>,
     ) -> Result<LUCountertermEvaluation<T>> {
         self.ensure_active_cut_group(cut_group_id)?;
 
@@ -2629,38 +2845,72 @@ impl LUCounterTerm {
                                 });
                             }
                         } else {
-                            let helper_completed_result = if let Some(coefficients) =
-                                &multiplier_coefficients
-                            {
-                                weight_single_multiplier_pieces(
-                                    helper_evaluation.into_pieces(),
-                                    coefficients,
-                                    order,
-                                    &zero,
-                                )
-                            } else if threshold_helper_outputs == LUThresholdHelperOutputs::Pieces {
-                                let helper_completed_pieces = helper_evaluation.into_pieces();
-                                let mut result = helper_completed_pieces.local;
-                                result += helper_completed_pieces.integrated;
-                                result
-                            } else {
-                                helper_evaluation.into_legacy()
-                            };
+                            let helper_completed_result = complete_single_helper(
+                                helper_evaluation,
+                                multiplier_coefficients.as_ref(),
+                                threshold_helper_outputs,
+                                order,
+                                &zero,
+                            );
                             if let Some(pieces) = pieces.as_deref_mut() {
-                                pieces.add(
-                                    LUThresholdPieceKey::Left {
-                                        overlap_group: overlap_group_index,
-                                        threshold: left_threshold_id,
-                                    },
-                                    || {
-                                        (
-                                            smallvec![solution.threshold_side()],
-                                            inverse_transformed_sample.clone(),
+                                let key = LUThresholdPieceKey::Left {
+                                    overlap_group: overlap_group_index,
+                                    threshold: left_threshold_id,
+                                };
+                                let sides: SmallVec<[LUThresholdSide; 2]> =
+                                    smallvec![solution.threshold_side()];
+                                let mode = pieces.collection_mode(key, &sides, &cut_cff_index);
+                                if mode != SmoothPieceCollection::Skip {
+                                    let collect_monomials =
+                                        mode == SmoothPieceCollection::WithMonomials;
+                                    let raised = if collect_monomials {
+                                        monomial_contributions(
+                                            &result_of_this_ct,
+                                            variable_indices,
+                                            |threshold_result| {
+                                                let evaluation = evaluate_threshold_helper_single(
+                                                    ThresholdHelperEvaluationContext {
+                                                        helper: self.evaluators[cut_group_id]
+                                                            .threshold_helpers
+                                                            .left_thresholds[left_threshold_id]
+                                                            .get_mut(&cut_cff_index)
+                                                            .unwrap(),
+                                                        cut_cff_index: &cut_cff_index,
+                                                        threshold_result,
+                                                        outputs: threshold_helper_outputs,
+                                                        evaluation_meta_data,
+                                                    },
+                                                    &left_threshold_params,
+                                                );
+                                                complete_single_helper(
+                                                    evaluation,
+                                                    multiplier_coefficients.as_ref(),
+                                                    threshold_helper_outputs,
+                                                    order,
+                                                    &zero,
+                                                )
+                                            },
                                         )
-                                    },
-                                    &cut_cff_index,
-                                    negate_dual_or_not_complex(helper_completed_result.clone()),
-                                );
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    pieces.add(
+                                        key,
+                                        sides,
+                                        &inverse_transformed_sample,
+                                        &cut_cff_index,
+                                        collect_monomials,
+                                        [(
+                                            MonomialOrder::CONSTANT,
+                                            helper_completed_result.clone(),
+                                        )]
+                                        .into_iter()
+                                        .chain(raised)
+                                        .map(|(monomial, pass_one)| {
+                                            (monomial, negate_dual_or_not_complex(pass_one))
+                                        }),
+                                    );
+                                }
                             }
                             left_evaluations += helper_completed_result;
                         }
@@ -2919,38 +3169,72 @@ impl LUCounterTerm {
                                 });
                             }
                         } else {
-                            let helper_completed_result = if let Some(coefficients) =
-                                &multiplier_coefficients
-                            {
-                                weight_single_multiplier_pieces(
-                                    helper_evaluation.into_pieces(),
-                                    coefficients,
-                                    order,
-                                    &zero,
-                                )
-                            } else if threshold_helper_outputs == LUThresholdHelperOutputs::Pieces {
-                                let helper_completed_pieces = helper_evaluation.into_pieces();
-                                let mut result = helper_completed_pieces.local;
-                                result += helper_completed_pieces.integrated;
-                                result
-                            } else {
-                                helper_evaluation.into_legacy()
-                            };
+                            let helper_completed_result = complete_single_helper(
+                                helper_evaluation,
+                                multiplier_coefficients.as_ref(),
+                                threshold_helper_outputs,
+                                order,
+                                &zero,
+                            );
                             if let Some(pieces) = pieces.as_deref_mut() {
-                                pieces.add(
-                                    LUThresholdPieceKey::Right {
-                                        overlap_group: overlap_group_index,
-                                        threshold: right_threshold_id,
-                                    },
-                                    || {
-                                        (
-                                            smallvec![solution.threshold_side()],
-                                            inverse_transformed_sample.clone(),
+                                let key = LUThresholdPieceKey::Right {
+                                    overlap_group: overlap_group_index,
+                                    threshold: right_threshold_id,
+                                };
+                                let sides: SmallVec<[LUThresholdSide; 2]> =
+                                    smallvec![solution.threshold_side()];
+                                let mode = pieces.collection_mode(key, &sides, &cut_cff_index);
+                                if mode != SmoothPieceCollection::Skip {
+                                    let collect_monomials =
+                                        mode == SmoothPieceCollection::WithMonomials;
+                                    let raised = if collect_monomials {
+                                        monomial_contributions(
+                                            &result_of_this_ct,
+                                            variable_indices,
+                                            |threshold_result| {
+                                                let evaluation = evaluate_threshold_helper_single(
+                                                    ThresholdHelperEvaluationContext {
+                                                        helper: self.evaluators[cut_group_id]
+                                                            .threshold_helpers
+                                                            .right_thresholds[right_threshold_id]
+                                                            .get_mut(&cut_cff_index)
+                                                            .unwrap(),
+                                                        cut_cff_index: &cut_cff_index,
+                                                        threshold_result,
+                                                        outputs: threshold_helper_outputs,
+                                                        evaluation_meta_data,
+                                                    },
+                                                    &right_threshold_params,
+                                                );
+                                                complete_single_helper(
+                                                    evaluation,
+                                                    multiplier_coefficients.as_ref(),
+                                                    threshold_helper_outputs,
+                                                    order,
+                                                    &zero,
+                                                )
+                                            },
                                         )
-                                    },
-                                    &cut_cff_index,
-                                    negate_dual_or_not_complex(helper_completed_result.clone()),
-                                );
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    pieces.add(
+                                        key,
+                                        sides,
+                                        &inverse_transformed_sample,
+                                        &cut_cff_index,
+                                        collect_monomials,
+                                        [(
+                                            MonomialOrder::CONSTANT,
+                                            helper_completed_result.clone(),
+                                        )]
+                                        .into_iter()
+                                        .chain(raised)
+                                        .map(|(monomial, pass_one)| {
+                                            (monomial, negate_dual_or_not_complex(pass_one))
+                                        }),
+                                    );
+                                }
                             }
                             right_evaluations += helper_completed_result;
                         }
@@ -3361,48 +3645,79 @@ impl LUCounterTerm {
                                         });
                                     }
                                 } else {
-                                    let helper_completed_result =
-                                        if let Some(coefficients) = &multiplier_coefficients {
-                                            weight_iterated_multiplier_pieces(
-                                                helper_evaluation.into_pieces(),
-                                                coefficients,
-                                                order,
-                                                &zero,
-                                            )
-                                        } else if threshold_helper_outputs
-                                            == LUThresholdHelperOutputs::Pieces
-                                        {
-                                            let helper_completed_pieces =
-                                                helper_evaluation.into_pieces();
-                                            let mut result = helper_completed_pieces.local_local;
-                                            result += helper_completed_pieces.local_integrated;
-                                            result += helper_completed_pieces.integrated_local;
-                                            result += helper_completed_pieces.integrated_integrated;
-                                            result
-                                        } else {
-                                            helper_evaluation.into_legacy()
-                                        };
+                                    let helper_completed_result = complete_iterated_helper(
+                                        helper_evaluation,
+                                        multiplier_coefficients.as_ref(),
+                                        threshold_helper_outputs,
+                                        order,
+                                        &zero,
+                                    );
 
                                     if let Some(pieces) = pieces.as_deref_mut() {
-                                        pieces.add(
-                                            LUThresholdPieceKey::Iterated {
-                                                left_overlap_group: left_overlap_group_index,
-                                                left: iterated_index.0,
-                                                right_overlap_group: right_overlap_group_index,
-                                                right: iterated_index.1,
-                                            },
-                                            || {
-                                                (
-                                                    smallvec![
-                                                        left_solution.threshold_side(),
-                                                        right_solution.threshold_side(),
-                                                    ],
-                                                    inverse_transformed_momentum_sample.clone(),
+                                        let key = LUThresholdPieceKey::Iterated {
+                                            left_overlap_group: left_overlap_group_index,
+                                            left: iterated_index.0,
+                                            right_overlap_group: right_overlap_group_index,
+                                            right: iterated_index.1,
+                                        };
+                                        let sides: SmallVec<[LUThresholdSide; 2]> = smallvec![
+                                            left_solution.threshold_side(),
+                                            right_solution.threshold_side(),
+                                        ];
+                                        let mode =
+                                            pieces.collection_mode(key, &sides, &cut_cff_index);
+                                        if mode != SmoothPieceCollection::Skip {
+                                            let collect_monomials =
+                                                mode == SmoothPieceCollection::WithMonomials;
+                                            let raised = if collect_monomials {
+                                                monomial_contributions(
+                                                    &result_of_this_ct,
+                                                    variable_indices,
+                                                    |threshold_result| {
+                                                        let evaluation =
+                                                            evaluate_threshold_helper_iterated(
+                                                                ThresholdHelperEvaluationContext {
+                                                                    helper: self.evaluators
+                                                                        [cut_group_id]
+                                                                        .threshold_helpers
+                                                                        .iterated[iterated_index]
+                                                                        .get_mut(&cut_cff_index)
+                                                                        .unwrap(),
+                                                                    cut_cff_index: &cut_cff_index,
+                                                                    threshold_result,
+                                                                    outputs:
+                                                                        threshold_helper_outputs,
+                                                                    evaluation_meta_data,
+                                                                },
+                                                                &left_threshold_params,
+                                                                &right_threshold_params,
+                                                            );
+                                                        complete_iterated_helper(
+                                                            evaluation,
+                                                            multiplier_coefficients.as_ref(),
+                                                            threshold_helper_outputs,
+                                                            order,
+                                                            &zero,
+                                                        )
+                                                    },
                                                 )
-                                            },
-                                            &cut_cff_index,
-                                            helper_completed_result.clone(),
-                                        );
+                                            } else {
+                                                Vec::new()
+                                            };
+                                            pieces.add(
+                                                key,
+                                                sides,
+                                                &inverse_transformed_momentum_sample,
+                                                &cut_cff_index,
+                                                collect_monomials,
+                                                [(
+                                                    MonomialOrder::CONSTANT,
+                                                    helper_completed_result.clone(),
+                                                )]
+                                                .into_iter()
+                                                .chain(raised),
+                                            );
+                                        }
                                     }
                                     cartesian_product_result += helper_completed_result;
                                 }

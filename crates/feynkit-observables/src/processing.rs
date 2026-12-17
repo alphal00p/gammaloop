@@ -8,8 +8,12 @@ use crate::compensated::CompensatedSum;
 use crate::definition::HistogramDefinition;
 use crate::events::{PreparedEvent, PreparedEventGroup, PreparedEventGroupList};
 use crate::quantities;
-use crate::quantities::{ObservableCoordinateKind, ObservableDefinition, ObservableEntries};
+use crate::quantities::{
+    NonSmoothQuantity, ObservableCoordinateKind, ObservableDefinition, ObservableEntries,
+    SmoothQuantity,
+};
 use crate::selectors::ConfiguredSelector;
+use crate::smooth::{ParticleMomentsSpec, SmoothDualError, SmoothDualSpec};
 use crate::sparse::{BinContribution, HistogramSample};
 use crate::{
     DirectHistogramFill, EntrySelection, EventProcessingSettings, HistogramEstimator,
@@ -21,6 +25,7 @@ use serde::Serialize;
 use spenso::algebra::complex::Complex;
 use std::collections::BTreeMap;
 use std::mem;
+use std::result::Result as StdResult;
 
 use crate::QuantitySettings;
 #[derive(Debug, Clone)]
@@ -121,6 +126,53 @@ impl HistogramObservable {
             && self
                 .definition
                 .is_outgoing_scale_invariant(self.entry_selection)
+    }
+
+    /// See [`crate::ObservableBundleDefinition::smooth_dual_spec`]. Histogram
+    /// selections and ordered entry selections are not smooth.
+    pub(crate) fn smooth_dual_spec(
+        &self,
+        name: &str,
+    ) -> StdResult<SmoothDualSpec, SmoothDualError> {
+        if !self.selections.is_empty() {
+            return Err(SmoothDualError::Selections(name.to_owned()));
+        }
+        match self.definition.smooth_quantity() {
+            Ok(SmoothQuantity::Constant) => Ok(SmoothDualSpec::Constant),
+            Ok(SmoothQuantity::ParticleMoments {
+                pdgs,
+                projection,
+                basis,
+            }) => {
+                if self.entry_selection != EntrySelection::All {
+                    return Err(SmoothDualError::EntrySelection(name.to_owned()));
+                }
+                let min_bin_id = self
+                    .histogram
+                    .discrete_min_bin_id
+                    .expect("compiled moments histograms are discrete");
+                let positions = (0..basis.count())
+                    .map(|index| {
+                        binning::histogram_bin_position_discrete(
+                            isize::try_from(index).expect("compiled moment indices fit isize"),
+                            min_bin_id,
+                            self.histogram.n_bins,
+                        )
+                    })
+                    .collect();
+                Ok(SmoothDualSpec::ParticleMoments(ParticleMomentsSpec {
+                    pdgs: pdgs.to_vec(),
+                    quantity: projection.quantity,
+                    beam: projection.beam,
+                    basis: basis.clone(),
+                    positions,
+                }))
+            }
+            Err(NonSmoothQuantity::JetSource) => Err(SmoothDualError::JetSource(name.to_owned())),
+            Err(NonSmoothQuantity::ValueDependentBins) => {
+                Err(SmoothDualError::ValueDependentBins(name.to_owned()))
+            }
+        }
     }
 
     pub(crate) fn from_settings(

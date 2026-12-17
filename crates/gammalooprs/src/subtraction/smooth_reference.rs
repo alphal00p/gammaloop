@@ -2,20 +2,28 @@
 //!
 //! Every bin `alpha` of the configured observable integrates
 //! `S^alpha = sum_k O_k^alpha R_k`. Each residue `R_k` and every threshold
-//! counterterm is evaluated once; the bins only differ by scalar weights:
+//! counterterm is evaluated once; the bins only differ by their weights:
 //!
 //! * the bare residue of cut group `k` carries `O_k^alpha` of its own event;
 //! * a counterterm at a threshold that is a cut carries
 //!   `O_k^alpha(k*) - O_ref^alpha(k*)` at its projected point `k*`;
 //! * any other counterterm carries `O_k^alpha(k*)`.
 //!
-//! Observables at `k*` are rebuilt on each cut's own LU root, so they are
-//! constant along LU rays. A weight is used as a constant scalar along the
-//! radial counterterm map. For a raised pole this holds only in the fixed (F)
-//! and origin (H) cases of the cut edges, which this module certifies exactly or
-//! refuses. A raised LU pole differentiates the observable along the LU ray, so
-//! it also needs an observable that is constant under a common rescaling of the
-//! final state.
+//! At simple poles the weights are scalars. Observables at `k*` are then rebuilt on
+//! each cut's own LU root, so they are constant along LU rays.
+//!
+//! A raised pole differentiates its weighted integrand in the variables of its
+//! residue. Where a weight is certified constant along the counterterm map, which
+//! holds in the fixed (F) and origin (H) cases of the cut edges and, for a raised LU
+//! pole, for an observable constant under a common rescaling of an unshifted final
+//! state, the scalar weight is used. Otherwise the weight is the Taylor jet of the
+//! observable `O_c` of each cut evaluated directly on the jet of the loop momenta,
+//! without re-solving an LU root, see [`dual`]. `O_ref(t k)` is then one smooth
+//! function of the LU variable shared by all cuts, so the counterterms of coalescing
+//! cut thresholds still cancel, and `O_owner - O_owner` still vanishes identically.
+//! Residues are linear in the pass-one jet, so each weighted residue contracts the
+//! jet of the weight with the residues of the unit monomials of the jet shape.
+//! Observables without a smooth description are refused at raised orders.
 
 use crate::graph::{LmbIndex, LoopMomentumBasis};
 use crate::momentum::SignOrZero;
@@ -30,12 +38,15 @@ use crate::settings::RuntimeSettings;
 use crate::settings::runtime::{SmoothPrimaryTerm, SmoothReference, SmoothReferenceSettings};
 use crate::subtraction::lu_counterterm::LUThresholdSide;
 use crate::utils::{F, FloatLike};
+use feynkit_observables::{SmoothDualError, SmoothDualSpec};
 use linnet::half_edge::involution::EdgeIndex;
 use rug::Rational;
 use spenso::algebra::complex::Complex;
 use std::collections::BTreeSet;
 use thiserror::Error;
 use typed_index_collections::TiVec;
+
+pub(crate) mod dual;
 
 /// Configuration and evaluation failures of smooth reference subtraction.
 #[derive(Debug, Error)]
@@ -108,6 +119,9 @@ pub(crate) struct SmoothReferencePlan<'a> {
     /// [`ObservableBundleDefinition::histogram_is_outgoing_scale_invariant`]:
     /// crate::observables::ObservableBundleDefinition::histogram_is_outgoing_scale_invariant
     pub(crate) scale_invariant: bool,
+    /// The observable as a smooth function of the outgoing momenta, needed for the
+    /// jets of raised-pole weights that are not certified constant.
+    dual: Result<SmoothDualSpec, SmoothDualError>,
     /// Negative-control runs without threshold counterterms need no cut-threshold
     /// counterterms.
     pub(crate) counterterms_disabled: bool,
@@ -184,8 +198,17 @@ impl<'a> SmoothReferencePlan<'a> {
             scale_invariant: definition
                 .histogram_is_outgoing_scale_invariant(&smooth.observable)
                 .unwrap_or(false),
+            dual: definition.smooth_dual_spec(&smooth.observable),
             counterterms_disabled: settings.subtraction.disable_threshold_subtraction,
         }))
+    }
+
+    /// The observable as a smooth function of the outgoing momenta.
+    ///
+    /// # Errors
+    /// Returns why the observable has no smooth description.
+    pub(crate) fn dual_spec(&self) -> Result<&SmoothDualSpec, &SmoothDualError> {
+        self.dual.as_ref()
     }
 
     /// The configured reference with its cut group resolved.
@@ -548,10 +571,18 @@ impl RaisedPoleCertificate<'_> {
         Ok(())
     }
 
-    /// Whether a counterterm weight that needs the cuts `needed` is constant along
-    /// the radial maps of `sides`, for the raised-pole rule of a piece of threshold
-    /// order `threshold_order` and owner LU order `lu_order`, with the owner's cuts
-    /// `owner_cuts`.
+    /// Whether a counterterm weight of `class` that needs the cuts `needed` is
+    /// constant along the radial maps of `sides`, for the raised-pole rule of a
+    /// piece of threshold order `threshold_order` and owner LU order `lu_order`,
+    /// with the owner's cuts `owner_cuts`.
+    ///
+    /// For `SmoothWeightClass::ResidueMinusReference`, a raised threshold or LU
+    /// pole can couple a simple cut (`lu_order == 1`) with a raised cut
+    /// (`lu_order > 1`). The scalar path evaluates rebuilt observables
+    /// `O_c(t_c*(k) k)` while the jet path evaluates direct observables `O_c(k)`,
+    /// so `Scalar` is sound only when `O_c^direct == O_c^rebuilt` on every needed
+    /// cut (scale-invariant observable and zero spatial external shift on each
+    /// cut in `needed`).
     ///
     /// # Errors
     /// Returns the reason why a weight cannot be certified.
@@ -560,13 +591,23 @@ impl RaisedPoleCertificate<'_> {
         needed: impl IntoIterator<Item = &'cut [EdgeIndex]>,
         owner_cuts: impl IntoIterator<Item = &'cut [EdgeIndex]>,
         sides: &[LUThresholdSide],
+        class: SmoothWeightClass,
         threshold_order: usize,
         lu_order: usize,
     ) -> Result<(), String> {
-        if threshold_order.max(lu_order) <= 1 {
+        let max_order = threshold_order.max(lu_order);
+        if max_order <= 1 {
             return Ok(());
         }
-        self.certify_lu_order(lu_order, owner_cuts)?;
+        let needed: Vec<&'cut [EdgeIndex]> = needed.into_iter().collect();
+        match class {
+            SmoothWeightClass::ResidueMinusReference => {
+                self.certify_lu_order(max_order, needed.iter().copied())?;
+            }
+            SmoothWeightClass::Residue | SmoothWeightClass::Zero => {
+                self.certify_lu_order(lu_order, owner_cuts)?;
+            }
+        }
         for cut in needed {
             let classes = sides
                 .iter()
@@ -691,7 +732,14 @@ mod tests {
         fn certify(&self, cut: &[usize], sides: &[LUThresholdSide], n: usize, m: usize) -> bool {
             let cut = edges(cut);
             self.certificate(true)
-                .certify_constant_weight([cut.as_slice()], [cut.as_slice()], sides, n, m)
+                .certify_constant_weight(
+                    [cut.as_slice()],
+                    [cut.as_slice()],
+                    sides,
+                    SmoothWeightClass::Residue,
+                    n,
+                    m,
+                )
                 .is_ok()
         }
     }
@@ -821,6 +869,7 @@ mod tests {
                     [cut.as_slice()],
                     [cut.as_slice()],
                     slice::from_ref(&active),
+                    SmoothWeightClass::Residue,
                     1,
                     2,
                 )
@@ -829,6 +878,51 @@ mod tests {
         assert!(certify(&unshifted, true));
         assert!(!certify(&unshifted, false));
         assert!(!certify(&shifted, true));
+        // A raised cut threshold (`threshold_order = 2, lu_order = 1`) with a
+        // reference cut couples simple and raised cuts across the threshold, so
+        // `ResidueMinusReference` requires scale invariance and zero spatial
+        // external shift on every needed cut (including the reference cut).
+        let owner_cut = edges(&[0]);
+        let ref_cut = edges(&[1]);
+        assert!(
+            unshifted
+                .certificate(true)
+                .certify_constant_weight(
+                    [owner_cut.as_slice(), ref_cut.as_slice()],
+                    [owner_cut.as_slice()],
+                    slice::from_ref(&active),
+                    SmoothWeightClass::ResidueMinusReference,
+                    2,
+                    1,
+                )
+                .is_ok()
+        );
+        assert!(
+            unshifted
+                .certificate(false)
+                .certify_constant_weight(
+                    [owner_cut.as_slice(), ref_cut.as_slice()],
+                    [owner_cut.as_slice()],
+                    slice::from_ref(&active),
+                    SmoothWeightClass::ResidueMinusReference,
+                    2,
+                    1,
+                )
+                .is_err()
+        );
+        assert!(
+            shifted
+                .certificate(true)
+                .certify_constant_weight(
+                    [owner_cut.as_slice(), ref_cut.as_slice()],
+                    [owner_cut.as_slice()],
+                    slice::from_ref(&active),
+                    SmoothWeightClass::ResidueMinusReference,
+                    2,
+                    1,
+                )
+                .is_err()
+        );
         // A simple LU pole needs neither premise.
         assert!(
             shifted
