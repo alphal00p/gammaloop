@@ -2,6 +2,7 @@
 
 use crate::binning::HistogramBinPosition;
 use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment, Resolution};
+use crate::statistics::weighted_count_is_consistent;
 use crate::{
     CovarianceMode, HistogramAccumulatorState, HistogramBinSnapshot, HistogramDelta,
     HistogramSnapshot, HistogramSnapshotKind, HistogramStatisticsSnapshot, MomentLocation,
@@ -18,6 +19,7 @@ struct BinTotals {
     centered: CenteredMoment,
     entries: usize,
     mitigated: usize,
+    weighted: f64,
 }
 
 impl From<&ObservableBinAccumulator> for BinTotals {
@@ -28,6 +30,7 @@ impl From<&ObservableBinAccumulator> for BinTotals {
             centered: bin.centered,
             entries: bin.total_entry_count(),
             mitigated: bin.total_mitigated_fill_count(),
+            weighted: bin.total_weighted_count(),
         }
     }
 }
@@ -39,6 +42,7 @@ impl From<&HistogramBinSnapshot> for BinTotals {
             centered: bin.centered,
             entries: bin.entry_count,
             mitigated: bin.mitigated_fill_count,
+            weighted: bin.weighted_count,
         }
     }
 }
@@ -60,6 +64,7 @@ impl BinTotals {
                 .mitigated
                 .checked_add(other.mitigated)
                 .ok_or(ObservableError::InvalidCount)?,
+            weighted: Arithmetic::sum(self.weighted, other.weighted)?,
         })
     }
 
@@ -74,6 +79,12 @@ impl BinTotals {
             .mitigated
             .checked_sub(other.mitigated)
             .ok_or(ObservableError::InvalidCount)?;
+        let weighted = Arithmetic::remove_weighted_count(
+            self.weighted,
+            other.weighted,
+            self.entries,
+            entries,
+        )?;
         let total = self.centered.padded(total_samples)?;
         let removed = other.centered.padded(removed_samples)?;
         // Every fill counts an entry, so a bin without remaining entries holds only zero
@@ -87,6 +98,7 @@ impl BinTotals {
                 centered: total.removed_leaving_zeros(removed)?,
                 entries,
                 mitigated,
+                weighted,
             }
         } else {
             Self {
@@ -95,6 +107,7 @@ impl BinTotals {
                 centered: total.removed_scalar(removed)?,
                 entries,
                 mitigated,
+                weighted,
             }
         })
     }
@@ -104,13 +117,18 @@ impl BinTotals {
             || !self.square.is_finite()
             || self.square < 0.0
             || self.mitigated > self.entries
+            || !weighted_count_is_consistent(self.weighted, self.entries)
             || (self.entries == 0
                 && (self.sum != 0.0 || self.square != 0.0 || !self.centered.holds_only_zeros()))
         {
             return Err(ObservableError::InvalidMoments);
         }
         if samples == 0
-            && (self.sum != 0.0 || self.square != 0.0 || self.entries != 0 || self.mitigated != 0)
+            && (self.sum != 0.0
+                || self.square != 0.0
+                || self.entries != 0
+                || self.mitigated != 0
+                || self.weighted != 0.0)
         {
             return Err(ObservableError::RebuildRequired);
         }
@@ -126,6 +144,7 @@ impl BinTotals {
             centered: self.centered,
             entry_count: self.entries,
             mitigated_fill_count: self.mitigated,
+            weighted_count: self.weighted,
             ..ObservableBinAccumulator::default()
         };
     }
@@ -158,6 +177,25 @@ impl Arithmetic {
             return Err(ObservableError::RebuildRequired);
         }
         Ok(())
+    }
+
+    /// Remove a share sum of `entries` fills, leaving `remaining` fills. Unlike sums, a
+    /// difference of rounded share sums can leave the exact bounds `[0, remaining]` of
+    /// [`weighted_count_is_consistent`]. A residual within the rounding of `entries`
+    /// summed shares is clamped into them, so no remaining fill means exactly zero.
+    fn remove_weighted_count(
+        left: f64,
+        right: f64,
+        entries: usize,
+        remaining: usize,
+    ) -> Result<f64> {
+        let residual = Self::sum(left, -right)?;
+        let tolerance = 64.0 * f64::EPSILON * entries.max(1) as f64 * left.abs().max(right.abs());
+        let remaining = remaining as f64;
+        if residual < -tolerance || residual > remaining + tolerance {
+            return Err(ObservableError::RebuildRequired);
+        }
+        Ok(residual.clamp(0.0, remaining))
     }
 
     /// Remove a scalar sum over bins. Without remaining entries in those bins every
@@ -996,6 +1034,7 @@ impl HistogramAccumulatorState {
                         centered: CenteredMoment::default(),
                         entries: 0,
                         mitigated: 0,
+                        weighted: 0.0,
                     },
                     |incoming| BinTotals {
                         sum: incoming.sum_weights,
@@ -1003,6 +1042,7 @@ impl HistogramAccumulatorState {
                         centered: incoming.centered,
                         entries: incoming.entry_count,
                         mitigated: incoming.mitigated_fill_count,
+                        weighted: incoming.weighted_count,
                     },
                 );
             bins.insert(
@@ -1352,6 +1392,7 @@ mod tests {
                         weight,
                         entry_count: 1,
                         mitigated_fill_count: 0,
+                        weighted_count: 1.0,
                     })
                     .collect(),
                 statistics: HistogramStatisticsSnapshot {
@@ -1519,6 +1560,7 @@ mod tests {
                             weight,
                             entry_count: 1,
                             mitigated_fill_count: 0,
+                            weighted_count: 1.0,
                         })
                         .collect(),
                     statistics: HistogramStatisticsSnapshot {
@@ -1592,6 +1634,21 @@ mod tests {
     }
 
     #[test]
+    fn removed_share_sums_are_clamped_only_within_their_rounding() {
+        let remove = Arithmetic::remove_weighted_count;
+        assert_eq!(remove(1.0 + f64::EPSILON, 0.0, 2, 1).unwrap(), 1.0);
+        assert_eq!(remove(0.3, 0.3 + f64::EPSILON, 2, 1).unwrap(), 0.0);
+        assert_eq!(remove(0.1 + 0.2, 0.3, 2, 0).unwrap(), 0.0);
+        assert_eq!(remove(1.75, 0.5, 3, 2).unwrap(), 1.25);
+        for (left, right, remaining) in [(2.0, 0.0, 1), (0.25, 0.5, 1), (0.5, 0.25, 0)] {
+            assert!(matches!(
+                remove(left, right, 3, remaining),
+                Err(ObservableError::RebuildRequired)
+            ));
+        }
+    }
+
+    #[test]
     fn snapshot_totals_reject_spread_contradicting_the_covariance_matrix() {
         let definition = definition();
         let make_sample = |weight: f64| {
@@ -1606,6 +1663,7 @@ mod tests {
                             weight,
                             entry_count: 1,
                             mitigated_fill_count: 0,
+                            weighted_count: 1.0,
                         })
                         .collect(),
                     statistics: HistogramStatisticsSnapshot {
@@ -1676,6 +1734,7 @@ mod tests {
                         weight,
                         entry_count: 1,
                         mitigated_fill_count: 0,
+                        weighted_count: 1.0,
                     })
                     .collect(),
                 statistics: HistogramStatisticsSnapshot {

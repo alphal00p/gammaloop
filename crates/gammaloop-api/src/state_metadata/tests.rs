@@ -469,7 +469,7 @@ fn metadata_corruption_and_schema_mismatches_are_explicit() {
         StateMetadataReader::open(folder.path()),
         Err(MetadataError::UnsupportedSchema(_))
     ));
-    for previous in [1, 2, 3] {
+    for previous in 1..METADATA_SCHEMA_VERSION {
         fs::write(
             &path,
             serde_json::to_vec(

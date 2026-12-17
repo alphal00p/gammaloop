@@ -97,6 +97,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         weight: if index % 2 == 0 { 1.0 } else { -0.5 },
                         entry_count: 1,
                         mitigated_fill_count: 0,
+                        weighted_count: 1.0,
                     })
                     .collect(),
                 statistics: HistogramStatisticsSnapshot {

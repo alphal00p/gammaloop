@@ -171,6 +171,20 @@ fn previous_distance_only_card_can_start_fresh_but_legacy_results_cannot_resume(
         "legacy_misbinning"
     );
     let error = serde_json::from_value::<HistogramSnapshot>(old_histogram.clone()).unwrap_err();
+    assert!(error.to_string().contains("weighted_count"));
+    // Supplying the share sums that protocol 6 added still leaves the paired estimator.
+    let mut upgraded = old_histogram.clone();
+    let add_shares = |bin: &mut Value| {
+        bin["weighted_count"] = bin["entry_count"].as_f64().unwrap().into();
+    };
+    upgraded["bins"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .for_each(add_shares);
+    add_shares(&mut upgraded["underflow_bin"]);
+    add_shares(&mut upgraded["overflow_bin"]);
+    let error = serde_json::from_value::<HistogramSnapshot>(upgraded).unwrap_err();
     assert!(error.to_string().contains("legacy-paired raw histogram"));
     assert!(
         serde_json::from_value::<ObservableStatisticsSnapshot>(old["statistics"].clone()).is_err()
@@ -252,6 +266,7 @@ fn sample(definition: &ObservableBundleDefinition, weight: f64) -> ObservableSam
                         weight: weight * (index as f64 - 2.0),
                         entry_count: 1,
                         mitigated_fill_count: 0,
+                        weighted_count: 1.0,
                     })
                     .collect(),
                 statistics: HistogramStatisticsSnapshot {
@@ -309,6 +324,7 @@ fn draw(definition: &ObservableBundleDefinition, bins: &[(usize, f64)]) -> Obser
                     weight,
                     entry_count: 1,
                     mitigated_fill_count: 0,
+                    weighted_count: 1.0,
                 })
                 .collect(),
             statistics: HistogramStatisticsSnapshot {

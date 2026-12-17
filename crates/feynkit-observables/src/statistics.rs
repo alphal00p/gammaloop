@@ -18,6 +18,17 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
 
+/// Whether a bin's share sum is finite, nonnegative and at most its entry count, which
+/// also makes it zero without entries.
+///
+/// The comparison is exact. Every share lies in `[0, 1]`, and adding a value of at most
+/// one to a partial sum of at most `k` cannot round above the representable integer
+/// `k + 1` because rounding is monotone; merging two such sums is bounded the same way.
+/// Only removal subtracts, and it clamps its residual; see `raw_updates`.
+pub(crate) fn weighted_count_is_consistent(weighted_count: f64, entry_count: usize) -> bool {
+    weighted_count.is_finite() && weighted_count >= 0.0 && weighted_count <= entry_count as f64
+}
+
 /// One bin's committed and pending raw sums, with centered sampling moments.
 /// See [`HistogramAccumulatorState::snapshot`] for publication.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -31,6 +42,9 @@ pub struct ObservableBinAccumulator {
     pub(crate) new_entry_count: usize,
     pub mitigated_fill_count: usize,
     pub(crate) new_mitigated_fill_count: usize,
+    /// Committed share sum; see [`HistogramBinSnapshot::weighted_count`].
+    pub weighted_count: f64,
+    pub(crate) new_weighted_count: f64,
 }
 
 impl ObservableBinAccumulator {
@@ -54,6 +68,11 @@ impl ObservableBinAccumulator {
         self.mitigated_fill_count + self.new_mitigated_fill_count
     }
 
+    /// Entry shares including pending draws; see [`Self::total_sum_weights`].
+    pub fn total_weighted_count(&self) -> f64 {
+        self.weighted_count + self.new_weighted_count
+    }
+
     pub(crate) fn average(&self, sample_count: usize) -> f64 {
         if sample_count == 0 {
             0.0
@@ -67,11 +86,13 @@ impl ObservableBinAccumulator {
         self.sum_weights_squared += self.new_sum_weights_squared;
         self.entry_count += self.new_entry_count;
         self.mitigated_fill_count += self.new_mitigated_fill_count;
+        self.weighted_count += self.new_weighted_count;
 
         self.new_sum_weights = 0.0;
         self.new_sum_weights_squared = 0.0;
         self.new_entry_count = 0;
         self.new_mitigated_fill_count = 0;
+        self.new_weighted_count = 0.0;
     }
 
     /// Committed and pending second moments of `samples` draws after scaling weights by
@@ -116,6 +137,8 @@ impl ObservableBinAccumulator {
             new_entry_count: 0,
             mitigated_fill_count: snapshot.mitigated_fill_count,
             new_mitigated_fill_count: 0,
+            weighted_count: snapshot.weighted_count,
+            new_weighted_count: 0.0,
         }
     }
 }
@@ -166,6 +189,11 @@ pub struct HistogramBinSnapshot {
     pub sum_weights: f64,
     pub sum_weights_squared: f64,
     pub mitigated_fill_count: usize,
+    /// Sum of the shares of the entries filling this bin. Each entry's shares sum to one,
+    /// up to rounding, over all bins including the flows. Ordinary and cluster filling give
+    /// every fill a share of one, so this equals `entry_count`; an edge ramp gives shared
+    /// entries fractional shares. Event weights never enter it.
+    pub weighted_count: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -179,6 +207,7 @@ pub(crate) struct HistogramBinSnapshotView<'state> {
     sum_weights: f64,
     sum_weights_squared: f64,
     mitigated_fill_count: usize,
+    weighted_count: f64,
 }
 
 impl<'state> HistogramBinSnapshotView<'state> {
@@ -201,6 +230,7 @@ impl<'state> HistogramBinSnapshotView<'state> {
             sum_weights: bin.total_sum_weights(),
             sum_weights_squared: bin.total_sum_weights_squared(),
             mitigated_fill_count: bin.total_mitigated_fill_count(),
+            weighted_count: bin.total_weighted_count(),
         }
     }
 
@@ -215,6 +245,7 @@ impl<'state> HistogramBinSnapshotView<'state> {
             sum_weights: self.sum_weights,
             sum_weights_squared: self.sum_weights_squared,
             mitigated_fill_count: self.mitigated_fill_count,
+            weighted_count: self.weighted_count,
         }
     }
 }
@@ -249,6 +280,7 @@ impl HistogramBinSnapshot {
         self.sum_weights += other.sum_weights;
         self.sum_weights_squared += other.sum_weights_squared;
         self.mitigated_fill_count += other.mitigated_fill_count;
+        self.weighted_count += other.weighted_count;
     }
 
     /// Second moment of `samples` draws after scaling weights by `factor`; see

@@ -1538,7 +1538,7 @@ preferences; they protect behavior that has been easy to regress.
   The sparse state is:
   - histogram-level `sample_count`;
   - per-bin raw stats `entry_count`, `sum_weights`, `sum_weights_squared`,
-    `mitigated_fill_count`;
+    `mitigated_fill_count`, `weighted_count`;
   - mergeable centered means and second/co-moments as the authoritative
     uncertainty state, with omitted zero draws accounted for lazily;
   - underflow and overflow as full bins with the same raw-stat structure.

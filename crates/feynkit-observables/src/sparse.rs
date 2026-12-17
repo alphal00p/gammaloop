@@ -4,6 +4,7 @@ use crate::compensated::{CompensatedSum, SampleBins};
 use crate::correlations::{CenteredMoment, CovarianceMatrixSum, Moment, Resolution};
 use crate::definition::PROTOCOL_VERSION;
 use crate::pending::PendingMoments;
+use crate::statistics::weighted_count_is_consistent;
 use crate::{
     CovarianceMode, HistogramAccumulatorState, HistogramDefinition, HistogramStatisticsSnapshot,
     MomentLocation, ObservableAccumulatorBundle, ObservableBundleDefinition,
@@ -21,6 +22,8 @@ pub struct BinContribution {
     pub weight: f64,
     pub entry_count: usize,
     pub mitigated_fill_count: usize,
+    /// Sum of the entries' shares; see [`crate::HistogramBinSnapshot::weighted_count`].
+    pub weighted_count: f64,
 }
 
 /// Sparse entries and diagnostics for one observable in one independent draw.
@@ -44,6 +47,7 @@ impl HistogramSample {
                     || !bin.weight.is_finite()
                     || bin.mitigated_fill_count > bin.entry_count
                     || (bin.entry_count == 0 && bin.weight != 0.0)
+                    || !weighted_count_is_consistent(bin.weighted_count, bin.entry_count)
             })
         {
             return Err(ObservableError::InvalidContribution(
@@ -172,6 +176,7 @@ pub struct BinMomentDelta {
     pub centered: CenteredMoment,
     pub entry_count: usize,
     pub mitigated_fill_count: usize,
+    pub weighted_count: f64,
 }
 
 /// A raw cross-product sum with centered moments of the jointly nonzero subset.
@@ -230,6 +235,7 @@ impl HistogramDelta {
                 centered: CenteredMoment::from_value(bin.weight),
                 entry_count: bin.entry_count,
                 mitigated_fill_count: bin.mitigated_fill_count,
+                weighted_count: bin.weighted_count,
             })
             .collect();
         let mut in_range = CompensatedSum::<f64>::default();
@@ -327,6 +333,7 @@ impl HistogramDelta {
                     || !bin.sum_weights_squared.is_finite()
                     || bin.sum_weights_squared < 0.0
                     || bin.mitigated_fill_count > bin.entry_count
+                    || !weighted_count_is_consistent(bin.weighted_count, bin.entry_count)
                     || (bin.entry_count == 0
                         && (bin.sum_weights != 0.0
                             || bin.sum_weights_squared != 0.0
@@ -611,6 +618,7 @@ impl HistogramDelta {
             bin.new_sum_weights_squared += delta.sum_weights_squared;
             bin.new_entry_count += delta.entry_count;
             bin.new_mitigated_fill_count += delta.mitigated_fill_count;
+            bin.new_weighted_count += delta.weighted_count;
             bin.centered = bin
                 .centered
                 .padded(previous_samples)
@@ -1012,6 +1020,7 @@ impl HistogramDeltaBuilder {
             target.sum_weights_squared += bin.sum_weights_squared;
             target.entry_count += bin.entry_count;
             target.mitigated_fill_count += bin.mitigated_fill_count;
+            target.weighted_count += bin.weighted_count;
             target.centered = target
                 .centered
                 .padded(previous_samples)
@@ -1327,6 +1336,7 @@ impl HistogramSampleBuilder {
             }
             bin.entry_count += incoming.entry_count;
             bin.mitigated_fill_count += incoming.mitigated_fill_count;
+            bin.weighted_count += incoming.weighted_count;
         }
         for (current, incoming) in [
             (
@@ -1519,6 +1529,7 @@ mod tests {
                         weight,
                         entry_count: 1,
                         mitigated_fill_count: 0,
+                        weighted_count: 1.0,
                     })
                     .collect(),
                 statistics: HistogramStatisticsSnapshot {
@@ -1823,6 +1834,7 @@ mod tests {
                 weight: 1.0,
                 entry_count: 0,
                 mitigated_fill_count: 0,
+                weighted_count: 0.0,
             }],
             statistics: HistogramStatisticsSnapshot::default(),
         };
@@ -1835,6 +1847,7 @@ mod tests {
         let valid = worker.take_delta();
         let mut invalid = valid.clone();
         invalid.histograms[0].bins[0].entry_count = 0;
+        invalid.histograms[0].bins[0].weighted_count = 0.0;
         invalid.histograms[0].statistics.in_range_entry_count = 0;
         assert!(invalid.validate(&definition).is_err());
         let mut receiver = definition.accumulator();
@@ -1846,9 +1859,52 @@ mod tests {
         let mut snapshot = receiver.snapshot_bundle();
         let histogram = snapshot.histograms.get_mut("x").unwrap();
         histogram.bins[0].entry_count = 0;
+        histogram.bins[0].weighted_count = 0.0;
         histogram.statistics.in_range_entry_count = 0;
         assert!(snapshot.validate().is_err());
         assert!(receiver.prepare_merge_snapshot(&snapshot).is_err());
+    }
+
+    #[test]
+    fn share_sums_must_be_finite_nonnegative_and_bounded_by_entries() {
+        let definition = definition(CovarianceMode::Full);
+        let mut worker = definition.worker();
+        worker
+            .accumulate_contribution(&sample(&definition, &[(0, 1.0)]))
+            .unwrap();
+        let valid = worker.take_delta();
+        let mut receiver = definition.accumulator();
+        receiver.merge_delta(&valid).unwrap();
+        for weighted_count in [f64::NAN, f64::INFINITY, -0.5, 1.5] {
+            let contribution = HistogramSample {
+                observable_index: 0,
+                bins: vec![BinContribution {
+                    index: 0,
+                    weight: 1.0,
+                    entry_count: 1,
+                    mitigated_fill_count: 0,
+                    weighted_count,
+                }],
+                statistics: HistogramStatisticsSnapshot {
+                    in_range_entry_count: 1,
+                    ..HistogramStatisticsSnapshot::default()
+                },
+            };
+            assert!(ObservableSample::new(&definition, vec![contribution]).is_err());
+
+            let mut invalid = valid.clone();
+            invalid.histograms[0].bins[0].weighted_count = weighted_count;
+            assert!(invalid.validate(&definition).is_err());
+
+            let mut snapshot = receiver.snapshot_bundle();
+            snapshot.histograms.get_mut("x").unwrap().bins[0].weighted_count = weighted_count;
+            assert!(snapshot.validate().is_err());
+            assert!(receiver.prepare_merge_snapshot(&snapshot).is_err());
+        }
+        // A zero-entry bin carries no share either.
+        let mut snapshot = receiver.snapshot_bundle();
+        snapshot.histograms.get_mut("x").unwrap().bins[1].weighted_count = 0.5;
+        assert!(snapshot.validate().is_err());
     }
 
     #[test]

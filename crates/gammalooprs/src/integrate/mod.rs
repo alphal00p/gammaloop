@@ -199,10 +199,11 @@ pub struct IntegrationWorkspaceManifest {
 }
 
 impl IntegrationWorkspaceManifest {
-    /// Version 8 stores protocol-5 observable checkpoints, whose definitions record closed
-    /// upper edges and the CosTheta beam and no longer contain AFB. Older workspaces require
-    /// a restart; see [`Self::validate_version`].
-    pub const CURRENT_VERSION: u32 = 8;
+    /// Version 9 stores protocol-6 observable checkpoints, whose bins record the share sum
+    /// `weighted_count`, also in the binary diagnostic histograms of the integration state.
+    /// Version 8 lacked it; version 7 predates closed upper edges, the CosTheta beam and
+    /// the removal of AFB. Older workspaces require a restart; see [`Self::validate_version`].
+    pub const CURRENT_VERSION: u32 = 9;
 
     /// A missing descriptor requests physics. Resume never silently changes that
     /// request into acceptance, and an unknown reporting convention cannot reuse grids.

@@ -1337,7 +1337,14 @@ class HistogramBin:
     @property
     def mitigated_fill_count(self) -> builtins.int:
         r"""
-        Number of original entries participating in non-singleton mitigation clusters.
+        Number of original entries participating in non-singleton mitigation clusters, or
+        shared by an edge ramp with a share below one.
+        """
+    @property
+    def weighted_count(self) -> builtins.float:
+        r"""
+        Sum of the shares of the entries filling this bin, excluding event weights. Equals
+        ``entry_count`` unless an edge ramp shares entries between bins.
         """
     def average(self, sample_count: builtins.int) -> builtins.float:
         r"""

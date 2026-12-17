@@ -473,7 +473,7 @@ impl<Scalar: ObservableScalar> DrawFills<Scalar> {
                         // enter the event precision exactly.
                         let exact = Rational::try_from(share).expect("ramp shares are finite");
                         let weight = projected_weight.from_rational(&exact) * &projected_weight;
-                        self.bins.add_fill(index, &weight, share < 1.0);
+                        self.bins.add_share(index, &weight, share);
                     }
                     continue;
                 }

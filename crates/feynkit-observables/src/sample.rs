@@ -207,6 +207,7 @@ mod tests {
             (snapshot.bins.len() + 1, &snapshot.overflow_bin),
         ] {
             assert_eq!(bin.entry_count, 2);
+            assert_eq!(bin.weighted_count, 2.0);
             assert_eq!(bin.sum_weights, 1.0);
             assert_eq!(bin.sum_weights_squared, 1.0);
             assert_eq!(bin.average(2), 0.5);
@@ -228,6 +229,7 @@ mod tests {
             .fill_discrete_sample(&[(0, 10.0), (0, -9.0)])
             .unwrap();
         assert_eq!(discrete.snapshot().bins[0].sum_weights_squared, 1.0);
+        assert_eq!(discrete.snapshot().bins[0].weighted_count, 2.0);
     }
 
     #[test]

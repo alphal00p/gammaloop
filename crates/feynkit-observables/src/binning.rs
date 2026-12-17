@@ -121,8 +121,9 @@ impl ContinuousBinning {
         if !bin_width.is_normal() || !offset.is_finite() || !width.is_finite() || width <= 0.0 {
             return None;
         }
-        let right_of =
-            move |edge: usize| (((value - self.edge(edge)) / bin_width) / width + 0.5).clamp(0.0, 1.0);
+        let right_of = move |edge: usize| {
+            (((value - self.edge(edge)) / bin_width) / width + 0.5).clamp(0.0, 1.0)
+        };
         // One extra bin on each side absorbs rounding in `offset`; untouched bins have
         // zero share and are dropped below.
         let limit = count as f64;
