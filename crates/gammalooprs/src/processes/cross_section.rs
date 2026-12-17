@@ -936,8 +936,9 @@ impl CrossSection {
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<(), std::io::Error> {
+        let mut cache = crate::graph::parse::GraphDotExportCache::default();
         for graph in &self.supergraphs {
-            graph.write_dot(writer, settings)?;
+            graph.write_dot_with_cache(writer, settings, &mut cache)?;
             writeln!(writer)?;
         }
         Ok(())
@@ -948,8 +949,9 @@ impl CrossSection {
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<()> {
+        let mut cache = crate::graph::parse::GraphDotExportCache::default();
         for graph in &self.supergraphs {
-            graph.write_dot_fmt(writer, settings)?;
+            graph.write_dot_fmt_with_cache(writer, settings, &mut cache)?;
             writeln!(writer)?;
         }
         Ok(())
@@ -1792,22 +1794,34 @@ impl CrossSectionGraph {
         Ok(stats)
     }
 
-    pub(crate) fn write_dot<W: std::io::Write>(
+    pub(crate) fn write_dot_with_cache<W: std::io::Write>(
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
+        cache: &mut crate::graph::parse::GraphDotExportCache,
     ) -> Result<(), std::io::Error> {
         self.graph_for_dot_export(settings)
-            .dot_serialize_io(writer, settings)
+            .dot_serialize_io_with_cache(writer, settings, cache)
     }
 
+    #[cfg(test)]
     pub(crate) fn write_dot_fmt<W: std::fmt::Write>(
         &self,
         writer: &mut W,
         settings: &DotExportSettings,
     ) -> Result<()> {
+        let mut cache = crate::graph::parse::GraphDotExportCache::default();
+        self.write_dot_fmt_with_cache(writer, settings, &mut cache)
+    }
+
+    pub(crate) fn write_dot_fmt_with_cache<W: std::fmt::Write>(
+        &self,
+        writer: &mut W,
+        settings: &DotExportSettings,
+        cache: &mut crate::graph::parse::GraphDotExportCache,
+    ) -> Result<()> {
         self.graph_for_dot_export(settings)
-            .dot_serialize_fmt(writer, settings)
+            .dot_serialize_fmt_with_cache(writer, settings, cache)
     }
 
     /// [`Graph::debug_dot`] of this supergraph with its owned cuts reattached, as

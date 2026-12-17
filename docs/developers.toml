@@ -324,7 +324,10 @@ anchor = "impl Request {"
 # precomputed coupling orders, index-based canonical sort, updated Request::explain
 # criteria, and read-only BuiltDiagramSet::prepared/sources provenance getters;
 # stage ownership, completion, and pairing semantics are unchanged.
-digest = "7e87a446768ef1d71dbeeb127145aa9d1bc3ee54"
+# Reviewed 2026-12-16 (pending owner confirmation): added reusable FeynmanRules /
+# DiagramSet::feynman_rules, bounded sharded NumeratorCache, and cached generator symbols;
+# stage ownership, canonical order, and DOT decoupling are preserved.
+digest = "bdb224e506250ea938985081baa0c16a61a2ddb9"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -376,7 +379,11 @@ anchor = "pub struct Model {"
 # exact zeros normalize their stored value to 0 during construction, parameter cards
 # reject non-zero assignments to exact zeros, and coupling-to-coupling dependencies are
 # invalidated on zeroing. Model ownership, serialization and fingerprints are unchanged.
-digest = "22370d9b18c54c38a774f2b26d687b0de6584b15"
+# Reviewed 2026-12-16 (pending owner confirmation): lazy OnceLock caches for
+# parameter_symbol, coupling_symbol, and vertex_rules_matching_signature plus static
+# UFO::P/UFO::idx symbols; model ownership, serialization, symbol registration order,
+# and fingerprints are unchanged.
+digest = "633c684b9812bc9b28a49754e77090a1e994f950"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -501,7 +508,12 @@ anchor = "pub struct FeynmanDiagram {"
 # sharing on FeynmanDiagram, static ONE builder defaults, fragment-only revalidation
 # in with_numerator_fragments, and map_data handle-replacement invalidation; staged
 # graph ownership, serialization, routing, and numerator provenance are unchanged.
-digest = "e91e74a90f5e083929c2df2ae5b325a40bbc9744"
+# Reviewed 2026-12-16 (pending owner confirmation): direct shared-inference compact DOT
+# writer (to_compact_dot_graph_with / write_compact_dot_with) avoiding derived aggregate
+# composition and text reparsing, cached annotated DOT export (to_dot_graph_with /
+# write_dot_with), streaming DotSetWriter, cached prefactor/projector export, and single-pass
+# Derived serde_view_with composition; staged graph ownership and round-trip contracts are unchanged.
+digest = "d6f44c0c9acb7609cd1fe82bff544a7f15369a84"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"

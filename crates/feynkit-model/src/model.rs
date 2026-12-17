@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 use linnet::half_edge::HedgeGraph;
 use linnet::half_edge::algorithms::DirectionBasis;
@@ -393,8 +393,7 @@ impl Particle {
         if self.is_massless(model) {
             Atom::num(0)
         } else {
-            let mass = model.parameter_by_id(self.mass).unwrap();
-            Atom::var(symbol!(&format!("UFO::{}", mass.name)))
+            Atom::var(model.parameter_symbol(self.mass).unwrap())
         }
     }
 
@@ -538,6 +537,9 @@ pub struct LorentzStructure {
 /// one vertex momentum combination.
 type MomentumCombinationKey = (Atom, Option<Atom>, Atom);
 
+static UFO_P: LazyLock<Symbol> = LazyLock::new(|| symbol!("UFO::P"));
+static UFO_IDX: LazyLock<Symbol> = LazyLock::new(|| symbol!("UFO::idx"));
+
 impl LorentzStructure {
     /// Return the structure with each vertex momentum combination rewritten
     /// to the equivalent one with the fewest momenta.
@@ -558,7 +560,7 @@ impl LorentzStructure {
     /// assert_ne!(ghost.structure, ghost.reduced_by_momentum_conservation());
     /// ```
     pub fn reduced_by_momentum_conservation(&self) -> Atom {
-        let momentum = symbol!("UFO::P");
+        let momentum = *UFO_P;
         if !self.structure.contains_symbol(momentum) {
             return self.structure.clone();
         }
@@ -600,7 +602,7 @@ impl LorentzStructure {
         if !reduced {
             return self.structure.clone();
         }
-        let leg_index = symbol!("UFO::idx");
+        let leg_index = *UFO_IDX;
         for ((index, spelling, cofactor), coefficients) in combinations {
             for (leg, coefficient) in coefficients.into_iter().enumerate() {
                 if coefficient.is_zero() {
@@ -624,7 +626,7 @@ impl LorentzStructure {
         summand: AtomView<'_>,
         legs: usize,
     ) -> Option<(MomentumCombinationKey, usize, Atom)> {
-        let momentum = symbol!("UFO::P");
+        let momentum = *UFO_P;
         let factors = match summand {
             AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
             factor => vec![factor],
@@ -775,6 +777,9 @@ pub struct Model {
     functions: Vec<ModelFunction>,
     form_factors: Vec<ModelFormFactor>,
     indexes: ModelIndexes,
+    parameter_symbols: OnceLock<Vec<Symbol>>,
+    coupling_symbols: OnceLock<Vec<Symbol>>,
+    vertex_rules_by_signature: OnceLock<HashMap<Vec<ParticleId>, Vec<VertexRuleId>>>,
     coupling_replacement_rules: OnceLock<Vec<Replacement>>,
     fingerprint: OnceLock<ModelFingerprint>,
     structure_fingerprint: OnceLock<ModelFingerprint>,
@@ -1191,6 +1196,9 @@ impl Model {
             functions,
             form_factors,
             indexes,
+            parameter_symbols: OnceLock::new(),
+            coupling_symbols: OnceLock::new(),
+            vertex_rules_by_signature: OnceLock::new(),
             coupling_replacement_rules: OnceLock::new(),
             fingerprint: OnceLock::new(),
             structure_fingerprint: OnceLock::new(),
@@ -1920,8 +1928,62 @@ impl Model {
     /// ```
     #[must_use]
     pub fn scalar_symbol(&self, name: &str) -> Option<Symbol> {
-        (self.indexes.parameters.contains_key(name) || self.indexes.couplings.contains_key(name))
-            .then(|| symbol!(&format!("UFO::{name}")))
+        if let Some(&id) = self.indexes.parameters.get(name) {
+            return self.parameter_symbol(id).ok();
+        }
+        if let Some(&id) = self.indexes.couplings.get(name) {
+            return self.coupling_symbol(id).ok();
+        }
+        None
+    }
+
+    /// Cached Symbolica symbol `UFO::<name>` for a parameter declared by this model.
+    pub fn parameter_symbol(&self, id: ParameterId) -> Result<Symbol, ModelError> {
+        let symbols = self.parameter_symbols.get_or_init(|| {
+            self.parameters
+                .iter()
+                .map(|parameter| symbol!(&format!("UFO::{}", parameter.name)))
+                .collect()
+        });
+        symbols
+            .get(id.index())
+            .copied()
+            .ok_or_else(|| self.not_found(EntityKind::Parameter, &id.index().to_string()))
+    }
+
+    /// Cached Symbolica symbol `UFO::<name>` for a coupling declared by this model.
+    pub fn coupling_symbol(&self, id: CouplingId) -> Result<Symbol, ModelError> {
+        let symbols = self.coupling_symbols.get_or_init(|| {
+            self.couplings
+                .iter()
+                .map(|coupling| symbol!(&format!("UFO::{}", coupling.name)))
+                .collect()
+        });
+        symbols
+            .get(id.index())
+            .copied()
+            .ok_or_else(|| self.not_found(EntityKind::Coupling, &id.index().to_string()))
+    }
+
+    /// Vertex rules whose sorted incident particle signature equals `sorted_signature`,
+    /// in ascending rule-index order.
+    #[must_use]
+    pub fn vertex_rules_matching_signature(
+        &self,
+        sorted_signature: &[ParticleId],
+    ) -> &[VertexRuleId] {
+        let index = self.vertex_rules_by_signature.get_or_init(|| {
+            let mut map = HashMap::<Vec<ParticleId>, Vec<VertexRuleId>>::new();
+            for (rule_index, rule) in self.vertex_rules.iter().enumerate() {
+                let mut signature = rule.particles.clone();
+                signature.sort();
+                map.entry(signature)
+                    .or_default()
+                    .push(VertexRuleId::from_index(rule_index));
+            }
+            map
+        });
+        index.get(sorted_signature).map_or(&[], Vec::as_slice)
     }
 
     pub fn parameter_id(&self, name: &str) -> Result<ParameterId, ModelError> {

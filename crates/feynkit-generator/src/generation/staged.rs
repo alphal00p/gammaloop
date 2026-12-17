@@ -213,6 +213,12 @@ impl DiagramSet {
     pub fn skeletons(&self) -> &[SkeletonSnapshot<ParticleId, ExternalLabel>] {
         &self.skeletons
     }
+    /// Reusable Feynman-rule evaluator sharing this discovery set's warm rule caches.
+    pub fn feynman_rules(&self) -> super::FeynmanRules {
+        super::FeynmanRules {
+            generator: self.context.generator.clone(),
+        }
+    }
 }
 
 /// Built physical diagrams and their source provenance. Selection and grouping keep the
@@ -2740,11 +2746,11 @@ mod tests {
         assert_eq!(counts.physical_weight, counts.sum_inv_aut);
         let cache = &set.context.generator.cache;
         let numerators = &set.context.generator.numerators;
-        assert!(numerators.interactions.read().unwrap().is_empty());
-        assert!(numerators.propagators.read().unwrap().is_empty());
+        assert!(numerators.interactions.is_empty());
+        assert!(numerators.propagators.is_empty());
         assert!(numerators.interaction_templates.read().unwrap().is_empty());
         assert!(numerators.propagator_templates.read().unwrap().is_empty());
-        assert!(cache.projectors.read().unwrap().is_empty());
+        assert!(cache.projectors.is_empty());
         let cloned = set.clone();
         assert!(Arc::ptr_eq(
             &set.diagrams[0].input,
