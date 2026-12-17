@@ -1129,18 +1129,14 @@ impl<T: FloatLike> SamplingMapComponent<T> for CompiledSamplingMap<T> {
             Self::Embedded(map) => map.inverse_density(point, context),
             Self::Affine { map, frame } => {
                 let previous = context.previous;
-                let transformed = frame.inverse(point, previous)?;
-                let Some(density) = map.inverse_density(
-                    &transformed.coordinates,
-                    &mut context.reborrow(previous, Some(0)),
-                )?
+                let (coordinates, frame_density) = frame.inverse_for_density(point)?;
+                let Some(density) =
+                    map.inverse_density(&coordinates, &mut context.reborrow(previous, Some(0)))?
                 else {
                     return Ok(None);
                 };
-                SamplingMapEvaluation::validate_inverse_density(
-                    (F(density) * F(transformed.inverse_jacobian)).0,
-                )
-                .map(Some)
+                SamplingMapEvaluation::validate_inverse_density((F(density) * F(frame_density)).0)
+                    .map(Some)
             }
         }
     }

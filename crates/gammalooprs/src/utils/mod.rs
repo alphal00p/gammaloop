@@ -5700,8 +5700,6 @@ pub(crate) fn inv_parametrize3d<T: FloatLike>(
         panic!("Inverse mapping requires cartesian or spherical coordinates");
     }
 
-    let mut jac = one.clone();
-
     let x = &mom.px;
     let y = &mom.py;
     let z = &mom.pz;
@@ -5720,38 +5718,83 @@ pub(crate) fn inv_parametrize3d<T: FloatLike>(
         return ([zero.clone(), x2.clone(), zero.clone()], zero.clone());
     }
 
+    let (x1, jac) = spherical_inverse_radius(&k_r, &e_cm, settings);
+    let x3 = (&one / one.from_i64(2)) * (&one + z / &k_r);
+
+    ([x1, x2, x3], jac)
+}
+
+/// Radial unit coordinate of a nonzero three-momentum of magnitude `k_r`, with
+/// the complete inverse Jacobian of the spherical map. That Jacobian depends on
+/// the magnitude alone: the angular coordinates are uniform on the sphere.
+fn spherical_inverse_radius<T: FloatLike>(
+    k_r: &F<T>,
+    e_cm: &F<T>,
+    settings: &ParameterizationSettings,
+) -> (F<T>, F<T>) {
+    let one = e_cm.one();
+    let zero = one.zero();
+    let mut jac = one.clone();
     let x1 = match settings.mapping {
         ParameterizationMapping::Log => {
             let b = F::<T>::from_f64(settings.b);
-            let x1 = &one - &b / (-&one + &b + (&k_r / &e_cm).exp());
-            jac /= &e_cm * &b / (&one - &x1) / (&one + &x1 * (&b - &one));
+            let x1 = &one - &b / (-&one + &b + (k_r / e_cm).exp());
+            jac /= e_cm * &b / (&one - &x1) / (&one + &x1 * (&b - &one));
             x1
         }
         ParameterizationMapping::Power => {
             let b = F::<T>::from_f64(settings.b);
             let power = F::<T>::from_f64(settings.power);
             let inv_power = &one / &power;
-            let odds = (&k_r / (&e_cm * &b)).powf(&inv_power);
+            let odds = (k_r / (e_cm * &b)).powf(&inv_power);
             let x1 = &odds / (&one + &odds);
             let power_minus_one = &power - &one;
-            jac /= &e_cm * &b * &power * odds.powf(&power_minus_one) / (&one - &x1).square();
+            jac /= e_cm * &b * &power * odds.powf(&power_minus_one) / (&one - &x1).square();
             x1
         }
         ParameterizationMapping::Linear => {
             let b = F::<T>::from_f64(settings.b);
-            jac /= (&e_cm * &b + &k_r).powi(2) / &e_cm / &b;
-            &k_r / (&e_cm * &b + &k_r)
+            jac /= (e_cm * &b + k_r).powi(2) / e_cm / &b;
+            k_r / (e_cm * &b + k_r)
         }
     };
 
-    let x3 = (&one / one.from_i64(2)) * (&one + z / &k_r);
     jac /= zero.from_i64(2) * zero.PI();
     jac /= zero.from_i64(2);
     jac /= k_r.square();
 
-    let x = [x1, x2, x3];
+    (x1, jac)
+}
 
-    (x, jac)
+/// Inverse Jacobian of [`inv_parametrize3d`] in spherical mode without its
+/// angular coordinates. The result is bit-identical to the complete inverse.
+/// Returns `None` exactly when one of the three unit coordinates is not strictly
+/// inside the unit interval at the working precision.
+pub(crate) fn spherical_inverse_density<T: FloatLike>(
+    mom: &ThreeMomentum<F<T>>,
+    e_cm: &F<T>,
+    settings: &ParameterizationSettings,
+) -> Option<F<T>> {
+    let one = e_cm.one();
+    let zero = one.zero();
+    let (x, y, z) = (&mom.px, &mom.py, &mom.pz);
+    let k_r_sq = x.square() + y.square() + z.square();
+    if k_r_sq.is_zero() {
+        return None;
+    }
+    let k_r = k_r_sq.sqrt();
+    let interior = |coordinate: &F<T>| coordinate > &zero && coordinate < &one;
+
+    // Angular coordinates reach the ends of the unit interval only next to the
+    // x axis (azimuth) and the z axis (polar angle), so they are evaluated there
+    // and are strictly interior everywhere else.
+    if y.abs() * one.from_usize(1024) <= x.abs() || z.abs() + z.abs() >= k_r {
+        let (coordinates, jac) = inv_parametrize3d(mom, e_cm.clone(), settings);
+        return coordinates.iter().all(interior).then_some(jac);
+    }
+
+    let (x1, jac) = spherical_inverse_radius(&k_r, e_cm, settings);
+    interior(&x1).then_some(jac)
 }
 
 pub const MINUTE: usize = 60;

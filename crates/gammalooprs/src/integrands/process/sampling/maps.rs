@@ -16,7 +16,9 @@ use crate::settings::runtime::{
     ParameterizationMapping, ParameterizationMode, ParameterizationSettings, SamplingRadialProfile,
 };
 use crate::utils::newton_solver::safeguarded_newton_iteration_and_derivative;
-use crate::utils::{F, FloatLike, global_inv_parameterize, global_parameterize};
+use crate::utils::{
+    F, FloatLike, global_inv_parameterize, global_parameterize, spherical_inverse_density,
+};
 use color_eyre::eyre::{Result, eyre};
 use serde::{Deserialize, Serialize};
 use symbolica::{
@@ -719,16 +721,7 @@ impl<T: FloatLike> SamplingMapAffine<T> {
     /// component adapter adds support metadata without another numerical path.
     pub fn inverse(&self, point: &[T], _context: &[T]) -> Result<SamplingMapEvaluation<T>> {
         self.validate_dimension(point, "point")?;
-        let translated = point
-            .iter()
-            .zip(&self.translation)
-            .map(|(value, shift)| (F(value.clone()) - F(shift.clone())).0)
-            .collect::<Vec<_>>();
-        let coordinates = self.apply(
-            &self.inverse_matrix,
-            &translated,
-            &vec![self.determinant.zero(); self.dimension],
-        );
+        let coordinates = self.inverse_coordinates(point);
         let recovered = self.apply(&self.matrix, &coordinates, &self.translation);
         SamplingMapEvaluation {
             coordinates,
@@ -740,6 +733,38 @@ impl<T: FloatLike> SamplingMapAffine<T> {
             diagnostics: vec![format!("affine dimension={}", self.dimension)],
         }
         .validate("affine map")
+    }
+
+    /// Coordinates and inverse Jacobian of [`Self::inverse`], without its
+    /// forward reconstruction and diagnostics. The caller certifies the
+    /// Jacobian pair together with the density of the map behind this frame.
+    pub(super) fn inverse_for_density(&self, point: &[T]) -> Result<(Vec<T>, T)> {
+        self.validate_dimension(point, "point")?;
+        let coordinates = self.inverse_coordinates(point);
+        if coordinates.iter().any(|value| !value.is_finite()) {
+            return Err(SamplingEvaluationError::Unrepresentable {
+                operation: "affine map",
+                detail: "non-finite inverse coordinates".into(),
+            }
+            .into());
+        }
+        Ok((
+            coordinates,
+            (F(self.determinant.one()) / F(self.determinant.clone())).0,
+        ))
+    }
+
+    fn inverse_coordinates(&self, point: &[T]) -> Vec<T> {
+        let translated = point
+            .iter()
+            .zip(&self.translation)
+            .map(|(value, shift)| (F(value.clone()) - F(shift.clone())).0)
+            .collect::<Vec<_>>();
+        self.apply(
+            &self.inverse_matrix,
+            &translated,
+            &vec![self.determinant.zero(); self.dimension],
+        )
     }
 
     fn apply(&self, matrix: &[T], input: &[T], translation: &[T]) -> Vec<T> {
@@ -1214,7 +1239,7 @@ impl<T: FloatLike> SamplingMapComponent<T> for SamplingMapEmbedding<T> {
         let prepared = self.transformed_context(context)?;
         let transformed = prepared
             .as_ref()
-            .map(|(_, frame)| frame.inverse(&raw, &[]))
+            .map(|(_, frame)| frame.inverse_for_density(&raw))
             .transpose()?;
         let previous = prepared
             .as_ref()
@@ -1222,14 +1247,14 @@ impl<T: FloatLike> SamplingMapComponent<T> for SamplingMapEmbedding<T> {
         let Some(density) = self.map.inverse_density(
             transformed
                 .as_ref()
-                .map_or(raw.as_slice(), |mapped| &mapped.coordinates),
+                .map_or(raw.as_slice(), |(coordinates, _)| coordinates),
             &mut context.reborrow(previous, Some(0)),
         )?
         else {
             return Ok(None);
         };
-        let density = if let Some(frame) = transformed {
-            (F(density) * F(frame.inverse_jacobian)).0
+        let density = if let Some((_, frame_density)) = transformed {
+            (F(density) * F(frame_density)).0
         } else {
             density
         };
@@ -3032,6 +3057,54 @@ impl SamplingMapKernel {
         })
     }
 
+    fn three_momenta<T: FloatLike>(&self, point: &[T]) -> Result<Vec<ThreeMomentum<F<T>>>> {
+        if point.len() != self.dimensions {
+            return Err(eyre!(
+                "lmb sampling-map inverse received output dimension {}, expected {}",
+                point.len(),
+                self.dimensions
+            ));
+        }
+        if point.iter().any(|component| !component.is_finite()) {
+            return Err(eyre!("sampling-map inverse requires finite momenta"));
+        }
+        Ok(point
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|[x, y, z]| ThreeMomentum::new(F(x.clone()), F(y.clone()), F(z.clone())))
+            .collect())
+    }
+
+    /// Inverse Jacobian of [`Self::inverse`] without its forward reconstruction
+    /// and, for spherical blocks, without the angular coordinates it ignores.
+    /// Points which the complete inverse cannot represent are still rejected.
+    fn inverse_jacobian<T: FloatLike>(&self, momenta: &[ThreeMomentum<F<T>>]) -> Result<F<T>> {
+        let e_cm = F::<T>::from_f64(self.e_cm);
+        let inverse_jacobian = if self.settings.mode == ParameterizationMode::Spherical {
+            momenta.iter().try_fold(e_cm.one(), |jacobian, momentum| {
+                spherical_inverse_density(momentum, &e_cm, &self.settings)
+                    .map(|block| jacobian * block)
+                    .ok_or_else(|| SamplingEvaluationError::Unrepresentable {
+                        operation: "ordinary inverse",
+                        detail: "coordinates are not strictly inside the unit cube at the current precision"
+                            .into(),
+                    })
+            })?
+        } else {
+            let (coordinates, inverse_jacobian) =
+                global_inv_parameterize(momenta, e_cm, &self.settings);
+            self.validate_coordinates(&coordinates).map_err(|error| {
+                SamplingEvaluationError::Unrepresentable {
+                    operation: "ordinary inverse",
+                    detail: error.to_string(),
+                }
+            })?;
+            inverse_jacobian
+        };
+        SamplingMapEvaluation::validate_inverse_density(inverse_jacobian.0).map(F)
+    }
+
     fn validate_coordinates<T: FloatLike>(&self, coordinates: &[F<T>]) -> Result<()> {
         if coordinates.len() != self.dimensions {
             return Err(eyre!(
@@ -3110,27 +3183,7 @@ impl<T: FloatLike> SamplingMapComponent<T> for SamplingMapKernel {
         point: &[T],
         _context: &mut SamplingMapContext<'_, T>,
     ) -> Result<Option<SamplingMapEvaluation<T>>> {
-        if point.len() != self.dimensions() {
-            return Err(eyre!(
-                "lmb sampling-map inverse received output dimension {}, expected {}",
-                point.len(),
-                self.dimensions()
-            ));
-        }
-        let loop_momenta = LoopMomenta(
-            point
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|components| {
-                    ThreeMomentum::new(
-                        F(components[0].clone()),
-                        F(components[1].clone()),
-                        F(components[2].clone()),
-                    )
-                })
-                .collect(),
-        );
+        let loop_momenta = LoopMomenta(self.three_momenta(point)?);
         let evaluation = SamplingMapKernel::inverse(self, &loop_momenta)?;
         let mapped_point = evaluation
             .loop_momenta
@@ -3157,6 +3210,15 @@ impl<T: FloatLike> SamplingMapComponent<T> for SamplingMapKernel {
             support: self.contract().support,
             diagnostics: Vec::new(),
         }))
+    }
+
+    fn inverse_density(
+        &self,
+        point: &[T],
+        _context: &mut SamplingMapContext<'_, T>,
+    ) -> Result<Option<T>> {
+        self.inverse_jacobian(&self.three_momenta(point)?)
+            .map(|density| Some(density.0))
     }
 }
 
@@ -3312,7 +3374,119 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::QuadFloat;
+    use itertools::{Itertools, iproduct};
+
+    use crate::utils::{ArbPrec, QuadFloat};
+
+    /// Multichanneling evaluates densities without the rest of the inverse. The
+    /// result is the same number, and the same points are rejected.
+    fn check_inverse_density<T: FloatLike>() {
+        let kernels = [
+            (
+                ParameterizationMode::Spherical,
+                ParameterizationMapping::Log,
+            ),
+            (
+                ParameterizationMode::Spherical,
+                ParameterizationMapping::Linear,
+            ),
+            (
+                ParameterizationMode::Spherical,
+                ParameterizationMapping::Power,
+            ),
+            (
+                ParameterizationMode::Cartesian,
+                ParameterizationMapping::Linear,
+            ),
+        ]
+        .map(|(mode, mapping)| {
+            let settings = ParameterizationSettings {
+                mode,
+                mapping,
+                b: 0.7,
+                power: 1.5,
+                ..Default::default()
+            };
+            SamplingMapKernel::new(SamplingMapDefinition::Lmb(vec![1, 2]), settings, 500.0, 2)
+                .unwrap()
+        });
+        // Generic momenta, all sides of the axes on which an angular coordinate
+        // reaches its end, and hard, soft and collinear regions.
+        let momenta = [
+            [13.7, -211.3, 96.1],
+            [-3.1, 4.7, -512.9],
+            [125.0, 1.0e-3, 7.0],
+            [125.0, -1.0e-9, 7.0],
+            [-125.0, 1.0e-9, 7.0],
+            [125.0, -1.0e-30, 7.0],
+            [1.0e-9, 1.0e-9, 80.0],
+            [1.0e-9, 1.0e-9, -80.0],
+            [1.0e-30, 2.0e-30, -3.0e-30],
+            [4.0e7, -3.0e7, 1.0e6],
+            [3.0, 0.0, 4.0],
+            [-3.0, 0.0, 4.0],
+            [0.0, 0.0, 4.0],
+            [0.0, 2.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ];
+        let mut compared = 0;
+        let mut rejected = 0;
+        for (kernel, first, second) in iproduct!(&kernels, &momenta, &momenta) {
+            let point = first
+                .iter()
+                .chain(second)
+                .map(|&component| F::<T>::from_f64(component).0)
+                .collect_vec();
+            let component: &dyn SamplingMapComponent<T> = kernel;
+            let complete = component.inverse(&point, &mut SamplingMapContext::detached(&[]));
+            let density = component.inverse_density(&point, &mut SamplingMapContext::detached(&[]));
+            match (complete, density) {
+                (Ok(complete), Ok(density)) => {
+                    assert_eq!(
+                        complete.unwrap().inverse_jacobian,
+                        density.unwrap(),
+                        "{point:?} with {:?}",
+                        kernel.settings()
+                    );
+                    compared += 1;
+                }
+                (Err(_), Err(_)) => rejected += 1,
+                (complete, density) => {
+                    panic!("{point:?}: complete inverse {complete:?}, density {density:?}")
+                }
+            }
+        }
+        assert!(compared > 300 && rejected > 100, "{compared}, {rejected}");
+    }
+
+    #[test]
+    fn inverse_density_is_bit_identical_to_the_complete_inverse() {
+        check_inverse_density::<f64>();
+        check_inverse_density::<QuadFloat>();
+        check_inverse_density::<ArbPrec>();
+    }
+
+    #[test]
+    fn affine_inverse_for_density_is_bit_identical_to_the_complete_inverse() {
+        let frame = SamplingMapAffine::new(
+            vec![
+                vec![1.0, 0.0, -1.0],
+                vec![0.3, 2.0, 0.0],
+                vec![0.0, 1.0, 0.7],
+            ],
+            vec![11.0, -0.1, 250.0],
+        )
+        .unwrap();
+        for point in [[13.7, -211.3, 96.1], [11.0, -0.1, 250.0], [1e-12, 3e9, 0.0]] {
+            let complete = frame.inverse(&point, &[]).unwrap();
+            assert_eq!(
+                frame.inverse_for_density(&point).unwrap(),
+                (complete.coordinates, complete.inverse_jacobian)
+            );
+        }
+        assert!(frame.inverse_for_density(&[f64::NAN, 0.0, 0.0]).is_err());
+        assert!(frame.inverse_for_density(&[0.0, 0.0]).is_err());
+    }
 
     #[test]
     fn lu_h_proposal_radius_stops_at_declared_accuracy_without_changing_density() {
