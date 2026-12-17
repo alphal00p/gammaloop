@@ -7269,9 +7269,22 @@ impl GenericEvaluator {
         if let Some(dual_shape) = &dual_shape {
             let dual = HyperDual::<SymComplex<Rational>>::new(dual_shape.clone());
             let dualizer = Dualizer::new(dual, zero_components);
-            tree = tree
+            let vectorized = tree
                 .vectorize(&dualizer)
                 .map_err(|error| eyre!("Failed to vectorize evaluator: {error}"))?;
+            // Vectorization unrolls every operation into binary dual arithmetic
+            // and runs one pair-elimination pass. Recomposing the program drops
+            // derivative components that reach no output, restores the n-ary
+            // operations and eliminates common work to a fixed point. This must
+            // precede `set_real_params`, whose annotations it does not keep.
+            let (mut composer, inputs) =
+                EvaluatorComposer::new_with_inputs(vectorized.get_input_len());
+            let outputs = composer
+                .add(&vectorized, &inputs)
+                .map_err(|error| eyre!("Failed to recompose dual evaluator: {error}"))?;
+            tree = composer
+                .finish(&outputs, optimization_settings)
+                .map_err(|error| eyre!("Failed to optimize dual evaluator: {error}"))?;
         }
         if !real_params.is_empty() {
             // Physical integrands only take sqrt of non-negative real invariants
@@ -14472,6 +14485,73 @@ mod tests {
             actual.re.0,
             expected
         );
+    }
+
+    #[test]
+    fn dual_program_is_optimized_after_vectorization() {
+        test_initialise().unwrap();
+        let x = Atom::var(symbol!("evaluator_test::dual_optimized_x"));
+        let y = Atom::var(symbol!("evaluator_test::dual_optimized_y"));
+        let params = [x.clone(), y.clone()];
+        let terms = (1..=12i64)
+            .map(|k| (&x + k) * (&y + k) / (&x * &y + k))
+            .collect::<Vec<_>>();
+        let expr = Atom::add_many(&terms) + Atom::mul_many(&terms[..4]);
+        let shape = crate::utils::hyperdual_utils::simple_n_deriv_shape(2);
+        let mut evaluator = GenericEvaluator::new_from_raw_params(
+            [expr.clone()],
+            &params,
+            &FunctionMap::default(),
+            vec![],
+            OptimizationSettings::default(),
+            Some((shape.clone(), Vec::new())),
+            &EvaluatorSettings::default(),
+        )
+        .unwrap();
+
+        // The same program without the passes that follow vectorization.
+        let vectorized = expr
+            .evaluator(&params)
+            .build()
+            .unwrap()
+            .vectorize(&Dualizer::new(
+                HyperDual::<SymComplex<Rational>>::new(shape.clone()),
+                Vec::new(),
+            ))
+            .unwrap();
+        let optimized = evaluator.rational.as_ref().unwrap();
+        assert_eq!(optimized.get_input_len(), vectorized.get_input_len());
+        assert_eq!(optimized.get_output_len(), vectorized.get_output_len());
+        let count = |program: &ExpressionEvaluator<SymComplex<Rational>>| {
+            program.export_instructions().instructions.len()
+        };
+        assert!(
+            10 * count(optimized) < 9 * count(&vectorized),
+            "optimized={}, vectorized={}",
+            count(optimized),
+            count(&vectorized)
+        );
+
+        let inputs = [0.7, 1.0, 0.5, 1.3, -2.0, 0.25];
+        let mut reference =
+            vectorized.map_coeff(&|r| Complex::new(F::<f64>::from(&r.re), F::from(&r.im)));
+        let mut expected = vec![Complex::new_re(F(0.0)); shape.len()];
+        let values = inputs.map(|value| Complex::new_re(F(value)));
+        reference.evaluate(&values, &mut expected);
+        let check = |actual: &[DualOrNot<Complex<F<f64>>>]| {
+            let [DualOrNot::Dual(actual)] = actual else {
+                panic!("expected one dual result");
+            };
+            for (actual, expected) in actual.values.iter().zip(&expected) {
+                assert!(
+                    (actual.re.0 - expected.re.0).abs() <= 1e-12 * expected.re.0.abs(),
+                    "actual={actual}, expected={expected}"
+                );
+            }
+        };
+        check(&<f64 as GenericEvaluatorFloat>::get_evaluator(
+            &mut evaluator,
+        )(&values));
     }
 
     #[test]
