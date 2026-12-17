@@ -1283,18 +1283,31 @@ pub struct ObservableSettings {
     /// Omit or set to zero for ordinary filling. Positive finite distances link nearby
     /// entries within a complete event group, using a strict cutoff.
     pub misbinning_max_normalized_distance: Option<f64>,
+    /// Width of the linear ramp replacing each bin edge, in units of the transformed
+    /// histogram's bin width. Omit or set to zero for sharp edges. An entry within half
+    /// a width of an edge is shared between the bins on both sides, so a bin's share
+    /// changes by at most `1 / width` per bin width. One gives triangular bins.
+    pub edge_ramp_width: Option<f64>,
     pub histogram: HistogramSettings,
 }
 
 impl ObservableSettings {
     pub(crate) fn estimator(&self) -> Result<HistogramEstimator> {
-        let Some(distance) = self.misbinning_max_normalized_distance else {
-            return Ok(HistogramEstimator::Unmodified);
+        let distance = self
+            .misbinning_max_normalized_distance
+            .filter(|&distance| distance != 0.0);
+        let width = self.edge_ramp_width.filter(|&width| width != 0.0);
+        let estimator = match (distance, width) {
+            (None, None) => return Ok(HistogramEstimator::Unmodified),
+            (Some(distance), None) => HistogramEstimator::cluster(distance)?,
+            (None, Some(width)) => HistogramEstimator::edge_ramp(width)?,
+            (Some(_), Some(_)) => {
+                return Err(ObservableError::InvalidDefinition(
+                    "misbinning_max_normalized_distance and edge_ramp_width are mutually exclusive"
+                        .into(),
+                ));
+            }
         };
-        if distance == 0.0 {
-            return Ok(HistogramEstimator::Unmodified);
-        }
-        let estimator = HistogramEstimator::cluster(distance)?;
         if matches!(self.histogram, HistogramSettings::Discrete(_)) {
             return Err(ObservableError::InvalidDefinition(
                 "observable uses a discrete histogram, so misbinning mitigation is not supported"
@@ -1335,6 +1348,12 @@ struct ObservableSettingsSerde {
         description = "Strict cluster link distance in transformed bin widths. Omitted or zero disables mitigation."
     )]
     misbinning_max_normalized_distance: Option<f64>,
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    #[schemars(
+        range(min = 0.0),
+        description = "Width of the linear ramp replacing each bin edge, in transformed bin widths. Omitted or zero keeps sharp edges; one gives triangular bins. Excludes misbinning_max_normalized_distance."
+    )]
+    edge_ramp_width: Option<f64>,
     #[serde(default)]
     kind: Option<HistogramKindSerde>,
     #[serde(default, skip_serializing_if = "IsDefault::is_default")]
@@ -1388,6 +1407,7 @@ impl Serialize for ObservableSettings {
             value_transform: self.value_transform,
             phase: self.phase,
             misbinning_max_normalized_distance: self.misbinning_max_normalized_distance,
+            edge_ramp_width: self.edge_ramp_width,
             kind: None,
             x_min: None,
             x_max: None,
@@ -1494,6 +1514,7 @@ impl<'de> Deserialize<'de> for ObservableSettings {
             value_transform: raw.value_transform,
             phase: raw.phase,
             misbinning_max_normalized_distance: raw.misbinning_max_normalized_distance,
+            edge_ramp_width: raw.edge_ramp_width,
             histogram,
         };
         settings.estimator().map_err(D::Error::custom)?;

@@ -18,6 +18,7 @@ use crate::{
     ObservableEntry, ObservableError, ObservableScalar, ObservableSettings, QuantitiesSettings,
     Result, SelectorsSettings,
 };
+use numerica::domains::rational::Rational;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
@@ -169,7 +170,10 @@ impl HistogramObservable {
         let mut histogram = match (&settings.histogram, definition.coordinate_kind()) {
             (HistogramSettings::Continuous(histogram), ObservableCoordinateKind::Continuous) => {
                 let supports_misbinning_mitigation = definition.supports_misbinning_mitigation();
-                if estimator != HistogramEstimator::Unmodified && !supports_misbinning_mitigation {
+                // An edge ramp acts on single entries and needs no group-local clustering.
+                if matches!(estimator, HistogramEstimator::ClusterMisbinning { .. })
+                    && !supports_misbinning_mitigation
+                {
                     return Err(ObservableError::InvalidDefinition(format!(
                         "Observable '{}' does not support misbinning mitigation.",
                         observable_name
@@ -425,6 +429,12 @@ impl<Scalar: ObservableScalar> DrawFills<Scalar> {
         if cluster {
             self.pending_contributions.reserve(event_group.len());
         }
+        let ramp = match observable.histogram.estimator {
+            HistogramEstimator::EdgeRamp { width } => {
+                Some((observable.histogram.continuous_binning(), width))
+            }
+            _ => None,
+        };
 
         for event in event_group.iter() {
             let Some(entries) = observable.selected_event_entries(event) else {
@@ -447,6 +457,24 @@ impl<Scalar: ObservableScalar> DrawFills<Scalar> {
                 );
                 if !projected_weight.is_finite() {
                     self.statistics.nan_value_count += 1;
+                    continue;
+                }
+
+                // An entry shared by a ramp counts once in every bin it reaches, so the
+                // in-range count stays the sum of the in-range bins' entry counts.
+                if let Some((binning, width)) = ramp
+                    && let Some(shares) = binning.ramp_shares(value, width)
+                {
+                    for (index, share) in shares {
+                        if index < observable.histogram.n_bins {
+                            self.statistics.in_range_entry_count += 1;
+                        }
+                        // Shares are binary64 like the coordinate they come from, and
+                        // enter the event precision exactly.
+                        let exact = Rational::try_from(share).expect("ramp shares are finite");
+                        let weight = projected_weight.from_rational(&exact) * &projected_weight;
+                        self.bins.add_fill(index, &weight, share < 1.0);
+                    }
                     continue;
                 }
 

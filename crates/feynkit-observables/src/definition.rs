@@ -598,6 +598,7 @@ mod tests {
                         value_transform: ObservableValueTransform::Identity,
                         phase: ObservablePhase::Real,
                         misbinning_max_normalized_distance: None,
+                        edge_ramp_width: None,
                         histogram: HistogramSettings::Discrete(DiscreteHistogramSettings {
                             domain: DiscreteBinDomainSettings::ExplicitRange {
                                 min: minimum,

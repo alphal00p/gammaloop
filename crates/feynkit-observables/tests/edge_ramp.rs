@@ -1,0 +1,173 @@
+use bincode::{config, serde as bincode_serde};
+use feynkit_kinematics::FourMomentum;
+use feynkit_observables::{
+    Event, EventMetadata, EventProcessingSettings, HistogramEstimator, HistogramSnapshot,
+    ObservableBundleDefinition, ObservableSettings, ObservableValueTransform,
+};
+use serde_json::json;
+use spenso::algebra::complex::Complex;
+use std::slice;
+
+/// Four unit-width bins on `[0, 4]`, so coordinates are positions in bin widths.
+fn ramp_settings(width: f64) -> EventProcessingSettings {
+    serde_json::from_value(json!({
+        "quantities": {"x": {"type": "particle", "pdgs": [5], "quantity": "Px"}},
+        "observables": {"x": {"quantity": "x", "x_min": 0.0, "x_max": 4.0, "n_bins": 4,
+            "edge_ramp_width": width,
+            "covariance": {"type":"full"}}}
+    }))
+    .unwrap()
+}
+
+fn weighted_entry(coordinate: f64, weight: f64) -> Event<f64> {
+    Event::new(
+        vec![],
+        vec![FourMomentum::from_args(1024.0, coordinate, 0., 0.)],
+        vec![],
+        vec![5],
+        Complex::new(weight, 0.),
+        EventMetadata::default(),
+    )
+    .unwrap()
+}
+
+fn filled(settings: &EventProcessingSettings, entries: &[(f64, f64)]) -> HistogramSnapshot {
+    let mut worker = ObservableBundleDefinition::new(settings).unwrap().worker();
+    let group: Vec<_> = entries
+        .iter()
+        .map(|&(value, weight)| weighted_entry(value, weight))
+        .collect();
+    worker.accumulate_sample(&[group], &1.).unwrap();
+    worker.snapshot_bundle().unwrap().histograms["x"].clone()
+}
+
+#[test]
+fn unit_ramps_share_entries_between_adjacent_bins_and_flows() {
+    let definition = ObservableBundleDefinition::new(&ramp_settings(1.)).unwrap();
+    let mut group: Vec<_> = [(1.5, 8.), (2.25, 4.), (0.25, -8.), (3.75, 16.), (4.75, 2.)]
+        .map(|(value, weight)| weighted_entry(value, weight))
+        .into();
+    let mut worker = definition.worker();
+    let sample = worker.prepare_sample(slice::from_ref(&group), &1.).unwrap();
+    group.reverse();
+    assert_eq!(sample, worker.prepare_sample(&[group], &1.).unwrap());
+    worker.accumulate_contribution(&sample).unwrap();
+    let snapshot = worker.snapshot_bundle().unwrap();
+    let hist = &snapshot.histograms["x"];
+    // In-range fills: the sum of the in-range bins' entry counts.
+    assert_eq!(hist.statistics.in_range_entry_count, 5);
+    assert_eq!(hist.statistics.mitigated_cluster_count, 0);
+    // The entry at a bin centre is not shared; every other one straddles a ramp.
+    for (bin, weight, entries, shared) in [
+        (&hist.underflow_bin, -2., 1, 1),
+        (&hist.bins[0], -6., 1, 1),
+        (&hist.bins[1], 9., 2, 1),
+        (&hist.bins[2], 3., 1, 1),
+        (&hist.bins[3], 12., 1, 1),
+        (&hist.overflow_bin, 6., 2, 1),
+    ] {
+        assert_eq!(bin.sum_weights, weight);
+        assert_eq!(bin.entry_count, entries);
+        assert_eq!(bin.mitigated_fill_count, shared);
+    }
+    assert_eq!(hist.integral_including_flows().unwrap().mean, Some(22.));
+    assert_eq!(
+        hist.rebin(2).unwrap().statistical_status().estimator,
+        HistogramEstimator::EdgeRamp { width: 1. }
+    );
+    let bytes = bincode_serde::encode_to_vec(hist, config::standard()).unwrap();
+    let (restored, consumed): (HistogramSnapshot, _) =
+        bincode_serde::decode_from_slice(&bytes, config::standard()).unwrap();
+    assert_eq!(consumed, bytes.len());
+    assert_eq!(restored, *hist);
+}
+
+#[test]
+fn ramp_width_sets_the_shared_range_and_the_plateau() {
+    for (width, value, shares) in [
+        // Inside a half-width ramp, and exactly at its end.
+        (0.5, 2.125, [0., 0.25, 0.75, 0.]),
+        (0.5, 2.25, [0., 0., 1., 0.]),
+        // Wider than a bin: the plateau drops to 1 / width.
+        (2., 1.5, [0.25, 0.5, 0.25, 0.]),
+        (2., 2., [0., 0.5, 0.5, 0.]),
+    ] {
+        let hist = filled(&ramp_settings(width), &[(value, 16.)]);
+        for (bin, share) in hist.bins.iter().zip(shares) {
+            assert_eq!(bin.sum_weights, 16. * share, "width {width}, value {value}");
+            assert_eq!(bin.entry_count, usize::from(share > 0.));
+            assert_eq!(bin.mitigated_fill_count, usize::from(share > 0. && share < 1.));
+        }
+        assert_eq!(hist.underflow_bin.entry_count + hist.overflow_bin.entry_count, 0);
+    }
+}
+
+#[test]
+fn ramps_bound_the_effect_of_cancelling_entries_across_an_edge() {
+    let entries = [(1.999, 1e12), (2.001, 1. - 1e12)];
+    let sharp = filled(&ramp_settings(0.), &entries);
+    assert_eq!(sharp.bins[1].sum_weights, 1e12);
+    let hist = filled(&ramp_settings(1.), &entries);
+    // Each bin's share changes by 0.002 between the two entries.
+    assert!((hist.bins[1].sum_weights - (2e9 + 0.499)).abs() < 1.);
+    assert!((hist.bins[2].sum_weights - (-2e9 + 0.501)).abs() < 1.);
+    assert!((hist.bins[1].sum_weights + hist.bins[2].sum_weights - 1.).abs() < 1e-3);
+}
+
+#[test]
+fn ramps_use_transformed_coordinates() {
+    let mut settings = ramp_settings(1.);
+    settings.observables.get_mut("x").unwrap().value_transform = ObservableValueTransform::Log10;
+    // log10(100) = 2 lies on an edge and is shared equally.
+    let hist = filled(&settings, &[(100., 8.)]);
+    assert_eq!(hist.bins[1].sum_weights, 4.);
+    assert_eq!(hist.bins[2].sum_weights, 4.);
+}
+
+#[test]
+fn ramp_settings_check_the_width_and_keep_distinct_estimator_identities() {
+    let sharp = ObservableBundleDefinition::new(&ramp_settings(0.)).unwrap();
+    let mut settings = ramp_settings(0.);
+    settings.observables.get_mut("x").unwrap().edge_ramp_width = None;
+    let omitted = ObservableBundleDefinition::new(&settings).unwrap();
+    assert_eq!(sharp.id(), omitted.id());
+    assert_eq!(
+        filled(&ramp_settings(0.), &[(2., 1.)])
+            .statistical_status()
+            .estimator,
+        HistogramEstimator::Unmodified
+    );
+    let unit = ObservableBundleDefinition::new(&ramp_settings(1.)).unwrap();
+    let half = ObservableBundleDefinition::new(&ramp_settings(0.5)).unwrap();
+    assert_ne!(unit.id(), sharp.id());
+    assert_ne!(unit.id(), half.id());
+
+    for width in [-1., f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
+        settings.observables.get_mut("x").unwrap().edge_ramp_width = Some(width);
+        assert!(ObservableBundleDefinition::new(&settings).is_err());
+    }
+    for invalid in ["-0.01", "nan", "inf", "-inf"] {
+        assert!(
+            toml::from_str::<ObservableSettings>(&format!(
+                "quantity='x'\nedge_ramp_width={invalid}"
+            ))
+            .is_err()
+        );
+    }
+    let both = "quantity='x'\nedge_ramp_width=1.0\nmisbinning_max_normalized_distance=0.5";
+    assert!(
+        toml::from_str::<ObservableSettings>(both)
+            .unwrap_err()
+            .to_string()
+            .contains("mutually exclusive")
+    );
+    let discrete = "quantity='x'\nkind='discrete'\nedge_ramp_width=1.0\n\
+        domain={type='explicit_range',min=0,max=1}";
+    assert!(toml::from_str::<ObservableSettings>(discrete).is_err());
+
+    let parsed: ObservableSettings = toml::from_str("quantity='x'\nedge_ramp_width=0.5").unwrap();
+    assert_eq!(parsed.edge_ramp_width, Some(0.5));
+    assert!(toml::to_string(&parsed).unwrap().contains("edge_ramp_width = 0.5"));
+    let plain: ObservableSettings = toml::from_str("quantity='x'").unwrap();
+    assert!(!toml::to_string(&plain).unwrap().contains("edge_ramp_width"));
+}

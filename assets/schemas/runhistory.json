@@ -3158,6 +3158,15 @@
             }
           ]
         },
+        "edge_ramp_width": {
+          "description": "Width of the linear ramp replacing each bin edge, in transformed bin widths. Omitted or zero keeps sharp edges; one gives triangular bins. Excludes misbinning_max_normalized_distance.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0
+        },
         "entry_index": {
           "type": "integer",
           "format": "uint",

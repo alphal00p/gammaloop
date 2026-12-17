@@ -173,6 +173,7 @@ fn settings(distance: Option<f64>) -> EventProcessingSettings {
                 value_transform: ObservableValueTransform::Identity,
                 phase: ObservablePhase::Real,
                 misbinning_max_normalized_distance: distance,
+                edge_ramp_width: None,
                 covariance: Default::default(),
                 histogram: HistogramSettings::Continuous(ContinuousHistogramSettings {
                     x_min: 0.0,

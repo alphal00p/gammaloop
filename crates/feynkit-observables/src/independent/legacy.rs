@@ -141,9 +141,9 @@ impl LegacyHistogram {
                     ));
                 }
             }
-            HistogramEstimator::ClusterMisbinning { .. } => {
+            HistogramEstimator::ClusterMisbinning { .. } | HistogramEstimator::EdgeRamp { .. } => {
                 return Err(ObservableError::InvalidDefinition(
-                    "pre-correlation snapshots predate cluster misbinning".into(),
+                    "pre-correlation snapshots predate cluster misbinning and edge ramps".into(),
                 ));
             }
         }
