@@ -861,37 +861,47 @@ def _(CONVENTIONS, LINEAR_FACTOR, SCHEMES, evaluate, math, mo):
     def _cell(expression):
         return math(expression).text
 
+    _table_style = "border-collapse:collapse;width:100%"
+    _th_style = (
+        "border-bottom:1px solid var(--gray-5,#ddd);"
+        "padding:0.35em 0.6em;text-align:left;vertical-align:middle"
+    )
+    _td_style = f"{_th_style};max-width:32em;overflow-x:auto"
+
+    def _th(content):
+        return f'<th style="{_th_style}">{content}</th>'
+
+    def _td(content):
+        return f'<td style="{_td_style}">{content}</td>'
+
     _header = (
-        "<tr><th>gamma_scheme</th>"
-        "<th>tr(γ5 γ<sup>μ</sup> γ5 γ<sup>ν</sup>), d dims</th>"
-        "<th>γ5 γ<sup>μ</sup> γ5, d dims</th></tr>"
+        f"<tr>{_th('gamma_scheme')}"
+        f"{_th('tr(γ5 γ<sup>μ</sup> γ5 γ<sup>ν</sup>), d dims')}"
+        f"{_th('γ5 γ<sup>μ</sup> γ5, d dims')}</tr>"
     )
     _rows = "".join(
-        f"<tr><td><code>{scheme}</code></td>"
-        f"<td>{_cell(evaluate('two_gamma5_trace_d', scheme))}</td>"
-        f"<td>{_cell(evaluate('open_word_d', scheme))}</td></tr>"
+        f"<tr>{_td(f'<code>{scheme}</code>')}"
+        f"{_td(_cell(evaluate('two_gamma5_trace_d', scheme)))}"
+        f"{_td(_cell(evaluate('open_word_d', scheme)))}</tr>"
         for scheme in SCHEMES
     )
-    _conventions = "".join(
-        f"<tr><td><code>{convention}</code></td>"
-        f"<td>{_cell(evaluate('axial_trace_4', 'four_dimensional', convention))}</td>"
-        f"<td>{LINEAR_FACTOR[convention]}</td></tr>"
-        for convention in CONVENTIONS
+    _conventions_header = (
+        f"<tr>{_th('epsilon_convention')}"
+        f"{_th('tr(γ5 γ<sup>μ</sup> γ<sup>ν</sup> γ<sup>ρ</sup> γ<sup>σ</sup>), 4 dims')}"
+        f"{_th('prefactor of ε')}</tr>"
     )
-    _style = (
-        "<style>.g5-table{border-collapse:collapse;width:100%}"
-        ".g5-table th,.g5-table td{border-bottom:1px solid var(--gray-5,#ddd);"
-        "padding:0.35em 0.6em;text-align:left;vertical-align:middle}"
-        ".g5-table td{max-width:32em;overflow-x:auto}</style>"
+    _conventions = "".join(
+        f"<tr>{_td(f'<code>{convention}</code>')}"
+        f"{_td(_cell(evaluate('axial_trace_4', 'four_dimensional', convention)))}"
+        f"{_td(LINEAR_FACTOR[convention])}</tr>"
+        for convention in CONVENTIONS
     )
     mo.vstack(
         [
             mo.md("### Comparison across all schemes and conventions"),
-            mo.Html(f"{_style}<table class='g5-table'>{_header}{_rows}</table>"),
+            mo.Html(f'<table style="{_table_style}">{_header}{_rows}</table>'),
             mo.Html(
-                f"{_style}<table class='g5-table'><tr><th>epsilon_convention</th>"
-                "<th>tr(γ5 γ<sup>μ</sup> γ<sup>ν</sup> γ<sup>ρ</sup> γ<sup>σ</sup>), 4 dims</th>"
-                f"<th>prefactor of ε</th></tr>{_conventions}</table>"
+                f'<table style="{_table_style}">{_conventions_header}{_conventions}</table>'
             ),
         ],
         gap=1,
