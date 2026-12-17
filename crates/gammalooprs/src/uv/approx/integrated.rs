@@ -1232,8 +1232,12 @@ impl Integrated<'_> {
                     orders = expansion.0.len(),
                     "Completed integrated Laurent projection"
                 );
-                let integrated = if matches!(lorentz, LorentzCtx::BmhvAxial(_)) {
-                    // The epsilon-independent Ward restoration belongs to the
+                let integrated = if matches!(
+                    lorentz,
+                    LorentzCtx::BmhvAxial(_) | LorentzCtx::LarinCurrentVertex
+                ) {
+                    // The epsilon-independent Ward restoration of a BMHV
+                    // insertion or of Larin's current vertex belongs to the
                     // finite order; the other schemes need none.
                     let ward = lorentz.restore_axial_ward_identity(&expansion.coefficient(-1));
                     let integrated =
