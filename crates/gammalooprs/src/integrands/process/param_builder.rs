@@ -1696,20 +1696,13 @@ impl<T: FloatLike> ParamBuilder<T> {
         }
     }
 
-    /// Check that `model` has a value for every model parameter this builder reads.
+    /// Check that `model` has a value for every model parameter this builder reads
+    /// and does not turn any real-compiled model input complex.
     pub fn ensure_model_values(&self, model: &Model) -> Result<()> {
-        self.required_model_values(model).map(drop)
+        self.checked_model_values(model).map(drop)
     }
 
-    /// Refresh model-dependent parameter slots while preserving the builder's graph layout.
-    ///
-    /// Evaluators built from this builder treat a model parameter that the model
-    /// declares real, and whose value has a zero imaginary part, as a real
-    /// input. Such a parameter therefore cannot become complex: the update
-    /// fails without changing any slot, and the state must be regenerated with
-    /// the complex value. Couplings and complex-typed parameters may change
-    /// freely.
-    pub fn update_model_values(&mut self, model: &Model) -> Result<()> {
+    fn checked_model_values(&self, model: &Model) -> Result<Vec<Complex<F<T>>>> {
         let required_values = self.required_model_values(model)?;
         if let Some(current) = self.values.first() {
             let range = self.pairs.model_parameters.value_range.clone();
@@ -1728,6 +1721,29 @@ impl<T: FloatLike> ParamBuilder<T> {
                          generated, which treat it as a real input; its new value {new} is \
                          complex. Regenerate the state with the complex value."
                     ));
+                }
+            }
+        }
+        Ok(required_values)
+    }
+
+    /// Refresh model-dependent parameter slots while preserving the builder's graph layout.
+    ///
+    /// Evaluators built from this builder treat a model parameter that the model
+    /// declares real, and whose value has a zero imaginary part, as a real
+    /// input. Such a parameter therefore cannot become complex: the update
+    /// fails without changing any slot, and the state must be regenerated with
+    /// the complex value. Couplings and complex-typed parameters may change
+    /// freely.
+    pub fn update_model_values(&mut self, model: &Model) -> Result<()> {
+        let required_values = self.checked_model_values(model)?;
+        // Remember declared-real slots that were already complex so a subsequent
+        // `complex -> real -> complex` update is not falsely rejected.
+        if let Some(current) = self.values.first() {
+            let range = self.pairs.model_parameters.value_range.clone();
+            for (position, old) in current[range].iter().enumerate() {
+                if !old.im.is_zero() {
+                    self.pairs.complex_model_parameters.insert(position);
                 }
             }
         }
@@ -2584,10 +2600,27 @@ mod tests {
             vec![vec![Complex::new_re(F(13.0)), Complex::new_re(F(17.0))]]
         );
 
-        // Evaluators treat real slots as real inputs: a complex value is rejected.
+        // A parameter that was complex at generation stayed complex-compiled, so
+        // `complex -> real -> complex` remains valid for both ensure and update.
+        let back_to_complex = model_with([13.0, 0.0], [17.0, 2.0]);
+        builder.ensure_model_values(&back_to_complex).unwrap();
+        builder.update_model_values(&back_to_complex).unwrap();
+        assert_eq!(builder.values[0][1], Complex::new(F(17.0), F(2.0)));
+
+        // Evaluators treat real slots as real inputs: both pre-commit checks
+        // (`ensure_model_values`) and updates reject turning them complex.
         let previous = builder.values.clone();
+        let complex_mt = model_with([13.0, 2.0], [17.0, 0.0]);
+        let ensure_error = builder
+            .ensure_model_values(&complex_mt)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            ensure_error.contains("MT") && ensure_error.contains("Regenerate"),
+            "{ensure_error}"
+        );
         let error = builder
-            .update_model_values(&model_with([13.0, 2.0], [17.0, 0.0]))
+            .update_model_values(&complex_mt)
             .unwrap_err()
             .to_string();
         assert!(
@@ -2597,9 +2630,7 @@ mod tests {
         assert_eq!(builder.values, previous);
 
         // A builder that backs no evaluator may still take complex values.
-        builder
-            .initialize_model_values(&model_with([13.0, 2.0], [17.0, 0.0]))
-            .unwrap();
+        builder.initialize_model_values(&complex_mt).unwrap();
         assert_eq!(builder.values[0][0], Complex::new(F(13.0), F(2.0)));
     }
 

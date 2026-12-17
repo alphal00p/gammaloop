@@ -304,10 +304,12 @@ impl AmplitudeGraphTerm {
             "Generation timing milestone"
         );
 
+        let mut runtime_graph = graph.graph.clone();
+        runtime_graph.param_builder.initialize_model_values(model)?;
         crate::debug_tags!(#generation, #graph, #orientation, #compile, #dump;
             orientation_parametric_integrand = %source.resolved_integrand()?.render().with(&LOGPRINTOPTS),
             "Building evaluator for all orientations \n{}",
-            graph.graph.param_builder.table()
+            runtime_graph.param_builder.table()
         );
 
         if crate::is_interrupted() {
@@ -371,9 +373,9 @@ impl AmplitudeGraphTerm {
                     for mut sector in sectors {
                         sector.coefficient *= &selector;
                         let (evaluator, timings) = FermiSurfaceEvaluator::new(
-                            &graph.graph,
+                            &runtime_graph,
                             sector,
-                            &graph.graph.param_builder,
+                            &runtime_graph.param_builder,
                             source.all_mighty_integrand.numerators(),
                             catalogue,
                             &settings.generation.evaluator,
@@ -387,7 +389,7 @@ impl AmplitudeGraphTerm {
             let (evaluator, mut evaluator_timings) =
                 EvaluatorStack::from_integrand_with_timings_and_cache(
                     &bulk_integrand,
-                    &graph.graph.param_builder,
+                    &runtime_graph.param_builder,
                     source.all_mighty_integrand.numerators(),
                     *representation,
                     (!settings.generation.requires_complete_orientation_sum())
@@ -471,7 +473,7 @@ impl AmplitudeGraphTerm {
                     let (ids, directions) = &orientation_catalogues[representation];
                     let (built, timings) = masked.to_evaluator_with_timings(
                         *representation,
-                        &graph.graph.param_builder,
+                        &runtime_graph.param_builder,
                         directions,
                         ids,
                         settings,
@@ -626,7 +628,7 @@ impl AmplitudeGraphTerm {
                     let (ids, directions) = &orientation_catalogues[representation];
                     let (built, timings) = masked.to_evaluator_with_timings(
                         *representation,
-                        &graph.graph.param_builder,
+                        &runtime_graph.param_builder,
                         directions,
                         ids,
                         settings,
@@ -726,7 +728,6 @@ impl AmplitudeGraphTerm {
             "Generation timing milestone"
         );
 
-        let mut runtime_graph = graph.graph.clone();
         runtime_graph.param_builder.initialize_duals(
             fermi_surfaces
                 .iter()

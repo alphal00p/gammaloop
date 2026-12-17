@@ -234,7 +234,8 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-08: read-only warm-up validation preserves compatible observable runtime statistics.
 # Reviewed 2026-12-09: fresh integrations reset observable draws and draining pending draws returns the typed ObservableError; warm-up validation is unchanged.
 # Reviewed 2026-12-18: `LmbMultiChannelingSetup` adds `os_soft_carrier_edges` and wires it into `SamplingChannelCompileContext::zero_mass_ose_edges` at channel compile time; warm-up validation and runtime evaluation boundaries are unchanged.
-digest = "355821805d4866d09f1cee004289e664911f5c5b"
+# No-impact attestation 2026-12-20: LmbMultiChannelingSetup warm-up mass helper calls initialize_model_values on its scratch parameter copy; ProcessIntegrand runtime and warm-up contracts are unchanged.
+digest = "18c206c239d6b2f3517011a287612246a3e4de64"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
