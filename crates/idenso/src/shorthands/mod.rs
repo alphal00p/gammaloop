@@ -61,7 +61,7 @@ impl SymbolicTensor<PartialStructure> {
         // leaving one summand whose pairs then belong to the root product.
         let exposed = facts
             .is_some()
-            .then(|| self.exposing_collapsed_sum(&expression))
+            .then(|| self.exposing_collapsed_scope(&expression))
             .transpose()?
             .flatten();
         exposed

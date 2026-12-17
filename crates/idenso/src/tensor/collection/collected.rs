@@ -667,7 +667,7 @@ impl<'a> CollectedOutput<'a> {
                     // `2*s`, so a terminal row reports the pairs of `s`.
                     let exposed = observations
                         .is_terminal_polynomial()
-                        .then(|| coefficient.exposing_collapsed_sum(&expression))
+                        .then(|| coefficient.exposing_collapsed_scope(&expression))
                         .transpose()?
                         .flatten();
                     exposed

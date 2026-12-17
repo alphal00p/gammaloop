@@ -1281,7 +1281,7 @@ impl SymbolicTensor<PartialStructure> {
         Ok(Some(proofs))
     }
 
-    /// Index history of this payload with the pairs which a collapsed sum in
+    /// Index history of this payload with the pairs which a collapsed scope in
     /// `expression` exposes. This payload is the producer's only source.
     pub(crate) fn occurrences_exposing(
         &self,
@@ -1303,21 +1303,20 @@ impl SymbolicTensor<PartialStructure> {
 
     /// This payload reporting the pairs which `expression` exposes after a
     /// structural producer, such as number distribution or dot notation,
-    /// collapsed one of its root-level sums. Without such a sum no pair can
+    /// collapsed one of its root-level scopes. Observation closes the pairs of
+    /// each summand and of each scalar power base, so collapsing a sum,
+    /// `dot(p,q) - p(m)*q(m) + t(n,n)`, or a power, `t(n,n)^(2*(1-a)+2*a-1)`,
+    /// can surface pairs at the root product. Without such a scope no pair can
     /// surface, so other payloads skip the walk over `expression`.
-    pub(crate) fn exposing_collapsed_sum(
+    pub(crate) fn exposing_collapsed_scope(
         &self,
         expression: &Atom,
     ) -> InferenceResult<Option<Self>> {
-        let is_sum = |value: AtomView<'_>| match value {
-            AtomView::Add(_) => true,
-            AtomView::Pow(power) => matches!(power.get_base(), AtomView::Add(_)),
-            _ => false,
-        };
+        let is_scope = |value: AtomView<'_>| matches!(value, AtomView::Add(_) | AtomView::Pow(_));
         let source = self.expression.as_view();
         if *expression == self.expression
-            || !(is_sum(source)
-                || matches!(source, AtomView::Mul(product) if product.iter().any(is_sum)))
+            || !(is_scope(source)
+                || matches!(source, AtomView::Mul(product) if product.iter().any(is_scope)))
         {
             return Ok(None);
         }
@@ -8456,6 +8455,7 @@ pub(crate) mod tests {
     }
 
     /// A pair which the result's root product writes, but no source did.
+    #[cfg(debug_assertions)]
     fn fabricated_pair() -> Atom {
         let dummy = ExtendibleReps::EUCLIDEAN
             .new_rep(3)
@@ -8486,7 +8486,34 @@ pub(crate) mod tests {
         let source =
             SymbolicTensor::infer(Atom::var(symbol!("producer_transport::x")) + Atom::one())
                 .unwrap();
-        source.exposing_collapsed_sum(&fabricated_pair()).unwrap();
+        source.exposing_collapsed_scope(&fabricated_pair()).unwrap();
+    }
+
+    /// Number distribution can collapse a scalar power to its closed base,
+    /// whose pair then belongs to the root product.
+    #[test]
+    fn collapsed_powers_expose_their_base_pairs() {
+        test_support::test_initialize();
+        let slot = ExtendibleReps::EUCLIDEAN
+            .new_rep(3)
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(99763));
+        let factor = |head| FunctionBuilder::new(head).add_arg(slot.to_atom()).finish();
+        let trace = factor(tensor_symbol!("producer_transport::closed_power_left"))
+            * factor(tensor_symbol!("producer_transport::closed_power_right"));
+        let a = Atom::var(symbol!("producer_transport::a"));
+        let exponent = Atom::num(2) * (Atom::one() - &a) + Atom::num(2) * &a - Atom::one();
+        let source = SymbolicTensor::infer(trace.pow(exponent)).unwrap();
+        assert!(matches!(source.expression.as_view(), AtomView::Pow(_)));
+        let expression = source.expression.expand_num();
+        assert_eq!(expression, trace);
+        let exposed = source
+            .exposing_collapsed_scope(&expression)
+            .unwrap()
+            .expect("a collapsed power exposes its base pair");
+        assert_eq!(exposed.explicit_index_occurrences().unwrap().count(slot), 2);
+        // Without the exposed history, debug assertions reject the result.
+        let result = exposed.with_identity_result(expression, None).unwrap();
+        assert_eq!(result.explicit_index_occurrences().unwrap().count(slot), 2);
     }
 
     #[cfg(debug_assertions)]
