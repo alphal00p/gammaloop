@@ -1,19 +1,21 @@
 //! Short (compact) DOT: what the compact reader cannot rebuild for one diagram.
 //!
-//! The writer starts from the keys every diagram needs and those a structural test
-//! selects, reads its own graph back with [`FeynmanDiagram::from_compact_dot`], and adds
-//! the keys whose value the read did not reproduce, until the read-back diagram equals
-//! the written one.
+//! Rather than exporting the full diagram and reparsing text in a loop, the writer runs
+//! the compact reader's own shared inference rules directly on the diagram and emits
+//! exactly the keys whose values the reader would not reproduce (including explicit
+//! factors, non-default slots/legs/cuts/half-edge order, and non-canonical loop bases).
+//! Derived aggregate numerators are never composed or serialized because compact DOT
+//! omits them.
 
 use super::{
-    Arc, BTreeMap, BTreeSet, DiagramError, DiagramSerde, DotDiagram, DotGraph, DotKeys, EdgeId,
-    ExplicitFactors, ExternalLeg, FeynmanDiagram, NodeIndex, NumeratorSource, ParticleId, VertexId,
+    Atom, AtomCore, BTreeMap, BTreeSet, DiagramEndpoint, DiagramError, DotGraph, DotKeys, EdgeId,
+    ExplicitFactors, ExternalState, FeynmanDiagram, IoWrite, NodeIndex, NumeratorInterface,
+    NumeratorSource, ParticleId, SourceNotationCache, SymbolicTensor, VertexId, VertexSlot,
     is_unit,
 };
-use linnet::half_edge::involution::EdgeData;
+use linnet::half_edge::involution::{EdgeData, EdgeIndex, Orientation};
 use linnet::parser::{DotEdgeData, DotHedgeData, DotVertexData, GlobalData};
-use std::fmt::Result as FmtResult;
-use std::fmt::{Display, Formatter};
+use spenso::structure::partial::PartialStructure;
 
 /// The conditional keys a short export of one diagram writes beyond the keys every
 /// diagram needs: the particles, cut tags, dummy flags, non-unit factors, explicit
@@ -40,339 +42,59 @@ struct CompactKeys {
     edge_interfaces: BTreeSet<EdgeId>,
 }
 
+/// Exported canonical text and optional port list for one symbolic fragment that compact
+/// DOT actually writes.
+struct ExportedFactor {
+    text: String,
+    interface: Option<Vec<String>>,
+}
+
+/// Only the symbolic factors compact DOT writes (never a derived aggregate or rule-filled
+/// local fragments).
+struct CompactFactors {
+    overall_factor: Option<String>,
+    numerator_prefactor: Option<ExportedFactor>,
+    projector: Option<ExportedFactor>,
+    explicit_numerator: Option<ExportedFactor>,
+    vertices: BTreeMap<VertexId, ExportedFactor>,
+    edges: BTreeMap<EdgeId, ExportedFactor>,
+}
+
 /// The ports of a serialized interface, unless it declares none: the compact reader
 /// infers the empty interface of a scalar.
 fn declared_ports(interface: &Option<Vec<String>>) -> Option<&Vec<String>> {
     interface.as_ref().filter(|ports| !ports.is_empty())
 }
 
-/// A value the compact reader rebuilt differently from the written diagram.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CompactDifference {
-    Name,
-    SymmetryFactor,
-    OverallFactor,
-    Numerator,
-    NumeratorPrefactor,
-    Projector,
-    HalfEdgeOrder,
-    LoopMomentumBasis,
-    Cuts,
-    ThresholdCandidates,
-    SpectatorCuts,
-    /// Only the structural identity, which follows from the other values.
-    Id,
-    VertexName(VertexId),
-    Interaction(VertexId),
-    VertexNumerator(VertexId),
-    Endpoints(EdgeId),
-    Particle(EdgeId),
-    Mass(EdgeId),
-    Dummy(EdgeId),
-    /// The external leg differs only in its name.
-    LegName(EdgeId),
-    Leg(EdgeId),
-    Directed(EdgeId),
-    SourceSlot(EdgeId),
-    TargetSlot(EdgeId),
-    EdgeNumerator(EdgeId),
+fn next_free(next: &mut usize, taken: &BTreeSet<usize>) -> usize {
+    while taken.contains(next) {
+        *next += 1;
+    }
+    *next += 1;
+    *next - 1
 }
 
-impl CompactKeys {
-    /// The keys a structural test selects: the name of an unnamed diagram, the
-    /// interaction of a vertex that its particles do not determine or whose numerator
-    /// replaces the rule, and the direction of an edge that differs from its particle's.
-    fn initial(diagram: &FeynmanDiagram, explicit: &ExplicitFactors) -> Result<Self, DiagramError> {
-        let model = diagram.model();
-        let mut keys = Self {
-            graph_name: diagram.name.is_none(),
-            ..Self::default()
-        };
-        for (vertex, data) in diagram.vertices() {
-            let Some(rule) = data.interaction else {
-                continue;
-            };
-            if explicit.vertices.contains(&vertex)
-                || FeynmanDiagram::compact_interaction_matches(
-                    model,
-                    &diagram.vertex_signature(vertex)?,
-                    None,
-                ) != [rule.index()]
-            {
-                keys.interactions.insert(vertex);
-            }
-        }
-        keys.directed = diagram
-            .edges()
-            .filter(|(_, _, edge)| edge.directed == model.particle_is_self_conjugate(edge.particle))
-            .map(|(edge, ..)| edge)
-            .collect();
-        Ok(keys)
-    }
-
-    /// Add every key that states a value the compact reader would otherwise infer.
-    fn state_everything(&mut self, diagram: &FeynmanDiagram) {
-        let vertices = || diagram.vertices().map(|(vertex, _)| vertex);
-        let edges = || diagram.edges().map(|(edge, ..)| edge);
-        self.graph_name = true;
-        self.final_state = None;
-        self.cuts = true;
-        self.thresholds = true;
-        self.loop_slots = true;
-        self.half_edge_order = true;
-        self.vertex_names.extend(vertices());
-        self.interactions.extend(
-            diagram
-                .vertices()
-                .filter(|(_, vertex)| vertex.interaction.is_some())
-                .map(|(vertex, _)| vertex),
-        );
-        self.legs.extend(
-            diagram
-                .edges()
-                .filter(|(_, _, edge)| edge.external.is_some())
-                .map(|(edge, ..)| edge),
-        );
-        self.directed.extend(edges());
-        self.source_slots.extend(edges());
-        self.target_slots.extend(edges());
-    }
-
-    /// Add the key that carries `difference`, if a key can.
-    fn add(
-        &mut self,
-        diagram: &FeynmanDiagram,
-        difference: CompactDifference,
-    ) -> Result<(), DiagramError> {
-        match difference {
-            CompactDifference::Name => self.graph_name = true,
-            // A loop momentum basis is the routing its ordered loop edges determine.
-            CompactDifference::LoopMomentumBasis => self.loop_slots = true,
-            CompactDifference::Cuts if self.final_state.is_none() && !self.cuts => {
-                self.final_state = Some(diagram.compact_final_state()?);
-            }
-            CompactDifference::Cuts => {
-                self.final_state = None;
-                self.cuts = true;
-            }
-            CompactDifference::ThresholdCandidates => self.thresholds = true,
-            CompactDifference::HalfEdgeOrder => self.half_edge_order = true,
-            CompactDifference::VertexName(vertex) => {
-                self.vertex_names.insert(vertex);
-            }
-            CompactDifference::Interaction(vertex) => {
-                self.interactions.insert(vertex);
-            }
-            CompactDifference::LegName(edge) => {
-                self.leg_names.insert(edge);
-            }
-            CompactDifference::Leg(edge) => {
-                self.legs.insert(edge);
-            }
-            CompactDifference::Directed(edge) => {
-                self.directed.insert(edge);
-            }
-            CompactDifference::SourceSlot(edge) => {
-                self.source_slots.insert(edge);
-            }
-            CompactDifference::TargetSlot(edge) => {
-                self.target_slots.insert(edge);
-            }
-            CompactDifference::EdgeNumerator(edge) => {
-                self.edge_interfaces.insert(edge);
-            }
-            // Written whenever they matter, or carried by the DOT structure, so no
-            // further key corrects them.
-            CompactDifference::SymmetryFactor
-            | CompactDifference::OverallFactor
-            | CompactDifference::Numerator
-            | CompactDifference::NumeratorPrefactor
-            | CompactDifference::Projector
-            | CompactDifference::SpectatorCuts
-            | CompactDifference::Id
-            | CompactDifference::VertexNumerator(_)
-            | CompactDifference::Endpoints(_)
-            | CompactDifference::Particle(_)
-            | CompactDifference::Mass(_)
-            | CompactDifference::Dummy(_) => {}
-        }
-        Ok(())
-    }
-}
-
-impl Display for CompactDifference {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
-        match self {
-            Self::Name => write!(formatter, "the diagram name"),
-            Self::SymmetryFactor => write!(formatter, "the symmetry factor"),
-            Self::OverallFactor => write!(formatter, "the overall factor"),
-            Self::Numerator => write!(formatter, "the aggregate numerator"),
-            Self::NumeratorPrefactor => write!(formatter, "the numerator prefactor"),
-            Self::Projector => write!(formatter, "the projector"),
-            Self::HalfEdgeOrder => write!(formatter, "the half-edge order"),
-            Self::LoopMomentumBasis => write!(formatter, "the loop momentum basis"),
-            Self::Cuts => write!(formatter, "the physical cuts"),
-            Self::ThresholdCandidates => write!(formatter, "the threshold candidates"),
-            Self::SpectatorCuts => write!(formatter, "the spectator cuts"),
-            Self::Id => write!(formatter, "the diagram id"),
-            Self::VertexName(vertex) => write!(formatter, "the name of vertex {}", vertex.0),
-            Self::Interaction(vertex) => {
-                write!(formatter, "the interaction of vertex {}", vertex.0)
-            }
-            Self::VertexNumerator(vertex) => {
-                write!(formatter, "the numerator of vertex {}", vertex.0)
-            }
-            Self::Endpoints(edge) => write!(formatter, "the endpoints of edge {}", edge.0),
-            Self::Particle(edge) => write!(formatter, "the particle of edge {}", edge.0),
-            Self::Mass(edge) => write!(formatter, "the mass of edge {}", edge.0),
-            Self::Dummy(edge) => write!(formatter, "whether edge {} is a dummy", edge.0),
-            Self::LegName(edge) => write!(formatter, "the leg name of edge {}", edge.0),
-            Self::Leg(edge) => write!(formatter, "the external leg of edge {}", edge.0),
-            Self::Directed(edge) => write!(formatter, "the direction of edge {}", edge.0),
-            Self::SourceSlot(edge) => write!(formatter, "the source slot of edge {}", edge.0),
-            Self::TargetSlot(edge) => write!(formatter, "the target slot of edge {}", edge.0),
-            Self::EdgeNumerator(edge) => write!(formatter, "the numerator of edge {}", edge.0),
-        }
-    }
-}
-
-impl CompactDifference {
-    /// The values in `differences`, for an error message.
-    fn describe(differences: &[Self]) -> String {
-        let values = differences.iter().map(Self::to_string).collect::<Vec<_>>();
-        format!(
-            "the compact reader rebuilds {} differently",
-            values.join(", ")
-        )
-    }
-
-    /// Every value of `expected` that `actual` does not reproduce.
-    fn between(expected: &DiagramSerde, actual: &DiagramSerde) -> Vec<Self> {
-        let mut differences = [
-            (Self::Name, expected.name != actual.name),
-            (
-                Self::SymmetryFactor,
-                expected.symmetry_factor != actual.symmetry_factor,
-            ),
-            (
-                Self::OverallFactor,
-                expected.overall_factor != actual.overall_factor,
-            ),
-            (
-                Self::Numerator,
-                (
-                    &expected.numerator,
-                    expected.numerator_source,
-                    &expected.num_interface,
-                ) != (
-                    &actual.numerator,
-                    actual.numerator_source,
-                    &actual.num_interface,
-                ),
-            ),
-            (
-                Self::NumeratorPrefactor,
-                (
-                    &expected.numerator_prefactor,
-                    &expected.numerator_prefactor_interface,
-                ) != (
-                    &actual.numerator_prefactor,
-                    &actual.numerator_prefactor_interface,
-                ),
-            ),
-            (
-                Self::Projector,
-                (&expected.projector, &expected.projector_interface)
-                    != (&actual.projector, &actual.projector_interface),
-            ),
-            (
-                Self::HalfEdgeOrder,
-                expected.half_edge_order != actual.half_edge_order,
-            ),
-            (
-                Self::LoopMomentumBasis,
-                expected.loop_momentum_basis != actual.loop_momentum_basis,
-            ),
-            (Self::Cuts, expected.cuts != actual.cuts),
-            (
-                Self::ThresholdCandidates,
-                expected.topology_threshold_candidates != actual.topology_threshold_candidates,
-            ),
-            (
-                Self::SpectatorCuts,
-                expected.spectator_cuts != actual.spectator_cuts,
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(difference, differs)| differs.then_some(difference))
-        .collect::<Vec<_>>();
-        for (vertex, (want, got)) in expected.vertices.iter().zip(&actual.vertices).enumerate() {
-            let vertex = VertexId(vertex);
-            differences.extend(
-                [
-                    (Self::VertexName(vertex), want.name != got.name),
-                    (
-                        Self::Interaction(vertex),
-                        want.interaction != got.interaction,
-                    ),
-                    (
-                        Self::VertexNumerator(vertex),
-                        (&want.numerator, &want.num_interface)
-                            != (&got.numerator, &got.num_interface),
-                    ),
-                ]
-                .into_iter()
-                .filter_map(|(difference, differs)| differs.then_some(difference)),
-            );
-        }
-        for (edge, ((want_ends, want), (got_ends, got))) in
-            expected.edges.iter().zip(&actual.edges).enumerate()
-        {
-            let edge = EdgeId(edge);
-            let leg = match (&want.external, &got.external) {
-                (Some(want), Some(got))
-                    if *got
-                        == (ExternalLeg {
-                            name: got.name.clone(),
-                            ..want.clone()
-                        }) =>
-                {
-                    Self::LegName(edge)
-                }
-                _ => Self::Leg(edge),
-            };
-            differences.extend(
-                [
-                    (Self::Endpoints(edge), want_ends != got_ends),
-                    (Self::Particle(edge), want.particle != got.particle),
-                    (Self::Mass(edge), want.mass != got.mass),
-                    (Self::Dummy(edge), want.is_dummy != got.is_dummy),
-                    (leg, want.external != got.external),
-                    (
-                        Self::Directed(edge),
-                        (want.directed, want.orientation) != (got.directed, got.orientation),
-                    ),
-                    (Self::SourceSlot(edge), want.source_slot != got.source_slot),
-                    (Self::TargetSlot(edge), want.target_slot != got.target_slot),
-                    (
-                        Self::EdgeNumerator(edge),
-                        (&want.numerator, &want.num_interface)
-                            != (&got.numerator, &got.num_interface),
-                    ),
-                ]
-                .into_iter()
-                .filter_map(|(difference, differs)| differs.then_some(difference)),
-            );
-        }
-        if differences.is_empty() && expected != actual {
-            differences.push(Self::Id);
-        }
-        differences
-    }
+fn export_checked_factor(
+    tensor: &SymbolicTensor<PartialStructure>,
+    cache: &mut Option<&mut SourceNotationCache>,
+) -> Result<(Atom, ExportedFactor), DiagramError> {
+    let source = match cache.as_deref_mut() {
+        Some(cache) => cache.checked_fragment(tensor)?,
+        None => NumeratorInterface::checked_source(tensor)?,
+    };
+    let expr = source.expression.clone();
+    let text = match cache.as_deref_mut() {
+        Some(cache) => cache.fragment_text(source.expression),
+        None => source.expression.to_canonical_string(),
+    };
+    let interface = source
+        .interface
+        .map(|interface| interface.canonical_port_strings());
+    Ok((expr, ExportedFactor { text, interface }))
 }
 
 impl FeynmanDiagram {
-    /// Short (compact) DOT of this diagram, for [`DotDiagram::from_dot`] to read back.
+    /// Short (compact) DOT of this diagram, for [`crate::DotDiagram::from_dot`] to read back.
     ///
     /// `explicit` names the numerator fragments and the projector the model's Feynman
     /// rules would not rebuild, for example as FeynKit's generator computes them; they
@@ -381,19 +103,18 @@ impl FeynmanDiagram {
     /// and the non-unit ones of dummy edges, are always written.
     ///
     /// Every other key is written when the compact reader would not rebuild its value
-    /// for this diagram, which the writer checks by reading its text back: with the
-    /// omitted fragments filled in, the read diagram equals this one in every value,
-    /// including its edge and half-edge indices. So `to_dot()` of the diagram read back
-    /// and completed by the model's rules equals this diagram's. Some of these values
-    /// carry no physics but are part of the diagram, for example the slot FeynKit's
-    /// generator leaves on the missing endpoint of an external leg. A cross section is
-    /// written sewn, with `is_cut` on each initial-state edge.
+    /// for this diagram: with the omitted fragments filled in, the read diagram equals
+    /// this one in every value, including its edge and half-edge indices. So `to_dot()`
+    /// of the diagram read back and completed by the model's rules equals this diagram's.
+    /// Some of these values carry no physics but are part of the diagram, for example
+    /// the slot FeynKit's generator leaves on the missing endpoint of an external leg.
+    /// A cross section is written sewn, with `is_cut` on each initial-state edge.
     ///
     /// The returned graph is indexed like this diagram: node `n` is vertex `n` and edge
     /// `e` is edge `e`, so an application can add its own statements by index. Nodes
     /// are named after their vertices, or `v{index}` with [`DotKeys::FEYNKIT_NAME`]
     /// when the name is shared or reserved for a dangling endpoint. The application
-    /// must not write FeynKit's keys ([`DotDiagram::COMPACT_KEYS`]). The one exception is
+    /// must not write FeynKit's keys ([`crate::DotDiagram::COMPACT_KEYS`]). The one exception is
     /// the shared [`DotKeys::NAME`], which on an external leg names the leg: this writer
     /// omits it when the leg has FeynKit's default name `ext{k}`, and an application
     /// whose own default differs may then write it, with that same value.
@@ -427,47 +148,449 @@ impl FeynmanDiagram {
         &self,
         explicit: &ExplicitFactors,
     ) -> Result<DotGraph, DiagramError> {
-        let expected = self.serde_view()?;
+        self.to_compact_dot_graph_internal(explicit, None)
+    }
+
+    /// Short (compact) DOT of this diagram as a linnet [`DotGraph`], reusing repeatable
+    /// explicit fragment exports across a batch through `cache`.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::to_compact_dot_graph`].
+    pub fn to_compact_dot_graph_with(
+        &self,
+        explicit: &ExplicitFactors,
+        cache: &mut SourceNotationCache,
+    ) -> Result<DotGraph, DiagramError> {
+        self.to_compact_dot_graph_internal(explicit, Some(cache))
+    }
+
+    /// Short (compact) DOT text of this diagram, reusing `cache`.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::to_compact_dot_graph`].
+    pub fn to_compact_dot_with(
+        &self,
+        explicit: &ExplicitFactors,
+        cache: &mut SourceNotationCache,
+    ) -> Result<String, DiagramError> {
+        Ok(self.to_compact_dot_graph_with(explicit, cache)?.debug_dot())
+    }
+
+    /// Stream the short (compact) DOT text of this diagram to `writer`, reusing `cache`.
+    ///
+    /// # Errors
+    /// Returns diagram export errors or writer I/O errors.
+    pub fn write_compact_dot_with(
+        &self,
+        writer: &mut impl IoWrite,
+        explicit: &ExplicitFactors,
+        cache: &mut SourceNotationCache,
+    ) -> Result<(), DiagramError> {
+        self.to_compact_dot_graph_with(explicit, cache)?
+            .write_io(writer)?;
+        Ok(())
+    }
+
+    fn to_compact_dot_graph_internal(
+        &self,
+        explicit: &ExplicitFactors,
+        mut cache: Option<&mut SourceNotationCache>,
+    ) -> Result<DotGraph, DiagramError> {
         let explicit = self.compact_explicit_factors(explicit);
-        let mut keys = CompactKeys::initial(self, &explicit)?;
-        // Every round either returns or adds keys, and there are finitely many.
-        loop {
-            let dot = self.compact_dot_graph(&expected, &explicit, &keys)?;
-            // Read the written text back, so that the check covers what a file holds.
-            let parsed = DotGraph::from_string(dot.debug_dot()).map_err(|error| {
-                DiagramError::CompactReread {
-                    source: Box::new(DiagramError::DotParse(error.to_string())),
+        let (keys, factors) = self.resolve_compact_keys_and_factors(&explicit, &mut cache)?;
+        self.compact_dot_graph(&factors, &explicit, &keys)
+    }
+
+    /// Compute the exact minimal [`CompactKeys`] and export only the symbolic factors
+    /// compact DOT actually writes, using the compact reader's own shared inference rules.
+    fn resolve_compact_keys_and_factors(
+        &self,
+        explicit: &ExplicitFactors,
+        cache: &mut Option<&mut SourceNotationCache>,
+    ) -> Result<(CompactKeys, CompactFactors), DiagramError> {
+        let mut keys = CompactKeys {
+            graph_name: self.name.is_none(),
+            ..CompactKeys::default()
+        };
+
+        // 1. Validate edges against compact DOT's structural limits and collect per-vertex
+        //    incidence + sewn cut tags in one O(E) pass.
+        let n_vertices = self.graph.node_bound();
+        let n_edges = self.graph.n_edges();
+        let mut incident_by_vertex: Vec<Vec<(usize, bool, ParticleId, bool)>> =
+            vec![Vec::new(); n_vertices];
+        let mut cut_tags = BTreeMap::<usize, usize>::new();
+        let mut sewn_edges = Vec::new();
+        let mut dangling_edges = Vec::new();
+
+        for (id, endpoints, edge) in self.edges() {
+            let internal = endpoints.source.is_some() && endpoints.target.is_some();
+            if (!internal || edge.external.is_some()) && !is_unit(&edge.numerator) {
+                return Err(DiagramError::CompactUnrepresentable {
+                    reason: format!(
+                        "the compact reader rebuilds the numerator of edge {} differently",
+                        id.0
+                    ),
+                });
+            }
+            let particle = self.model.particle_by_id(edge.particle)?;
+            let self_conjugate = particle.antiparticle == edge.particle;
+            if edge.directed && self_conjugate {
+                return Err(DiagramError::CompactReread {
+                    source: Box::new(DiagramError::InvalidDotAttribute {
+                        target: format!("edge {}", id.0),
+                        attribute: DotKeys::DIRECTED,
+                        value: "a particle that is its own antiparticle has no direction".into(),
+                    }),
+                });
+            }
+            let expected_orientation = if !edge.directed {
+                Orientation::Undirected
+            } else if particle.is_antiparticle() {
+                Orientation::Reversed
+            } else {
+                Orientation::Default
+            };
+            let actual_orientation =
+                linnet::half_edge::EdgeAccessors::orientation(&*self.graph, EdgeIndex(id.0));
+            if actual_orientation != expected_orientation {
+                if actual_orientation != Orientation::Default {
+                    return Err(DiagramError::CompactReread {
+                        source: Box::new(DiagramError::InvalidDotAttribute {
+                            target: format!("edge {}", id.0),
+                            attribute: "dir",
+                            value: "explicit orientation disagrees with the model particle".into(),
+                        }),
+                    });
                 }
+                return Err(DiagramError::CompactUnrepresentable {
+                    reason: format!(
+                        "the compact reader rebuilds the direction of edge {} differently",
+                        id.0
+                    ),
+                });
+            }
+            if edge.directed == self_conjugate {
+                keys.directed.insert(id);
+            }
+
+            if let Some(source) = endpoints.source {
+                incident_by_vertex[source.0].push((
+                    id.0,
+                    true,
+                    particle.antiparticle,
+                    edge.is_dummy,
+                ));
+            }
+            if let Some(target) = endpoints.target {
+                incident_by_vertex[target.0].push((id.0, false, edge.particle, edge.is_dummy));
+            }
+
+            if internal {
+                if let Some(leg) = &edge.external {
+                    cut_tags.insert(leg.connection, 0);
+                    sewn_edges.push((id, leg));
+                }
+            } else {
+                dangling_edges.push((id, endpoints, edge));
+            }
+        }
+
+        // 2. Vertex names, interactions, and default endpoint slots (shared with reader).
+        let mut inferred_source_slots = vec![VertexSlot(0); n_edges];
+        let mut inferred_target_slots = vec![VertexSlot(0); n_edges];
+        for (vertex_id, vertex) in self.vertices() {
+            if vertex.name.is_empty() {
+                keys.vertex_names.insert(vertex_id);
+            }
+            let incident = &incident_by_vertex[vertex_id.0];
+            let explicit_vertex = explicit.vertices.contains(&vertex_id);
+            let requested = if let Some(rule) = vertex.interaction {
+                let mut signature = incident
+                    .iter()
+                    .filter(|(_, _, _, is_dummy)| !*is_dummy)
+                    .map(|(_, _, particle, _)| *particle)
+                    .collect::<Vec<_>>();
+                signature.sort();
+                let matches = self.model.vertex_rules_matching_signature(&signature);
+                if !matches.contains(&rule) {
+                    return Err(DiagramError::CompactReread {
+                        source: Box::new(DiagramError::InvalidDotAttribute {
+                            target: format!("vertex {}", vertex.name),
+                            attribute: DotKeys::INT_ID,
+                            value: "incident particles match 0 model interactions; specify a matching int_id".into(),
+                        }),
+                    });
+                }
+                if explicit_vertex || matches != [rule] {
+                    keys.interactions.insert(vertex_id);
+                    Some(rule)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let target = format!("vertex {}", vertex.name);
+            let (_, slots) = Self::match_compact_vertex(
+                &self.model,
+                &target,
+                incident.iter().copied(),
+                requested,
+                explicit_vertex,
+            )
+            .map_err(|source| DiagramError::CompactReread {
+                source: Box::new(source),
             })?;
-            let previous = keys.clone();
-            match Self::from_compact_dot(self.model_arc(), parsed) {
-                Ok(reread) => {
-                    let differences = self.reread_differences(reread, &explicit, &expected)?;
-                    if differences.is_empty() {
-                        return Ok(dot);
-                    }
-                    for difference in &differences {
-                        keys.add(self, *difference)?;
-                    }
-                    if keys == previous {
-                        return Err(DiagramError::CompactUnrepresentable {
-                            reason: CompactDifference::describe(&differences),
-                        });
-                    }
-                }
-                // A value the reader infers differently can also make it refuse the
-                // graph, for example a final state that selects no cut: state every
-                // value it would otherwise infer before giving up.
-                Err(source) => {
-                    keys.state_everything(self);
-                    if keys == previous {
-                        return Err(DiagramError::CompactReread {
-                            source: Box::new(source),
-                        });
-                    }
+            for (slot, (edge, is_source)) in slots.into_iter().enumerate() {
+                if is_source {
+                    inferred_source_slots[edge] = VertexSlot(slot);
+                } else {
+                    inferred_target_slots[edge] = VertexSlot(slot);
                 }
             }
         }
+        for (id, _, edge) in self.edges() {
+            if edge.source_slot != inferred_source_slots[id.0] {
+                keys.source_slots.insert(id);
+            }
+            if edge.target_slot != inferred_target_slots[id.0] {
+                keys.target_slots.insert(id);
+            }
+        }
+
+        // 3. External leg metadata and names (exact mirror of from_compact_dot).
+        for (rank, value) in cut_tags.values_mut().enumerate() {
+            *value = rank;
+        }
+        for &(id, leg) in &sewn_edges {
+            let rank = cut_tags[&leg.connection];
+            if leg.connection != rank {
+                return Err(DiagramError::CompactReread {
+                    source: Box::new(DiagramError::InvalidDotAttribute {
+                        target: format!("edge {}", id.0),
+                        attribute: DotKeys::IS_CUT,
+                        value: format!(
+                            "the tag ranks as connection {rank}, the external leg has connection {}",
+                            leg.connection
+                        ),
+                    }),
+                });
+            }
+            if leg.index != rank || leg.state != ExternalState::Incoming {
+                keys.legs.insert(id);
+            } else if leg.name != format!("ext{rank}") {
+                keys.leg_names.insert(id);
+            }
+        }
+        if !dangling_edges.is_empty() {
+            loop {
+                let mut taken_indices = BTreeSet::new();
+                let mut taken_connections = BTreeSet::new();
+                for &id in &keys.legs {
+                    if let Some(leg) = &self.graph[EdgeIndex(id.0)].external {
+                        taken_indices.insert(leg.index);
+                        taken_connections.insert(leg.connection);
+                    }
+                }
+                let mut next_external = 0usize;
+                let mut next_connection = cut_tags.len();
+                let mut changed = false;
+                let mut dangling_leg_names = BTreeSet::new();
+                for &(id, endpoints, edge) in &dangling_edges {
+                    if keys.legs.contains(&id) {
+                        continue;
+                    }
+                    match &edge.external {
+                        None => {
+                            if !edge.is_dummy {
+                                keys.legs.insert(id);
+                                changed = true;
+                            }
+                        }
+                        Some(leg) => {
+                            let expected_state = if endpoints.source.is_none() {
+                                ExternalState::Incoming
+                            } else {
+                                ExternalState::Outgoing
+                            };
+                            let expected_index = next_free(&mut next_external, &taken_indices);
+                            let expected_connection =
+                                next_free(&mut next_connection, &taken_connections);
+                            if leg.index != expected_index
+                                || leg.connection != expected_connection
+                                || leg.state != expected_state
+                            {
+                                keys.legs.insert(id);
+                                changed = true;
+                            } else if leg.name != format!("ext{expected_index}") {
+                                dangling_leg_names.insert(id);
+                            }
+                        }
+                    }
+                }
+                if !changed {
+                    keys.leg_names.extend(dangling_leg_names);
+                    break;
+                }
+            }
+        }
+
+        // 4. Half-edge order: only sewn initial-state incoming half-edges are reordered.
+        let sewn = !sewn_edges.is_empty();
+        if sewn {
+            let actual_order = self.half_edges().collect::<Vec<_>>();
+            let inferred_order = Self::compact_reorder_half_edges(&actual_order, |half| {
+                let endpoints = self.edge_endpoints(half.edge)?;
+                let is_sewn = endpoints.source.is_some() && endpoints.target.is_some();
+                (self.graph[EdgeIndex(half.edge.0)].external.as_ref())
+                    .filter(|_| is_sewn && half.endpoint == DiagramEndpoint::Target)
+                    .map(|leg| leg.connection)
+            });
+            keys.half_edge_order = inferred_order != actual_order;
+        }
+
+        // 5. Cuts, final_state, and threshold candidates (no work for amplitudes).
+        if !sewn || !self.spectator_cuts.is_empty() {
+            keys.cuts = !self.cuts.is_empty();
+            keys.thresholds = !self.topology_threshold_candidates.is_empty();
+        } else {
+            let (mut all_cuts, threshold_partitions) =
+                self.enumerate_compact_cuts()
+                    .map_err(|source| DiagramError::CompactReread {
+                        source: Box::new(source),
+                    })?;
+            self.normalize_cuts(&mut all_cuts);
+            if all_cuts == self.cuts && !all_cuts.is_empty() {
+                // Default enumeration reproduces all cuts directly.
+            } else if !self.cuts.is_empty() {
+                let wanted_states = self
+                    .cuts
+                    .iter()
+                    .map(|cut| {
+                        let mut particles = self.cut_particles(cut)?;
+                        particles.sort();
+                        Ok::<_, DiagramError>(particles)
+                    })
+                    .collect::<Result<BTreeSet<_>, _>>()?;
+                let mut filtered = Vec::new();
+                for cut in &all_cuts {
+                    let mut particles = self.cut_particles(cut)?;
+                    particles.sort();
+                    if wanted_states.contains(&particles) {
+                        filtered.push(cut.clone());
+                    }
+                }
+                self.normalize_cuts(&mut filtered);
+                if filtered == self.cuts {
+                    keys.final_state = Some(self.compact_final_state()?);
+                } else {
+                    keys.cuts = true;
+                }
+            } else {
+                keys.cuts = true;
+            }
+            let inferred_thresholds =
+                self.threshold_candidates_from_partitions(threshold_partitions)?;
+            keys.thresholds = inferred_thresholds != self.topology_threshold_candidates;
+        }
+
+        // 6. Loop momentum basis: omit `lmb_id` when the canonical basis matches.
+        let canonical_basis = self.canonical_loop_momentum_basis()?;
+        if *self.loop_momentum_basis != canonical_basis {
+            if !self.loop_momentum_basis.loop_edges.is_empty()
+                && self.basis_from_loop_edges(&self.loop_momentum_basis.loop_edges)?
+                    == *self.loop_momentum_basis
+            {
+                keys.loop_slots = true;
+            } else {
+                return Err(DiagramError::CompactUnrepresentable {
+                    reason: "the compact reader rebuilds the loop momentum basis differently"
+                        .into(),
+                });
+            }
+        }
+
+        // 7. Catch any remaining structural invariant failure on unvalidated diagrams.
+        if self.validation.get().is_none() {
+            self.validate()
+                .map_err(|source| DiagramError::CompactReread {
+                    source: Box::new(source),
+                })?;
+        }
+
+        // 8. Export only the symbolic factors compact DOT actually writes.
+        let overall_factor = if self.overall_factor.is_one() {
+            None
+        } else {
+            let text = self.overall_factor.to_canonical_string();
+            (text != "1").then_some(text)
+        };
+        let numerator_prefactor = if is_unit(&self.numerator_prefactor)
+            && self
+                .numerator_prefactor
+                .same_collision_history(&super::ONE)?
+        {
+            None
+        } else {
+            let (_, exported) = export_checked_factor(&self.numerator_prefactor, cache)?;
+            (exported.text != "1" || declared_ports(&exported.interface).is_some())
+                .then_some(exported)
+        };
+        let projector = if explicit.projector {
+            Some(export_checked_factor(&self.projector, cache)?.1)
+        } else {
+            None
+        };
+        let explicit_numerator = match self.numerator_source() {
+            NumeratorSource::Derived => None,
+            NumeratorSource::Explicit => {
+                let source = NumeratorInterface::checked_source(self.numerator()?)?;
+                Some(ExportedFactor {
+                    text: source.expression.to_canonical_string(),
+                    interface: source
+                        .interface
+                        .map(|interface| interface.canonical_port_strings()),
+                })
+            }
+        };
+        let mut vertex_factors = BTreeMap::new();
+        for &vertex_id in &explicit.vertices {
+            let vertex = &self.graph[NodeIndex(vertex_id.0)];
+            let (_, exported) = export_checked_factor(&vertex.numerator, cache)?;
+            vertex_factors.insert(vertex_id, exported);
+        }
+        let mut edge_factors = BTreeMap::new();
+        for &edge_id in &explicit.edges {
+            let Some(endpoints) = self.edge_endpoints(edge_id) else {
+                continue;
+            };
+            let edge = &self.graph[EdgeIndex(edge_id.0)];
+            if endpoints.source.is_none() || endpoints.target.is_none() || edge.external.is_some() {
+                continue;
+            }
+            let (expr, exported) = export_checked_factor(&edge.numerator, cache)?;
+            if !explicit.stated_edge_interfaces.contains(&edge_id) {
+                let inferred =
+                    NumeratorInterface::admit(expr, None)?.canonicalize_named_interface();
+                if !inferred.same_value(&edge.numerator) {
+                    keys.edge_interfaces.insert(edge_id);
+                }
+            }
+            edge_factors.insert(edge_id, exported);
+        }
+
+        Ok((
+            keys,
+            CompactFactors {
+                overall_factor,
+                numerator_prefactor,
+                projector,
+                explicit_numerator,
+                vertices: vertex_factors,
+                edges: edge_factors,
+            },
+        ))
     }
 
     /// `explicit` with the fragments the model's rules never fill: those of vertices
@@ -485,23 +608,6 @@ impl FeynmanDiagram {
                 .map(|(edge, ..)| edge),
         );
         explicit
-    }
-
-    /// The particles of the non-dummy endpoints at `vertex` as the compact reader matches
-    /// them against interactions, sorted: an edge's particle at its target, its
-    /// antiparticle at its source.
-    fn vertex_signature(&self, vertex: VertexId) -> Result<Vec<ParticleId>, DiagramError> {
-        let mut signature = Vec::new();
-        for (_, endpoints, edge) in self.edges().filter(|(_, _, edge)| !edge.is_dummy) {
-            if endpoints.source == Some(vertex) {
-                signature.push(self.model.particle_by_id(edge.particle)?.antiparticle);
-            }
-            if endpoints.target == Some(vertex) {
-                signature.push(edge.particle);
-            }
-        }
-        signature.sort();
-        Ok(signature)
     }
 
     /// The `final_state` alternatives that select exactly the particle contents of this
@@ -558,7 +664,7 @@ impl FeynmanDiagram {
     /// The compact DOT graph of this diagram with the keys of `keys`.
     fn compact_dot_graph(
         &self,
-        expected: &DiagramSerde,
+        factors: &CompactFactors,
         explicit: &ExplicitFactors,
         keys: &CompactKeys,
     ) -> Result<DotGraph, DiagramError> {
@@ -566,41 +672,36 @@ impl FeynmanDiagram {
         let mut graph_key = |key: &str, value: String| {
             statements.insert(key.to_owned(), value);
         };
-        if expected.overall_factor != "1" {
-            graph_key(DotKeys::OVERALL_FACTOR, expected.overall_factor.clone());
+        if let Some(overall_factor) = &factors.overall_factor {
+            graph_key(DotKeys::OVERALL_FACTOR, overall_factor.clone());
         }
-        if expected.numerator_prefactor != "1"
-            || declared_ports(&expected.numerator_prefactor_interface).is_some()
-        {
-            graph_key(DotKeys::NUM, expected.numerator_prefactor.clone());
-            if let Some(interface) = declared_ports(&expected.numerator_prefactor_interface) {
+        if let Some(prefactor) = &factors.numerator_prefactor {
+            graph_key(DotKeys::NUM, prefactor.text.clone());
+            if let Some(interface) = declared_ports(&prefactor.interface) {
                 graph_key(
                     DotKeys::NUMERATOR_PREFACTOR_INTERFACE,
                     serde_json::to_string(interface)?,
                 );
             }
         }
-        if explicit.projector {
-            graph_key(DotKeys::PROJECTOR, expected.projector.clone());
-            if let Some(interface) = declared_ports(&expected.projector_interface) {
+        if let Some(projector) = &factors.projector {
+            graph_key(DotKeys::PROJECTOR, projector.text.clone());
+            if let Some(interface) = declared_ports(&projector.interface) {
                 graph_key(
                     DotKeys::PROJECTOR_INTERFACE,
                     serde_json::to_string(interface)?,
                 );
             }
         }
-        if expected.symmetry_factor != 1 {
-            graph_key(
-                DotKeys::SYMMETRY_FACTOR,
-                expected.symmetry_factor.to_string(),
-            );
+        if self.symmetry_factor != 1 {
+            graph_key(DotKeys::SYMMETRY_FACTOR, self.symmetry_factor.to_string());
         }
         if keys.graph_name {
             graph_key(DotKeys::FEYNKIT_NAME, serde_json::to_string(&self.name)?);
         }
-        if expected.numerator_source == NumeratorSource::Explicit {
-            graph_key(DotKeys::NUMERATOR, expected.numerator.clone());
-            if let Some(interface) = declared_ports(&expected.num_interface) {
+        if let Some(numerator) = &factors.explicit_numerator {
+            graph_key(DotKeys::NUMERATOR, numerator.text.clone());
+            if let Some(interface) = declared_ports(&numerator.interface) {
                 graph_key(DotKeys::NUM_INTERFACE, serde_json::to_string(interface)?);
             }
         }
@@ -645,15 +746,15 @@ impl FeynmanDiagram {
             |_, _, _| Ok(DotVertexData::empty()),
             |_, index, _, edge| {
                 let id = EdgeId(index.0);
-                let (endpoints, serialized) = &expected.edges[id.0];
+                let endpoints = self.edge_endpoints(id).expect("existing edge");
                 let mut data = DotEdgeData::empty();
                 let edge_data = edge.data;
                 data.add_statement(
                     DotKeys::PARTICLE,
                     &self.model.particle_by_id(edge_data.particle)?.name,
                 );
-                if let Some(mass) = &serialized.mass {
-                    data.add_statement(DotKeys::MASS, mass);
+                if let Some(mass) = &edge_data.mass {
+                    data.add_statement(DotKeys::MASS, mass.to_canonical_string());
                 }
                 let internal = endpoints.source.is_some() && endpoints.target.is_some();
                 if let Some(leg) = edge_data.external.as_ref().filter(|_| internal) {
@@ -685,9 +786,9 @@ impl FeynmanDiagram {
                 if keys.target_slots.contains(&id) {
                     data.add_statement(DotKeys::TARGET_SLOT, edge_data.target_slot.0);
                 }
-                if internal && edge_data.external.is_none() && explicit.edges.contains(&id) {
-                    data.add_statement(DotKeys::NUM, &serialized.numerator);
-                    let interface = declared_ports(&serialized.num_interface);
+                if let Some(exported) = factors.edges.get(&id) {
+                    data.add_statement(DotKeys::NUM, &exported.text);
+                    let interface = declared_ports(&exported.interface);
                     if explicit.stated_edge_interfaces.contains(&id)
                         || keys.edge_interfaces.contains(&id)
                     {
@@ -706,15 +807,14 @@ impl FeynmanDiagram {
         )?;
         for (id, identifier) in self.compact_vertex_identifiers() {
             let vertex = &self.graph[NodeIndex(id.0)];
-            let serialized = &expected.vertices[id.0];
             let data = &mut graph[NodeIndex(id.0)];
             if identifier != vertex.name || keys.vertex_names.contains(&id) {
                 data.add_statement(DotKeys::FEYNKIT_NAME, &vertex.name);
             }
             data.name = Some(identifier);
-            if explicit.vertices.contains(&id) {
-                data.add_statement(DotKeys::NUM, &serialized.numerator);
-                if let Some(interface) = declared_ports(&serialized.num_interface) {
+            if let Some(exported) = factors.vertices.get(&id) {
+                data.add_statement(DotKeys::NUM, &exported.text);
+                if let Some(interface) = declared_ports(&exported.interface) {
                     data.add_statement(DotKeys::NUM_INTERFACE, serde_json::to_string(interface)?);
                 }
             }
@@ -726,69 +826,17 @@ impl FeynmanDiagram {
         }
         Ok(DotGraph { global_data, graph })
     }
-
-    /// The values of this diagram that `reread`, the read-back of its compact DOT, does
-    /// not reproduce once completed as the model's rules would: with this diagram's
-    /// fragments where `explicit` leaves them to the rules, its projector unless
-    /// explicit, and the aggregate numerator its input stated.
-    fn reread_differences(
-        &self,
-        reread: DotDiagram,
-        explicit: &ExplicitFactors,
-        expected: &DiagramSerde,
-    ) -> Result<Vec<CompactDifference>, DiagramError> {
-        let DotDiagram {
-            diagram,
-            numerator,
-            source_map,
-            ..
-        } = reread;
-        let renumbered = source_map
-            .edges()
-            .iter()
-            .enumerate()
-            .any(|(index, edge)| edge.0 != index)
-            || (source_map.vertices().iter().enumerate())
-                .any(|(index, vertex)| *vertex != Some(VertexId(index)))
-            || !(diagram.edges().map(|(_, endpoints, _)| endpoints))
-                .eq(expected.edges.iter().map(|(endpoints, _)| *endpoints));
-        if renumbered {
-            return Err(DiagramError::CompactUnrepresentable {
-                reason: "the compact reader renumbers its vertices or edges".into(),
-            });
-        }
-        // Fragments of another half-edge frame do not compare.
-        if !(diagram.half_edges()).eq(expected.half_edge_order.iter().copied()) {
-            return Ok(vec![CompactDifference::HalfEdgeOrder]);
-        }
-        let vertices = self
-            .vertices()
-            .filter(|(vertex, _)| !explicit.vertices.contains(vertex))
-            .map(|(vertex, data)| (vertex, Arc::clone(&data.numerator)))
-            .collect::<Vec<_>>();
-        let edges = self
-            .edges()
-            .filter(|(edge, _, data)| {
-                !explicit.edges.contains(edge) && data.external.is_none() && !data.is_dummy
-            })
-            .map(|(edge, _, data)| (edge, Arc::clone(&data.numerator)))
-            .collect::<Vec<_>>();
-        let mut diagram = diagram.with_numerator_fragments(vertices, edges)?;
-        if !explicit.projector {
-            diagram = diagram.with_projector(self.projector.clone());
-        }
-        if let Some(numerator) = numerator {
-            diagram = numerator.apply(diagram)?;
-        }
-        Ok(CompactDifference::between(expected, &diagram.serde_view()?))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::{cut_scalar_bubble, one_loop, one_loop_reordered, scalar_model};
-    use crate::{Atom, DiagramEdge, DiagramVertex, ExternalLeg, ExternalState, NumeratorInterface};
+    use crate::{
+        Atom, DiagramEdge, DiagramVertex, DotDiagram, DotSetWriter, ExternalLeg, ExternalState,
+        NumeratorInterface,
+    };
+    use std::sync::Arc;
 
     /// The short DOT text of `diagram`, after checking that it reads back to `diagram`
     /// with unchanged indices.
@@ -1023,5 +1071,51 @@ mod tests {
             .unwrap();
         relabelled.validate().unwrap();
         assert!(keys(&short(&relabelled)).contains(DotKeys::HALF_EDGE_ORDER));
+    }
+
+    #[test]
+    fn dot_set_writer_streams_annotated_and_compact_sets_round_trip() {
+        let diagrams = [one_loop(), one_loop_reordered(), cut_scalar_bubble()];
+        let model = scalar_model();
+
+        // Annotated multi-graph stream matches single-diagram export and round-trips via from_dot_set.
+        let mut annotated_buf = Vec::new();
+        {
+            let mut writer = DotSetWriter::new(&mut annotated_buf);
+            for diagram in &diagrams {
+                writer.write_annotated(diagram).unwrap();
+            }
+            assert_eq!(writer.count(), diagrams.len());
+            assert!(!writer.cache().is_empty());
+            writer.finish().unwrap();
+        }
+        let annotated_text = String::from_utf8(annotated_buf).unwrap();
+        let restored = FeynmanDiagram::from_dot_set(Arc::clone(&model), &annotated_text).unwrap();
+        assert_eq!(restored.len(), diagrams.len());
+        for (got, want) in restored.iter().zip(&diagrams) {
+            assert_eq!(got.to_dot().unwrap(), want.to_dot().unwrap());
+        }
+
+        // Compact multi-graph stream round-trips cleanly via DotDiagram::from_dot_set.
+        let mut compact_buf = Vec::new();
+        let mut cache = SourceNotationCache::default();
+        {
+            let mut writer = DotSetWriter::new(&mut compact_buf);
+            for diagram in &diagrams {
+                let explicit = ExplicitFactors::default();
+                assert_eq!(
+                    diagram.to_compact_dot_with(&explicit, &mut cache).unwrap(),
+                    diagram.to_compact_dot_graph(&explicit).unwrap().debug_dot()
+                );
+                writer.write_compact(diagram, &explicit).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let compact_text = String::from_utf8(compact_buf).unwrap();
+        let restored = DotDiagram::from_dot_set(model, &compact_text).unwrap();
+        assert_eq!(restored.len(), diagrams.len());
+        for (got, want) in restored.into_iter().zip(&diagrams) {
+            assert_eq!(got.diagram.to_dot().unwrap(), want.to_dot().unwrap());
+        }
     }
 }

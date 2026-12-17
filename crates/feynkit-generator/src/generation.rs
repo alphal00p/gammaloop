@@ -8,6 +8,7 @@ use spenso::structure::partial::{PartialIndex, PartialStructureExt};
 use spenso::structure::representation::LibraryRep;
 use spenso::structure::slot::{IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher};
 use symbolica::atom::UserData;
+mod cache;
 // The case table of the generation oracle tests, shared by the unit tests that run its workloads.
 #[cfg(test)]
 #[path = "../tests/generation_oracle/cases.rs"]
@@ -31,7 +32,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 use std::iter;
 use std::ops::ControlFlow;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
@@ -398,6 +399,70 @@ struct NumeratorHalfEdge {
     flow: Flow,
     spin: i64,
     color: i64,
+}
+
+impl NumeratorHalfEdge {
+    const ZERO: Self = Self {
+        edge: 0,
+        hedge: 0,
+        flow: Flow::Source,
+        spin: 0,
+        color: 0,
+    };
+}
+
+/// Inline storage for localized vertex legs so 3- and 4-point cache lookups and
+/// insertions avoid heap allocation.
+#[derive(Clone)]
+enum InteractionLegs {
+    Inline {
+        len: u8,
+        legs: [NumeratorHalfEdge; 4],
+    },
+    Heap(Box<[NumeratorHalfEdge]>),
+}
+
+impl InteractionLegs {
+    fn from_slice(legs: &[NumeratorHalfEdge]) -> Self {
+        if legs.len() <= 4 {
+            let mut inline = [NumeratorHalfEdge::ZERO; 4];
+            inline[..legs.len()].copy_from_slice(legs);
+            Self::Inline {
+                len: legs.len() as u8,
+                legs: inline,
+            }
+        } else {
+            Self::Heap(legs.into())
+        }
+    }
+
+    fn as_slice(&self) -> &[NumeratorHalfEdge] {
+        match self {
+            Self::Inline { len, legs } => &legs[..usize::from(*len)],
+            Self::Heap(legs) => legs,
+        }
+    }
+}
+
+impl PartialEq for InteractionLegs {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for InteractionLegs {}
+
+impl Hash for InteractionLegs {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct InteractionCacheKey {
+    rule: VertexRuleId,
+    owner: NumeratorOwner,
+    legs: InteractionLegs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1014,7 +1079,7 @@ impl<'legs> NumeratorInstantiation<'legs> {
                 match (left_representation, right_representation) {
                     (Some(left_rep), Some(right_rep)) if left_rep.dual() != right_rep => {
                         return Err(self.invalid_tensor(
-                            FunctionBuilder::new(symbol!("UFO::Identity"))
+                            FunctionBuilder::new(*UFO_IDENTITY)
                                 .add_arg(left)
                                 .add_arg(right)
                                 .finish()
@@ -1051,7 +1116,7 @@ impl<'legs> NumeratorInstantiation<'legs> {
                 || !representations.contains_key(&Self::index_key(right.as_view()))
             {
                 return Err(self.invalid_tensor(
-                    FunctionBuilder::new(symbol!("UFO::Identity"))
+                    FunctionBuilder::new(*UFO_IDENTITY)
                         .add_arg(left)
                         .add_arg(right)
                         .finish()
@@ -1535,26 +1600,26 @@ pub(crate) struct Generator {
 struct GenerationCache {
     stars: InteractionStars,
     routing: Arc<feynkit_graph::routing::CanonicalRoutingCache>,
-    factors: RwLock<HashMap<(u128, u64, FermionSigns), Atom>>,
+    factors: cache::ShardedCache<(u128, u64, FermionSigns), Atom>,
     /// Automatic projectors by the finalized position of every external state. Finalization
     /// numbers the external legs first, so all diagrams of an amplitude share one entry. A cross
     /// section adds the sewn final-state copies after the internal edges, so its entries vary
     /// with the internal edge count.
-    projectors: RwLock<HashMap<Vec<ExternalStatePosition>, SymbolicTensor<PartialStructure>>>,
+    projectors: cache::ShardedCache<Vec<ExternalStatePosition>, SymbolicTensor<PartialStructure>>,
+    /// Automatic projectors keyed directly from finalized diagram external legs, shared by
+    /// repeated [`FeynmanRules::external_state_projector`] and [`FeynmanRules::explicit_factors`]
+    /// calls across batches of diagrams.
+    finalized_projectors:
+        cache::ShardedCache<Vec<FinalizedExternalKey>, Arc<SymbolicTensor<PartialStructure>>>,
 }
 
-/// The value cached under `key`, computed and stored on first use.
-fn memoised<K: Eq + Hash, V: Clone>(
-    cache: &RwLock<HashMap<K, V>>,
-    key: K,
-    compute: impl FnOnce(&K) -> Result<V, GenerationError>,
-) -> Result<V, GenerationError> {
-    if let Some(value) = cache.read().unwrap().get(&key) {
-        return Ok(value.clone());
-    }
-    let value = compute(&key)?;
-    cache.write().unwrap().insert(key, value.clone());
-    Ok(value)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct FinalizedExternalKey {
+    particle: ParticleId,
+    state: ExternalState,
+    edge: usize,
+    source_hedge: Option<usize>,
+    target_hedge: Option<usize>,
 }
 
 /// An external state at its position in a diagram: the edge that carries it and the half-edge
@@ -1603,13 +1668,26 @@ type PropagatorTemplateCache = HashMap<(ParticleId, Option<Atom>), Arc<Numerator
 /// not on the rest of the diagram. Graph owners share these fully bound tensors
 /// and may outlive the generator. Misses still compute outside the lock and
 /// publish independently: racing misses need not share allocation identity.
-#[derive(Default)]
+///
+/// Localized entries live in bounded, sharded caches so parallel numerator
+/// construction scales without global lock contention and large multi-loop runs
+/// cannot grow retained cache memory without bound.
 struct NumeratorCache {
-    /// Keyed by rule and owner, then by legs, so hits borrow the instantiation's legs.
-    interactions: RwLock<HashMap<(VertexRuleId, NumeratorOwner), InteractionNumerators>>,
-    propagators: RwLock<HashMap<PropagatorNumeratorKey, Arc<SymbolicTensor<PartialStructure>>>>,
+    interactions: cache::ShardedCache<InteractionCacheKey, Arc<SymbolicTensor<PartialStructure>>>,
+    propagators: cache::ShardedCache<PropagatorNumeratorKey, Arc<SymbolicTensor<PartialStructure>>>,
     interaction_templates: RwLock<HashMap<InteractionNumeratorKey, Arc<NumeratorTemplate>>>,
     propagator_templates: RwLock<PropagatorTemplateCache>,
+}
+
+impl Default for NumeratorCache {
+    fn default() -> Self {
+        Self {
+            interactions: cache::ShardedCache::new(cache::DEFAULT_LOCALIZED_CACHE_LIMIT),
+            propagators: cache::ShardedCache::new(cache::DEFAULT_LOCALIZED_CACHE_LIMIT),
+            interaction_templates: RwLock::default(),
+            propagator_templates: RwLock::default(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1831,8 +1909,6 @@ impl NumeratorTemplate {
     }
 }
 
-type InteractionNumerators = HashMap<Vec<NumeratorHalfEdge>, Arc<SymbolicTensor<PartialStructure>>>;
-
 #[derive(PartialEq, Eq, Hash)]
 struct InteractionNumeratorKey {
     rule: VertexRuleId,
@@ -1894,66 +1970,186 @@ pub trait FeynmanDiagramRulesExt {
     fn explicit_factors(&self) -> Result<ExplicitFactors, GenerationError>;
 }
 
-impl FeynmanDiagramRulesExt for FeynmanDiagram {
-    fn apply_feynman_rules(&self) -> Result<FeynmanDiagram, GenerationError> {
-        // `map_data` returns unvalidated diagrams: check their slots before they
-        // index the vertex rules. The check is cached for validated diagrams.
-        self.validate()?;
-        Generator::new(self.model_arc()).construct_numerators(self.clone(), |_| true)
+/// Reusable model-bound Feynman-rule evaluator for batches of diagrams.
+///
+/// Shares the model's interaction stars, finalized external projectors, and bounded
+/// sharded numerator caches across repeated rule applications and [`ExplicitFactors`]
+/// checks without retaining any diagrams. Cloning is cheap (`Arc`-shared) and safe to
+/// share across threads.
+#[derive(Clone)]
+pub struct FeynmanRules {
+    pub(crate) generator: Generator,
+}
+
+impl fmt::Debug for FeynmanRules {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FeynmanRules")
+            .field("model", &self.generator.model.name())
+            .finish_non_exhaustive()
+    }
+}
+
+impl FeynmanRules {
+    /// Construct a reusable Feynman-rule evaluator bound to `model`.
+    pub fn new(model: impl Into<Arc<Model>>) -> Self {
+        Self {
+            generator: Generator::new(model),
+        }
     }
 
-    fn external_state_projector(
+    /// Borrow the model bound to this evaluator.
+    pub fn model(&self) -> &Model {
+        &self.generator.model
+    }
+
+    /// Clone the shared model handle bound to this evaluator.
+    pub fn model_arc(&self) -> Arc<Model> {
+        Arc::clone(&self.generator.model)
+    }
+
+    fn ensure_same_model(&self, diagram: &FeynmanDiagram) -> Result<(), GenerationError> {
+        let other = diagram.model_arc();
+        if Arc::ptr_eq(&self.generator.model, &other)
+            || self.generator.model.fingerprint() == other.fingerprint()
+        {
+            Ok(())
+        } else {
+            Err(GenerationError::InvalidRequest(
+                "diagram model does not match FeynmanRules model".into(),
+            ))
+        }
+    }
+
+    /// Instantiate vertex and propagator numerators on `diagram`, reusing cached rules.
+    /// Equivalent to [`FeynmanDiagramRulesExt::apply_feynman_rules`].
+    pub fn apply_feynman_rules(
         &self,
-    ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
-        self.validate()?;
-        Generator::new(self.model_arc()).finalized_external_state_projector(self)
+        diagram: &FeynmanDiagram,
+    ) -> Result<FeynmanDiagram, GenerationError> {
+        self.ensure_same_model(diagram)?;
+        diagram.validate()?;
+        self.generator
+            .construct_numerators(diagram.clone(), |_| true)
     }
 
-    fn explicit_factors(&self) -> Result<ExplicitFactors, GenerationError> {
-        self.validate()?;
-        let generator = Generator::new(self.model_arc());
-        // The model has no propagator for a mass override it refuses, so such an edge
-        // needs its own numerator.
-        let mut refused = BTreeSet::new();
-        for (edge, _, data) in self.edges() {
-            let Some(mass) = data.mass_override() else {
+    /// Instantiate omitted vertex/propagator numerators and external projector on `dot`,
+    /// reusing cached rules. Equivalent to [`FeynmanDiagramRulesExt::apply_feynman_rules`]
+    /// for [`DotDiagram`].
+    pub fn apply_feynman_rules_to_dot(
+        &self,
+        dot: &DotDiagram,
+    ) -> Result<FeynmanDiagram, GenerationError> {
+        self.ensure_same_model(&dot.diagram)?;
+        dot.diagram.validate()?;
+        let mut diagram = self
+            .generator
+            .construct_numerators(dot.diagram.clone(), |owner| match owner {
+                NumeratorOwner::Vertex(vertex) => {
+                    !dot.explicit.vertices.contains(&VertexId(vertex))
+                }
+                NumeratorOwner::Edge(edge) => !dot.explicit.edges.contains(&EdgeId(edge)),
+            })?;
+        if dot.dialect == DotDialect::Compact {
+            let completed = (dot.explicit.edges)
+                .difference(&dot.explicit.stated_edge_interfaces)
+                .copied()
+                .collect();
+            diagram = diagram.complete_edge_colors(&completed)?;
+        }
+        if !dot.explicit.projector {
+            let projector = self
+                .generator
+                .finalized_external_state_projector(&diagram)?;
+            diagram = diagram.with_projector((*projector).clone());
+        }
+        // An aggregate numerator refers to the fragments just completed. Replacing
+        // fragments derives the aggregate again, so an explicit one is installed anew.
+        let numerator = match (&dot.numerator, dot.diagram.numerator_source()) {
+            (Some(numerator), _) => Some(numerator.clone()),
+            (None, NumeratorSource::Explicit) => {
+                Some(DotNumerator::Explicit(dot.diagram.numerator()?.clone()))
+            }
+            (None, NumeratorSource::Derived) => None,
+        };
+        match numerator {
+            Some(numerator) => Ok(numerator.apply(diagram)?),
+            None => Ok(diagram),
+        }
+    }
+
+    /// Construct the external-state projector for `diagram`, reusing cached projectors.
+    /// Equivalent to [`FeynmanDiagramRulesExt::external_state_projector`].
+    pub fn external_state_projector(
+        &self,
+        diagram: &FeynmanDiagram,
+    ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
+        self.ensure_same_model(diagram)?;
+        diagram.validate()?;
+        Ok((*self.generator.finalized_external_state_projector(diagram)?).clone())
+    }
+
+    /// Compute the numerator fragments and projector of `diagram` that the model's rules
+    /// would not rebuild, without cloning `diagram` or rebuilding its graph, reusing
+    /// cached rules and projectors across calls.
+    /// Equivalent to [`FeynmanDiagramRulesExt::explicit_factors`].
+    pub fn explicit_factors(
+        &self,
+        diagram: &FeynmanDiagram,
+    ) -> Result<ExplicitFactors, GenerationError> {
+        self.ensure_same_model(diagram)?;
+        diagram.validate()?;
+        let graph = diagram.underlying();
+        let mut vertices = BTreeSet::new();
+        for (vertex, incident, data) in graph.iter_nodes() {
+            let Some(rule_id) = data.interaction else {
+                vertices.insert(VertexId(vertex.0));
                 continue;
             };
-            if data.external.is_some() || data.is_dummy {
-                continue;
+            let rule_num = self
+                .generator
+                .vertex_rule_numerator(graph, vertex, incident, rule_id)?;
+            if !Arc::ptr_eq(&data.numerator, &rule_num) && !data.numerator.same_value(&rule_num) {
+                vertices.insert(VertexId(vertex.0));
             }
-            let particle = self.model().particle_by_id(data.particle)?;
-            match generator.propagator_numerator(particle, Some(&mass)) {
-                Ok(_) => {}
+        }
+        let mut edges = BTreeSet::new();
+        for (edge, _, data) in diagram
+            .edges()
+            .filter(|(_, _, data)| data.external.is_none() && !data.is_dummy)
+        {
+            let hedges = [DiagramEndpoint::Source, DiagramEndpoint::Target].map(|endpoint| {
+                diagram
+                    .half_edge_id(DiagramHalfEdge { edge, endpoint })
+                    .expect("internal edge endpoint")
+                    .0
+            });
+            let rule_num = match self.generator.edge_numerator(
+                data.particle,
+                data.mass_override().as_ref(),
+                edge.0,
+                hedges,
+            ) {
+                Ok(rule_num) => rule_num,
                 Err(
                     GenerationError::SingularPropagatorMass { .. }
                     | GenerationError::MasslessFermionMassOverride { .. },
                 ) => {
-                    refused.insert(edge);
+                    edges.insert(edge);
+                    continue;
                 }
                 Err(error) => return Err(error),
+            };
+            if !Arc::ptr_eq(&data.numerator, &rule_num) && !data.numerator.same_value(&rule_num) {
+                edges.insert(edge);
             }
         }
-        let ruled = generator.construct_numerators(
-            self.clone(),
-            |owner| !matches!(owner, NumeratorOwner::Edge(edge) if refused.contains(&EdgeId(edge))),
-        )?;
-        let vertices = (self.vertices().zip(ruled.vertices()))
-            .filter(|((_, vertex), (_, rule))| {
-                vertex.interaction.is_none() || !vertex.numerator.same_value(&rule.numerator)
-            })
-            .map(|((vertex, _), _)| vertex)
-            .collect();
-        let edges = (self.edges().zip(ruled.edges()))
-            .filter(|((edge, _, data), (_, _, rule))| {
-                refused.contains(edge) || !data.numerator.same_value(&rule.numerator)
-            })
-            .map(|((edge, ..), _)| edge)
-            .collect::<BTreeSet<_>>();
-        let stated_edge_interfaces = self.stated_edge_interfaces(&edges)?;
-        let projector = !self
-            .projector()
-            .same_value(&generator.finalized_external_state_projector(self)?);
+        let stated_edge_interfaces = if edges.is_empty() {
+            BTreeSet::new()
+        } else {
+            diagram.stated_edge_interfaces(&edges)?
+        };
+        let expected_projector = self.generator.finalized_external_state_projector(diagram)?;
+        let projector = !diagram.projector().same_value(&expected_projector);
         Ok(ExplicitFactors {
             vertices,
             edges,
@@ -1963,41 +2159,25 @@ impl FeynmanDiagramRulesExt for FeynmanDiagram {
     }
 }
 
+impl FeynmanDiagramRulesExt for FeynmanDiagram {
+    fn apply_feynman_rules(&self) -> Result<FeynmanDiagram, GenerationError> {
+        FeynmanRules::new(self.model_arc()).apply_feynman_rules(self)
+    }
+
+    fn external_state_projector(
+        &self,
+    ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
+        FeynmanRules::new(self.model_arc()).external_state_projector(self)
+    }
+
+    fn explicit_factors(&self) -> Result<ExplicitFactors, GenerationError> {
+        FeynmanRules::new(self.model_arc()).explicit_factors(self)
+    }
+}
+
 impl FeynmanDiagramRulesExt for DotDiagram {
     fn apply_feynman_rules(&self) -> Result<FeynmanDiagram, GenerationError> {
-        self.diagram.validate()?;
-        let generator = Generator::new(self.diagram.model_arc());
-        let mut diagram =
-            generator.construct_numerators(self.diagram.clone(), |owner| match owner {
-                NumeratorOwner::Vertex(vertex) => {
-                    !self.explicit.vertices.contains(&VertexId(vertex))
-                }
-                NumeratorOwner::Edge(edge) => !self.explicit.edges.contains(&EdgeId(edge)),
-            })?;
-        if self.dialect == DotDialect::Compact {
-            let completed = (self.explicit.edges)
-                .difference(&self.explicit.stated_edge_interfaces)
-                .copied()
-                .collect();
-            diagram = diagram.complete_edge_colors(&completed)?;
-        }
-        if !self.explicit.projector {
-            let projector = generator.finalized_external_state_projector(&diagram)?;
-            diagram = diagram.with_projector(projector);
-        }
-        // An aggregate numerator refers to the fragments just completed. Replacing
-        // fragments derives the aggregate again, so an explicit one is installed anew.
-        let numerator = match (&self.numerator, self.diagram.numerator_source()) {
-            (Some(numerator), _) => Some(numerator.clone()),
-            (None, NumeratorSource::Explicit) => {
-                Some(DotNumerator::Explicit(self.diagram.numerator()?.clone()))
-            }
-            (None, NumeratorSource::Derived) => None,
-        };
-        match numerator {
-            Some(numerator) => Ok(numerator.apply(diagram)?),
-            None => Ok(diagram),
-        }
+        FeynmanRules::new(self.diagram.model_arc()).apply_feynman_rules_to_dot(self)
     }
 
     fn external_state_projector(
@@ -2148,8 +2328,9 @@ impl Generator {
         let cache = Arc::new(GenerationCache {
             stars: InteractionStars::new(&model),
             routing: Arc::default(),
-            factors: RwLock::default(),
-            projectors: RwLock::default(),
+            factors: cache::ShardedCache::new(cache::DEFAULT_AUXILIARY_CACHE_LIMIT),
+            projectors: cache::ShardedCache::new(cache::DEFAULT_AUXILIARY_CACHE_LIMIT),
+            finalized_projectors: cache::ShardedCache::new(cache::DEFAULT_AUXILIARY_CACHE_LIMIT),
         });
         Self {
             model,
@@ -2636,14 +2817,15 @@ impl Generator {
             positions,
             frame,
         } = routed;
-        let overall_factor = memoised(
-            &self.cache.factors,
+        let overall_factor = self.cache.factors.get_or_try_insert_with(
             (
                 geometry.symmetry_factor(),
                 weight.multiplicity,
                 weight.signs,
             ),
-            |&(symmetry, multiplicity, signs)| Ok(signs.factor(symmetry, multiplicity)),
+            |&(symmetry, multiplicity, signs)| {
+                Ok::<_, GenerationError>(signs.factor(symmetry, multiplicity))
+            },
         )?;
         let mut diagram = geometry.with_overall_factor(overall_factor);
         if !options.prefactor.is_one() {
@@ -2652,9 +2834,12 @@ impl Generator {
         }
         let projector = match &options.projector {
             Some(supplied) => Self::supplied_external_state_projector(supplied, &positions)?,
-            None => memoised(&self.cache.projectors, positions, |positions| {
-                self.external_state_projector(positions)
-            })?,
+            None => self
+                .cache
+                .projectors
+                .get_or_try_insert_with(positions, |positions| {
+                    self.external_state_projector(positions)
+                })?,
         };
         self.construct_numerators(diagram.with_projector(projector), |_| true)
     }
@@ -2762,6 +2947,47 @@ impl Generator {
         Ok(SignedRoutedDiagram::new(geometry, weight, positions, frame))
     }
 
+    /// Instantiate the model's interaction numerator for one finalized vertex.
+    fn vertex_rule_numerator(
+        &self,
+        graph: &HedgeGraph<DiagramEdge, DiagramVertex>,
+        vertex: linnet::half_edge::NodeIndex,
+        incident: impl IntoIterator<Item = linnet::half_edge::involution::Hedge>,
+        rule_id: VertexRuleId,
+    ) -> Result<Arc<SymbolicTensor<PartialStructure>>, GenerationError> {
+        let rule = self.model.vertex_rule_by_id(rule_id)?;
+        let ports = self.cache.stars.rule(rule_id);
+        let mut legs = vec![None; rule.particles.len()];
+        // Finalization carries incidence and UFO slots into the native half-edge frame.
+        // Visit both ends of a self-loop, skipping dummy slots after the interaction legs.
+        for hedge in incident {
+            let edge = graph[&hedge];
+            let data = &graph[edge];
+            if data.is_dummy {
+                continue;
+            }
+            let flow = graph.flow(hedge);
+            let slot = match flow {
+                Flow::Source => data.source_slot(),
+                Flow::Sink => data.target_slot(),
+            };
+            let (spin, color) = ports.spin_color(slot.0);
+            legs[slot.0] = Some(NumeratorHalfEdge {
+                edge: edge.0,
+                hedge: hedge.0,
+                flow,
+                spin,
+                color,
+            });
+        }
+        let legs = legs
+            .into_iter()
+            .map(|leg| leg.expect("assigned interaction slot"))
+            .collect::<Vec<_>>();
+        let instantiation = NumeratorInstantiation::new(NumeratorOwner::Vertex(vertex.0), &legs);
+        self.interaction_numerator(rule_id, &instantiation)
+    }
+
     /// Instantiate the Feynman rules of the fragments `replaced` selects.
     // Keep rule construction visible as a separate profiling stage.
     #[inline(never)]
@@ -2781,40 +3007,9 @@ impl Generator {
             if !replaced(NumeratorOwner::Vertex(vertex.0)) {
                 continue;
             }
-            let rule = self.model.vertex_rule_by_id(rule_id)?;
-            let ports = self.cache.stars.rule(rule_id);
-            let mut legs = vec![None; rule.particles.len()];
-            // Finalization carries incidence and UFO slots into the native half-edge frame.
-            // Visit both ends of a self-loop, skipping dummy slots after the interaction legs.
-            for hedge in incident {
-                let edge = graph[&hedge];
-                let data = &graph[edge];
-                if data.is_dummy {
-                    continue;
-                }
-                let flow = graph.flow(hedge);
-                let slot = match flow {
-                    Flow::Source => data.source_slot(),
-                    Flow::Sink => data.target_slot(),
-                };
-                let (spin, color) = ports.spin_color(slot.0);
-                legs[slot.0] = Some(NumeratorHalfEdge {
-                    edge: edge.0,
-                    hedge: hedge.0,
-                    flow,
-                    spin,
-                    color,
-                });
-            }
-            let legs = legs
-                .into_iter()
-                .map(|leg| leg.expect("assigned interaction slot"))
-                .collect::<Vec<_>>();
-            let instantiation =
-                NumeratorInstantiation::new(NumeratorOwner::Vertex(vertex.0), &legs);
             vertices.push((
                 VertexId(vertex.0),
-                self.interaction_numerator(rule_id, &instantiation)?,
+                self.vertex_rule_numerator(graph, vertex, incident, rule_id)?,
             ));
         }
         let mut edges = Vec::new();
@@ -2952,42 +3147,108 @@ impl Generator {
     fn finalized_external_state_projector(
         &self,
         diagram: &FeynmanDiagram,
-    ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
-        let mut projector = Atom::one();
+    ) -> Result<Arc<SymbolicTensor<PartialStructure>>, GenerationError> {
+        let mut key = Vec::new();
         for (edge, endpoints, data) in diagram.edges() {
             let Some(leg) = &data.external else {
                 continue;
             };
-            let states = if endpoints.source.is_some() && endpoints.target.is_some() {
-                vec![ExternalState::Incoming, ExternalState::Outgoing]
-            } else {
-                vec![leg.state]
-            };
-            for state in states {
-                let endpoint = match state {
-                    ExternalState::Incoming => DiagramEndpoint::Target,
-                    ExternalState::Outgoing => DiagramEndpoint::Source,
+            let (source_hedge, target_hedge) =
+                if endpoints.source.is_some() && endpoints.target.is_some() {
+                    (
+                        Some(
+                            diagram
+                                .half_edge_id(DiagramHalfEdge {
+                                    edge,
+                                    endpoint: DiagramEndpoint::Source,
+                                })
+                                .expect("finalized paired endpoint")
+                                .0,
+                        ),
+                        Some(
+                            diagram
+                                .half_edge_id(DiagramHalfEdge {
+                                    edge,
+                                    endpoint: DiagramEndpoint::Target,
+                                })
+                                .expect("finalized paired endpoint")
+                                .0,
+                        ),
+                    )
+                } else {
+                    match leg.state {
+                        ExternalState::Incoming => (
+                            None,
+                            Some(
+                                diagram
+                                    .half_edge_id(DiagramHalfEdge {
+                                        edge,
+                                        endpoint: DiagramEndpoint::Target,
+                                    })
+                                    .expect("finalized external endpoint")
+                                    .0,
+                            ),
+                        ),
+                        ExternalState::Outgoing => (
+                            Some(
+                                diagram
+                                    .half_edge_id(DiagramHalfEdge {
+                                        edge,
+                                        endpoint: DiagramEndpoint::Source,
+                                    })
+                                    .expect("finalized external endpoint")
+                                    .0,
+                            ),
+                            None,
+                        ),
+                    }
                 };
-                let hedge = diagram
-                    .half_edge_id(DiagramHalfEdge { edge, endpoint })
-                    .expect("finalized external endpoint");
-                if let Some(factor) =
-                    self.external_state_factor(data.particle, state, edge.0, hedge.0)?
-                {
-                    projector *= factor;
-                }
-            }
-            if endpoints.source.is_some() && endpoints.target.is_some() {
-                let hedges = [DiagramEndpoint::Source, DiagramEndpoint::Target].map(|endpoint| {
-                    diagram
-                        .half_edge_id(DiagramHalfEdge { edge, endpoint })
-                        .expect("finalized paired endpoint")
-                        .0
-                });
-                projector *= self.external_color_sum(data.particle, hedges)?;
-            }
+            key.push(FinalizedExternalKey {
+                particle: data.particle,
+                state: leg.state,
+                edge: edge.0,
+                source_hedge,
+                target_hedge,
+            });
         }
-        Ok(NumeratorInterface::admit(projector, None)?)
+        self.cache
+            .finalized_projectors
+            .get_or_try_insert_with(key, |entries| {
+                let mut projector = Atom::one();
+                for entry in entries {
+                    match (entry.source_hedge, entry.target_hedge) {
+                        (Some(source), Some(target)) => {
+                            for (state, hedge) in [
+                                (ExternalState::Incoming, target),
+                                (ExternalState::Outgoing, source),
+                            ] {
+                                if let Some(factor) = self.external_state_factor(
+                                    entry.particle,
+                                    state,
+                                    entry.edge,
+                                    hedge,
+                                )? {
+                                    projector *= factor;
+                                }
+                            }
+                            projector *=
+                                self.external_color_sum(entry.particle, [source, target])?;
+                        }
+                        (Some(hedge), None) | (None, Some(hedge)) => {
+                            if let Some(factor) = self.external_state_factor(
+                                entry.particle,
+                                entry.state,
+                                entry.edge,
+                                hedge,
+                            )? {
+                                projector *= factor;
+                            }
+                        }
+                        (None, None) => unreachable!("external edge attaches to a vertex"),
+                    }
+                }
+                Ok(Arc::new(NumeratorInterface::admit(projector, None)?))
+            })
     }
 
     /// The spinor or polarization vector of one external state on `edge`, indexed at
@@ -3182,16 +3443,13 @@ impl Generator {
         rule_id: VertexRuleId,
         instantiation: &NumeratorInstantiation<'_>,
     ) -> Result<Arc<SymbolicTensor<PartialStructure>>, GenerationError> {
-        let key = (rule_id, instantiation.owner);
-        if let Some(numerator) = self
-            .numerators
-            .interactions
-            .read()
-            .expect("numerator cache was poisoned; its retained tensors cannot be reused")
-            .get(&key)
-            .and_then(|numerators| numerators.get(instantiation.legs))
-        {
-            return Ok(Arc::clone(numerator));
+        let key = InteractionCacheKey {
+            rule: rule_id,
+            owner: instantiation.owner,
+            legs: InteractionLegs::from_slice(instantiation.legs),
+        };
+        if let Some(numerator) = self.numerators.interactions.get(&key) {
+            return Ok(numerator);
         }
         let legs = instantiation
             .legs
@@ -3239,11 +3497,7 @@ impl Generator {
         let numerator = Arc::new(numerator);
         self.numerators
             .interactions
-            .write()
-            .expect("numerator cache was poisoned; its retained tensors cannot be reused")
-            .entry(key)
-            .or_default()
-            .insert(instantiation.legs.to_vec(), Arc::clone(&numerator));
+            .insert(key, Arc::clone(&numerator));
         Ok(numerator)
     }
 
@@ -3397,8 +3651,7 @@ impl Generator {
                     .and_then(|row| row.get(lorentz_index))
                     .and_then(Option::as_ref)
                 {
-                    let coupling = self.model.coupling_by_id(*coupling)?;
-                    let coupling = Atom::var(symbol!(&format!("UFO::{}", coupling.name)));
+                    let coupling = Atom::var(self.model.coupling_symbol(*coupling)?);
                     let lorentz = self.model.lorentz_structure_by_id(*lorentz_name)?;
                     let conserved;
                     let lorentz = match momenta {
@@ -3434,14 +3687,8 @@ impl Generator {
             edge,
             hedges,
         };
-        if let Some(numerator) = self
-            .numerators
-            .propagators
-            .read()
-            .expect("numerator cache was poisoned; its retained tensors cannot be reused")
-            .get(&key)
-        {
-            return Ok(Arc::clone(numerator));
+        if let Some(numerator) = self.numerators.propagators.get(&key) {
+            return Ok(numerator);
         }
         let particle = self.model.particle_by_id(particle_id)?;
         let (propagator, reversed) = self.propagator_numerator(particle, mass_override)?;
@@ -3530,8 +3777,6 @@ impl Generator {
         let numerator = Arc::new(numerator);
         self.numerators
             .propagators
-            .write()
-            .expect("numerator cache was poisoned; its retained tensors cannot be reused")
             .insert(key, Arc::clone(&numerator));
         Ok(numerator)
     }
@@ -3810,6 +4055,8 @@ pub(crate) struct FactorHeads {
     antifermion_spin_sum_sign: Symbol,
     pub(crate) numerator_dependent_grouping: Symbol,
 }
+
+static UFO_IDENTITY: LazyLock<Symbol> = LazyLock::new(|| symbol!("UFO::Identity"));
 
 pub(crate) static FACTOR_HEADS: LazyLock<FactorHeads> = LazyLock::new(|| FactorHeads {
     aut_g: symbol!("feynkit_generator_factor::AutG"),
@@ -9321,7 +9568,7 @@ mod tests {
                 .contains("tensor summands do not have compatible tensor interfaces")
         );
         assert!(
-            generator.numerators.interactions.read().unwrap().is_empty(),
+            generator.numerators.interactions.is_empty(),
             "a rejected actual-owner binding is not cached"
         );
         assert!(
@@ -12162,7 +12409,7 @@ mod tests {
             panic!("expected the existing typed-admission rejection");
         };
         assert_eq!(actual.to_string(), expected.to_string());
-        assert!(generator.numerators.interactions.read().unwrap().is_empty());
+        assert!(generator.numerators.interactions.is_empty());
         let templates = generator.numerators.interaction_templates.read().unwrap();
         assert_eq!(templates.len(), 1);
         assert!(
@@ -12523,7 +12770,7 @@ mod tests {
                     );
                 }
             }
-            assert!(generator.numerators.interactions.read().unwrap().is_empty());
+            assert!(generator.numerators.interactions.is_empty());
             assert!(
                 generator
                     .numerators
@@ -12565,7 +12812,7 @@ mod tests {
                     );
                 }
             }
-            assert!(generator.numerators.interactions.read().unwrap().is_empty());
+            assert!(generator.numerators.interactions.is_empty());
             assert!(
                 generator
                     .numerators
@@ -12670,7 +12917,7 @@ mod tests {
                     leg.hedge += 7;
                 }
             }
-            assert_eq!(generator.numerators.interactions.read().unwrap().len(), 2);
+            assert_eq!(generator.numerators.interactions.len(), 2);
         }
     }
 
@@ -12832,7 +13079,7 @@ mod tests {
             }
             previous = Some(template);
         }
-        assert_eq!(generator.numerators.interactions.read().unwrap().len(), 2);
+        assert_eq!(generator.numerators.interactions.len(), 2);
     }
 
     #[test]

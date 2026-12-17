@@ -42,6 +42,15 @@ const EDGE_FRAME_KEYS: [&str; 3] = [
     DotKeys::TARGET_SLOT,
 ];
 
+/// Resolved compact vertex interaction and endpoint slot order `(edge_index, is_source)`.
+pub(crate) type CompactVertexMatch = (Option<VertexRuleId>, Vec<(usize, bool)>);
+
+/// Enumerated separating cuts and `>= 2`-edge threshold `(left, right)` half-edge partitions.
+pub(crate) type CompactCutEnumeration = (
+    Vec<DiagramCut>,
+    Vec<(Vec<DiagramHalfEdge>, Vec<DiagramHalfEdge>)>,
+);
+
 /// The cut data a compact input states instead of leaving it to the enumeration.
 struct CompactCuts {
     cuts: Option<Vec<DiagramCut>>,
@@ -784,6 +793,28 @@ impl FeynmanDiagram {
         })
     }
 
+    /// Reorder `order` so that the incoming half-edges of sewn initial-state edges appear
+    /// in ascending `connection` order among the positions they occupy. Shared by compact
+    /// reading and compact writing.
+    pub(crate) fn compact_reorder_half_edges(
+        order: &[DiagramHalfEdge],
+        incoming_connection: impl Fn(&DiagramHalfEdge) -> Option<usize>,
+    ) -> Vec<DiagramHalfEdge> {
+        let mut initial = order
+            .iter()
+            .filter_map(|half| incoming_connection(half).map(|connection| (connection, *half)))
+            .collect::<Vec<_>>();
+        initial.sort();
+        let mut initial = initial.into_iter().map(|(_, half)| half);
+        order
+            .iter()
+            .map(|half| match incoming_connection(half) {
+                Some(_) => initial.next().expect("one position per initial state"),
+                None => *half,
+            })
+            .collect()
+    }
+
     /// The half-edge order of a compact graph read without sewing: the DOT order, except
     /// that the incoming half-edges of its initial-state edges follow their connections.
     /// Applications order the initial-state momenta by these half-edges, so the tags, not
@@ -793,27 +824,13 @@ impl FeynmanDiagram {
         builder: &FeynmanDiagramBuilder,
     ) -> Vec<DiagramHalfEdge> {
         let order = Self::dot_half_edges(parsed).collect::<Vec<_>>();
-        let incoming = |half: &DiagramHalfEdge| {
+        Self::compact_reorder_half_edges(&order, |half| {
             let (endpoints, edge) = &builder.edges[half.edge.0];
             let sewn = endpoints.source.is_some() && endpoints.target.is_some();
             (edge.external.as_ref())
                 .filter(|_| sewn && half.endpoint == DiagramEndpoint::Target)
                 .map(|leg| leg.connection)
-        };
-        // They keep the positions they take in DOT order, among themselves by connection.
-        let mut initial = order
-            .iter()
-            .filter_map(|half| incoming(half).map(|connection| (connection, *half)))
-            .collect::<Vec<_>>();
-        initial.sort();
-        let mut initial = initial.into_iter().map(|(_, half)| half);
-        order
-            .iter()
-            .map(|half| match incoming(half) {
-                Some(_) => initial.next().expect("one position per initial state"),
-                None => *half,
-            })
-            .collect()
+        })
     }
 
     /// Refuse a stated slot that does not fit its vertex, which takes each of the slots
@@ -1167,17 +1184,78 @@ impl FeynmanDiagram {
         requested: Option<VertexRuleId>,
     ) -> Vec<usize> {
         model
-            .vertex_rules()
+            .vertex_rules_matching_signature(signature)
             .iter()
-            .enumerate()
-            .filter_map(|(id, rule)| {
-                let mut particles = rule.particles.clone();
-                particles.sort();
-                (particles == signature
-                    && requested.is_none_or(|requested| requested.index() == id))
-                .then_some(id)
-            })
+            .filter(|&&rule| requested.is_none_or(|requested| requested == rule))
+            .map(|rule| rule.index())
             .collect()
+    }
+
+    /// Resolve one vertex's compact interaction and default endpoint slot order from its
+    /// incident `(edge_index, is_source, particle_at_vertex, is_dummy)` list in edge-ID
+    /// order (source before target). Shared by compact reading and compact writing.
+    pub(crate) fn match_compact_vertex(
+        model: &Model,
+        target: &str,
+        incident_edges: impl IntoIterator<Item = (usize, bool, ParticleId, bool)>,
+        requested: Option<VertexRuleId>,
+        explicit_numerator: bool,
+    ) -> Result<CompactVertexMatch, DiagramError> {
+        let mut incident = Vec::new();
+        let mut dummies = Vec::new();
+        for (edge, source, particle, is_dummy) in incident_edges {
+            if is_dummy {
+                dummies.push((edge, source));
+            } else {
+                incident.push((edge, source, particle));
+            }
+        }
+        let mut signature = incident
+            .iter()
+            .map(|(_, _, particle)| *particle)
+            .collect::<Vec<_>>();
+        signature.sort();
+        let matches = Self::compact_interaction_matches(model, &signature, requested);
+        let mut slots = Vec::with_capacity(incident.len() + dummies.len());
+        let interaction = match matches.as_slice() {
+            [rule] => {
+                let interaction = if requested.is_some() || !explicit_numerator {
+                    Some(model.vertex_rule_id_at(*rule)?)
+                } else {
+                    None
+                };
+                for particle in &model.vertex_rules()[*rule].particles {
+                    let index = incident
+                        .iter()
+                        .position(|(_, _, candidate)| candidate == particle)
+                        .expect("matched particle signature");
+                    let (edge, source, _) = incident.remove(index);
+                    slots.push((edge, source));
+                }
+                interaction
+            }
+            _ if requested.is_none() && explicit_numerator => {
+                slots.extend(incident.into_iter().map(|(edge, source, _)| (edge, source)));
+                None
+            }
+            _ => {
+                return Err(DiagramError::InvalidDotAttribute {
+                    target: target.to_owned(),
+                    attribute: DotKeys::INT_ID,
+                    value: format!(
+                        "incident particles match {} model interactions; specify a matching int_id{}",
+                        matches.len(),
+                        if matches.is_empty() {
+                            " or the vertex numerator"
+                        } else {
+                            ""
+                        }
+                    ),
+                });
+            }
+        };
+        slots.extend(dummies);
+        Ok((interaction, slots))
     }
 
     /// Match every vertex to a model interaction and assign its endpoint slots in the
@@ -1194,72 +1272,31 @@ impl FeynmanDiagram {
         builder: &mut FeynmanDiagramBuilder,
         explicit: &ExplicitFactors,
     ) -> Result<(), DiagramError> {
+        let mut incident_by_vertex = vec![Vec::new(); builder.vertices.len()];
+        for (edge, (endpoints, data)) in builder.edges.iter().enumerate() {
+            if let Some(vertex) = endpoints.source {
+                let antiparticle = model.particle_by_id(data.particle)?.antiparticle;
+                incident_by_vertex[vertex.0].push((edge, true, antiparticle, data.is_dummy));
+            }
+            if let Some(vertex) = endpoints.target {
+                incident_by_vertex[vertex.0].push((edge, false, data.particle, data.is_dummy));
+            }
+        }
         for (node, _, data) in parsed.iter_nodes() {
             let vertex = nodes[&node];
             let target = format!("vertex {}", builder.vertices[vertex.0].name);
-            let mut incident = Vec::new();
-            let mut dummies = Vec::new();
-            for (edge, (endpoints, data)) in builder.edges.iter().enumerate() {
-                for (attached, source, particle) in [
-                    (
-                        endpoints.source,
-                        true,
-                        model.particle_by_id(data.particle)?.antiparticle,
-                    ),
-                    (endpoints.target, false, data.particle),
-                ] {
-                    if attached == Some(vertex) {
-                        if data.is_dummy {
-                            dummies.push((edge, source));
-                        } else {
-                            incident.push((edge, source, particle));
-                        }
-                    }
-                }
-            }
-            let mut signature = incident
-                .iter()
-                .map(|(_, _, particle)| *particle)
-                .collect::<Vec<_>>();
-            signature.sort();
             let requested = Self::requested_interaction(model, &data.statements, &target)?;
-            let matches = Self::compact_interaction_matches(model, &signature, requested);
-            let mut slots = Vec::new();
-            match matches.as_slice() {
-                [rule] => {
-                    if requested.is_some() || !explicit.vertices.contains(&vertex) {
-                        builder.vertices[vertex.0].interaction =
-                            Some(model.vertex_rule_id_at(*rule)?);
-                    }
-                    for particle in &model.vertex_rules()[*rule].particles {
-                        let index = incident
-                            .iter()
-                            .position(|(_, _, candidate)| candidate == particle)
-                            .expect("matched particle signature");
-                        let (edge, source, _) = incident.remove(index);
-                        slots.push((edge, source));
-                    }
-                }
-                _ if requested.is_none() && explicit.vertices.contains(&vertex) => {
-                    slots.extend(incident.into_iter().map(|(edge, source, _)| (edge, source)));
-                }
-                _ => {
-                    return Err(DiagramError::InvalidDotAttribute {
-                        target,
-                        attribute: DotKeys::INT_ID,
-                        value: format!(
-                            "incident particles match {} model interactions; specify a matching int_id{}",
-                            matches.len(),
-                            if matches.is_empty() {
-                                " or the vertex numerator"
-                            } else {
-                                ""
-                            }
-                        ),
-                    });
-                }
+            let (interaction, slots) = Self::match_compact_vertex(
+                model,
+                &target,
+                incident_by_vertex[vertex.0].iter().copied(),
+                requested,
+                explicit.vertices.contains(&vertex),
+            )?;
+            if let Some(rule) = interaction {
+                builder.vertices[vertex.0].interaction = Some(rule);
             }
-            for (slot, (edge, source)) in slots.into_iter().chain(dummies).enumerate() {
+            for (slot, (edge, source)) in slots.into_iter().enumerate() {
                 let data = &mut builder.edges[edge].1;
                 if source {
                     data.source_slot = VertexSlot(slot);
@@ -1329,35 +1366,10 @@ impl FeynmanDiagram {
         })
     }
 
-    /// Install the cuts of a sewn compact diagram. Without stated `cuts`, they are the
-    /// separating cuts whose particles are one of the `final_state` alternatives, if
-    /// given, or else all of them. Without stated `topology_threshold_candidates`, every
-    /// separating cut through at least two edges is one. Stated `spectator_cuts` make
-    /// the diagram selection-only, with nothing to enumerate.
-    fn with_compact_cuts(
-        self,
-        final_state: Option<&String>,
-        given: CompactCuts,
-    ) -> Result<Self, DiagramError> {
-        if given.spectators.is_some() {
-            return self.with_given_cuts(given);
-        }
-        let final_states = final_state
-            .map(|final_state| {
-                final_state
-                    .split('|')
-                    .map(|alternative| {
-                        let mut particles = alternative
-                            .split(',')
-                            .map(str::trim)
-                            .map(|name| self.model.particle_id(name))
-                            .collect::<Result<Vec<_>, _>>()?;
-                        particles.sort();
-                        Ok::<_, ModelError>(particles)
-                    })
-                    .collect::<Result<BTreeSet<_>, _>>()
-            })
-            .transpose()?;
+    /// Enumerate all separating cuts and >=2-edge threshold partitions of a sewn diagram
+    /// using the compact reader's exact enumeration rule. Shared by compact reading and
+    /// compact writing.
+    pub(crate) fn enumerate_compact_cuts(&self) -> Result<CompactCutEnumeration, DiagramError> {
         let mut left_nodes = BTreeSet::new();
         let mut right_nodes = BTreeSet::new();
         for (_, endpoints, edge) in self.edges() {
@@ -1400,6 +1412,46 @@ impl FeynmanDiagram {
             };
             let (left, right) = (side(&left), side(&right));
             let cut = self.cut_from_partitions(cuts.len(), &left, &right, &vertex_half_edges)?;
+            if cut.cut.len() >= 2 {
+                thresholds.push((left, right));
+            }
+            cuts.push(cut);
+        }
+        Ok((cuts, thresholds))
+    }
+
+    /// Install the cuts of a sewn compact diagram. Without stated `cuts`, they are the
+    /// separating cuts whose particles are one of the `final_state` alternatives, if
+    /// given, or else all of them. Without stated `topology_threshold_candidates`, every
+    /// separating cut through at least two edges is one. Stated `spectator_cuts` make
+    /// the diagram selection-only, with nothing to enumerate.
+    fn with_compact_cuts(
+        self,
+        final_state: Option<&String>,
+        given: CompactCuts,
+    ) -> Result<Self, DiagramError> {
+        if given.spectators.is_some() {
+            return self.with_given_cuts(given);
+        }
+        let final_states = final_state
+            .map(|final_state| {
+                final_state
+                    .split('|')
+                    .map(|alternative| {
+                        let mut particles = alternative
+                            .split(',')
+                            .map(str::trim)
+                            .map(|name| self.model.particle_id(name))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        particles.sort();
+                        Ok::<_, ModelError>(particles)
+                    })
+                    .collect::<Result<BTreeSet<_>, _>>()
+            })
+            .transpose()?;
+        let (all_cuts, thresholds) = self.enumerate_compact_cuts()?;
+        let mut cuts = Vec::new();
+        for cut in all_cuts {
             let selected = match &final_states {
                 Some(final_states) => {
                     let mut content = self.cut_particles(&cut)?;
@@ -1408,9 +1460,6 @@ impl FeynmanDiagram {
                 }
                 None => true,
             };
-            if cut.cut.len() >= 2 {
-                thresholds.push((left, right));
-            }
             if selected {
                 cuts.push(cut);
             }

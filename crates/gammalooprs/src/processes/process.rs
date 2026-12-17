@@ -789,6 +789,9 @@ impl Process {
         path: impl AsRef<Path>,
         settings: &DotExportSettings,
     ) -> Result<()> {
+        use std::io::{BufWriter, Write};
+
+        let mut export_cache = crate::graph::parse::GraphDotExportCache::default();
         match &self.collection {
             ProcessCollection::Amplitudes(a) => {
                 let p = path.as_ref().join("amplitudes");
@@ -807,16 +810,32 @@ impl Process {
                     if settings.combine_diagrams {
                         // Save all graphs combined in one file
                         let output_path = amp_path.join(format!("{}_graphs.dot", amp_name.clone()));
-                        let mut dot = create_overwriting_file(&output_path, "amplitude graph")?;
+                        let mut dot = BufWriter::new(create_overwriting_file(
+                            &output_path,
+                            "amplitude graph",
+                        )?);
                         for graph in amp.graphs.iter() {
-                            graph.graph.dot_serialize_io(&mut dot, settings)?;
+                            graph.graph.dot_serialize_io_with_cache(
+                                &mut dot,
+                                settings,
+                                &mut export_cache,
+                            )?;
                         }
+                        dot.flush()?;
                     } else {
                         // Save each graph in its own file
                         for graph in amp.graphs.iter() {
                             let output_path = amp_path.join(format!("{}.dot", graph.graph.name));
-                            let mut dot = create_overwriting_file(&output_path, "amplitude graph")?;
-                            graph.graph.dot_serialize_io(&mut dot, settings)?;
+                            let mut dot = BufWriter::new(create_overwriting_file(
+                                &output_path,
+                                "amplitude graph",
+                            )?);
+                            graph.graph.dot_serialize_io_with_cache(
+                                &mut dot,
+                                settings,
+                                &mut export_cache,
+                            )?;
+                            dot.flush()?;
                         }
                     }
                 }
@@ -838,17 +857,24 @@ impl Process {
                     if settings.combine_diagrams {
                         // Save all graphs combined in one file
                         let output_path = cs_path.join(format!("{}_graphs.dot", xs_name.clone()));
-                        let mut dot = create_overwriting_file(&output_path, "cross section graph")?;
+                        let mut dot = BufWriter::new(create_overwriting_file(
+                            &output_path,
+                            "cross section graph",
+                        )?);
                         for graph in cs.supergraphs.iter() {
-                            graph.write_dot(&mut dot, settings)?;
+                            graph.write_dot_with_cache(&mut dot, settings, &mut export_cache)?;
                         }
+                        dot.flush()?;
                     } else {
                         // Save each supergraph in its own file
                         for graph in cs.supergraphs.iter() {
                             let output_path = cs_path.join(format!("{}.dot", graph.graph.name));
-                            let mut dot =
-                                create_overwriting_file(&output_path, "cross section graph")?;
-                            graph.write_dot(&mut dot, settings)?;
+                            let mut dot = BufWriter::new(create_overwriting_file(
+                                &output_path,
+                                "cross section graph",
+                            )?);
+                            graph.write_dot_with_cache(&mut dot, settings, &mut export_cache)?;
+                            dot.flush()?;
                         }
                     }
                 }

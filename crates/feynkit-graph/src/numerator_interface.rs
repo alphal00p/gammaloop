@@ -1,6 +1,7 @@
 //! Source notation for retained numerator payloads and their logical ports.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use feynkit_model::Model;
 use idenso::tensor::SymbolicTensor;
@@ -82,12 +83,12 @@ struct SourceIndexMap {
 }
 
 /// Keep the admission already performed during notation export available to the
-/// checked graph serializer. This is one call's reconstruction, not a cache.
+/// checked graph serializer. Cached entries share their admitted carrier behind `Arc`.
 #[derive(Clone, Debug)]
 pub(crate) struct SourceNotation {
     pub(crate) expression: Atom,
     pub(crate) interface: Option<NumeratorInterface>,
-    pub(crate) reconstructed: Option<SymbolicTensor<PartialStructure>>,
+    pub(crate) reconstructed: Option<Arc<SymbolicTensor<PartialStructure>>>,
 }
 
 /// Caller-owned memo for one batch of fragment exports. Aggregate numerators
@@ -141,19 +142,26 @@ impl SourceNotationCache {
             tensor.expression().clone(),
             tensor.structure().logical_slots(),
         );
-        let mut source = self.source(tensor);
-        let had_reconstructed = source.reconstructed.is_some();
-        source.ensure_admitted()?;
-        if !had_reconstructed && let Some(cached) = self.exports.get_mut(&key) {
-            cached.reconstructed = source.reconstructed.clone();
-        }
+        let source = if let Some(cached) = self.exports.get_mut(&key) {
+            cached.ensure_admitted()?;
+            cached.clone()
+        } else {
+            let mut source = NumeratorInterface::source_notation(tensor);
+            source.ensure_admitted()?;
+            if InterfaceInference::admission_is_repeatable(source.expression.as_view())
+                && Self::repeatable(tensor, source.interface.as_ref())
+            {
+                self.exports.insert(key, source.clone());
+            }
+            source
+        };
         // The notation key does not capture the live collision history. Check it
         // on every call, including hits from a different live carrier.
         NumeratorInterface::check_source_history(
             tensor,
             source
                 .reconstructed
-                .as_ref()
+                .as_deref()
                 .expect("source admission completed"),
         )?;
         Ok(source)
@@ -238,10 +246,10 @@ impl SourceNotationCache {
 impl SourceNotation {
     fn ensure_admitted(&mut self) -> Result<(), DiagramError> {
         if self.reconstructed.is_none() {
-            self.reconstructed = Some(NumeratorInterface::admit(
+            self.reconstructed = Some(Arc::new(NumeratorInterface::admit(
                 self.expression.clone(),
                 self.interface.clone(),
-            )?);
+            )?));
         }
         Ok(())
     }
@@ -490,6 +498,7 @@ impl NumeratorInterface {
     /// Check the source-artifact boundary without treating syntax or free ports
     /// as proof of the live carrier's contracted-index history. Trusted native
     /// tensor persistence has a separate, complete history format.
+    #[cfg(test)]
     pub(crate) fn export_source(
         tensor: &SymbolicTensor<PartialStructure>,
     ) -> Result<(Atom, Option<Self>), DiagramError> {
@@ -515,7 +524,7 @@ impl NumeratorInterface {
             tensor,
             source
                 .reconstructed
-                .as_ref()
+                .as_deref()
                 .expect("source admission completed"),
         )?;
         Ok(source)
@@ -1766,7 +1775,7 @@ mod tests {
                     let restored = FeynmanDiagram::compose_fragments(
                         sources
                             .iter()
-                            .map(|source| source.reconstructed.as_ref().unwrap()),
+                            .map(|source| source.reconstructed.as_deref().unwrap()),
                     )
                     .unwrap();
                     assert!(
