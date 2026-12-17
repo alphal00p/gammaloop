@@ -861,9 +861,7 @@ fn chainified_slot_function(
     if T.is_scalar_metadata(function.get_symbol()) {
         return Some(None);
     }
-    if !representation.is_self_dual()
-        || [T.chain, T.trace, ETS.metric, ETS.proj].contains(&function.get_symbol())
-    {
+    if !representation.is_self_dual() || !precheck::rule_head(function.get_symbol()) {
         return None;
     }
     let arguments = function.iter().collect::<Vec<_>>();
@@ -1144,6 +1142,7 @@ mod tests {
     use symbolica_utils::AtomPrintExt;
 
     use crate::IndexTooling;
+    use crate::epsilon;
     use crate::representations::{Bispinor, ColorFundamental};
     use crate::shorthands::UndoShorthands;
     use crate::test_support::{TestReps, test_initialize};
@@ -2320,5 +2319,19 @@ mod tests {
                 chain!(a, b, gamma!(&mu), gamma0!()),
             );
         }
+    }
+
+    /// The epsilon pass owns Levi-Civita contractions. A pair sharing Lorentz
+    /// axes stays two whole tensors instead of a Lorentz matrix trace.
+    #[test]
+    fn levi_civita_tensors_are_not_matrix_factors() {
+        let r = test_initialize();
+        let [mu, nu, a, b, c] =
+            [1, 2, 3, 4, 5].map(|index| r.mink4.to_symbolic([Atom::num(index)]));
+        let pair = epsilon::epsilon([&mu, &a, &b, &c]) * epsilon::epsilon([&nu, &a, &b, &c]);
+        assert_eq!(
+            pair.collect_chains(r.mink4.rep.into(), true, true, false),
+            pair
+        );
     }
 }

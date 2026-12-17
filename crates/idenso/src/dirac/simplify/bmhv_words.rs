@@ -8,10 +8,7 @@
 use spenso::{
     network::{library::symbolic::ETS, parsing::ParseState, tags::SPENSO_TAG},
     shadowing,
-    structure::{
-        abstract_index::{AIND_SYMBOLS, AbstractIndex},
-        slot::ParseableAind,
-    },
+    structure::abstract_index::{AIND_SYMBOLS, AbstractIndex},
 };
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
 
@@ -20,7 +17,7 @@ use super::{
     DiracFactor, DiracWord, endpoint_factor, gamma_factor, has_four_dimensional_spin_endpoints,
     has_four_dimensional_trace_rep, is_minkowski_slot,
 };
-use crate::dirac::{AGS, BmhvSpaces, LorentzSpace};
+use crate::dirac::{AGS, BmhvSpaces, LorentzSpace, SplitLabels};
 
 /// One matrix of a word.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,7 +82,7 @@ impl BmhvSpaces {
     pub(crate) fn split_full_word(
         &self,
         node: AtomView<'_>,
-        dummies: &ParseState<AbstractIndex>,
+        labels: &SplitLabels<'_>,
         evaluate_traces: bool,
     ) -> Option<Atom> {
         let AtomView::Fun(function) = node else {
@@ -134,12 +131,12 @@ impl BmhvSpaces {
                 })
                 .collect();
             if let Some(arguments) = arguments
-                && let Some(trace) = self.full_trace(&arguments, dummies)
+                && let Some(trace) = self.full_trace(&arguments, labels)
             {
                 return Some(trace);
             }
         }
-        self.normalize_word(word, &factors, dummies)
+        self.canonical_word(word, &factors, labels)
     }
 
     /// Every Dirac matrix in `4 + dh`, for a gamma matrix outside a word: a full matrix with
@@ -153,7 +150,7 @@ impl BmhvSpaces {
     pub(crate) fn split_full_gamma(
         &self,
         factor: AtomView<'_>,
-        dummies: &ParseState<AbstractIndex>,
+        labels: &SplitLabels<'_>,
     ) -> Option<Atom> {
         let (start, end, argument) = self.full_gamma_parts(factor)?;
         let slot = self.slot_parts(argument).is_some();
@@ -165,12 +162,11 @@ impl BmhvSpaces {
                 .finish()
         };
         let parts = [LorentzSpace::Bar, LorentzSpace::Hat].map(|space| {
-            let sub = || self.slot(space, dummies.fresh_index().to_atom());
             if slot {
-                let sub = sub();
+                let sub = self.slot(space, labels.part(space, argument));
                 Self::embedding(argument.to_owned(), sub.clone()) * gamma(sub)
             } else {
-                self.vector_part(argument, space, sub)
+                self.vector_part(argument, space, || self.slot(space, labels.fresh()))
                     .map_or(Atom::Zero, |(projection, part)| projection * gamma(part))
             }
         });
@@ -217,7 +213,7 @@ impl BmhvSpaces {
     pub(crate) fn full_cycles(
         &self,
         factors: &[AtomView<'_>],
-        dummies: &ParseState<AbstractIndex>,
+        labels: &SplitLabels<'_>,
     ) -> Option<Atom> {
         let gammas: Vec<_> = factors
             .iter()
@@ -275,7 +271,7 @@ impl BmhvSpaces {
                 continue;
             }
             let arguments: Vec<_> = cycle.iter().map(|&at| gammas[at].3).collect();
-            let Some(trace) = self.full_trace(&arguments, dummies) else {
+            let Some(trace) = self.full_trace(&arguments, labels) else {
                 continue;
             };
             for &at in &cycle {
@@ -302,11 +298,7 @@ impl BmhvSpaces {
     /// Π(mu, y) Π(nu, y)`) and as `kbar.pbar + khat.phat` for slashed
     /// vectors, which is what the split word gives term by term. `None` if a
     /// slot occurs more than twice.
-    fn full_trace(
-        &self,
-        arguments: &[AtomView<'_>],
-        dummies: &ParseState<AbstractIndex>,
-    ) -> Option<Atom> {
+    fn full_trace(&self, arguments: &[AtomView<'_>], labels: &SplitLabels<'_>) -> Option<Atom> {
         if arguments.iter().any(|argument| {
             arguments.iter().filter(|other| *other == argument).count() > 2
                 && self.slot_parts(*argument).is_some()
@@ -331,7 +323,11 @@ impl BmhvSpaces {
             }
             Some(Atom::add_many([LorentzSpace::Bar, LorentzSpace::Hat].map(
                 |space| {
-                    let sub = self.slot(space, dummies.fresh_index().to_atom());
+                    let slots = [left, right]
+                        .into_iter()
+                        .filter(|argument| self.slot_parts(*argument).is_some())
+                        .collect::<Vec<_>>();
+                    let sub = self.slot(space, labels.joining(space, &slots));
                     let (Some((left_embedding, left)), Some((right_embedding, right))) =
                         (part(space, left, &sub), part(space, right, &sub))
                     else {
@@ -362,12 +358,23 @@ impl BmhvSpaces {
     /// Rewrite a word into its canonical BMHV form, or `None` if the word does
     /// not need the scheme, contains a factor the scheme does not know (charge
     /// conjugation, transposed matrices, matrices of an unrelated dimension),
-    /// or is already canonical.
+    /// or is already canonical. Every split takes a private label: the
+    /// scheduler's word carries no free interface of its own.
     pub(super) fn normalize_word(
         &self,
         word: DiracWord<'_>,
         factors: &[AtomView<'_>],
         dummies: &ParseState<AbstractIndex>,
+    ) -> Option<Atom> {
+        self.canonical_word(word, factors, &SplitLabels::private(dummies))
+    }
+
+    /// [`Self::normalize_word`] with the split labels of the enclosing scope.
+    fn canonical_word(
+        &self,
+        word: DiracWord<'_>,
+        factors: &[AtomView<'_>],
+        labels: &SplitLabels<'_>,
     ) -> Option<Atom> {
         let four_dimensional_spin = match word {
             DiracWord::Chain(start, end) => has_four_dimensional_spin_endpoints(start, end),
@@ -432,7 +439,7 @@ impl BmhvSpaces {
         let mut changed = distributed;
         let mut result = Atom::Zero;
         for term in terms {
-            for split in self.split_full(term, dummies, &mut changed) {
+            for split in self.split_full(term, labels, &mut changed) {
                 let Some(ordered) = Self::order(split, &mut changed) else {
                     changed = true;
                     continue;
@@ -534,12 +541,7 @@ impl BmhvSpaces {
     }
 
     /// Step 1: split every full letter into its barred and hatted parts.
-    fn split_full(
-        &self,
-        term: Term,
-        dummies: &ParseState<AbstractIndex>,
-        changed: &mut bool,
-    ) -> Vec<Term> {
+    fn split_full(&self, term: Term, labels: &SplitLabels<'_>, changed: &mut bool) -> Vec<Term> {
         let Some(position) = term
             .letters
             .iter()
@@ -553,17 +555,17 @@ impl BmhvSpaces {
         };
         let argument = argument.clone();
         let parts = [LorentzSpace::Bar, LorentzSpace::Hat].map(|space| {
-            let fresh_slot = || self.slot(space, dummies.fresh_index().to_atom());
+            let fresh_slot = || self.slot(space, labels.fresh());
             let mut letters = term.letters.clone();
             let mut tensors = term.tensors.clone();
             if self.slot_parts(argument.as_view()).is_some() {
-                let sub = fresh_slot();
                 let partner = letters.iter().enumerate().position(|(other, letter)| {
                     other != position && letter.slot() == Some(&argument)
                 });
                 if let Some(partner) = partner {
                     // Both ends move into the same subspace. Their former
                     // label may already bind an independent subspace pair.
+                    let sub = fresh_slot();
                     for at in [position, partner] {
                         letters[at] = Letter::Gamma {
                             space,
@@ -571,7 +573,9 @@ impl BmhvSpaces {
                         };
                     }
                 } else {
-                    // A free index: through the embedding tensor.
+                    // An index open in the word: through the embedding
+                    // tensor, with the shared label of a free index.
+                    let sub = self.slot(space, labels.part(space, argument.as_view()));
                     tensors *= Self::embedding(argument.clone(), sub.clone());
                     letters[position] = Letter::Gamma {
                         space,
@@ -593,7 +597,7 @@ impl BmhvSpaces {
         parts
             .into_iter()
             .flatten()
-            .flat_map(|part| self.split_full(part, dummies, changed))
+            .flat_map(|part| self.split_full(part, labels, changed))
             .collect()
     }
 

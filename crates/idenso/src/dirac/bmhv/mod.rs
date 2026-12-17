@@ -7,6 +7,7 @@ mod embedding;
 
 use self::embedding::MomentumEmbedding;
 use crate::tensor::composition::ExplicitIndexOccurrences;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use spenso::{
@@ -35,6 +36,86 @@ struct TensorRules {
     evaluate_traces: bool,
     epsilon_project: bool,
     epsilon_norm: Option<EpsilonConvention>,
+}
+
+/// A subspace and the positions of the one or two free slots its label joins.
+type SharedLabelKey = (LorentzSpace, usize, Option<usize>);
+
+/// Subspace labels for the splits of full Minkowski indices in one
+/// contraction scope.
+///
+/// Every label is a fresh dummy of the scope, so no label meets a free or
+/// summed index of the input. A free full index occurs at most once in every
+/// summand, so all its splits into one subspace share one label across words
+/// and summands: additive splits that reduce to one structure then merge or
+/// cancel. The pairing of two free indices in a trace shares its label in the
+/// same way. Any other split, and every split in a nested scope (a power or a
+/// function argument), takes a private label.
+pub(crate) struct SplitLabels<'a> {
+    dummies: &'a ParseState<AbstractIndex>,
+    /// The free full slots of the scope; empty in a nested scope.
+    free: &'a [Atom],
+    shared: RefCell<HashMap<SharedLabelKey, AbstractIndex>>,
+}
+
+impl<'a> SplitLabels<'a> {
+    pub(crate) fn new(dummies: &'a ParseState<AbstractIndex>, free: &'a [Atom]) -> Self {
+        Self {
+            dummies,
+            free,
+            shared: RefCell::default(),
+        }
+    }
+
+    /// Private labels only, for a scope without known free indices.
+    pub(crate) fn private(dummies: &'a ParseState<AbstractIndex>) -> Self {
+        Self::new(dummies, &[])
+    }
+
+    /// The labels of a nested contraction scope, from the same dummies.
+    pub(crate) fn scoped(&self) -> SplitLabels<'a> {
+        Self::private(self.dummies)
+    }
+
+    pub(crate) fn fresh_index(&self) -> AbstractIndex {
+        self.dummies.fresh_index()
+    }
+
+    /// A private label.
+    pub(crate) fn fresh(&self) -> Atom {
+        self.fresh_index().to_atom()
+    }
+
+    /// The label of the `space` part of the full slot `full`.
+    pub(crate) fn part(&self, space: LorentzSpace, full: AtomView<'_>) -> Atom {
+        self.joining(space, &[full])
+    }
+
+    /// The label of the `space` subspace that joins the explicit `slots`: shared
+    /// when they are one free slot or two different free slots, private otherwise.
+    pub(crate) fn joining(&self, space: LorentzSpace, slots: &[AtomView<'_>]) -> Atom {
+        let Some(key) = self.shared_key(space, slots) else {
+            return self.fresh();
+        };
+        self.shared
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| self.dummies.fresh_index())
+            .to_atom()
+    }
+
+    fn shared_key(&self, space: LorentzSpace, slots: &[AtomView<'_>]) -> Option<SharedLabelKey> {
+        let position =
+            |slot: AtomView<'_>| self.free.iter().position(|free| free.as_view() == slot);
+        match *slots {
+            [slot] => Some((space, position(slot)?, None)),
+            [left, right] => {
+                let (left, right) = (position(left)?, position(right)?);
+                (left != right).then(|| (space, left.min(right), Some(left.max(right))))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// The Lorentz subspace of a Minkowski slot in the BMHV scheme.
@@ -604,8 +685,31 @@ impl BmhvSpaces {
             epsilon_norm: settings.epsilon.then_some(settings.epsilon_convention),
         };
         let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
-        let next = self.tensor_rule_pass(tensor.expression.as_view(), &dummies, rules);
+        let free = self.free_full_slots(tensor);
+        let labels = SplitLabels::new(&dummies, &free);
+        let next = self.tensor_rule_pass(tensor.expression.as_view(), &labels, rules);
         tensor.with_identity_result(next, None)
+    }
+
+    /// The free full Minkowski slots of the interface of `tensor`. Each one
+    /// occurs at most once in every summand.
+    fn free_full_slots(&self, tensor: &SymbolicTensor<PartialStructure>) -> Vec<Atom> {
+        tensor
+            .structure
+            .logical_slots()
+            .into_iter()
+            .filter_map(|slot| {
+                let PartialIndex::Explicit(index) = slot.aind else {
+                    return None;
+                };
+                let atom = slot.rep().slot::<AbstractIndex, _>(index).to_atom();
+                matches!(
+                    self.slot_parts(atom.as_view()),
+                    Some((Some(LorentzSpace::Full), _))
+                )
+                .then_some(atom)
+            })
+            .collect()
     }
 
     /// Apply the tensor-level rules to a fixed point of their own.
@@ -615,9 +719,11 @@ impl BmhvSpaces {
         rules: TensorRules,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
         let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
+        let free = self.free_full_slots(tensor);
+        let labels = SplitLabels::new(&dummies, &free);
         let mut expression = tensor.expression.clone();
         loop {
-            let next = self.tensor_rule_pass(expression.as_view(), &dummies, rules);
+            let next = self.tensor_rule_pass(expression.as_view(), &labels, rules);
             if next == expression {
                 break;
             }
@@ -628,63 +734,75 @@ impl BmhvSpaces {
     }
 
     /// One pass of the tensor-level rules over every product of `expression`.
+    /// A function argument or a power is a contraction scope of its own, whose
+    /// splits take private labels.
     fn tensor_rule_pass(
         &self,
         expression: AtomView<'_>,
-        dummies: &ParseState<AbstractIndex>,
+        labels: &SplitLabels<'_>,
         rules: TensorRules,
     ) -> Atom {
-        expression.replace_map(|node, _, out| match node {
-            AtomView::Pow(power) => {
-                let (base, exponent) = power.get_base_exp();
-                if let Some((_, full, sub)) = self.embedding_parts(base)
-                    && let Ok(multiplicity @ (-2 | 2)) = i64::try_from(exponent)
-                    && self.slot_parts(full).is_some()
-                {
-                    // An embedding contracted with itself over both ports.
-                    **out = ETS.metric_literal(sub, sub).pow(multiplicity / 2);
-                } else if let Some(convention) = rules.epsilon_norm
-                    && let Some(inverse) =
-                        EpsilonSimplifierPass::inverse_squared_norm(base, exponent, convention)
-                {
-                    **out = inverse;
-                } else {
-                    // Visiting a power's base just once would otherwise reuse
-                    // the same generated projector indices in every copy.
-                    let rewritten = self.tensor_rule_pass(base, dummies, rules);
-                    let exponent = self.tensor_rule_pass(exponent, dummies, rules);
-                    **out = if rewritten.as_view() == base {
-                        rewritten.pow(exponent)
+        expression.replace_map(|node, context, out| {
+            let nested;
+            let labels = if context.function_level == 0 {
+                labels
+            } else {
+                nested = labels.scoped();
+                &nested
+            };
+            match node {
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    if let Some((_, full, sub)) = self.embedding_parts(base)
+                        && let Ok(multiplicity @ (-2 | 2)) = i64::try_from(exponent)
+                        && self.slot_parts(full).is_some()
+                    {
+                        // An embedding contracted with itself over both ports.
+                        **out = ETS.metric_literal(sub, sub).pow(multiplicity / 2);
+                    } else if let Some(convention) = rules.epsilon_norm
+                        && let Some(inverse) =
+                            EpsilonSimplifierPass::inverse_squared_norm(base, exponent, convention)
+                    {
+                        **out = inverse;
                     } else {
-                        ExplicitIndexOccurrences::rewritten_power(
-                            base,
-                            rewritten,
-                            exponent.as_view(),
-                            &mut || dummies.fresh_index(),
-                        )
-                        // Powers inside scalar metadata can be outside Idenso's
-                        // tensor language. Retain the original data in that case.
-                        .unwrap_or_else(|_| node.to_owned())
-                    };
+                        // Visiting a power's base just once would otherwise reuse
+                        // the same generated projector indices in every copy.
+                        let scoped = labels.scoped();
+                        let rewritten = self.tensor_rule_pass(base, &scoped, rules);
+                        let exponent = self.tensor_rule_pass(exponent, &scoped, rules);
+                        **out = if rewritten.as_view() == base {
+                            rewritten.pow(exponent)
+                        } else {
+                            ExplicitIndexOccurrences::rewritten_power(
+                                base,
+                                rewritten,
+                                exponent.as_view(),
+                                &mut || labels.fresh_index(),
+                            )
+                            // Powers inside scalar metadata can be outside Idenso's
+                            // tensor language. Retain the original data in that case.
+                            .unwrap_or_else(|_| node.to_owned())
+                        };
+                    }
                 }
-            }
-            AtomView::Mul(product) => {
-                let factors = product.iter().collect::<Vec<_>>();
-                if let Some(rewritten) = self.rewrite_factors(&factors, dummies, rules) {
-                    **out = rewritten;
+                AtomView::Mul(product) => {
+                    let factors = product.iter().collect::<Vec<_>>();
+                    if let Some(rewritten) = self.rewrite_factors(&factors, labels, rules) {
+                        **out = rewritten;
+                    }
                 }
-            }
-            AtomView::Fun(_) => {
-                if let Some(rewritten) = rules
-                    .reduce_gammas
-                    .then(|| self.split_full_word(node, dummies, rules.evaluate_traces))
-                    .flatten()
-                    .or_else(|| self.rewrite_factors(&[node], dummies, rules))
-                {
-                    **out = rewritten;
+                AtomView::Fun(_) => {
+                    if let Some(rewritten) = rules
+                        .reduce_gammas
+                        .then(|| self.split_full_word(node, labels, rules.evaluate_traces))
+                        .flatten()
+                        .or_else(|| self.rewrite_factors(&[node], labels, rules))
+                    {
+                        **out = rewritten;
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         })
     }
 
@@ -692,19 +810,19 @@ impl BmhvSpaces {
     fn rewrite_factors(
         &self,
         factors: &[AtomView<'_>],
-        dummies: &ParseState<AbstractIndex>,
+        labels: &SplitLabels<'_>,
         rules: TensorRules,
     ) -> Option<Atom> {
         let evaluate_traces = rules.evaluate_traces;
         // Closed cycles of separate full matrices (kernel in `4 + dh`), before the
         // single-factor split below would cut them into `2^n` terms.
-        if evaluate_traces && let Some(rewritten) = self.full_cycles(factors, dummies) {
+        if evaluate_traces && let Some(rewritten) = self.full_cycles(factors, labels) {
             return Some(rewritten);
         }
         // Single-factor rules: the Levi-Civita tensor on the barred subspace and
         // embeddings of compact vectors.
         for (position, factor) in factors.iter().enumerate() {
-            if let Some(rewritten) = self.rewrite_single_factor(*factor, dummies, rules) {
+            if let Some(rewritten) = self.rewrite_single_factor(*factor, labels, rules) {
                 return Some(Self::replace_factors(factors, &[position], rewritten));
             }
         }
@@ -827,11 +945,11 @@ impl BmhvSpaces {
     fn rewrite_single_factor(
         &self,
         factor: AtomView<'_>,
-        dummies: &ParseState<AbstractIndex>,
+        labels: &SplitLabels<'_>,
         rules: TensorRules,
     ) -> Option<Atom> {
         if rules.evaluate_traces
-            && let Some(split) = self.split_full_gamma(factor, dummies)
+            && let Some(split) = self.split_full_gamma(factor, labels)
         {
             return Some(split);
         }
@@ -854,7 +972,7 @@ impl BmhvSpaces {
                 match space {
                     Some(LorentzSpace::Hat) => return Some(Atom::Zero),
                     Some(LorentzSpace::Full) => {
-                        let x = dummies.fresh_index().to_atom();
+                        let x = labels.part(LorentzSpace::Bar, argument);
                         embeddings *= Self::embedding(
                             self.slot(LorentzSpace::Full, index.to_owned()),
                             self.slot(LorentzSpace::Bar, x.clone()),
@@ -871,7 +989,7 @@ impl BmhvSpaces {
                     LorentzSpace::Full => {
                         let Some((projection, part)) =
                             self.vector_part(argument, LorentzSpace::Bar, || {
-                                self.slot(LorentzSpace::Bar, dummies.fresh_index().to_atom())
+                                self.slot(LorentzSpace::Bar, labels.fresh())
                             })
                         else {
                             return Some(Atom::Zero);

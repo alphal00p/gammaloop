@@ -20,6 +20,7 @@ use super::{
     ExplicitIndexOccurrences, MatrixChannel, PortPair, SymbolicTensor, TensorCompositionError,
     port_atom,
 };
+use crate::tensor::TensorProofs;
 use crate::tensor::inference::{InterfaceInference, TensorInterface};
 
 impl SymbolicTensor<PartialStructure> {
@@ -73,12 +74,12 @@ impl SymbolicTensor<PartialStructure> {
         let slots = value.structure.logical_slots();
         let input = slots[channel.input];
         let output = slots[channel.output];
-        let (coefficient, payload) = value.chain_parts(channel)?;
-        let projected = projector.apply(payload);
-        let expression = if value.is_zero() || coefficient.is_zero() || projected.is_zero() {
+        let parts = value.chain_parts(channel)?;
+        let projected = projector.apply(parts.factors);
+        let expression = if value.is_zero() || parts.coefficient.is_zero() || projected.is_zero() {
             Atom::Zero
         } else {
-            coefficient * SPENSO_TAG.chain(port_atom(input), port_atom(output), [projected])
+            parts.coefficient * SPENSO_TAG.chain(port_atom(input), port_atom(output), [projected])
         };
         // Composition may have materialized anonymous ports into explicit
         // contractions. Their history belongs to the composed carrier, even
@@ -91,10 +92,15 @@ impl SymbolicTensor<PartialStructure> {
                 .get()
                 .expect("published index history"),
         );
-        let value =
-            Self::from_validated_parts(expression, value.structure, occurrences).finish_parts()?;
-        let value =
-            value.validate_rewrite("project_factors", &factors.iter().collect::<Vec<_>>())?;
+        // The composed carrier owns the raw ports of the leaves that
+        // composition rewrote into chain placeholders.
+        let mut projected = Self::from_validated_parts(expression, value.structure, occurrences);
+        projected
+            .proofs
+            .inherit_interfaces([&parts.templates, &value.proofs]);
+        let value = projected
+            .finish_parts()?
+            .validate_rewrite("project_factors", &factors.iter().collect::<Vec<_>>())?;
         let channel = channel.remap_output(input, output, &value.structure)?;
         Ok((value, channel))
     }
@@ -209,11 +215,15 @@ impl SymbolicTensor<PartialStructure> {
                 output: channel.output,
             });
         }
-        let expression = if self.expression.as_view().is_zero() {
-            Atom::Zero
+        let (expression, templates) = if self.expression.as_view().is_zero() {
+            (Atom::Zero, TensorProofs::default())
         } else {
-            let (coefficient, factors) = self.chain_parts(channel)?;
-            coefficient * SPENSO_TAG.chain(port_atom(input), port_atom(output), factors)
+            let parts = self.chain_parts(channel)?;
+            (
+                parts.coefficient
+                    * SPENSO_TAG.chain(port_atom(input), port_atom(output), parts.factors),
+                parts.templates,
+            )
         };
         let structure = Self::composite_interface(
             [input, output].into_iter().chain(
@@ -227,7 +237,7 @@ impl SymbolicTensor<PartialStructure> {
             ),
         );
         self.explicit_index_occurrences()?;
-        Self::from_validated_parts(
+        let mut value = Self::from_validated_parts(
             expression,
             structure,
             Arc::clone(
@@ -236,9 +246,11 @@ impl SymbolicTensor<PartialStructure> {
                     .get()
                     .expect("published index history"),
             ),
-        )
-        .finish_parts()?
-        .validate_rewrite("chain_form", &[self])
+        );
+        value.proofs.inherit_interfaces([&templates, &self.proofs]);
+        value
+            .finish_parts()?
+            .validate_rewrite("chain_form", &[self])
     }
 
     /// Build an ordered chain with explicit input and output slots.

@@ -412,6 +412,7 @@ pub fn id_atom(i: impl Into<Atom>, j: impl Into<Atom>) -> Atom {
 mod bmhv;
 mod macros;
 mod simplify;
+pub(crate) use bmhv::SplitLabels;
 pub use bmhv::{BmhvError, BmhvSpaces, LorentzSpace};
 pub(crate) use simplify::DiracSimplifier;
 pub use simplify::{

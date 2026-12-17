@@ -5,13 +5,17 @@ use crate::dirac::{GammaScheme, GammaSimplifySettings};
 use crate::epsilon;
 use crate::representations::Bispinor;
 use crate::tensor::AlgebraSettings;
+use crate::tensor::composition::MatrixChannel;
 use crate::test_support;
 use crate::test_support::SlicedReps;
 use crate::{bis, gamma, gamma0, gamma5};
 use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
+use spenso::shadowing::FactorProjector;
 use spenso::structure::abstract_index::AIND_SYMBOLS;
+use spenso::structure::partial::PartialStructureExt;
 use spenso::structure::representation::Representation;
+use spenso::structure::slot::IsAbstractSlot;
 use spenso::{chain, trace};
 use std::collections::HashMap;
 use symbolica::atom::{AtomCore, FunctionBuilder, Symbol};
@@ -264,4 +268,143 @@ fn gamma0_takes_the_physical_space_of_its_word() {
     let [.., c] = slots(native);
     let mixed = word(&[a, b, c]);
     assert_eq!(reduce(mixed.clone()), mixed);
+}
+
+fn larin_settings(epsilon: bool) -> AlgebraSettings {
+    AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Larin)),
+        epsilon,
+        ..Default::default()
+    }
+}
+
+/// Composition writes each insertion's spinor ports as chain placeholders.
+/// Lowering one insertion rebuilds the word around its untouched partner,
+/// whose boundary must survive from the composed tensor itself.
+#[test]
+fn composed_insertions_keep_their_boundaries_through_partial_lowering() {
+    test_support::test_initialize();
+    let dim = name("D").into();
+    let d = Atom::var(name("D"));
+    let norm = &d * (&d - 1) * (&d - 2) * (&d - 3);
+    let spin = Bispinor {}.new_rep(4).to_lib();
+    let pseudoscalar = Larin::pseudoscalar(dim).unwrap();
+    let current = Larin::axial_current(dim)
+        .unwrap()
+        .reindex_interface_ports(&HashMap::from([(2, AbstractIndex::from(name("mu")))]))
+        .unwrap();
+    let gamma = |label: &str| {
+        SymbolicTensor::from_signature(&dirac::gamma_matrix_structure(AGS.gamma, dim))
+            .unwrap()
+            .reindex_interface_ports(&HashMap::from([(2, AbstractIndex::from(name(label)))]))
+            .unwrap()
+    };
+    let cases = [
+        (vec![pseudoscalar.clone(), pseudoscalar.clone()], &norm / 6),
+        (vec![current.clone(), current], -&norm * 2 / 3),
+        (
+            vec![pseudoscalar.clone(), gamma("a"), pseudoscalar, gamma("a")],
+            (&d - 8) * &norm / 6,
+        ),
+    ];
+    for (factors, expected) in cases {
+        let trace = SymbolicTensor::trace(spin, &factors).unwrap();
+        let reduced = trace.simplify_algebra(&larin_settings(true)).unwrap();
+        assert_eq!((reduced.into_expression() - expected).expand(), Atom::Zero);
+    }
+}
+
+/// tr(γ5 γμ γ5 γν) = gμν (d - 8)(d - 1)(d - 2)(d - 3) / 6. Without epsilon
+/// contraction the two four-forms stay whole tensors rather than becoming
+/// Lorentz matrices, and contracting them afterwards gives the same value.
+#[test]
+fn free_index_axial_trace_agrees_with_and_without_epsilon_contraction() {
+    test_support::test_initialize();
+    let trace = trace!(bis!(4); [gamma5!(), gamma!(slot("mu")), gamma5!(), gamma!(slot("nu"))]);
+    let source = SymbolicTensor::infer(trace).unwrap();
+    let d = Atom::var(name("D"));
+    let expected =
+        function!(ETS.metric, slot("mu"), slot("nu")) * (&d - 8) * (&d - 1) * (&d - 2) * (&d - 3)
+            / 6;
+    let contracted = source.simplify_algebra(&larin_settings(true)).unwrap();
+    assert_eq!((contracted.expression() - &expected).expand(), Atom::Zero);
+    let open = source.simplify_algebra(&larin_settings(false)).unwrap();
+    assert!(open.expression().contains_symbol(*epsilon::EPSILON_SYMBOL));
+    assert!(!open.expression().contains_symbol(SPENSO_TAG.trace));
+    let closed = open.simplify_algebra(&larin_settings(true)).unwrap();
+    assert_eq!((closed.into_expression() - expected).expand(), Atom::Zero);
+}
+
+/// The normalisation `D (D - 1) (D - 2) (D - 3)` of Larin traces.
+fn larin_norm() -> Atom {
+    let d = Atom::var(name("D"));
+    &d * (&d - 1) * (&d - 2) * (&d - 3)
+}
+
+/// Close the two unresolved Lorentz spectators of `value` into one contraction.
+fn close_lorentz_spectators(
+    value: &SymbolicTensor<PartialStructure>,
+) -> SymbolicTensor<PartialStructure> {
+    let lorentz = Minkowski {}.new_rep(name("D")).to_lib();
+    let positions = value
+        .structure()
+        .logical_slots()
+        .into_iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.rep() == lorentz)
+        .map(|(position, _)| position)
+        .collect::<Vec<_>>();
+    let [input, output] = positions[..] else {
+        panic!("two Lorentz spectators: {positions:?}");
+    };
+    value.trace_ports(MatrixChannel { input, output }).unwrap()
+}
+
+/// A projected group of a composed Larin word keeps the raw ports that
+/// composition took from its leaves, so lowering one insertion still finds
+/// the boundary of its untouched partner.
+#[test]
+fn projected_insertions_keep_their_boundaries_through_partial_lowering() {
+    test_support::test_initialize();
+    let dim = name("D").into();
+    let pseudoscalar = Larin::pseudoscalar(dim).unwrap();
+    let current = Larin::axial_current(dim)
+        .unwrap()
+        .reindex_interface_ports(&HashMap::from([(2, AbstractIndex::from(name("mu")))]))
+        .unwrap();
+    let cases = [
+        (vec![pseudoscalar.clone(), pseudoscalar], larin_norm() / 6),
+        (vec![current.clone(), current], -larin_norm() * 2 / 3),
+    ];
+    for (factors, expected) in cases {
+        let (group, channel) =
+            SymbolicTensor::project_factors(&factors, FactorProjector::Symmetric).unwrap();
+        let trace = group
+            .trace_ports(channel)
+            .unwrap()
+            .expand_projectors()
+            .unwrap();
+        let reduced = trace.simplify_algebra(&larin_settings(true)).unwrap();
+        assert_eq!((reduced.into_expression() - expected).expand(), Atom::Zero);
+    }
+}
+
+/// Closing the unresolved Lorentz spectators of composed axial currents
+/// rewrites their leaves in place. The closed word, as a trace or as an open
+/// chain traced afterwards, still lowers to `tr(J^x J_x)`.
+#[test]
+fn closed_axial_spectators_lower_like_named_currents() {
+    test_support::test_initialize();
+    let spin = Bispinor {}.new_rep(4).to_lib();
+    let current = Larin::axial_current(name("D").into()).unwrap();
+    let channel = current.matrix_channel().unwrap();
+    let chain = current.compose(&current, channel, channel).unwrap();
+    let chain = close_lorentz_spectators(&chain).trace_unique().unwrap();
+    let trace = SymbolicTensor::trace(spin, &[current.clone(), current]).unwrap();
+    let trace = close_lorentz_spectators(&trace);
+    let expected = -larin_norm() * 2 / 3;
+    for closed in [chain, trace] {
+        let reduced = closed.simplify_algebra(&larin_settings(true)).unwrap();
+        assert_eq!((reduced.into_expression() - &expected).expand(), Atom::Zero);
+    }
 }

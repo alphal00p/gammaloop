@@ -656,6 +656,7 @@ def _(
     gamma4,
     gamma_d,
     mink4,
+    scheme_options,
     spin,
     AUTO,
 ):
@@ -693,6 +694,16 @@ def _(
     _larin_factor = (d - 1) * (d - 2) * (d - 3) * (d - 8) / 6
     assert _difference(_two["larin"], _larin_factor * _metric_d) == 0
     assert _larin_factor.replace(d, 4).expand() == -4
+    # Without epsilon identities the two four-forms stay whole tensors, and
+    # contracting them afterwards gives the same factor.
+    _larin_unpaired = benchmarks["two_gamma5_trace_d"].simplify_algebra(
+        **scheme_options("larin")
+    )
+    assert "spenso::epsilon" in _larin_unpaired.to_expression().format_plain()
+    _larin_paired = _larin_unpaired.simplify_algebra(
+        **scheme_options("larin", epsilon=True)
+    )
+    assert _difference(_larin_paired, _larin_factor * _metric_d) == 0
     _larin_open = _open["larin"].to_expression().format_plain()
     assert _larin_open.count("spenso::epsilon") == 2
     assert "spenso::gamma5" not in _larin_open

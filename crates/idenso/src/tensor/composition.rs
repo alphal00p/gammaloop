@@ -5914,14 +5914,6 @@ fn rewrite_ports_inner<'a>(
     }
 }
 
-pub(crate) fn rewrite_interface_ports(
-    value: &SymbolicTensor<PartialStructure>,
-    replacements: &HashMap<usize, Atom>,
-    indices: Option<&ParseState<AbstractIndex>>,
-) -> Result<Atom, TensorCompositionError> {
-    rewrite_interface_parts(value, replacements, indices).map(|(expression, _)| expression)
-}
-
 pub(crate) fn rewrite_interface_parts(
     value: &SymbolicTensor<PartialStructure>,
     replacements: &HashMap<usize, Atom>,
@@ -6117,15 +6109,27 @@ pub fn port_atom(slot: PartialSlot) -> Atom {
     }
 }
 
+/// The matrix factor of one channel, with its endpoints written as chain
+/// placeholders, and the raw ports of the rewritten leaves.
 fn channel_factor(
     value: &SymbolicTensor<PartialStructure>,
     channel: MatrixChannel,
-) -> Result<Atom, TensorCompositionError> {
+) -> Result<(Atom, TensorProofs), TensorCompositionError> {
     let replacements = HashMap::from([
         (channel.input, Atom::var(SPENSO_TAG.chain_in)),
         (channel.output, Atom::var(SPENSO_TAG.chain_out)),
     ]);
-    rewrite_interface_ports(value, &replacements, None)
+    rewrite_interface_parts(value, &replacements, None)
+}
+
+/// One matrix channel as an ordered chain payload.
+struct ChainParts {
+    coefficient: Atom,
+    factors: Vec<Atom>,
+    /// Raw ports of the factors whose channel ports became chain placeholders.
+    /// A placeholder is not a slot, so without them a later rewrite of the
+    /// enclosing word cannot recover the boundary of an untouched factor.
+    templates: TensorProofs,
 }
 
 #[derive(Clone, Debug)]
@@ -6724,6 +6728,16 @@ impl SymbolicTensor<PartialStructure> {
         &self,
         replacements: &HashMap<usize, AbstractIndex>,
     ) -> Result<Atom, TensorCompositionError> {
+        self.materialize_interface_parts(replacements)
+            .map(|(expression, _)| expression)
+    }
+
+    /// [`Self::materialize_interface_ports`] with the raw ports of the leaves
+    /// it rewrote, which a tensor built from the result inherits.
+    fn materialize_interface_parts(
+        &self,
+        replacements: &HashMap<usize, AbstractIndex>,
+    ) -> Result<(Atom, TensorProofs), TensorCompositionError> {
         let slots = self.structure.logical_slots();
         if self.borrowed_parts().product_is_normalized()
             && replacements.iter().all(|(&position, &index)| {
@@ -6732,7 +6746,7 @@ impl SymbolicTensor<PartialStructure> {
                     .is_some_and(|slot| slot.aind == PartialIndex::Explicit(index))
             })
         {
-            return Ok(self.expression.clone());
+            return Ok((self.expression.clone(), self.proofs.clone()));
         }
         let replacements = replacements
             .iter()
@@ -6751,9 +6765,9 @@ impl SymbolicTensor<PartialStructure> {
                 Ok((position, atom))
             })
             .collect::<Result<HashMap<_, _>, TensorCompositionError>>()?;
-        let atom = rewrite_interface_ports(self, &replacements, None)?;
+        let (atom, rewritten) = rewrite_interface_parts(self, &replacements, None)?;
         validate_explicit_index_occurrences(&atom)?;
-        Ok(atom)
+        Ok((atom, rewritten))
     }
 
     /// Replace selected public ports by explicit graph indices.
@@ -7177,7 +7191,11 @@ impl SymbolicTensor<PartialStructure> {
         &self,
         channel: MatrixChannel,
     ) -> Result<Vec<Atom>, TensorCompositionError> {
-        let (coefficient, mut factors) = self.chain_parts(channel)?;
+        let ChainParts {
+            coefficient,
+            mut factors,
+            ..
+        } = self.chain_parts(channel)?;
         if coefficient != Atom::num(1) {
             if let Some(first) = factors.first_mut() {
                 *first *= coefficient;
@@ -7188,10 +7206,7 @@ impl SymbolicTensor<PartialStructure> {
         Ok(factors)
     }
 
-    fn chain_parts(
-        &self,
-        channel: MatrixChannel,
-    ) -> Result<(Atom, Vec<Atom>), TensorCompositionError> {
+    fn chain_parts(&self, channel: MatrixChannel) -> Result<ChainParts, TensorCompositionError> {
         if !self.structure.has_unresolved_ports() {
             self.explicit_index_occurrences()
                 .map_err(TensorCompositionError::from)?;
@@ -7212,12 +7227,22 @@ impl SymbolicTensor<PartialStructure> {
                 .skip(2)
                 .map(|factor| factor.to_owned())
                 .collect::<Vec<_>>();
-            return Ok((coefficient, factors));
+            // The existing factors keep the facts of this source.
+            return Ok(ChainParts {
+                coefficient,
+                factors,
+                templates: TensorProofs::default(),
+            });
         }
         if contains_chain_like(self.expression.as_view()) {
             return Err(TensorCompositionError::NestedChainLike);
         }
-        Ok((Atom::num(1), vec![channel_factor(self, channel)?]))
+        let (factor, templates) = channel_factor(self, channel)?;
+        Ok(ChainParts {
+            coefficient: Atom::num(1),
+            factors: vec![factor],
+            templates,
+        })
     }
 
     /// Join the selected output and input channels, retaining uncontracted spectator ports.
@@ -7414,16 +7439,25 @@ impl SymbolicTensor<PartialStructure> {
             return value.validate_rewrite("compose", &[self, right]);
         }
 
-        let (coefficient, factors) = self.chain_parts(left_channel)?;
-        let (right_coefficient, right_factors) = right.chain_parts(right_channel)?;
-        let atom = coefficient
-            * right_coefficient
+        let left_parts = self.chain_parts(left_channel)?;
+        let right_parts = right.chain_parts(right_channel)?;
+        let atom = left_parts.coefficient
+            * right_parts.coefficient
             * SPENSO_TAG.chain(
                 port_atom(left_input),
                 port_atom(right_output),
-                factors.into_iter().chain(right_factors),
+                left_parts.factors.into_iter().chain(right_parts.factors),
             );
-        let value = SymbolicTensor::from_validated_parts(atom, interface, Arc::new(occurrences));
+        let mut value =
+            SymbolicTensor::from_validated_parts(atom, interface, Arc::new(occurrences));
+        // A source that is already a chain keeps the raw ports of its leaves in
+        // its own proofs, which finishing and closing the result consult.
+        value.proofs.inherit_interfaces([
+            &left_parts.templates,
+            &right_parts.templates,
+            &self.proofs,
+            &right.proofs,
+        ]);
         let value =
             if !self.structure.has_unresolved_ports() && !right.structure.has_unresolved_ports() {
                 value
@@ -7805,7 +7839,7 @@ impl SymbolicTensor<PartialStructure> {
             // The root shorthand already owns the global `in`/`out` placeholders.
             // Close a spectator pair in place instead of adding a second consumer.
             let index = shared.unwrap_or_else(|| Self::reserved_dummies([self]).fresh_index());
-            let atom = self.materialize_interface_ports(&HashMap::from([
+            let (atom, rewritten) = self.materialize_interface_parts(&HashMap::from([
                 (channel.input, index),
                 (channel.output, index),
             ]))?;
@@ -7814,10 +7848,12 @@ impl SymbolicTensor<PartialStructure> {
             } else {
                 interface_in_atom_order(&atom, &interface)?
             };
-            let value =
-                SymbolicTensor::from_validated_parts(atom, interface, Arc::new(occurrences))
-                    .finish_parts()?;
-            return value.validate_rewrite("trace_ports", &[self]);
+            let mut value =
+                SymbolicTensor::from_validated_parts(atom, interface, Arc::new(occurrences));
+            value.proofs.inherit_interfaces([&rewritten, &self.proofs]);
+            return value
+                .finish_parts()?
+                .validate_rewrite("trace_ports", &[self]);
         }
         if contains_chain_like(self.expression.as_view())
             && !root_chain_channel_is_live(self, channel)
@@ -7825,14 +7861,16 @@ impl SymbolicTensor<PartialStructure> {
             return Err(TensorCompositionError::NestedChainLike);
         }
 
-        let (coefficient, factors) = self.chain_parts(channel)?;
-        let atom = coefficient * shadowing::trace(input.rep().to_symbolic([]), factors);
+        let parts = self.chain_parts(channel)?;
+        let atom = parts.coefficient * shadowing::trace(input.rep().to_symbolic([]), parts.factors);
         let interface = if !interface.has_unresolved_ports() {
             interface
         } else {
             interface_in_atom_order(&atom, &interface)?
         };
-        let value = SymbolicTensor::from_validated_parts(atom, interface, Arc::new(occurrences));
+        let mut value =
+            SymbolicTensor::from_validated_parts(atom, interface, Arc::new(occurrences));
+        value.proofs.inherit_interfaces([&parts.templates]);
         value.validate_rewrite("trace_ports", &[self])
     }
 
@@ -7892,7 +7930,7 @@ mod tests {
     };
     use super::*;
     use crate::color::CS;
-    use crate::dirac::AGS;
+    use crate::dirac::{AGS, Larin};
     use crate::representations::{Bispinor, ColorAdjoint, ColorFundamental};
     use crate::test_support;
     #[cfg(feature = "bincode")]
@@ -9645,7 +9683,9 @@ mod tests {
             value.expression.as_view()
         ));
         assert_eq!(
-            rewrite_interface_ports(&value, &replacements, None).unwrap(),
+            rewrite_interface_parts(&value, &replacements, None)
+                .unwrap()
+                .0,
             expected
         );
         assert_eq!(calls.load(Ordering::Relaxed), 0);
@@ -9677,7 +9717,9 @@ mod tests {
         let value =
             SymbolicTensor::new(atom.clone(), PartialStructure::from_logical_slots(slots)).unwrap();
         assert_eq!(
-            rewrite_interface_ports(&value, &replacements, None).unwrap(),
+            rewrite_interface_parts(&value, &replacements, None)
+                .unwrap()
+                .0,
             expected
         );
         assert_ne!(expected, atom);
@@ -9701,7 +9743,9 @@ mod tests {
             let value =
                 SymbolicTensor::new(atom, PartialStructure::from_logical_slots(slots)).unwrap();
             assert_eq!(
-                rewrite_interface_ports(&value, &replacements, None).unwrap(),
+                rewrite_interface_parts(&value, &replacements, None)
+                    .unwrap()
+                    .0,
                 expected
             );
         }
@@ -11539,8 +11583,9 @@ mod tests {
         let q = vector("metric_order_tagged_q", nu);
         let metric = SymbolicTensor::infer(spenso::g!(port_atom(mu), port_atom(nu))).unwrap();
         let compact_vector = |value: &SymbolicTensor<PartialStructure>| {
-            rewrite_interface_ports(value, &HashMap::from([(0, rep.to_symbolic([]))]), None)
+            rewrite_interface_parts(value, &HashMap::from([(0, rep.to_symbolic([]))]), None)
                 .unwrap()
+                .0
         };
         let expected = spenso::g!(compact_vector(&p), compact_vector(&q));
         let factors = [&metric, &p, &q];
@@ -11909,8 +11954,8 @@ mod tests {
                 port_atom(endpoint(90)),
                 port_atom(endpoint(30)),
                 [
-                    channel_factor(&first, source_channel).unwrap(),
-                    channel_factor(&second, source_channel).unwrap()
+                    channel_factor(&first, source_channel).unwrap().0,
+                    channel_factor(&second, source_channel).unwrap().0
                 ],
             ),
         );
@@ -13408,5 +13453,36 @@ mod tests {
                 .count(dot_slots[0]),
             2
         );
+    }
+
+    /// Closing unresolved spectators of a composed chain rewrites its leaves
+    /// in place. Each rewritten leaf keeps the raw ports that composition
+    /// recorded for its chain placeholders.
+    #[test]
+    fn closed_spectators_keep_rewritten_leaf_ports() {
+        test_support::test_initialize();
+        let current = Larin::axial_current(symbol!("closed_spectator_ports::d").into()).unwrap();
+        let channel = current.matrix_channel().unwrap();
+        let chain = current.compose(&current, channel, channel).unwrap();
+        let spinor = chain.matrix_channel().unwrap();
+        let spectators = (0..chain.rank())
+            .filter(|&position| position != spinor.input && position != spinor.output)
+            .collect::<Vec<_>>();
+        let [input, output] = spectators[..] else {
+            panic!("two Lorentz spectators: {spectators:?}");
+        };
+        let closed = chain.trace_ports(MatrixChannel { input, output }).unwrap();
+        let AtomView::Fun(root) = closed.expression.as_view() else {
+            panic!("a chain: {}", closed.expression);
+        };
+        assert_eq!(root.get_symbol(), SPENSO_TAG.chain);
+        for leaf in root.iter().skip(2) {
+            // The source records the leaf before its spectator was closed.
+            assert!(
+                chain.proofs.leaf_interfaces.fact(leaf).is_none(),
+                "unchanged: {leaf}"
+            );
+            assert!(closed.proofs.leaf_interfaces.fact(leaf).is_some(), "{leaf}");
+        }
     }
 }

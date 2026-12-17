@@ -499,6 +499,7 @@ fn fixed_coordinate_matrices_split_at_their_coordinate() {
     test_initialize();
     let spaces = spaces();
     let dummies = ParseState::<AbstractIndex>::default();
+    let labels = SplitLabels::private(&dummies);
     let gamma = |component, space| gamma!(compact_basis(component, space));
     let [start, end] = ["i", "j"].map(|name| bis!(4, symbol!(&format!("bmhv_test::{name}"))));
     let separate = |argument: Atom| {
@@ -507,7 +508,7 @@ fn fixed_coordinate_matrices_split_at_their_coordinate() {
             .finish()
     };
     assert_eq!(
-        spaces.split_full_gamma(separate(compact_basis(0, Full)).as_view(), &dummies),
+        spaces.split_full_gamma(separate(compact_basis(0, Full)).as_view(), &labels),
         Some(separate(compact_basis(0, Bar)))
     );
     let k = |space| gamma!(vector("k", space));

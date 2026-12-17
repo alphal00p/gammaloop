@@ -2009,8 +2009,9 @@ fn four_plus_dh_pure_full_kernel_replaces_the_word_in_one_step() {
     let trace = trace_of(&word);
     let tensor = SymbolicTensor::infer(trace.clone()).unwrap();
     let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([&tensor]);
+    let labels = SplitLabels::private(&dummies);
     let evaluated = spaces
-        .split_full_word(trace.as_view(), &dummies, true)
+        .split_full_word(trace.as_view(), &labels, true)
         .expect("a pure-full trace is rewritten");
     assert!(!has_gamma(&evaluated), "not evaluated: {evaluated}");
     let product = separate(std::slice::from_ref(&word));
@@ -2019,7 +2020,7 @@ fn four_plus_dh_pure_full_kernel_replaces_the_word_in_one_step() {
     };
     let factors: Vec<_> = factors.iter().collect();
     let evaluated = spaces
-        .full_cycles(&factors, &dummies)
+        .full_cycles(&factors, &labels)
         .expect("a closed cycle of full matrices is evaluated");
     assert!(!has_gamma(&evaluated), "not evaluated: {evaluated}");
     let mixed = separate(&[vec![
@@ -2032,7 +2033,7 @@ fn four_plus_dh_pure_full_kernel_replaces_the_word_in_one_step() {
         panic!("a product of matrices");
     };
     let factors: Vec<_> = factors.iter().collect();
-    assert_eq!(spaces.full_cycles(&factors, &dummies), None);
+    assert_eq!(spaces.full_cycles(&factors, &labels), None);
 }
 
 /// A Dirac word and a bosonic metric trace in one product: the open full pair
@@ -2260,6 +2261,104 @@ fn precollected_pure_full_trace_uses_four_plus_dh_in_bmhv() {
         &simplify(&(&precollected * &spectator)),
         &(Atom::num(4) * (&dh + Atom::num(4)) * &spectator),
     );
+}
+
+/// Each word splits a free full index with its own labels. Summands that
+/// reduce to one structure must still merge, and words that differ only in a
+/// contracted label must cancel, without a later physical projection.
+#[test]
+fn free_full_index_splits_merge_across_words_and_summands() {
+    test_initialize();
+    let word = |summed: &str, middle: Atom| {
+        open(vec![
+            gamma!(slot(Full, "mu")),
+            gamma!(slot(Full, summed)),
+            middle,
+            gamma!(slot(Full, summed)),
+        ])
+    };
+    let middles = [
+        gamma!(slot(Full, "nu")),
+        gamma5!(),
+        gamma!(vector("p", Full)) + gamma5!(),
+    ];
+    for middle in middles {
+        let difference = word("a", middle.clone()) - word("b", middle.clone());
+        assert_eq!(simplify(&difference), Atom::Zero, "{middle}");
+    }
+    // gamma^mu (-(2 + dh) gamma^nu): one summand per pair of subspaces of mu
+    // and nu, barred matrices ahead of hatted ones.
+    let reduced = simplify(&word("a", gamma!(slot(Full, "nu"))));
+    assert!(
+        matches!(reduced.as_view(), AtomView::Add(sum) if sum.get_nargs() == 4),
+        "{reduced}"
+    );
+    let part =
+        |space, full: &str, sub: &str| (embedding(space, full, sub), gamma!(slot(space, sub)));
+    let ((mu_bar, gamma_m_bar), (mu_hat, gamma_m_hat)) =
+        (part(Bar, "mu", "m"), part(Hat, "mu", "mh"));
+    let ((nu_bar, gamma_n_bar), (nu_hat, gamma_n_hat)) =
+        (part(Bar, "nu", "n"), part(Hat, "nu", "nh"));
+    let product = &mu_bar * &nu_bar * open(vec![gamma_m_bar.clone(), gamma_n_bar.clone()])
+        - &mu_hat * &nu_bar * open(vec![gamma_n_bar, gamma_m_hat.clone()])
+        + &mu_bar * &nu_hat * open(vec![gamma_m_bar, gamma_n_hat.clone()])
+        + &mu_hat * &nu_hat * open(vec![gamma_m_hat, gamma_n_hat]);
+    let expected = -(Atom::num(2) + index("dh")) * product;
+    assert_same(&canonical(&reduced), &canonical(&expected));
+}
+
+/// The barred component `name(mink(slice(d, 0, 4), label))`.
+fn bar_component(name: &str, label: &str) -> Atom {
+    FunctionBuilder::new(vector_symbol(name))
+        .add_arg(slot(Bar, label))
+        .finish()
+}
+
+/// `tr(gamma^mu kslash)` for full `mu` and `k`: the trace splits the free
+/// index `mu` into both subspaces.
+fn free_index_trace() -> Atom {
+    closed(vec![gamma!(slot(Full, "mu")), gamma!(vector("k", Full))])
+}
+
+/// Simplifying `rest + split` simplifies each summand on its own, and the
+/// split introduces embeddings of the free index `mu`.
+#[track_caller]
+fn assert_split_beside(rest: &Atom, split: &Atom) {
+    let alone = simplify(split);
+    assert!(alone.contains_symbol(ETS.proj), "{alone}");
+    let combined = simplify(&(rest + split));
+    assert_same(&canonical(&combined), &canonical(&(simplify(rest) + alone)));
+}
+
+/// A free full index splits with labels of its own. Barred labels that the
+/// input already carries keep their roles: `Π(mu, x) V(y) - Π(mu, y) V(x)`
+/// keeps both free ports and does not cancel.
+#[test]
+fn free_full_index_splits_keep_free_subspace_ports() {
+    test_initialize();
+    let ports = embedding(Bar, "mu", "x") * bar_component("V", "y")
+        - embedding(Bar, "mu", "y") * bar_component("V", "x");
+    assert_same(&simplify(&ports), &ports);
+    // The free index mu splits in the same pass.
+    let split = free_index_trace() * bar_component("V", "x") * bar_component("W", "y");
+    assert_split_beside(&ports, &split);
+}
+
+/// Summed barred labels that the input already carries stay independent of
+/// the split labels: `Π(mu, x) A(x) B(y) C(y) + Π(mu, y) A(y) B(x) C(x)`
+/// keeps two contractions per summand.
+#[test]
+fn free_full_index_splits_keep_summed_subspace_labels() {
+    test_initialize();
+    let summed = |first: &str, second: &str| {
+        embedding(Bar, "mu", first)
+            * bar_component("A", first)
+            * bar_component("B", second)
+            * bar_component("C", second)
+    };
+    let pairs = summed("x", "y") + summed("y", "x");
+    assert_same(&canonical(&simplify(&pairs)), &canonical(&pairs));
+    assert_split_beside(&pairs, &free_index_trace());
 }
 
 mod embedding_scope;
