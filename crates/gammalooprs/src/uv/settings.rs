@@ -562,7 +562,8 @@ pub struct UVgenerationSettings {
     /// refuses gamma5 inside them, `ndr` admits gamma5 on open fermion lines of
     /// one- to three-loop subgraphs, `ndr_larin` also admits closed-loop
     /// axial-vector currents of one- to three-loop singlet subgraphs as Larin
-    /// currents, and `bmhv` admits one-loop non-singlet axial-vector insertions.
+    /// currents, with at most one gluon across the current, and `bmhv` admits
+    /// one-loop non-singlet axial-vector insertions.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub lorentz_scheme: UvLorentzScheme,
 }

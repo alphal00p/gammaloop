@@ -12,19 +12,30 @@
 //! `a_t = -a_b` cancels identically, for any masses. The unequal-mass
 //! difference of the doublet lives in the finite subtracted integrand.
 
+use std::thread;
+
+use idenso::color::CS;
 use idenso::dirac::GammaSimplifySettings;
 use idenso::epsilon::EPSILON_SYMBOL;
 use idenso::tensor::AlgebraSettings;
+use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use symbolica::atom::Symbol;
 use symbolica::symbol;
+use vakint::vakint_parse;
 
-use super::ndr_tests::{nested_forest, vanishes, vertex_named};
+use super::ndr_tests::{
+    forest_node, laurent, nested_forest, root_counterterms, vanishes, vertex_named,
+};
+use super::tests::{evaluate_tadpole, tadpole_bridge};
 use super::*;
 use crate::initialisation::test_initialise;
 use crate::numerator::AppliedFeynmanRule;
-use crate::uv::lorentz::UvLorentzScheme;
-use crate::uv::lorentz::tests::{SINGLET_TRIANGLE, SINGLET_VERTEX, singlet_vertex};
+use crate::uv::lorentz::tests::{
+    CORRECTED_TRIANGLE, CURRENT_VERTEX, SINGLET_TRIANGLE, SINGLET_VERTEX,
+    corrected_triangle_amplitude, singlet_vertex,
+};
+use crate::uv::lorentz::{UvLorentzScheme, distribute_levi_civita_vectors};
 
 /// The monomials of the `Z` vertex kept by a fixture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,9 +75,10 @@ fn vanishes_through_epsilon(expression: &Atom) -> Result<bool> {
     Ok(true)
 }
 
-fn singlet(flavour: &str, reversed: bool, part: Part) -> Result<SingletCts> {
-    let mut graph = singlet_vertex(flavour, reversed);
-    let z = vertex_named(&graph, "z");
+/// Keep the `part` monomials of the `Z` vertex `name` of `graph`, and return
+/// their coupling without Dirac and color factors.
+fn keep_monomials(graph: &mut Graph, name: &str, part: Part) -> Result<Atom> {
+    let z = vertex_named(graph, name);
     let expanded = graph.underlying[z].num.value.expression().expand();
     let AtomView::Add(terms) = expanded.as_view() else {
         panic!("the Z vertex has vector and axial monomials: {expanded}");
@@ -87,6 +99,12 @@ fn singlet(flavour: &str, reversed: bool, part: Part) -> Result<SingletCts> {
         .replace(function!(ETS.metric, W_.x___))
         .with(Atom::one());
     graph.underlying[z].num.value = AppliedFeynmanRule::new(kept)?.expr;
+    Ok(coupling)
+}
+
+fn singlet(flavour: &str, reversed: bool, part: Part) -> Result<SingletCts> {
+    let mut graph = singlet_vertex(flavour, reversed);
+    let coupling = keep_monomials(&mut graph, "z", part)?;
     let integrated = nested_forest(
         &graph,
         UvLorentzScheme::NdrLarin,
@@ -275,6 +293,367 @@ fn ndr_larin_singlet_pole_is_mass_independent_and_cancels_in_the_doublet() -> Re
         number,
         Atom::num(-3) / Atom::num(256),
         "the singlet residue per orientation and unit coupling: {per_coupling}"
+    );
+    Ok(())
+}
+
+/// The Laurent coefficients of `expression` from `epsilon^-2` to `epsilon^0`,
+/// with canonical dummy indices and the fundamental Casimir and index of
+/// `SU(3)`, `C_F = 4/3` and `T_R = 1/2`.
+fn physical_laurent(expression: &Atom) -> Result<Vec<Atom>> {
+    laurent(expression, -2)?
+        .iter()
+        .map(|coefficient| {
+            Ok(canonical(coefficient)?
+                .replace(function!(CS.cas, 2, W_.x_))
+                .with(Atom::num(4) / Atom::num(3))
+                .replace(function!(CS.idx, 2, W_.x_))
+                .with(Atom::num(1) / Atom::num(2))
+                .expand())
+        })
+        .collect()
+}
+
+/// The coefficient of the open axial current in a vertex counterterm, its
+/// color identity included: of `gamma^mu gamma5` under NDR, and under
+/// NDR-Larin of `J^mu = epsilon(mu, a, b, c) gamma^a gamma^b gamma^c / 6`,
+/// which equals `-epsilon(a, b, c, mu) gamma^a gamma^b gamma^c / 6`.
+fn axial_current_coefficient(expression: &Atom) -> Atom {
+    let marker = Atom::var(symbol!("larin_test::axial_current"));
+    let gamma = |row, column, index| function!(AGS.gamma, row, column, index);
+    let marked = expression
+        .replace(
+            gamma(W_.a_, W_.x_, W_.c_)
+                * gamma(W_.x_, W_.y_, W_.d_)
+                * gamma(W_.y_, W_.b_, W_.e_)
+                * function!(*EPSILON_SYMBOL, W_.c_, W_.d_, W_.e_, W_.z_),
+        )
+        .with(Atom::num(-6) * &marker)
+        .replace(gamma(W_.a_, W_.x_, W_.c_) * function!(AGS.gamma5, W_.x_, W_.b_))
+        .with(marker.clone())
+        .expand();
+    let coefficient = marked.coefficient(&marker);
+    assert!(
+        (&marked - &coefficient * &marker).expand().is_zero(),
+        "the axial current is the only spinor structure: {expression}"
+    );
+    coefficient
+}
+
+/// The one-loop gluon correction of the closed axial current, reduced with
+/// Larin's current, has the pole of the anticommuting vertex. Its restoration
+/// is exactly `-4 C_F a_s` times Larin's tree current, `a_s = alpha_s / (4 pi)`,
+/// and cancels the evanescent finite difference: the restored counterterm
+/// agrees with the NDR one through `epsilon^0`. The vector monomials of the
+/// vertex carry no Levi-Civita tensor and are not renormalized.
+#[test]
+fn larin_current_vertex_restores_the_anticommuting_vertex() -> Result<()> {
+    test_initialise()?;
+    let mut graph = corrected_triangle_amplitude("t");
+    let coupling = keep_monomials(&mut graph, "tz", Part::Axial)?;
+    let (_, larin) = root_counterterms(&graph, UvLorentzScheme::NdrLarin, &CURRENT_VERTEX)?;
+    let (_, ndr) = root_counterterms(&graph, UvLorentzScheme::Ndr, &CURRENT_VERTEX)?;
+    let coefficients = |expression: &Atom| -> Result<Vec<Atom>> {
+        Ok(physical_laurent(expression)?
+            .iter()
+            .map(axial_current_coefficient)
+            .collect())
+    };
+    let pole = larin.physical_pole()?;
+    let larin_pole = coefficients(pole.expression())?;
+    let ndr_pole = coefficients(ndr.physical_pole()?.expression())?;
+    assert!(larin_pole[0].is_zero() && !larin_pole[1].is_zero());
+    assert!(vanishes(&(&larin_pole[1] - &ndr_pole[1])));
+
+    // The residue is `-C_F a_s` per unit tree current, with `GC_11 = i g_s`:
+    // `C_F GC_11^2 / (16 pi^2) = GC_11^2 / (12 pi^2)`.
+    let color = function!(ETS.metric, W_.x_, W_.y_);
+    let per_tree = |coefficient: &Atom| {
+        (coefficient.replace(color.clone()).with(Atom::one()) / &coupling).cancel()
+    };
+    let strong = Atom::var(symbol!("UFO::GC_11")).pow(2) / Atom::var(Symbol::PI).pow(2);
+    assert_eq!(per_tree(&larin_pole[1]), &strong / Atom::num(12));
+
+    // A finite counterterm is minus the finite part, restoration included.
+    let residue = (pole.expression() * Atom::var(GS.dim_epsilon)).expand();
+    let restoration = LorentzCtx::LarinCurrentVertex.restore_axial_ward_identity(&residue);
+    let restored = -&coefficients(&restoration)?[2];
+    // -4 C_F a_s = 4 C_F GC_11^2 / (16 pi^2).
+    assert_eq!(per_tree(&restored), &strong / Atom::num(3));
+
+    let larin_finite = &coefficients(larin.physical_finite_counterterm()?.expression())?[2];
+    let ndr_finite = &coefficients(ndr.physical_finite_counterterm()?.expression())?[2];
+    assert!(
+        vanishes(&(larin_finite - ndr_finite)),
+        "the restored Larin vertex is the anticommuting one: {larin_finite} vs {ndr_finite}"
+    );
+    let unrestored = (larin_finite - &restored).expand();
+    assert!(
+        vanishes(&(&unrestored - ndr_finite + &restored)),
+        "the evanescent difference is the restoration: {unrestored} vs {ndr_finite}"
+    );
+
+    let mut graph = corrected_triangle_amplitude("t");
+    let _ = keep_monomials(&mut graph, "tz", Part::Vector)?;
+    let (_, larin) = root_counterterms(&graph, UvLorentzScheme::NdrLarin, &CURRENT_VERTEX)?;
+    let (_, ndr) = root_counterterms(&graph, UvLorentzScheme::Ndr, &CURRENT_VERTEX)?;
+    for (larin, ndr) in [
+        (larin.physical_pole()?, ndr.physical_pole()?),
+        (
+            larin.physical_finite_counterterm()?,
+            ndr.physical_finite_counterterm()?,
+        ),
+    ] {
+        assert!(!larin.expression().contains_symbol(*EPSILON_SYMBOL));
+        assert!(vanishes_through_epsilon(
+            &(larin.expression() - ndr.expression())
+        )?);
+    }
+    Ok(())
+}
+
+/// The integrated counterterms of the forest of [`corrected_triangle_amplitude`]
+/// with the `part` monomials of its `Z` vertex, and their coupling.
+fn corrected_triangle_forest(flavour: &str, part: Part) -> Result<([IntegratedCts; 3], Atom)> {
+    let mut graph = corrected_triangle_amplitude(flavour);
+    let coupling = keep_monomials(&mut graph, "tz", part)?;
+    let forest = nested_forest(
+        &graph,
+        UvLorentzScheme::NdrLarin,
+        &CURRENT_VERTEX,
+        &CORRECTED_TRIANGLE,
+    )?;
+    Ok((forest, coupling))
+}
+
+/// The poles of the two-loop `Z g g` triangle with a gluon across its axial
+/// vertex: the overall node and the node given the current vertex have
+/// opposite simple poles and no double one, so no nonlocal remainder is left
+/// and the corrected axial triangle needs no overall pole. Every counterterm
+/// per unit coupling is the same for the top and the bottom loop.
+#[test]
+fn corrected_axial_triangle_poles_cancel_and_counterterms_are_mass_independent() -> Result<()> {
+    test_initialise()?;
+    // Each forest takes about two minutes.
+    let [top, bottom] = thread::scope(|scope| {
+        ["t", "b"]
+            .map(|flavour| scope.spawn(move || corrected_triangle_forest(flavour, Part::Axial)))
+            .map(|forest| forest.join().expect("the forest thread completes"))
+    });
+    let ((top, top_coupling), (bottom, bottom_coupling)) = (top?, bottom?);
+    for (top, bottom) in top.iter().zip(&bottom) {
+        for (top, bottom) in [
+            (top.physical_pole()?, bottom.physical_pole()?),
+            (
+                top.physical_finite_counterterm()?,
+                bottom.physical_finite_counterterm()?,
+            ),
+        ] {
+            let doublet = top.expression() * &bottom_coupling - bottom.expression() * &top_coupling;
+            assert!(
+                physical_laurent(&doublet)?.iter().all(vanishes),
+                "the counterterm depends on the loop mass: {doublet}"
+            );
+        }
+    }
+    let [_, given_vertex, overall] = &top;
+    let given_vertex = physical_laurent(given_vertex.physical_pole()?.expression())?;
+    let overall = physical_laurent(overall.physical_pole()?.expression())?;
+    for pole in [&given_vertex, &overall] {
+        assert!(vanishes(&pole[0]), "no double pole: {}", pole[0]);
+        assert!(!vanishes(&pole[1]), "a simple pole");
+    }
+    assert!(
+        vanishes(&canonical(&(&given_vertex[1] + &overall[1]))?),
+        "the poles must cancel: {} vs {}",
+        given_vertex[1],
+        overall[1]
+    );
+    Ok(())
+}
+
+/// The vector monomials of the same forest, reduced beside the axial ones with
+/// Larin's algebra: the double poles of the nodes add up to a local one, and
+/// the logarithm of the UV mass in each simple pole cancels.
+#[test]
+fn corrected_vector_triangle_has_local_poles() -> Result<()> {
+    test_initialise()?;
+    let ([_, given_vertex, overall], _) = corrected_triangle_forest("t", Part::Vector)?;
+    let given_vertex = physical_laurent(given_vertex.physical_pole()?.expression())?;
+    let overall = physical_laurent(overall.physical_pole()?.expression())?;
+    let poles = [0, 1].map(|order| &given_vertex[order] + &overall[order]);
+    assert!(
+        !vanishes(&poles[0]),
+        "the vector triangle has a double pole"
+    );
+    for node in [&given_vertex, &overall] {
+        assert!(
+            node[1].contains_symbol(GS.m_uv_vacuum),
+            "each node has a nonlocal simple pole: {}",
+            node[1]
+        );
+    }
+    for pole in &poles {
+        assert!(
+            vanishes(&canonical(&pole.derivative(GS.m_uv_vacuum))?),
+            "the summed pole is local: {pole}"
+        );
+    }
+    Ok(())
+}
+
+/// The finite restoration of the current vertex, reinserted into the loop,
+/// multiplies the lower-order axial triangle, which depends on the loop mass:
+/// `Z_5^{ns,(1)} (F(m_t) - F(m_b))` does not vanish.
+///
+/// The triangle is expanded in its gluon momenta `p_1`, `p_2` for a loop mass
+/// `m` heavy compared to them. The term linear in the momenta, of the degree of
+/// divergence of the triangle, vanishes for every mass as the vector Ward
+/// identities require, so the leading term is cubic in them and proportional to
+/// `1 / m^2`. Its divergence, the axial current contracted with `p_1 + p_2`,
+/// has a single tensor structure. With the one-loop factor
+/// `-4 C_F a_s = GC_11^2 / (3 pi^2)` it is, per color trace and unit coupling,
+/// the heavy-quark expansion of the anomaly equation,
+/// `GC_11^2 / (24 pi^2 m^2) (p_1^2 + p_2^2 + p_1 p_2) epsilon(p_1, p_2, 1, 2)`.
+#[test]
+fn restored_current_vertex_leaves_a_mass_dependent_doublet() -> Result<()> {
+    test_initialise()?;
+    let mut graph = corrected_triangle_amplitude("t");
+    let coupling = keep_monomials(&mut graph, "tz", Part::Axial)?;
+    let (_, vertex) = root_counterterms(&graph, UvLorentzScheme::NdrLarin, &CURRENT_VERTEX)?;
+    let pole = vertex.physical_pole()?;
+    let residue = (pole.expression() * Atom::var(GS.dim_epsilon)).expand();
+    let restoration = pole.with_checked_expression(
+        -LorentzCtx::LarinCurrentVertex.restore_axial_ward_identity(&residue),
+    )?;
+    let child = forest_node(&graph, &CURRENT_VERTEX, 1)?;
+    let parent = forest_node(&graph, &CORRECTED_TRIANGLE, 2)?;
+    let reduced = parent.reduced_subgraph(&child);
+    let cograph = graph
+        .numerator(&reduced, child.subgraph())?
+        .to_d_dim(GS.dim)?
+        .color_simplify()?
+        .state
+        .expr;
+
+    let scale = symbol!("larin_test::lambda");
+    let lambda = Atom::var(scale);
+    let mass = Atom::var(symbol!("larin_test::mass"));
+    let loop_momentum = function!(GS.loop_mom, 1, W_.x___);
+    let external = |edge: usize| function!(GS.emr_mom, edge, W_.x___);
+    let inserted = restoration.multiply(cograph)?;
+    let mut routed = inserted.expression().clone();
+    for (edge, shift) in [(3, Atom::Zero), (4, -external(2)), (7, external(1))] {
+        routed = routed
+            .replace(external(edge))
+            .with(&loop_momentum + &lambda * shift);
+    }
+    let routed = routed
+        .replace(Atom::var(symbol!("UFO::MT")))
+        .with(mass.clone())
+        .expand();
+    let trace = simplify(
+        &AppliedFeynmanRule::new(routed)?.expr,
+        &LorentzCtx::ClosedLarin,
+    )?
+    .expression()
+    .expand();
+
+    // `1 / ((k + lambda p)^2 - m^2)` in powers of `1 / (k^2 - m^2)`, beside
+    // the two propagators that carry `k`.
+    let compact = |vector: Symbol, id: usize| {
+        function!(
+            vector,
+            id,
+            LibraryRep::from(Minkowski {}).to_symbolic([Atom::var(GS.dim)])
+        )
+    };
+    let k = compact(GS.loop_mom, 1);
+    let shift = |edge: usize, sign: i64| {
+        let p = compact(GS.emr_mom, edge);
+        Atom::num(2 * sign) * &lambda * ETS.metric_literal(&k, &p)
+            + lambda.pow(2) * ETS.metric_literal(&p, &p)
+    };
+    let shifts = [shift(2, -1), shift(1, 1)];
+    let settings = VakintSettings::default().true_settings();
+    let mass_squared = vakint_parse!("mUVsq").expect("the vacuum mass parses");
+    let mut orders = vec![Atom::Zero; 4];
+    for denominators in 0..=3 {
+        let power = 3 + i64::from(denominators);
+        let expansion = (0..=denominators).fold(Atom::Zero, |sum, first| {
+            sum + (-&shifts[0]).pow(first) * (-&shifts[1]).pow(denominators - first)
+        });
+        let numerator = (&trace * expansion).expand();
+        for (order, total) in orders.iter_mut().enumerate() {
+            let coefficient = if order == 0 {
+                numerator.replace(lambda.clone()).with(Atom::Zero)
+            } else {
+                numerator.coefficient(lambda.pow(order))
+            };
+            if coefficient.is_zero() {
+                continue;
+            }
+            let resolved = tadpole_bridge(&coefficient, LorentzCtx::ClosedLarin, &settings, power)?;
+            *total += evaluate_tadpole(resolved, &settings, power)?
+                .replace(mass.clone())
+                .with(mass_squared.sqrt());
+        }
+    }
+    let finite = orders
+        .iter()
+        .map(|order| {
+            let restored = Integrated::restore_numerator(order.clone())?;
+            Ok(physical_laurent(&restored)?.remove(2))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let [constant, linear, quadratic, cubic] = &finite[..] else {
+        panic!("four orders of the gluon momenta");
+    };
+    for lower in [constant, linear, quadratic] {
+        assert!(vanishes(lower), "gauge invariance forbids {lower}");
+    }
+
+    // Contract the port of the axial current with the incoming momentum.
+    let port = |hedge: u16| {
+        Minkowski {}
+            .new_rep(GS.dim)
+            .to_symbolic([Aind::Hedge(hedge, 1).to_atom()])
+    };
+    let contracted = distribute_levi_civita_vectors(
+        &cubic
+            .replace(port(0))
+            .with(compact(GS.emr_mom, 1) + compact(GS.emr_mom, 2)),
+    );
+    let color = function!(CS.t, W_.x___);
+    let divergence = simplify(
+        &SymbolicTensor::infer_indexed(contracted.replace(color).with(Atom::one()).expand())?,
+        &LorentzCtx::ClosedLarin,
+    )?
+    .expression()
+    .expand();
+    let (first, second) = (compact(GS.emr_mom, 1), compact(GS.emr_mom, 2));
+    let dot = |left: &Atom, right: &Atom| function!(SPENSO_TAG.dot, left, right);
+    let structure = (dot(&first, &first) + dot(&second, &second) + dot(&first, &second))
+        * function!(*EPSILON_SYMBOL, &first, &second, port(1), port(2));
+    let restoration =
+        Atom::var(symbol!("UFO::GC_11")).pow(2) / (Atom::num(3) * Atom::var(Symbol::PI).pow(2));
+    let triangle = Atom::var(symbol!("UFO::GC_11")).pow(2)
+        / (Atom::num(24) * Atom::var(Symbol::PI).pow(2) * &mass_squared);
+    let expected = restoration * triangle * &coupling * structure;
+    assert!(
+        (&divergence - &expected).expand().is_zero(),
+        "the restored vertex multiplies the triangle: {divergence} vs {expected}"
+    );
+
+    // Per unit axial coupling, `a_t = -a_b`.
+    let [top, bottom] = ["UFO::MT", "UFO::MB"].map(|mass| {
+        divergence
+            .replace(mass_squared.clone())
+            .with(Atom::var(symbol!(mass)).pow(2))
+    });
+    assert!(
+        !(top - bottom).expand().is_zero(),
+        "the restoration survives the anomaly-free doublet"
     );
     Ok(())
 }

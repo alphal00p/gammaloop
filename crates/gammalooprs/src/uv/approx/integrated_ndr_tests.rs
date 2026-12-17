@@ -580,6 +580,42 @@ pub(super) fn forest_node(
 const CHILD: [usize; 3] = [4, 5, 8];
 const PARENT: [usize; 6] = [3, 4, 5, 6, 7, 8];
 
+/// The settings of a one- or two-node forest under `scheme`, with Vakint's
+/// expansion depth of a two-loop forest.
+fn forest_settings(scheme: UvLorentzScheme) -> (UVgenerationSettings, BackendSettings) {
+    let settings = UVgenerationSettings {
+        generate_integrated: true,
+        add_marker: false,
+        lorentz_scheme: scheme,
+        ..Default::default()
+    };
+    let vakint_settings = BackendSettings {
+        number_of_terms_in_epsilon_expansion: 4,
+        ..settings.vakint.true_settings()
+    };
+    (settings, vakint_settings)
+}
+
+/// The local and integrated counterterms of `edges` given the empty forest.
+pub(super) fn root_counterterms(
+    graph: &Graph,
+    scheme: UvLorentzScheme,
+    edges: &[usize],
+) -> Result<(Local4dCts, IntegratedCts)> {
+    let node = forest_node(graph, edges, 1)?;
+    let root = OwnedForestNode {
+        spinney: Spinney::empty(graph),
+        topo_order: 0,
+    };
+    let (settings, vakint_settings) = forest_settings(scheme);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
+    let integrator = Integrated::new(utils::vakint()?, &vakint_settings);
+    let seed = Full4dCts::from_factorized_local(&Local4dCts::root());
+    let local = uv_limit(&seed, &ctx, &node, &root, &node, &root)?;
+    let integrated = integrator.run(&local, &ctx, &node, &root, &node, &root)?;
+    Ok((local, integrated))
+}
+
 /// The integrated counterterms of the forest nodes of a child and its parent
 /// in `graph`, through `uv_limit`, `Integrated::run` and the recursion
 /// boundary: the child, the parent given the child, and the parent given the
@@ -587,45 +623,46 @@ const PARENT: [usize; 6] = [3, 4, 5, 6, 7, 8];
 pub(super) fn nested_forest(
     graph: &Graph,
     scheme: UvLorentzScheme,
-    child: &[usize],
+    child_edges: &[usize],
     parent_edges: &[usize],
 ) -> Result<[IntegratedCts; 3]> {
-    let child = forest_node(graph, child, 1)?;
-    let parent = forest_node(graph, parent_edges, 2)?;
-    let root = OwnedForestNode {
-        spinney: Spinney::empty(graph),
-        topo_order: 0,
-    };
-    let settings = UVgenerationSettings {
-        generate_integrated: true,
-        add_marker: false,
-        lorentz_scheme: scheme,
-        ..Default::default()
-    };
-    let ctx = UVCtx::new(graph, &graph.model, &settings);
-    let vakint_settings = BackendSettings {
-        number_of_terms_in_epsilon_expansion: 4,
-        ..settings.vakint.true_settings()
-    };
-    let integrator = Integrated::new(utils::vakint()?, &vakint_settings);
-    let seed = Full4dCts::from_factorized_local(&Local4dCts::root());
-    let child_local = uv_limit(&seed, &ctx, &child, &root, &child, &root)?;
-    let child_integrated = integrator.run(&child_local, &ctx, &child, &root, &child, &root)?;
-    let completed = Full4dCts::recursion_input(
+    let (child_local, child_integrated) = root_counterterms(graph, scheme, child_edges)?;
+    let given_child = parent_given_child(
+        graph,
+        scheme,
+        child_edges,
+        parent_edges,
         &child_local,
         &child_integrated,
+    )?;
+    let (_, overall_integrated) = root_counterterms(graph, scheme, parent_edges)?;
+    Ok([child_integrated, given_child, overall_integrated])
+}
+
+/// The integrated counterterm of a parent given its child, whose local and
+/// integrated counterterms cross the recursion boundary.
+fn parent_given_child(
+    graph: &Graph,
+    scheme: UvLorentzScheme,
+    child_edges: &[usize],
+    parent_edges: &[usize],
+    child_local: &Local4dCts,
+    child_integrated: &IntegratedCts,
+) -> Result<IntegratedCts> {
+    let child = forest_node(graph, child_edges, 1)?;
+    let parent = forest_node(graph, parent_edges, 2)?;
+    let (settings, vakint_settings) = forest_settings(scheme);
+    let ctx = UVCtx::new(graph, &graph.model, &settings);
+    let integrator = Integrated::new(utils::vakint()?, &vakint_settings);
+    let completed = Full4dCts::recursion_input(
+        child_local,
+        child_integrated,
         ApproximationType::MUV,
         false,
         child.lmb(),
     )?;
     let parent_local = uv_limit(&completed, &ctx, &parent, &child, &parent, &child)?;
-    let parent_integrated =
-        integrator.run(&parent_local, &ctx, &parent, &child, &parent, &child)?;
-    let overall = forest_node(graph, parent_edges, 1)?;
-    let overall_local = uv_limit(&seed, &ctx, &overall, &root, &overall, &root)?;
-    let overall_integrated =
-        integrator.run(&overall_local, &ctx, &overall, &root, &overall, &root)?;
-    Ok([child_integrated, parent_integrated, overall_integrated])
+    integrator.run(&parent_local, &ctx, &parent, &child, &parent, &child)
 }
 
 /// Replace the open current `gamma^mu`, with `gamma5` at the incoming end when

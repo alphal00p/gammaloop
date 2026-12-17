@@ -144,27 +144,41 @@ cograph or an external-state projector is outside this check.
 - `ndr_larin` is the mixed prescription of Bernreuther et al.
   (hep-ph/0504190, Eqs. 11-15; arXiv:1611.07942, section 3.2). A subgraph
   whose chiral factors all sit on open lines is admitted and reduced exactly
-  as under `ndr`. A subgraph whose chiral factors all sit on closed fermion
+  as under `ndr`, unless the complete graph closes such a line into a singlet
+  current (below). A subgraph whose chiral factors all sit on closed fermion
   loops is admitted when each such connected component has one to three loops
   and one closed chiral loop, that loop carries one chiral factor per
   monomial, that factor belongs to an axial-vector current `gamma^mu gamma5`
   of a vector boson leaving the subgraph, and nothing closes between two
-  vertices of that loop: neither a boson joining two of its vertices nor a
-  part of the component off the loop, such as a dressed gluon or a three-gluon
-  vertex, that attaches to two or more of its vertices without leaving the
-  component. This covers the one-loop `Z g g` triangle, the two-loop singlet
-  `Z q q~` vertex that encloses it and their three-loop QCD corrections
-  outside the closed current, such as a gluon exchanged along the open line, a
+  vertices of that loop but at most one gluon across its axial vertex: no
+  other boson joins two of its vertices, and no part of the component off the
+  loop, such as a dressed gluon or a three-gluon vertex, attaches to two or
+  more of them without leaving the component. This covers the one-loop
+  `Z g g` triangle, the two-loop singlet `Z q q~` vertex that encloses it and their three-loop QCD corrections
+  outside the closed current or by that one gluon, such as a gluon exchanged along the open line, a
   third gluon between the loop and the line, or a bubble or three-gluon vertex
   on the gluons that reach the line. A subgraph with chiral factors on both
   open lines and closed loops, four or more loops around a closed chiral loop,
   several closed chiral loops in one component, such as the `Z Z` or `Z Z g`
   double triangle, or several axial currents on one loop (whose Levi-Civita
   tensors would need a pairing prescription), a pseudoscalar closed-loop
-  vertex, a correction across the closed current (which needs Larin's finite
-  non-singlet `Z_5`) or a three-loop component around the closed loop with a
-  degree of divergence above one, such as the `Z gamma` double triangle, is
+  vertex, any other correction across the closed current (a quark self-energy
+  on the loop, two gluons, a dressed gluon or a three-gluon vertex, or a gluon
+  that does not join the neighbors of the axial vertex) or a three-loop
+  component around the closed loop with a degree of divergence above one, such as the `Z gamma` double triangle, is
   refused with a typed error. `ndr` keeps refusing every closed chiral loop.
+
+  The gluon across the axial vertex forms with the two adjacent propagators a
+  one-loop vertex subgraph on which the loop is cut open. Its line is therefore
+  classified in the complete graph, the root of the UV wood: a line that closes
+  there with exactly one vertex coupling to anything but gluons is a singlet
+  current. Its vertex subgraph must have one loop, only gluons among its
+  bosons and the axial current as its one chiral vertex; multiloop vertex
+  corrections of a singlet current are refused. A quark loop that closes
+  through two currents, such as the top line of the `Z* -> t t~` forward graph
+  with the `Z` of both amplitudes, is the non-singlet line of each amplitude:
+  no UV subgraph contains it, its vertex corrections keep the `ndr` algebra,
+  and a closed subgraph around a correction of it is refused.
 - `bmhv` admits one recognized insertion: a one-loop subgraph whose only
   chiral factor is a single vertex with a current leaving the subgraph, on a
   fermion line with a vector-boson exchange, such as the QCD vertex correction
@@ -206,15 +220,33 @@ not depend on its mass, so they cancel in an anomaly-free doublet sum such as
 the third-generation `t + b` contribution to `Z -> b b~`. The scheme is
 qualified for such doublet sums. The same holds through three loops: every
 nonvanishing admitted component around the closed axial loop has a degree of
-divergence of at most one, so its counterterms are polynomials of at most first
+divergence of at most one, so its overall counterterms are polynomials of at most first
 degree in the loop mass, and the trace of the odd Larin current keeps only its
 even powers, so no counterterm depends on it. The power-divergent one- and
 two-loop components, `Z` mixing with a photon or a gluon through the closed
 loop, vanish by Furry's theorem, color or the Levi-Civita tensor of one
-momentum; at three loops the degree is checked. A single-flavour singlet current and
-corrections across the closed current, whose finite non-singlet `Z_5^{ns}`
-restoration multiplies the mass-dependent lower-order singlet amplitude and
-does not cancel in the doublet, remain open extensions.
+momentum; at three loops the degree is checked. A single-flavour singlet
+current remains an open extension.
+
+The finite non-singlet renormalization of a correction across the closed
+current does not cancel in the doublet: it multiplies the mass-dependent
+lower-order singlet amplitude, `Z_5^{ns,(1)} (F(m_t) - F(m_b))`. The one-loop
+vertex subgraph `gamma` of the current is lowered to the same Larin current as
+the closed loop, which a single Dirac scheme requires: an anticommuting
+counterterm reinserted into the Larin trace would differ from it at order
+`epsilon`, times the poles of the enclosing loops. Its axial Dirac factor is
+`(6 - d)^2`, from the two contractions of three antisymmetrized gamma matrices,
+equal to the BMHV factor `(2 - dh)^2` below, so the restoration is the same:
+`-4` times the terms of the `1/epsilon` residue that carry the Levi-Civita
+tensor of the current, `Z_5^{ns,(1)} = -4 C_F alpha_s/(4 pi)` times the tree
+current. The vector monomials carry no Levi-Civita tensor and are not
+renormalized. The restored counterterm agrees with the `ndr` one through
+`epsilon^0` and stays in the Larin representation in which the node of the
+enclosing subgraph given `gamma` reads it. In the two-loop `Z g g` triangle
+corrected by that gluon, the simple poles of the two axial nodes that close the
+loop are opposite, and every counterterm of the forest is independent of the
+loop mass. The finite `Z_5^{ns,(2)}` of the two-loop corrections of the
+current is not implemented, which is why they are refused.
 
 A closed chiral trace leaves Levi-Civita tensors in the four-dimensional
 local counterterms, with rescaled momenta among their arguments. Before the

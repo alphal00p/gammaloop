@@ -443,28 +443,257 @@ fn corrected_triangle() -> Graph {
     )
 }
 
+/// The two-loop `Z g g` amplitude of [`corrected_triangle`], with external
+/// gluons at `ta` and `tb` and the `flavour` in the loop.
+///
+/// Internal edges: `3..=7` (closed loop), `8` (gluon across `tz`).
+pub(in crate::uv) fn corrected_triangle_amplitude(flavour: &str) -> Graph {
+    import(&format!(
+        "digraph larin_corrected_triangle_{flavour} {{
+            ext [style=invis]
+            ext -> tz:0 [id=0 particle=Z]
+            ta:1 -> ext [id=1 particle=g]
+            tb:2 -> ext [id=2 particle=g]
+            ta:3 -> tb:4 [id=3 particle={flavour} lmb_id=0]
+            tb:5 -> tc:6 [id=4 particle={flavour}]
+            tc:7 -> tz:8 [id=5 particle={flavour} lmb_id=1]
+            tz:9 -> td:10 [id=6 particle={flavour}]
+            td:11 -> ta:12 [id=7 particle={flavour}]
+            tc:13 -> td:14 [id=8 particle=g]
+        }}"
+    ))
+}
+
+pub(in crate::uv) const CURRENT_VERTEX: [usize; 3] = [5, 6, 8];
+pub(in crate::uv) const CORRECTED_TRIANGLE: [usize; 6] = [3, 4, 5, 6, 7, 8];
+
+/// One gluon between the neighbors of the axial vertex is admitted in the
+/// closed loop, and the one-loop vertex subgraph it forms, on which the loop
+/// is cut open, is reduced with the same Larin current.
 #[test]
-fn ndr_larin_refuses_closed_current_corrections() {
+fn ndr_larin_admits_one_gluon_across_the_closed_current() {
     test_initialise().unwrap();
+    for graph in [
+        corrected_triangle(),
+        corrected_triangle_amplitude("t"),
+        corrected_triangle_amplitude("b"),
+    ] {
+        assert_eq!(graph.n_loops(&subgraph(&graph, &CURRENT_VERTEX)), 1);
+        assert_eq!(
+            larin_refusal(&graph, &CURRENT_VERTEX),
+            Ok(LorentzCtx::LarinCurrentVertex)
+        );
+        assert_eq!(ndr_refusal(&graph, &CURRENT_VERTEX), None);
+        assert_eq!(graph.n_loops(&subgraph(&graph, &CORRECTED_TRIANGLE)), 2);
+        assert_eq!(
+            larin_refusal(&graph, &CORRECTED_TRIANGLE),
+            Ok(LorentzCtx::ClosedLarin)
+        );
+        // The one-loop pentagon without the gluon across `tz`.
+        assert_eq!(
+            larin_refusal(&graph, &[3, 4, 5, 6, 7]),
+            Ok(LorentzCtx::ClosedLarin)
+        );
+    }
+    // The three-loop singlet vertex around the corrected loop.
     let graph = corrected_triangle();
-    let corrected = [3, 4, 5, 6, 7, 8];
-    assert_eq!(graph.n_loops(&subgraph(&graph, &corrected)), 2);
-    assert_eq!(
-        larin_refusal(&graph, &corrected),
-        Err(LarinRefusal::CurrentCorrection)
-    );
-    // Without the gluon across `tz`, the one-loop pentagon is admitted.
-    assert_eq!(
-        larin_refusal(&graph, &[3, 4, 5, 6, 7]),
-        Ok(LorentzCtx::ClosedLarin)
-    );
-    // Three loops are qualified, but not the correction across the current.
-    let three = [3, 4, 5, 6, 7, 8, 9, 10, 11];
+    let three = (3..=11).collect::<Vec<_>>();
     assert_eq!(graph.n_loops(&subgraph(&graph, &three)), 3);
+    assert_eq!(larin_refusal(&graph, &three), Ok(LorentzCtx::ClosedLarin));
     assert_eq!(
-        larin_refusal(&graph, &three),
+        LorentzCtx::LarinCurrentVertex.gamma_settings(),
+        LorentzCtx::ClosedLarin.gamma_settings()
+    );
+
+    // The restoration is -4 times the terms with a Levi-Civita tensor.
+    let levi_civita = function!(*EPSILON_SYMBOL, 1, 2, 3, 4);
+    let vector = function!(AGS.gamma, 1, 2, 3);
+    assert_eq!(
+        LorentzCtx::LarinCurrentVertex
+            .restore_axial_ward_identity(&(Atom::num(3) * (&levi_civita + &vector))),
+        Atom::num(-12) * &levi_civita
+    );
+    for context in [
+        LorentzCtx::Conventional,
+        LorentzCtx::Ndr,
+        LorentzCtx::ClosedLarin,
+    ] {
+        assert!(context.restore_axial_ward_identity(&levi_civita).is_zero());
+    }
+
+    // A vertex subgraph without the axial vector current of its loop.
+    let mut pseudoscalar = corrected_triangle();
+    set_vertex(&mut pseudoscalar, "tz", open_gamma5());
+    for edges in [&CURRENT_VERTEX[..], &CORRECTED_TRIANGLE[..]] {
+        assert_eq!(
+            larin_refusal(&pseudoscalar, edges),
+            Err(LarinRefusal::NonAxialCurrent)
+        );
+    }
+    // Beside another component, the restoration would not multiply the
+    // residue of the vertex alone.
+    let graph = import(
+        "digraph larin_corrected_triangle_bubble {
+            ext [style=invis]
+            ext -> tz [id=0 particle=Z]
+            ta -> ext [id=1 particle=g]
+            g2 -> ext [id=2 particle=g]
+            ta -> tb [id=3 particle=t]
+            tb -> tc [id=4 particle=t]
+            tc -> tz [id=5 particle=t]
+            tz -> td [id=6 particle=t]
+            td -> ta [id=7 particle=t]
+            tc -> td [id=8 particle=g]
+            tb -> g1 [id=9 particle=g]
+            g1 -> g2 [id=10 particle=b]
+            g2 -> g1 [id=11 particle=b]
+        }",
+    );
+    assert_eq!(
+        larin_refusal(&graph, &CURRENT_VERTEX),
+        Ok(LorentzCtx::LarinCurrentVertex)
+    );
+    assert_eq!(
+        larin_refusal(&graph, &[5, 6, 8, 10, 11]),
         Err(LarinRefusal::CurrentCorrection)
     );
+}
+
+/// A closed axial top loop `z -> l1 -> ... -> ln -> z`, whose vertices
+/// `l1, ..., ln` each couple to the given internal `boson`, or to an external
+/// gluon for `None`.
+///
+/// Edges: `i <= n` leaves the `i`-th loop vertex, with `z` the zeroth, and
+/// `n + 1 + k` is the internal boson `k`.
+fn closed_loop(attachments: &[Option<usize>], boson: &str) -> Graph {
+    let n = attachments.len();
+    let name = |vertex: usize| {
+        if vertex.is_multiple_of(n + 1) {
+            "z".to_owned()
+        } else {
+            format!("l{vertex}")
+        }
+    };
+    let mut edges = (0..=n)
+        .map(|vertex| {
+            format!(
+                "{} -> {} [id={vertex} particle=t]",
+                name(vertex),
+                name(vertex + 1)
+            )
+        })
+        .collect::<Vec<_>>();
+    let bosons = attachments
+        .iter()
+        .flatten()
+        .max()
+        .map_or(0, |last| last + 1);
+    for boson_id in 0..bosons {
+        let ends = (1..=n)
+            .filter(|&vertex| attachments[vertex - 1] == Some(boson_id))
+            .map(name)
+            .collect::<Vec<_>>();
+        let id = n + 1 + boson_id;
+        edges.push(format!("{} [id={id} particle={boson}]", ends.join(" -> ")));
+    }
+    let mut id = n + 1 + bosons;
+    edges.push(format!("ext -> z [id={id} particle=Z]"));
+    for vertex in (1..=n).filter(|vertex| attachments[vertex - 1].is_none()) {
+        id += 1;
+        edges.push(format!("ext -> {} [id={id} particle=g]", name(vertex)));
+    }
+    import(&format!(
+        "digraph larin_closed_loop {{
+            ext [style=invis]
+            {}
+        }}",
+        edges.join(
+            "
+            "
+        )
+    ))
+}
+
+/// Every other correction of the closed current stays refused in the closed
+/// loop: two gluons across it, and one boson that is no gluon or does not join
+/// the neighbors of the axial vertex. A two-loop vertex subgraph is refused as
+/// well, while a subgraph without the axial vertex keeps its vector algebra.
+#[test]
+fn ndr_larin_refuses_other_closed_current_corrections() {
+    test_initialise().unwrap();
+    // Two ladder gluons, and two crossed ones, across the axial vertex.
+    for outer in [[Some(1), Some(0)], [Some(0), Some(1)]] {
+        let attachments = [Some(0), Some(1), None, None, outer[0], outer[1]];
+        let graph = closed_loop(&attachments, "g");
+        let vertex = [0, 1, 5, 6, 7, 8];
+        assert_eq!(graph.n_loops(&subgraph(&graph, &vertex)), 2);
+        let component = (0..=8).collect::<Vec<_>>();
+        assert_eq!(graph.n_loops(&subgraph(&graph, &component)), 3);
+        for edges in [&vertex[..], &component[..]] {
+            assert_eq!(
+                larin_refusal(&graph, edges),
+                Err(LarinRefusal::CurrentCorrection)
+            );
+        }
+    }
+    // The inner gluon of the ladder alone is the qualified one-loop vertex.
+    let ladder = closed_loop(&[Some(0), Some(1), None, None, Some(1), Some(0)], "g");
+    assert_eq!(
+        larin_refusal(&ladder, &[0, 6, 7]),
+        Ok(LorentzCtx::LarinCurrentVertex)
+    );
+
+    let component = [0, 1, 2, 3, 4, 5];
+    // A quark self-energy on the loop and a correction of a gluon vertex have
+    // no chiral factor of their own.
+    for (attachments, child) in [
+        ([Some(0), Some(0), None, None], &[1, 5][..]),
+        ([Some(0), None, Some(0), None], &[1, 2, 5][..]),
+    ] {
+        let graph = closed_loop(&attachments, "g");
+        assert_eq!(graph.n_loops(&subgraph(&graph, child)), 1);
+        assert_eq!(larin_refusal(&graph, child), Ok(LorentzCtx::Conventional));
+        assert_eq!(
+            larin_refusal(&graph, &component),
+            Err(LarinRefusal::CurrentCorrection)
+        );
+    }
+    // A photon across the axial vertex adds two currents to the loop.
+    let photon = closed_loop(&[Some(0), None, None, Some(0)], "a");
+    assert_eq!(larin_refusal(&photon, &[0, 4, 5]), Ok(LorentzCtx::Ndr));
+    assert_eq!(
+        larin_refusal(&photon, &component),
+        Err(LarinRefusal::CurrentCorrection)
+    );
+}
+
+/// The forward graph of `Z* -> t t~` closes the non-singlet top line through
+/// both of its `Z` vertices. No UV subgraph contains that cut loop, and its
+/// one- to three-loop vertex corrections keep the NDR algebra.
+#[test]
+fn ndr_larin_keeps_ndr_on_a_closed_line_with_two_currents() {
+    test_initialise().unwrap();
+    for partner in ["Z", "a"] {
+        let graph = import(&format!(
+            "digraph larin_forward_{partner} {{
+                ext [style=invis]
+                ext -> z [id=0 particle=Z]
+                w -> ext [id=1 particle={partner}]
+                z -> a1 [id=2 particle=t]
+                a1 -> a2 [id=3 particle=t]
+                a2 -> w [id=4 particle=t]
+                w -> b2 [id=5 particle=t]
+                b2 -> b1 [id=6 particle=t]
+                b1 -> z [id=7 particle=t]
+                a1 -> b1 [id=8 particle=g]
+                a2 -> b2 [id=9 particle=g]
+            }}"
+        ));
+        for vertex in [&[2, 7, 8][..], &[2, 3, 6, 7, 8, 9][..]] {
+            assert_eq!(larin_refusal(&graph, vertex), Ok(LorentzCtx::Ndr));
+        }
+        assert!(larin_refusal(&graph, &(2..=9).collect::<Vec<_>>()).is_err());
+    }
 }
 
 /// The two-loop singlet `Z d d~` vertex of a closed top triangle
@@ -715,6 +944,20 @@ fn ndr_larin_refuses_closed_subgraphs_across_the_closed_current() {
         assert_eq!(graph.compute_dod(&component), 1);
         assert_eq!(
             larin_refusal(&graph, &internal),
+            Err(LarinRefusal::CurrentCorrection),
+            "{}",
+            graph.name
+        );
+    }
+    // The same corrections on the loop cut open are two-loop vertex
+    // subgraphs, whose finite non-singlet renormalization is not qualified.
+    for (graph, vertex) in [
+        (dressed_current_correction(), &[5, 6, 8, 9, 10, 11][..]),
+        (three_gluon_current_correction(), &[5, 6, 7, 9, 10, 11][..]),
+    ] {
+        assert_eq!(graph.n_loops(&subgraph(&graph, vertex)), 2);
+        assert_eq!(
+            larin_refusal(&graph, vertex),
             Err(LarinRefusal::CurrentCorrection),
             "{}",
             graph.name

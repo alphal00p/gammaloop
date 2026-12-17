@@ -23,3 +23,6 @@ mod roles;
 
 #[path = "test_nlo_acceptance/z_bbx_singlet_larin.rs"]
 mod z_bbx_singlet_larin;
+
+#[path = "test_nlo_acceptance/z_gg_larin_current_correction.rs"]
+mod z_gg_larin_current_correction;

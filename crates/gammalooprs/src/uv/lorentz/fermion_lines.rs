@@ -9,12 +9,18 @@
 //! it. NDR therefore refuses closed chiral loops, while NDR-Larin lowers their
 //! axial currents to Larin's antisymmetrized form. The admission follows the
 //! actual spinor paths of the subgraph before any numerator algebra runs.
+//!
+//! A gluon exchanged across the axial vertex of a closed loop is a one-loop
+//! vertex subgraph on which that loop is cut open. Its enclosing subgraph
+//! closes the loop again and reads its vertex in Larin's form, so NDR-Larin
+//! classifies the vertex by its line in the complete graph, see
+//! [`singlet_current`], and reduces both subgraphs in Larin's form.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use linnet::half_edge::NodeIndex;
 use linnet::half_edge::involution::{Flow, Hedge, HedgePair, Orientation};
-use linnet::half_edge::subgraph::{Inclusion, SuBitGraph};
+use linnet::half_edge::subgraph::{Inclusion, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps};
 use spenso::network::tags::SPENSO_TAG;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 
@@ -28,8 +34,8 @@ const MAX_NDR_LOOPS: usize = 3;
 
 /// The largest loop order of one connected component with a closed chiral
 /// fermion loop that the NDR-Larin scheme admits: the one-loop axial triangle,
-/// the two-loop singlet vertex that encloses it, and its three-loop QCD
-/// corrections outside the closed current. A nonvanishing admitted component
+/// the two-loop singlet vertex that encloses it, and their QCD corrections
+/// outside the closed current or by one gluon across it. A nonvanishing admitted component
 /// has a degree of divergence of at most one, see [`MAX_LARIN_DEGREE`], and the
 /// trace keeps only even powers of the loop mass, so each of its counterterms
 /// is independent of that mass and cancels in an anomaly-free doublet sum.
@@ -57,6 +63,9 @@ const MIN_LARIN_DEGREE_LOOPS: usize = 3;
 pub(super) enum ChiralLines {
     /// Only on open fermion lines, reduced with the NDR algebra.
     Open,
+    /// On one open fermion line that the complete graph closes into a singlet
+    /// current: the one-loop gluon correction of that Larin axial current.
+    ClosedCurrentVertex,
     /// Only on closed fermion loops, as Larin axial currents.
     Closed,
 }
@@ -89,17 +98,19 @@ pub(super) fn admit_ndr(
 /// Admit the chiral `vertices` of `subgraph` under NDR-Larin.
 ///
 /// A subgraph whose chiral factors all sit on open lines follows
-/// [`admit_ndr`]. Otherwise every chiral component closes its chiral factors
-/// into fermion loops: at most [`MAX_LARIN_LOOPS`] loops per component, one
-/// closed chiral loop per component, whose several Levi-Civita tensors would
-/// need a pairing prescription, one chiral factor per closed loop and
-/// monomial, each an axial-vector current of a vector boson leaving the
-/// subgraph, no boson or part of the component that does not leave it joining
-/// two vertices of the closed chiral loop, whose correction to the current
-/// would need Larin's finite non-singlet renormalization, and a degree of
-/// divergence of at most [`MAX_LARIN_DEGREE`] per three-loop component. Open
-/// and closed chiral factors in one subgraph are refused: one Dirac scheme
-/// reduces the whole analytic numerator.
+/// [`admit_ndr`], unless the complete graph closes such a line into a
+/// [`singlet_current`]: it must then be the one-loop gluon correction of that
+/// current, see [`ChiralInsertions::admit_current_vertex`]. Otherwise every
+/// chiral component closes its chiral factors into fermion loops: at most
+/// [`MAX_LARIN_LOOPS`] loops per component, one closed chiral loop per
+/// component, whose several Levi-Civita tensors would need a pairing
+/// prescription, one chiral factor per closed loop and monomial, each an
+/// axial-vector current of a vector boson leaving the subgraph, no correction
+/// of the closed current other than one gluon across its axial vertex, see
+/// [`ChiralInsertions::admit_loop_corrections`], and a degree of divergence of
+/// at most [`MAX_LARIN_DEGREE`] per three-loop component. Open and closed
+/// chiral factors in one subgraph are refused: one Dirac scheme reduces the
+/// whole analytic numerator.
 pub(super) fn admit_ndr_larin(
     graph: &Graph,
     subgraph: &SuBitGraph,
@@ -111,6 +122,17 @@ pub(super) fn admit_ndr_larin(
         let insertions =
             ChiralInsertions::new(graph, &component, vertices).map_err(LarinRefusal::Line)?;
         if insertions.closed.is_empty() {
+            if insertions
+                .open
+                .values()
+                .flat_map(|line| &line.vertices)
+                .any(|&vertex| singlet_current(graph, vertex).is_some())
+            {
+                // The finite restoration multiplies the residue of the whole
+                // subgraph, so no other component may share it.
+                insertions.admit_current_vertex(graph, subgraph)?;
+                return Ok(ChiralLines::ClosedCurrentVertex);
+            }
             if loops > MAX_NDR_LOOPS {
                 return Err(LarinRefusal::Line(NdrRefusal::Multiloop(loops)));
             }
@@ -127,18 +149,15 @@ pub(super) fn admit_ndr_larin(
         if insertions.closed.len() > 1 {
             return Err(LarinRefusal::SeveralChiralLoops(insertions.closed.len()));
         }
-        for (&line, (count, members)) in &insertions.closed {
+        for (&line, ChiralLine { count, vertices }) in &insertions.closed {
             if *count > 1 {
                 return Err(LarinRefusal::SeveralInsertionsOnLoop(*count));
             }
-            if members
-                .iter()
-                .any(|&vertex| !LorentzCtx::is_axial_current(graph, subgraph, vertex))
-            {
-                return Err(LarinRefusal::NonAxialCurrent);
-            }
-            if insertions.corrects_loop(graph, &component, line) {
-                return Err(LarinRefusal::CurrentCorrection);
+            for &vertex in vertices {
+                if !LorentzCtx::is_axial_current(graph, subgraph, vertex) {
+                    return Err(LarinRefusal::NonAxialCurrent);
+                }
+                insertions.admit_loop_corrections(graph, &component, line, vertex)?;
             }
         }
         let degree = graph.compute_dod(&component);
@@ -151,6 +170,63 @@ pub(super) fn admit_ndr_larin(
         (true, true) => Err(LarinRefusal::OpenAndClosedChiral),
         (false, true) => Ok(ChiralLines::Closed),
         _ => Ok(ChiralLines::Open),
+    }
+}
+
+/// The vertex at which a color-singlet current couples to the fermion loop
+/// through `vertex`, if the complete graph closes that line and the loop has
+/// exactly one such vertex, all others coupling to gluons.
+///
+/// The complete graph is the root of the UV wood: every half-edge but those
+/// the initial-state cut removes. Only such a singlet loop can lie closed in a
+/// UV subgraph that reduces its axial vertex in Larin's form. A quark loop
+/// with two currents, such as the top loop of the forward graph of
+/// `Z* -> t t~` that carries the `Z` of both amplitudes, is the non-singlet
+/// line of each amplitude and keeps the NDR algebra; a correction of a closed
+/// loop with several currents is refused, so no forest reinserts an NDR vertex
+/// into a Larin trace.
+fn singlet_current(graph: &Graph, vertex: NodeIndex) -> Option<NodeIndex> {
+    let model = &graph.model;
+    let is_fermion = |hedge: Hedge| graph[graph.underlying[&hedge]].particle.is_fermion(model);
+    let mut fermions = graph.full_filter();
+    fermions.subtract_with(&graph.initial_state_cut.left);
+    let bosons = fermions
+        .included_iter()
+        .filter(|&hedge| !is_fermion(hedge))
+        .collect::<Vec<_>>();
+    for hedge in bosons {
+        fermions.sub(hedge);
+    }
+    let component = graph
+        .underlying
+        .connected_components(&fermions)
+        .into_iter()
+        .find(|component| {
+            graph
+                .underlying
+                .iter_nodes_of(component)
+                .any(|(node, _, _)| node == vertex)
+        })?;
+    // A line through an ambiguous vertex is no Dirac loop.
+    let lines = FermionLines::new(graph, &component).ok()?;
+    if !lines.is_closed(lines.line_through(vertex)?) {
+        return None;
+    }
+    let mut currents =
+        graph
+            .underlying
+            .iter_nodes_of(&component)
+            .filter_map(|(node, mut hedges, _)| {
+                hedges
+                    .any(|hedge| {
+                        !is_fermion(hedge)
+                            && !LorentzCtx::is_gluon(&graph[graph.underlying[&hedge]], model)
+                    })
+                    .then_some(node)
+            });
+    match (currents.next(), currents.next()) {
+        (Some(current), None) => Some(current),
+        _ => None,
     }
 }
 
@@ -173,14 +249,21 @@ fn chiral_components(
         .collect()
 }
 
-/// The chiral factors of one connected component, counted per monomial on the
-/// spinor line through each chiral vertex.
+/// The chiral factors on one spinor line.
+#[derive(Default)]
+struct ChiralLine {
+    /// The chiral factors per monomial, summed over the vertices.
+    count: usize,
+    /// The chiral vertices on the line.
+    vertices: Vec<NodeIndex>,
+}
+
+/// The chiral factors of one connected component on the spinor line through
+/// each chiral vertex.
 struct ChiralInsertions {
     lines: FermionLines,
-    /// The chiral factors on each open line.
-    open: BTreeMap<Hedge, usize>,
-    /// The chiral factors on each closed loop, with the chiral vertices on it.
-    closed: BTreeMap<Hedge, (usize, Vec<NodeIndex>)>,
+    open: BTreeMap<Hedge, ChiralLine>,
+    closed: BTreeMap<Hedge, ChiralLine>,
 }
 
 impl ChiralInsertions {
@@ -195,8 +278,8 @@ impl ChiralInsertions {
         vertices: &BTreeSet<NodeIndex>,
     ) -> Result<Self, NdrRefusal> {
         let lines = FermionLines::new(graph, component)?;
-        let mut open = BTreeMap::<Hedge, usize>::new();
-        let mut closed = BTreeMap::<Hedge, (usize, Vec<NodeIndex>)>::new();
+        let mut open = BTreeMap::<Hedge, ChiralLine>::new();
+        let mut closed = BTreeMap::<Hedge, ChiralLine>::new();
         let chiral = graph
             .underlying
             .iter_nodes_of(component)
@@ -209,13 +292,13 @@ impl ChiralInsertions {
             let line = lines
                 .line_through(vertex)
                 .ok_or(NdrRefusal::ExplicitClosedChiralTrace)?;
-            if lines.is_closed(line) {
-                let (total, members) = closed.entry(line).or_default();
-                *total += count;
-                members.push(vertex);
+            let chiral = if lines.is_closed(line) {
+                closed.entry(line).or_default()
             } else {
-                *open.entry(line).or_default() += count;
-            }
+                open.entry(line).or_default()
+            };
+            chiral.count += count;
+            chiral.vertices.push(vertex);
         }
         Ok(Self {
             lines,
@@ -226,15 +309,52 @@ impl ChiralInsertions {
 
     /// At most one chiral factor per open line and monomial.
     fn admit_open_lines(&self) -> Result<(), NdrRefusal> {
-        match self.open.values().find(|&&count| count > 1) {
-            Some(&count) => Err(NdrRefusal::MultipleInsertionsOnLine(count)),
+        match self.open.values().find(|line| line.count > 1) {
+            Some(line) => Err(NdrRefusal::MultipleInsertionsOnLine(line.count)),
             None => Ok(()),
         }
     }
 
-    /// Whether `component` corrects the current of the closed `line`.
+    /// Admit the complete `subgraph` as the one-loop gluon correction of a
+    /// singlet current on an open line: exactly one loop, only gluons among
+    /// its bosons, and one chiral vertex, the axial-vector current of the
+    /// loop. Larin's finite non-singlet renormalization is restored at one
+    /// loop only.
+    fn admit_current_vertex(
+        &self,
+        graph: &Graph,
+        subgraph: &SuBitGraph,
+    ) -> Result<(), LarinRefusal> {
+        self.admit_open_lines().map_err(LarinRefusal::Line)?;
+        let model = &graph.model;
+        let mut vertices = self.open.values().flat_map(|line| &line.vertices);
+        let (Some(&vertex), None) = (vertices.next(), vertices.next()) else {
+            return Err(LarinRefusal::CurrentCorrection);
+        };
+        let only_gluons = graph
+            .underlying
+            .iter_edges_of(subgraph)
+            .filter(|(pair, _, _)| pair.is_paired())
+            .map(|(_, _, data)| data.data)
+            .all(|edge| edge.particle.is_fermion(model) || LorentzCtx::is_gluon(edge, model));
+        if graph.n_loops(subgraph) != 1
+            || !only_gluons
+            || singlet_current(graph, vertex) != Some(vertex)
+        {
+            return Err(LarinRefusal::CurrentCorrection);
+        }
+        if !LorentzCtx::is_axial_current(graph, subgraph, vertex) {
+            return Err(LarinRefusal::NonAxialCurrent);
+        }
+        Ok(())
+    }
+
+    /// Admit the corrections in `component` of the current that the axial
+    /// `vertex` couples to the closed `line`: none, or one gluon between the
+    /// two neighbors of `vertex` on the loop, which forms with the propagators
+    /// between them the one-loop subgraph of [`Self::admit_current_vertex`].
     ///
-    /// The current is corrected by a boson edge of `component` that joins two
+    /// The loop is corrected by a boson edge of `component` that joins two
     /// vertices of `line`, and by a connected part of `component` off `line`
     /// that has no edge leaving `component` and attaches to at least two
     /// vertices of `line`, such as a self-energy-dressed gluon or a
@@ -242,23 +362,53 @@ impl ChiralInsertions {
     /// from the loop returns to it. A part that reaches an open fermion line
     /// or an external boson of `component` carries its momentum out of the
     /// closed current instead.
-    fn corrects_loop(&self, graph: &Graph, component: &SuBitGraph, line: Hedge) -> bool {
+    fn admit_loop_corrections(
+        &self,
+        graph: &Graph,
+        component: &SuBitGraph,
+        line: Hedge,
+        vertex: NodeIndex,
+    ) -> Result<(), LarinRefusal> {
         let model = &graph.model;
         let on_line = |vertex: NodeIndex| self.lines.line_through(vertex) == Some(line);
-        let bridged = graph
+        if off_line_parts(graph, component, on_line)
+            .into_iter()
+            .any(|part| !part.leaves && part.attachments.len() > 1)
+        {
+            return Err(LarinRefusal::CurrentCorrection);
+        }
+        let mut bridges = graph
             .underlying
             .iter_edges_of(component)
             .filter(|(_, _, data)| !data.data.particle.is_fermion(model))
-            .any(|(pair, _, _)| match pair {
-                HedgePair::Paired { source, sink } => [source, sink]
-                    .into_iter()
-                    .all(|hedge| on_line(graph.underlying.node_id(hedge))),
-                _ => false,
+            .filter_map(|(pair, _, data)| match pair {
+                HedgePair::Paired { source, sink } => {
+                    let ends = [source, sink].map(|hedge| graph.underlying.node_id(hedge));
+                    ends.into_iter().all(on_line).then_some((ends, data.data))
+                }
+                _ => None,
             });
-        bridged
-            || off_line_parts(graph, component, on_line)
-                .into_iter()
-                .any(|part| !part.leaves && part.attachments.len() > 1)
+        match (bridges.next(), bridges.next()) {
+            (None, _) => Ok(()),
+            (Some((ends, gluon)), None)
+                if LorentzCtx::is_gluon(gluon, model)
+                    && BTreeSet::from(ends) == self.loop_neighbors(graph, vertex)
+                    && singlet_current(graph, vertex) == Some(vertex) =>
+            {
+                Ok(())
+            }
+            _ => Err(LarinRefusal::CurrentCorrection),
+        }
+    }
+
+    /// The vertices next to `vertex` along its closed fermion loop.
+    fn loop_neighbors(&self, graph: &Graph, vertex: NodeIndex) -> BTreeSet<NodeIndex> {
+        self.lines
+            .parent
+            .keys()
+            .filter(|&&hedge| graph.underlying.node_id(hedge) == vertex)
+            .map(|&hedge| graph.underlying.node_id(graph.underlying.inv(hedge)))
+            .collect()
     }
 }
 

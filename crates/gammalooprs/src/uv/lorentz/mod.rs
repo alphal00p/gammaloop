@@ -34,11 +34,16 @@
 //!   Idenso's typed Larin current `epsilon(mu, a, b, c) gamma^a gamma^b
 //!   gamma^c / 6` before its cyclic trace is reduced. It admits the one-loop
 //!   axial triangle, the two-loop singlet vertex that encloses it and their
-//!   three-loop QCD corrections outside the closed current. The
-//!   integrated counterterm is the MS-bar subtraction of the Larin-continued
-//!   numerator, with no finite singlet renormalization: the singlet pole and
-//!   finite `Z_5^s` restoration of a closed loop are independent of its mass
-//!   and cancel in every anomaly-free doublet sum, the qualified use.
+//!   QCD corrections up to three loops outside the closed current or by one
+//!   gluon across its axial vertex. The integrated counterterm is the MS-bar
+//!   subtraction of the Larin-continued numerator, with no finite singlet
+//!   renormalization: the singlet pole and finite `Z_5^s` restoration of a
+//!   closed loop are independent of its mass and cancel in every anomaly-free
+//!   doublet sum, the qualified use. The finite non-singlet renormalization
+//!   does not cancel: it multiplies the mass-dependent lower-order singlet
+//!   amplitude. The one-loop gluon correction of the closed current, cut open
+//!   from its loop, is therefore reduced with the same Larin current and
+//!   restored with `Z_5^{ns,(1)} = -4 C_F alpha_s / (4 pi)`.
 
 mod fermion_lines;
 mod levi_civita;
@@ -51,6 +56,7 @@ use std::fmt;
 use bincode_trait_derive::{Decode, Encode};
 use eyre::{Result, eyre};
 use idenso::dirac::{AGS, BMHV, BmhvSpaces, GammaScheme, GammaSimplifySettings, Larin};
+use idenso::epsilon::EPSILON_SYMBOL;
 use idenso::tensor::SymbolicTensor;
 use linnet::half_edge::NodeIndex;
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike};
@@ -117,8 +123,10 @@ pub enum UvLorentzScheme {
     #[serde(rename = "ndr")]
     Ndr,
     /// NDR on open fermion lines and Larin's axial current on the closed
-    /// fermion loops of one- to three-loop singlet subgraphs, without a finite
-    /// singlet renormalization; qualified for anomaly-free doublet sums.
+    /// fermion loops of one- to three-loop singlet subgraphs, with the finite
+    /// non-singlet renormalization of one gluon across that current and
+    /// without a finite singlet renormalization; qualified for anomaly-free
+    /// doublet sums.
     #[serde(rename = "ndr_larin")]
     NdrLarin,
     /// BMHV for one-loop non-singlet axial insertions, with the finite
@@ -286,8 +294,11 @@ pub enum LarinRefusal {
     /// contracted Levi-Civita tensors would need a pairing prescription.
     SeveralChiralLoops(usize),
     /// A boson, or a part of the component that does not leave it, joins two
-    /// vertices of the closed chiral loop: a correction to the closed current
-    /// that needs Larin's finite non-singlet `Z_5`.
+    /// vertices of the closed chiral loop, other than one gluon between the
+    /// neighbors of the axial vertex of a loop with no further color-singlet
+    /// current: only that correction has its finite non-singlet `Z_5`, at one
+    /// loop. Also a vertex subgraph of such a loop, cut open, other than this
+    /// one-loop correction alone.
     CurrentCorrection,
     /// The three-loop connected component around the closed chiral loop has
     /// this superficial degree of divergence, above one: its counterterm may
@@ -321,7 +332,7 @@ impl fmt::Display for LarinRefusal {
             ),
             Self::CurrentCorrection => write!(
                 f,
-                "a boson, or a part of the component that does not leave it, joins two vertices of a closed chiral fermion loop, whose current correction needs the finite non-singlet Z_5"
+                "it corrects the current of a closed chiral fermion loop other than by one gluon between the neighbors of its axial vertex, the only correction whose finite non-singlet Z_5 is qualified"
             ),
             Self::PowerDivergent(degree) => write!(
                 f,
@@ -395,6 +406,12 @@ pub(crate) enum LorentzCtx {
     /// Axial-vector currents on closed fermion loops, lowered to Idenso's
     /// typed Larin current and reduced with Idenso's Larin algebra.
     ClosedLarin,
+    /// The one-loop gluon correction of the axial-vector current of a fermion
+    /// loop that the complete graph closes, cut open from that loop: reduced
+    /// with the current of [`Self::ClosedLarin`], in which the enclosing
+    /// subgraph reinserts its counterterm, and with Larin's finite non-singlet
+    /// renormalization.
+    LarinCurrentVertex,
     /// A qualified one-loop non-singlet axial insertion in the BMHV scheme.
     BmhvAxial(BmhvSpaces),
 }
@@ -493,6 +510,7 @@ impl LorentzCtx {
             }
             .map(|lines| match lines {
                 ChiralLines::Open => Self::Ndr,
+                ChiralLines::ClosedCurrentVertex => Self::LarinCurrentVertex,
                 ChiralLines::Closed => Self::ClosedLarin,
             })
             .map_err(|reason| LorentzError::UnsupportedNdrLarinInsertion {
@@ -617,9 +635,16 @@ impl LorentzCtx {
             .is_ok_and(|particle| particle.is_vector())
     }
 
-    /// The finite non-singlet axial renormalization of a BMHV subgraph, as an
-    /// addend to its integrated counterterm, given the `1/epsilon` residue of
-    /// that counterterm.
+    /// Whether `edge` carries a gluon of `model`, a color-octet vector.
+    fn is_gluon(edge: &Edge, model: &Model) -> bool {
+        model
+            .particle_by_id(edge.particle.particle())
+            .is_ok_and(|particle| particle.is_vector() && particle.color.abs() == 8)
+    }
+
+    /// The finite non-singlet axial renormalization of a one-loop BMHV or
+    /// Larin vertex subgraph, as an addend to its integrated counterterm, given
+    /// the `1/epsilon` residue of that counterterm.
     ///
     /// The renormalized current is `Z_5^{ns} Z_5^{MS} J_5` with
     /// `Z_5^{ns} = 1 - 4 C_F alpha_s/(4 pi)`, which restores the anticommuting
@@ -628,37 +653,50 @@ impl LorentzCtx {
     /// `R_A = C_F alpha_s/(4 pi)` times the tree insertion), the restoration is
     /// `-4 R_A`. Equivalently, the BMHV Dirac factor `(2 - dh)^2` of the axial
     /// vertex differs from the anticommuting `(2 + dh)^2` by `-8 dh`, which turns
-    /// the pole into exactly `+4 R_A` at order `epsilon^0`.
+    /// the pole into exactly `+4 R_A` at order `epsilon^0`. Larin's current has
+    /// the same factor, `(6 - d)^2 = (2 - dh)^2` from the two contractions of
+    /// its three antisymmetrized gamma matrices, and the same `Z_5^{ns}` at
+    /// one loop.
     ///
-    /// The axial part keeps the `gamma5` of each term and the `+-gamma5/2` of a
-    /// chiral projector `P+-` (the BMHV canonical form has at most one per
-    /// term). The conventional scheme returns zero, and so does NDR: its
+    /// The axial part of a BMHV residue keeps the `gamma5` of each term and the
+    /// `+-gamma5/2` of a chiral projector `P+-` (the BMHV canonical form has at
+    /// most one per term). The axial part of a [`Self::LarinCurrentVertex`] residue is its
+    /// terms with the Levi-Civita tensor of Larin's current, whose vector
+    /// monomials have none; the restored counterterm thus stays in the
+    /// representation in which the enclosing closed trace reads the vertex. The
+    /// conventional scheme returns zero, and so does NDR: its
     /// anticommuting `gamma5` already satisfies the Ward identity, so
     /// `Z_5^{ns} = 1` at every admitted loop order. A closed Larin loop also
-    /// returns zero: its MS-bar pole and the finite singlet renormalization
-    /// `Z_5^s` (at two loops `3 C_F T_R / 4 (alpha_s / (2 pi))^2` per flavour,
+    /// returns zero: the restoration of a gluon across its current belongs to
+    /// that vertex subgraph alone, while its overall MS-bar pole and the finite
+    /// singlet renormalization `Z_5^s` (at two loops
+    /// `3 C_F T_R / 4 (alpha_s / (2 pi))^2` per flavour,
     /// hep-ph/0504190) do not depend on the loop mass, so they cancel in the
     /// anomaly-free doublet sums for which the scheme is qualified.
     pub(crate) fn restore_axial_ward_identity(&self, residue: &Atom) -> Atom {
-        let Self::BmhvAxial(_) = self else {
-            return Atom::Zero;
+        let (axial, marker) = match self {
+            Self::Conventional | Self::Ndr | Self::ClosedLarin => return Atom::Zero,
+            Self::LarinCurrentVertex => (residue.expand(), *EPSILON_SYMBOL),
+            Self::BmhvAxial(_) => {
+                let gamma5 = function!(AGS.gamma5, W_.x_, W_.y_);
+                let axial = residue
+                    .replace(function!(AGS.projp, W_.x_, W_.y_))
+                    .with(&gamma5 / Atom::num(2))
+                    .replace(function!(AGS.projm, W_.x_, W_.y_))
+                    .with(-&gamma5 / Atom::num(2))
+                    .expand();
+                (axial, AGS.gamma5)
+            }
         };
-        let gamma5 = function!(AGS.gamma5, W_.x_, W_.y_);
-        let axial = residue
-            .replace(function!(AGS.projp, W_.x_, W_.y_))
-            .with(&gamma5 / Atom::num(2))
-            .replace(function!(AGS.projm, W_.x_, W_.y_))
-            .with(-&gamma5 / Atom::num(2))
-            .expand();
         let axial_terms = match axial.as_view() {
             AtomView::Add(sum) => sum
                 .iter()
-                .filter(|term| term.contains_symbol(AGS.gamma5))
+                .filter(|term| term.contains_symbol(marker))
                 .map(|term| term.to_owned())
                 .collect::<Vec<_>>(),
             view => [view.to_owned()]
                 .into_iter()
-                .filter(|term| term.contains_symbol(AGS.gamma5))
+                .filter(|term| term.contains_symbol(marker))
                 .collect(),
         };
         Atom::num(-4) * Atom::add_many(&axial_terms)
@@ -669,16 +707,18 @@ impl LorentzCtx {
         match self {
             Self::Conventional => GammaSimplifySettings::canonical(),
             Self::Ndr => GammaSimplifySettings::canonical().with_scheme(GammaScheme::Ndr),
-            Self::ClosedLarin => GammaSimplifySettings::canonical().with_scheme(GammaScheme::Larin),
+            Self::ClosedLarin | Self::LarinCurrentVertex => {
+                GammaSimplifySettings::canonical().with_scheme(GammaScheme::Larin)
+            }
             Self::BmhvAxial(spaces) => {
                 GammaSimplifySettings::canonical().with_scheme(GammaScheme::Bmhv(*spaces))
             }
         }
     }
 
-    /// Lower the closed-loop axial currents of a [`Self::ClosedLarin`]
-    /// integrand to Idenso's typed Larin current `J^mu = epsilon(mu, a, b, c)
-    /// gamma^a gamma^b gamma^c / 6`, before the Dirac algebra closes the loop
+    /// Lower the closed-loop axial currents of a [`Self::ClosedLarin`] or
+    /// [`Self::LarinCurrentVertex`] integrand to Idenso's typed Larin current
+    /// `J^mu = epsilon(mu, a, b, c) gamma^a gamma^b gamma^c / 6`, before the Dirac algebra closes the loop
     /// into a cyclic trace and can no longer tell which gamma matrix belongs to
     /// the vertex.
     ///
@@ -701,9 +741,9 @@ impl LorentzCtx {
         &self,
         integrand: &SymbolicTensor<IndexedStructure>,
     ) -> Result<SymbolicTensor<IndexedStructure>> {
-        let Self::ClosedLarin = self else {
+        if !matches!(self, Self::ClosedLarin | Self::LarinCurrentVertex) {
             return Ok(integrand.clone());
-        };
+        }
         let current = Self::larin_current_head()?;
         let minkowski = LibraryRep::from(Minkowski {}).symbol();
         let ports = integrand
