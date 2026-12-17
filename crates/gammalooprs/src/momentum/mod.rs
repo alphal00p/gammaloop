@@ -3347,7 +3347,8 @@ impl RotationMethod {
                 .into()
             }
             RotationMethod::EulerAngles(alpha, beta, gamma) => {
-                let norm = alpha.square() + beta.square() + gamma.square();
+                let norm =
+                    FloatLike::square(alpha) + FloatLike::square(beta) + FloatLike::square(gamma);
 
                 if alpha.is_zero() && beta.is_zero() {
                     let normhalf = &norm / 2.; //F::from_f64(2.);
@@ -3379,8 +3380,8 @@ impl RotationMethod {
                 let sin_phihalf = normhalf.sin();
 
                 let a_00 = Complex::new(gamma / norm * cos_phihalf, sin_phihalf);
-                let a_01 =
-                    Complex::new_im((norm - gamma.square() / norm) * sin_phihalf) / complex_phi;
+                let a_01 = Complex::new_im((norm - FloatLike::square(gamma) / norm) * sin_phihalf)
+                    / complex_phi;
                 let a_10 = complex_phi * Complex::new_im(sin_phihalf / norm);
                 let a_11 = Complex::new(cos_phihalf, -gamma / norm * sin_phihalf);
 

@@ -119,9 +119,10 @@ check: build check-wasm-features
       nix run --no-write-lock-file "path:$PWD#build"
     )
     for lock in ../Cargo.lock Cargo.lock "$tymbolica_checkout/Cargo.lock"; do
-      for package in symbolica numerica graphica; do
+      for specification in symbolica:3.0.2 numerica:3.1.0 graphica:3.0.1; do
+        package="${specification%:*}"
+        symbolica_version="${specification#*:}"
         source="$symbolica_source"
-        symbolica_version="3.0.1"
         expected="$(printf 'version = "%s"\nsource = "%s"\n' "$symbolica_version" "$source")"
         resolved="$(sed -n "/^name = \"$package\"$/,/^\[\[package\]\]/p" "$lock" | grep -E '^(version|source) = ')"
         if [ "$resolved" != "$expected" ]; then

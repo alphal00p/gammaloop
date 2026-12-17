@@ -117,9 +117,10 @@ check-symbolica-feature-isolation:
         exit 1
       fi
       for lock in "$root/Cargo.lock" "$root/tydenso/Cargo.lock" "$root/examples/notebooks/symbolica-host/Cargo.lock"; do
-        for package in symbolica numerica graphica; do
+        for specification in symbolica:3.0.2 numerica:3.1.0 graphica:3.0.1; do
+          package="${specification%:*}"
+          version="${specification#*:}"
           source="$symbolica_source"
-          version="3.0.1"
           expected="$(printf 'version = "%s"\nsource = "%s"\n' "$version" "$source")"
           resolved="$(sed -n "/^name = \"$package\"$/,/^\[\[package\]\]/p" "$lock" | grep -E '^(version|source) = ')"
           if [ "$resolved" != "$expected" ]; then

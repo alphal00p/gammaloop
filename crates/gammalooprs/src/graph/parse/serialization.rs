@@ -14,7 +14,8 @@ use linnet::parser::DotGraph;
 use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::Atom;
+use symbolica::printer::RenderExt;
 
 use crate::graph::Graph;
 use crate::graph::dot_keys::RuntimeDotKeys;
@@ -87,7 +88,8 @@ impl Graph {
             let num = cooking.uncook(num.expression().as_view());
             dotgraph.global_data.statements.insert(
                 RuntimeDotKeys::FULL_NUM.into(),
-                num.printer(SpensoPrintSettings::typst_options())
+                num.render()
+                    .with(&SpensoPrintSettings::typst_options())
                     .to_string(),
             );
         }

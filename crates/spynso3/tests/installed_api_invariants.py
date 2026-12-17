@@ -68,9 +68,10 @@ class InvariantDisplayTests(unittest.TestCase):
                 with self.subTest(name=name, style=style):
                     root = self.assert_renderers_agree(typed, expected, settings)
                     self.assertTrue(list(root.iter("msub")))
+                    typst = to_typst(typed, settings=settings)
                     self.assertEqual(
                         TensorExpression(typed).to_latex(settings=settings),
-                        "$$" + to_typst(typed, settings=settings) + "$$",
+                        "$$" + typst.replace("_(2)", "_{2}") + "$$",
                     )
         self.assert_renderers_agree(S("spenso::Nc"), "Nc", DisplaySettings())
         self.assertEqual(DisplaySettings().invariant_style, "compact")

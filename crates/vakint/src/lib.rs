@@ -90,7 +90,7 @@ use symbolica::{
     },
     parser::{ParseSettings, Token as SymbolicaToken},
     poly::series::Series,
-    printer::{AtomPrinter, CanonicalOrderingSettings, PrintOptions},
+    printer::{CanonicalOrderingSettings, RenderExt, RenderOptions},
     state::Workspace,
     symbol,
     transformer::Transformer,
@@ -3122,7 +3122,7 @@ impl VakintTerm {
                 // same dummy label but different original dimensions. Attach
                 // provenance within each branch before the typed reducer
                 // handles that power; never distribute the surrounding graph.
-                **out = Atom::add_many(
+                **out = Atom::sum(
                     sum.iter()
                         .map(|summand| {
                             let slots = Self::collect_opaque_minkowski_slots(summand);
@@ -4953,11 +4953,9 @@ Evaluated (n_loops=1, mu_r=1) :
                                 .to_slice()
                                 .iter()
                                 .map(|a| {
-                                    AtomPrinter::new_with_options(
-                                        a,
-                                        PrintOptions::file_no_namespace(),
-                                    )
-                                    .to_string()
+                                    a.render()
+                                        .with(&RenderOptions::file_no_namespace())
+                                        .to_string()
                                 })
                                 .collect::<Vec<_>>();
                             arc_mutex_lorentz_indices_sent
@@ -5046,10 +5044,10 @@ Evaluated (n_loops=1, mu_r=1) :
                                         .to_pattern(),
                                 );
                             }
-                            AtomPrinter::new_with_options(
-                                m.as_view(),
-                                PrintOptions::file_no_namespace(),
-                            )
+                            m.as_view()
+                                .render()
+                                .with(&RenderOptions::file_no_namespace())
+                                .to_string()
                         },
                         {
                             //let m = mass_list_map.get(e_id).unwrap().to_owned();
@@ -6957,12 +6955,12 @@ mod tests {
         let settings = VakintSettings::default();
         let custom = symbolica::symbol!(
             "user_space::serialization_custom",
-            print = |_atom, _options, _state| Some("display_only".into())
+            print = |_, _| Some(symbolica::printer::PrintFragment::raw("display_only"))
         );
         let real = symbolica::symbol!("user_space::serialization_real"; Real);
         let antisymmetric = symbolica::symbol!("user_space::serialization_antisymmetric";
             Antisymmetric;
-            print = |_atom, _options, _state| Some("display_only_antisymmetric".into()),
+            print = |_, _| Some(symbolica::printer::PrintFragment::raw("display_only_antisymmetric")),
             tags = ["user_space::tensor_tag"]);
         let complex = Atom::one() + Atom::i() * 2;
         let custom_coefficient = function!(custom, &complex) * Atom::var(real);

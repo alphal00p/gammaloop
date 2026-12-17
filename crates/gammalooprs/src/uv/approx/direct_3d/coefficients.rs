@@ -127,10 +127,10 @@ impl ScalarCoefficients {
             } else if let AtomView::Mul(product) = view {
                 let (scalar, other): (Vec<_>, Vec<_>) =
                     product.iter().partition(|factor| self.scalar(*factor));
-                let scalar = Atom::mul_many(scalar);
+                let scalar = Atom::product(scalar);
                 let retained = self.call(scalar.clone());
                 if retained != scalar {
-                    **out = retained * Atom::mul_many(other);
+                    **out = retained * Atom::product(other);
                 }
             }
         })
@@ -171,7 +171,7 @@ mod tests {
         let mass = parse_lit!(mass);
         let energy = function!(GS.on_shell_energy, 7, q.pow(2) + mass.pow(2));
         let surface = GS.wrap_esurface(&(&energy + parse_lit!(shift)));
-        Atom::add_many((1..=12).map(|power| energy.pow(-power) * surface.pow(-power - 1)))
+        Atom::sum((1..=12).map(|power| energy.pow(-power) * surface.pow(-power - 1)))
     }
 
     #[test]

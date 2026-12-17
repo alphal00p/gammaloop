@@ -1,14 +1,17 @@
 mod fixed_frame_regressions;
+mod printing;
 
 use insta::assert_snapshot;
 use spenso::network::StructureLessDisplay;
 use spenso::network::parsing::ParseSettings;
 use spenso::network::store::TensorScalarStore;
+use spenso::network::tags::SPENSO_TAG;
 use spenso::p;
 use spenso::q;
 use spenso::shadowing::{TensorCollectExt, symbolica_utils::SpensoPrintSettings};
 use spenso::structure::{Canonicalized, IndexlessNamedStructure, TensorStructure};
 use spenso::{chain, g, s, slot, trace};
+use symbolica::printer::RenderExt;
 use symbolica_utils::AtomPrintExt;
 
 use crate::representations::Bispinor;
@@ -40,7 +43,6 @@ use spenso::structure::{
 use symbolica::{
     atom::{Atom, AtomCore},
     parse_lit,
-    printer::PrintOptions,
 };
 
 use crate::test_support::test_initialize;
@@ -213,7 +215,7 @@ fn chain_test() {
     let cooked = expr.cook_indices_with_settings(&index_cooking);
     assert_eq!(cooked.uncook_with_settings(&index_cooking), expr);
     println!("Bef:{}", expr);
-    println!("{}", expr.printer(PrintOptions::typst()));
+    println!("{}", expr.render().typst());
     println!(
         "Aft:{}",
         crate::tensor::SymbolicTensor::infer(cooked)
@@ -232,7 +234,8 @@ fn chain_test() {
             .unwrap()
             .into_expression()
             .uncook_with_settings(&index_cooking)
-            .printer(SpensoPrintSettings::compact().nice_symbolica())
+            .render()
+            .with(&SpensoPrintSettings::compact().nice_symbolica())
     );
 }
 

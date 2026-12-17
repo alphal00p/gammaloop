@@ -64,7 +64,7 @@ fn massive_routed_trace_collects_coefficients_without_opening_spectators() {
             );
             factors.push(gamma!(&spin[2 * i + 1], &spin[(2 * i + 2) % 12], (vertex)));
         }
-        let source = SymbolicTensor::infer(Atom::mul_many(factors)).unwrap();
+        let source = SymbolicTensor::infer(Atom::product(factors)).unwrap();
         let result = source.simplify_algebra(&settings).unwrap();
         let uncollected = source.simplify_algebra(&uncollected_settings).unwrap();
         for (value, policy) in [(&result, &settings), (&uncollected, &uncollected_settings)] {
@@ -189,7 +189,7 @@ fn cancellation_between_routed_trace_sectors_preserves_typed_zero_ports() {
             .unwrap()
             .to_owned();
         let word = |ports: &[&Atom], copy: i64| {
-            Atom::mul_many(ports.iter().enumerate().map(|(i, port)| {
+            Atom::product(ports.iter().enumerate().map(|(i, port)| {
                 let left = reps
                     .bis4
                     .to_symbolic([symbolica::function!(label, i as i64, copy)]);
@@ -429,7 +429,7 @@ fn collected_trace_combines_exact_complex_rational_sector_weights() {
         .unwrap()
         .to_owned();
     let word = |ports: &[&Atom], copy: i64| {
-        Atom::mul_many(ports.iter().enumerate().map(|(i, port)| {
+        Atom::product(ports.iter().enumerate().map(|(i, port)| {
             let left = reps.bis4.to_symbolic([function!(label, i as i64, copy)]);
             let right =
                 reps.bis4
@@ -507,7 +507,7 @@ fn cancellation_between_complex_routed_trace_sectors_preserves_typed_zero_ports(
             .unwrap()
             .to_owned();
         let word = |ports: &[&Atom], copy: i64| {
-            Atom::mul_many(ports.iter().enumerate().map(|(i, port)| {
+            Atom::product(ports.iter().enumerate().map(|(i, port)| {
                 let left = reps.bis4.to_symbolic([function!(label, i as i64, copy)]);
                 let right =
                     reps.bis4

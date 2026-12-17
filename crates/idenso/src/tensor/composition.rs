@@ -244,7 +244,7 @@ impl SymbolicTensor<PartialStructure> {
                     !matches!(term.as_view(), AtomView::Add(_))
                         && PortRewriteState::exact_arithmetic(term.as_view())
                 }) {
-                    Atom::add_many(terms).into()
+                    Atom::sum(terms).into()
                 } else {
                     terms
                         .iter()
@@ -264,7 +264,7 @@ impl SymbolicTensor<PartialStructure> {
                     .iter()
                     .all(|factor| PortRewriteState::exact_arithmetic(factor.as_view()))
                 {
-                    Atom::mul_many(factors).into()
+                    Atom::product(factors).into()
                 } else {
                     factors
                         .iter()
@@ -304,7 +304,7 @@ impl SymbolicTensor<PartialStructure> {
                     .iter()
                     .all(|factor| PortRewriteState::exact_arithmetic(factor.as_view()))
                 {
-                    Atom::mul_many(&factors)
+                    Atom::product(&factors)
                 } else {
                     factors
                         .iter()
@@ -353,22 +353,127 @@ impl SymbolicTensor<PartialStructure> {
         reorder_presentation_ports(self.expression.as_view(), &slots, &mut state, false)
     }
 
-    /// Present an already selected fragment using this tensor's established
-    /// logical interface. Additive occurrence order must survive slicing; a
-    /// fragment is not a newly inferred tensor and introduces no new indices.
-    pub fn presentation_fragment(&self, fragment: AtomView<'_>) -> Atom {
+    /// The argument order of every tensor leaf in this tensor's logical interface.
+    ///
+    /// This is the order of [`Self::presentation_atom`], without building an Atom,
+    /// so a structured printer can keep addressing the arguments of the unchanged
+    /// expression. See [`PresentationPortPlan`] for an example.
+    pub fn presentation_port_plan(&self) -> PresentationPortPlan {
+        let mut plan = PresentationPortPlan::default();
         if Self::interface_is_named(&self.structure) && self.has_canonical_layout() {
-            return fragment.to_owned();
+            return plan;
         }
         let slots = self.structure.logical_slots();
-        let mut state = PortRewriteState::new(slots.len());
-        state.bulk_arithmetic = PortRewriteState::exact_arithmetic(fragment);
-        if slots.is_empty() && state.bulk_arithmetic {
-            return fragment.to_owned();
+        if !slots.is_empty() {
+            let root = self.expression.as_view();
+            let mut state = PortRewriteState::new(slots.len());
+            plan.collect(root, root, &slots, &mut state, false);
         }
-        let additive =
-            PortRewriteState::additive_occurrence(self.expression.as_view(), fragment, false);
-        reorder_presentation_ports(fragment, &slots, &mut state, additive)
+        plan
+    }
+}
+
+/// Where each displayed argument of a tensor leaf comes from, per occurrence.
+///
+/// Only interface ports move: labels, dummy indices and the terms of a sum, whose
+/// order records each term's own port map, keep their positions. Factors claim
+/// interface ports from left to right, so the order of a leaf depends on its
+/// siblings, and equal leaves can have different orders. Leaves are therefore
+/// identified by their position in the expression, not by their value.
+///
+/// # Examples
+///
+/// ```
+/// use idenso::tensor::{SymbolicTensor, composition::port_atom};
+/// use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
+/// use spenso::structure::representation::{Minkowski, RepName};
+/// use spenso::{structure::abstract_index::AbstractIndex, tensor_symbol};
+/// use symbolica::prelude::*;
+///
+/// let rep = Minkowski {}.new_rep(4).to_lib();
+/// let [mu, nu] = [1, 2]
+///     .map(|index| rep.slot(PartialIndex::Explicit(AbstractIndex::Normal(index))));
+/// let leaf = function!(tensor_symbol!("port_plan_doc::T"), 7, port_atom(mu), port_atom(nu));
+/// let transposed = SymbolicTensor::new(leaf, PartialStructure::from_logical_slots([nu, mu]))?;
+/// let plan = transposed.presentation_port_plan();
+/// let root = transposed.expression().as_view();
+/// // Display position `i` shows the original argument `order[i]`.
+/// assert_eq!(plan.argument_order(root, root), Some(&[0, 2, 1][..]));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PresentationPortPlan {
+    /// Orders that differ from the stored one, by the byte offset of their leaf
+    /// in the encoded expression.
+    orders: AHashMap<usize, Box<[usize]>>,
+}
+
+impl PresentationPortPlan {
+    /// The display order of `leaf`, or `None` when its arguments stay in place.
+    ///
+    /// `root` is the planned expression or a clone of it, and `leaf` must be
+    /// borrowed from `root`, as the views passed to a printer are. Any other leaf
+    /// keeps its order. See [`Self`] for an example.
+    pub fn argument_order(&self, root: AtomView<'_>, leaf: AtomView<'_>) -> Option<&[usize]> {
+        let order = self.orders.get(&Self::offset(root, leaf)?)?;
+        Some(order)
+    }
+
+    fn offset(root: AtomView<'_>, leaf: AtomView<'_>) -> Option<usize> {
+        let (root, leaf) = (root.get_data().as_ptr_range(), leaf.get_data().as_ptr());
+        root.contains(&leaf)
+            .then(|| leaf as usize - root.start as usize)
+    }
+
+    /// Claim ports in the order of [`reorder_presentation_ports`].
+    fn collect(
+        &mut self,
+        root: AtomView<'_>,
+        value: AtomView<'_>,
+        slots: &[PartialSlot],
+        state: &mut PortRewriteState,
+        preserve_additive_order: bool,
+    ) {
+        match value {
+            AtomView::Add(add) => state.across_terms(add.iter(), |state, term| {
+                self.collect(root, term, slots, state, true);
+            }),
+            AtomView::Mul(mul) => {
+                for factor in mul.iter().filter(|factor| presents_ports(*factor)) {
+                    self.collect(root, factor, slots, state, preserve_additive_order);
+                }
+            }
+            AtomView::Pow(pow) => {
+                let (base, _) = pow.get_base_exp();
+                self.collect(root, base, slots, state, preserve_additive_order);
+            }
+            AtomView::Fun(fun) if fun.get_symbol() == SPENSO_TAG.dot => {}
+            AtomView::Fun(fun) if is_tensor_leaf_head(fun.get_symbol()) => {
+                let order =
+                    leaf_argument_order(fun, slots, &mut state.claimed, preserve_additive_order);
+                if !order.iter().copied().eq(0..order.len()) {
+                    let offset = Self::offset(root, value)
+                        .expect("a view of the expression borrows its encoded bytes");
+                    self.orders.insert(offset, order.into_boxed_slice());
+                }
+            }
+            AtomView::Fun(fun) if fun.get_symbol() == SPENSO_TAG.trace => {
+                for argument in fun.iter().skip(1) {
+                    self.collect(root, argument, slots, state, preserve_additive_order);
+                }
+            }
+            AtomView::Fun(fun) => {
+                let composite = is_composite_head(fun.get_symbol(), &SPENSO_TAG);
+                for argument in fun.iter() {
+                    if direct_structural_port(argument) {
+                        state.claim(argument, slots);
+                    } else if composite && presents_ports(argument) {
+                        self.collect(root, argument, slots, state, preserve_additive_order);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -5029,6 +5134,35 @@ impl PortRewriteState<'_> {
         }
     }
 
+    fn claim(&mut self, port: AtomView<'_>, slots: &[PartialSlot]) {
+        if let Some(position) = matching_interface_position(port, slots, &self.claimed) {
+            self.claimed[position] = true;
+        }
+    }
+
+    /// Visit the alternatives of a sum independently. Only a port claimed by every
+    /// term is claimed for the factors that follow the sum.
+    fn across_terms<'b>(
+        &mut self,
+        terms: impl IntoIterator<Item = AtomView<'b>>,
+        mut visit: impl FnMut(&mut Self, AtomView<'b>),
+    ) {
+        let initial = self.clone();
+        let mut common = None::<Self>;
+        for term in terms {
+            let mut local = initial.clone();
+            visit(&mut local, term);
+            if let Some(common) = &mut common {
+                for (common, local) in common.claimed.iter_mut().zip(&local.claimed) {
+                    *common &= local;
+                }
+            } else {
+                common = Some(local);
+            }
+        }
+        *self = common.unwrap_or(initial);
+    }
+
     fn consumed_vector_port(value: AtomView<'_>) -> Option<AtomView<'_>> {
         let AtomView::Fun(vector) = value else {
             return None;
@@ -5040,19 +5174,6 @@ impl PortRewriteState<'_> {
         let port = matcher.vector_argument(vector)?;
         matcher.parse_representation::<LibraryRep>(port).ok()?;
         Some(port)
-    }
-
-    // A selected tensor outside sums follows the public logical interface.
-    // Under a sum, its argument order instead records that term's map to the
-    // shared interface and must survive slicing (including sums inside products).
-    fn additive_occurrence(value: AtomView<'_>, fragment: AtomView<'_>, additive: bool) -> bool {
-        if value == fragment {
-            return additive;
-        }
-        let additive = additive || matches!(value, AtomView::Add(_));
-        value
-            .children()
-            .any(|child| Self::additive_occurrence(child, fragment, additive))
     }
 
     /// Regroup exact arithmetic only when rebuilding cannot invoke user code.
@@ -5115,6 +5236,45 @@ pub(crate) fn matching_interface_position(
     })
 }
 
+/// Order the arguments of one tensor leaf by the logical interface they expose.
+///
+/// Display position `i` shows original argument `order[i]`. Matched interface
+/// ports are claimed in either case, but are only sorted outside sums. Within a
+/// sum, each term's explicit argument order records its map to the shared
+/// interface; normalizing it would turn A(i,j) + A(j,i) into A(i,j) + A(i,j).
+fn leaf_argument_order(
+    leaf: FunView<'_>,
+    slots: &[PartialSlot],
+    claimed: &mut [bool],
+    preserve_additive_order: bool,
+) -> Vec<usize> {
+    let mut order = (0..leaf.get_nargs()).collect::<Vec<_>>();
+    let matched = leaf
+        .iter()
+        .enumerate()
+        .filter_map(|(argument, port)| {
+            let interface = matching_interface_position(port, slots, claimed)?;
+            claimed[interface] = true;
+            Some((interface, argument))
+        })
+        .collect::<Vec<_>>();
+    if !preserve_additive_order {
+        let mut logical = matched.clone();
+        logical.sort_unstable();
+        for ((_, position), (_, argument)) in matched.into_iter().zip(logical) {
+            order[position] = argument;
+        }
+    }
+    order
+}
+
+/// Whether a factor can expose interface ports, including projector lists whose
+/// own head is not a tensor.
+fn presents_ports(value: AtomView<'_>) -> bool {
+    value.is_tensorial(StrictTensorFilter::Tagged)
+        || matches!(value, AtomView::Fun(list) if [*SYM, *ANTISYM, *CYCLIC].contains(&list.get_symbol()))
+}
+
 fn reorder_presentation_ports(
     value: AtomView<'_>,
     slots: &[PartialSlot],
@@ -5123,24 +5283,10 @@ fn reorder_presentation_ports(
 ) -> Atom {
     match value {
         AtomView::Add(add) => {
-            let initial = state.clone();
-            let mut common = None::<PortRewriteState>;
-            let terms: Vec<_> = add
-                .iter()
-                .map(|term| {
-                    let mut local = initial.clone();
-                    let term = reorder_presentation_ports(term, slots, &mut local, true);
-                    if let Some(common) = &mut common {
-                        for (common, local) in common.claimed.iter_mut().zip(&local.claimed) {
-                            *common &= local;
-                        }
-                    } else {
-                        common = Some(local);
-                    }
-                    term
-                })
-                .collect();
-            *state = common.unwrap_or(initial);
+            let mut terms = Vec::with_capacity(add.get_nargs());
+            state.across_terms(add.iter(), |state, term| {
+                terms.push(reorder_presentation_ports(term, slots, state, true));
+            });
             if state.bulk_arithmetic && terms.iter().zip(add.iter()).all(|(a, b)| a.as_view() == b)
             {
                 value.to_owned()
@@ -5149,7 +5295,7 @@ fn reorder_presentation_ports(
                     .iter()
                     .all(|term| !matches!(term.as_view(), AtomView::Add(_)))
             {
-                Atom::add_many(terms)
+                Atom::sum(terms)
             } else {
                 terms.into_iter().fold(Atom::Zero, |sum, term| sum + term)
             }
@@ -5158,15 +5304,7 @@ fn reorder_presentation_ports(
             let factors: Vec<_> = mul
                 .iter()
                 .map(|factor| {
-                    let tensorial = factor.is_tensorial(StrictTensorFilter::Tagged)
-                        || matches!(
-                            factor,
-                            AtomView::Fun(fun)
-                                if fun.get_symbol() == *shadowing::SYM
-                                    || fun.get_symbol() == *shadowing::ANTISYM
-                                    || fun.get_symbol() == *shadowing::CYCLIC
-                        );
-                    if tensorial {
+                    if presents_ports(factor) {
                         reorder_presentation_ports(factor, slots, state, preserve_additive_order)
                     } else {
                         factor.to_owned()
@@ -5181,7 +5319,7 @@ fn reorder_presentation_ports(
             {
                 value.to_owned()
             } else if state.bulk_arithmetic {
-                Atom::mul_many(factors)
+                Atom::product(factors)
             } else {
                 factors
                     .into_iter()
@@ -5200,41 +5338,22 @@ fn reorder_presentation_ports(
         // A compact dot has no public ports of its own.
         AtomView::Fun(fun) if fun.get_symbol() == SPENSO_TAG.dot => value.to_owned(),
         AtomView::Fun(fun) if is_tensor_leaf_head(fun.get_symbol()) => {
-            let mut arguments = fun
-                .iter()
-                .map(|argument| argument.to_owned())
-                .collect::<Vec<_>>();
-            let matched = arguments
-                .iter()
-                .enumerate()
-                .filter_map(|(argument_position, argument)| {
-                    let interface_position =
-                        matching_interface_position(argument.as_view(), slots, &state.claimed)?;
-                    state.claimed[interface_position] = true;
-                    Some((argument_position, interface_position, argument.clone()))
-                })
-                .collect::<Vec<_>>();
-            // Within a sum, each term's explicit argument order records its map to the
-            // shared interface; normalizing it would turn A(i,j) + A(j,i) into A(i,j) + A(i,j).
-            if !preserve_additive_order {
-                let mut ordered = matched.clone();
-                ordered.sort_by_key(|(_, interface_position, _)| *interface_position);
-                for ((argument_position, _, _), (_, _, argument)) in
-                    matched.into_iter().zip(ordered)
-                {
-                    arguments[argument_position] = argument;
-                }
-            }
+            let order =
+                leaf_argument_order(fun, slots, &mut state.claimed, preserve_additive_order);
+            let arguments = fun.iter().collect::<Vec<_>>();
             if state.bulk_arithmetic
-                && arguments
+                && order
                     .iter()
-                    .zip(fun.iter())
-                    .all(|(a, b)| a.as_view() == b)
+                    .zip(&arguments)
+                    .all(|(&source, argument)| arguments[source] == *argument)
             {
                 value.to_owned()
             } else {
-                FunctionBuilder::new(fun.get_symbol())
-                    .add_args(arguments)
+                order
+                    .into_iter()
+                    .fold(FunctionBuilder::new(fun.get_symbol()), |rebuilt, source| {
+                        rebuilt.add_arg(arguments[source])
+                    })
                     .finish()
             }
         }
@@ -5259,22 +5378,9 @@ fn reorder_presentation_ports(
             let mut rebuilt = FunctionBuilder::new(symbol);
             for argument in fun.iter() {
                 if direct_structural_port(argument) {
-                    if let Some(position) =
-                        matching_interface_position(argument, slots, &state.claimed)
-                    {
-                        state.claimed[position] = true;
-                    }
+                    state.claim(argument, slots);
                     rebuilt = rebuilt.add_arg(argument);
-                } else if is_composite_head(symbol, &SPENSO_TAG)
-                    && (argument.is_tensorial(StrictTensorFilter::Tagged)
-                        || matches!(
-                            argument,
-                            AtomView::Fun(nested)
-                                if nested.get_symbol() == *shadowing::SYM
-                                    || nested.get_symbol() == *shadowing::ANTISYM
-                                    || nested.get_symbol() == *shadowing::CYCLIC
-                        ))
-                {
+                } else if is_composite_head(symbol, &SPENSO_TAG) && presents_ports(argument) {
                     rebuilt = rebuilt.add_arg(reorder_presentation_ports(
                         argument,
                         slots,
@@ -5458,7 +5564,7 @@ fn rewrite_ports_inner<'a>(
                         .fold(Atom::Zero, |sum, term| sum + term.as_view())
                         .into()
                 } else {
-                    Atom::add_many(terms).into()
+                    Atom::sum(terms).into()
                 };
             }
             sum.map_or_else(|| value.into(), Into::into)
@@ -5506,7 +5612,7 @@ fn rewrite_ports_inner<'a>(
                         .fold(Atom::one(), |product, factor| product * factor.as_view())
                         .into()
                 } else {
-                    Atom::mul_many(factors).into()
+                    Atom::product(factors).into()
                 };
             }
             product.map_or_else(|| value.into(), Into::into)
@@ -5605,7 +5711,7 @@ fn rewrite_ports_inner<'a>(
                                 .iter()
                                 .all(|factor| PortRewriteState::exact_arithmetic(factor.as_view()))
                         {
-                            Atom::mul_many(factors).into()
+                            Atom::product(factors).into()
                         } else {
                             factors
                                 .iter()
@@ -7791,6 +7897,8 @@ mod tests {
     use spenso::network::library::FunctionLibrary;
     use spenso::network::library::function_lib::Wrap;
     use spenso::network::parsing::{NetworkParse, ParseSettings};
+    use spenso::network::tags::structured;
+    use spenso::network::tags::structured::StructuredPrintContext;
     use spenso::structure::abstract_index::DUMMY_INDEX_TAG;
     use spenso::structure::dimension::Dimension;
     use spenso::structure::partial::PartialIndex;
@@ -7802,6 +7910,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use symbolica::atom::Symbol;
     use symbolica::domains::float::Float;
+    use symbolica::printer::mathml::{MathMlLimits, MathMlPageOptions};
+    use symbolica::printer::{Render, RenderOptions};
     #[cfg(feature = "bincode")]
     use symbolica::state::StateMap;
     use symbolica::{function, symbol};
@@ -8127,7 +8237,7 @@ mod tests {
         assert_eq!(product.structure.logical_slots(), [ports[0], ports[8]]);
         assert_eq!(
             product.expression,
-            Atom::mul_many(factors.iter().map(|factor| &factor.expression))
+            Atom::product(factors.iter().map(|factor| &factor.expression))
         );
         let probe = partial_tensor(
             SPENSO_TAG.tensor_symbol("many_probe"),
@@ -8953,7 +9063,7 @@ mod tests {
         assert!(result.is_scalar());
         assert_eq!(
             result.expression,
-            Atom::mul_many(rounded.iter().map(|value| &value.expression))
+            Atom::product(rounded.iter().map(|value| &value.expression))
         );
         assert!(result.explicit_index_occurrences().unwrap().is_empty());
         let callback = symbol!("many_custom_callback", norm = |_, _| {});
@@ -8965,31 +9075,293 @@ mod tests {
         assert!(result.explicit_index_occurrences().unwrap().is_empty());
     }
 
+    /// `order` applied to the arguments of `leaf`.
+    fn reordered(leaf: FunView<'_>, order: &[usize]) -> Atom {
+        let arguments = leaf.iter().collect::<Vec<_>>();
+        order
+            .iter()
+            .fold(
+                FunctionBuilder::new(leaf.get_symbol()),
+                |builder, &argument| builder.add_arg(arguments[argument]),
+            )
+            .finish()
+    }
+
+    /// Rebuild the expression below `value` with the order planned for each leaf.
+    fn apply_plan(plan: &PresentationPortPlan, root: AtomView<'_>, value: AtomView<'_>) -> Atom {
+        let apply = |child| apply_plan(plan, root, child);
+        match value {
+            AtomView::Add(sum) => sum.iter().fold(Atom::Zero, |sum, term| sum + apply(term)),
+            AtomView::Mul(product) => product
+                .iter()
+                .fold(Atom::one(), |product, factor| product * apply(factor)),
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                apply(base).pow(exponent)
+            }
+            AtomView::Fun(function) if is_composite_head(function.get_symbol(), &SPENSO_TAG) => {
+                function
+                    .iter()
+                    .fold(
+                        FunctionBuilder::new(function.get_symbol()),
+                        |builder, child| builder.add_arg(apply(child)),
+                    )
+                    .finish()
+            }
+            AtomView::Fun(function) => match plan.argument_order(root, value) {
+                Some(order) => reordered(function, order),
+                None => value.to_owned(),
+            },
+            _ => value.to_owned(),
+        }
+    }
+
+    /// Check the orders planned for the leaves at these child paths, and that the
+    /// whole plan agrees with the rebuilt presentation.
+    #[track_caller]
+    fn assert_plan(
+        value: &SymbolicTensor<PartialStructure>,
+        expected: &[(&[usize], Option<&[usize]>)],
+    ) {
+        // A printer may render a clone of the planned expression.
+        let expression = value.expression().clone();
+        let root = expression.as_view();
+        let plan = value.presentation_port_plan();
+        for (path, order) in expected {
+            let mut leaf = root;
+            for &child in *path {
+                leaf = match leaf {
+                    AtomView::Add(sum) => sum.iter().nth(child),
+                    AtomView::Mul(product) => product.iter().nth(child),
+                    AtomView::Fun(function) => function.iter().nth(child),
+                    _ => None,
+                }
+                .expect("a child at this path");
+            }
+            assert_eq!(plan.argument_order(root, leaf), *order, "{path:?}");
+        }
+        assert_eq!(apply_plan(&plan, root, root), value.presentation_atom());
+    }
+
+    /// The path and representation of each open port, in display order.
+    fn displayed_ports(value: &SymbolicTensor<PartialStructure>) -> Vec<(String, &'static str)> {
+        let root = value.expression().as_view();
+        let plan = value.presentation_port_plan();
+        let html = Render::new(RenderOptions::mathml())
+            .with_print(|leaf, print| {
+                let context = StructuredPrintContext {
+                    argument_order: plan.argument_order(root, leaf),
+                    ..StructuredPrintContext::default()
+                };
+                structured::structured_print(leaf, print.options(), &context)
+            })
+            .mathml_page(&root, &MathMlPageOptions::new())
+            .unwrap()
+            .html();
+        html.split("data-symbolica-path=\"")
+            .skip(1)
+            .filter_map(|node| {
+                // The description of a port follows the path of its argument.
+                let (path, markup) = node.split_once('"')?;
+                let representation = ["euc", "mink"]
+                    .into_iter()
+                    .find(|name| markup.contains(&format!("spenso::{name}(")))?;
+                Some((path.to_owned(), representation))
+            })
+            .collect()
+    }
+
+    fn open(representation: Representation<LibraryRep>, id: usize) -> PartialSlot {
+        representation.slot(PartialIndex::open(id))
+    }
+
+    fn ported(head: &str, ports: &[PartialSlot]) -> Atom {
+        ports
+            .iter()
+            .fold(
+                FunctionBuilder::new(SPENSO_TAG.tensor_symbol(head)),
+                |builder, &port| builder.add_arg(port_atom(port)),
+            )
+            .finish()
+    }
+
+    fn bracket<const N: usize>(factors: [Atom; N]) -> Atom {
+        FunctionBuilder::new(SPENSO_TAG.bracket)
+            .add_args(factors)
+            .finish()
+    }
+
+    fn produced(atom: Atom, slots: &[PartialSlot]) -> SymbolicTensor<PartialStructure> {
+        SymbolicTensor::from_produced_parts(
+            atom,
+            PartialStructure::from_logical_slots(slots.iter().copied()),
+        )
+        .unwrap()
+    }
+
     #[test]
-    fn presentation_fragments_keep_permuted_ports_and_additive_maps() {
+    fn port_plan_follows_logical_ports_of_mixed_representations() {
+        let euclidean = rep();
+        let minkowski = Minkowski {}.new_rep(4).to_lib();
+        let explicit = |rep: Representation<LibraryRep>, index| {
+            rep.slot(PartialIndex::Explicit(AbstractIndex::Normal(index)))
+        };
+        let [a, b] = [41, 42].map(|index| explicit(euclidean, index));
+        let [mu, nu] = [43, 44].map(|index| explicit(minkowski, index));
+        let head = SPENSO_TAG.tensor_symbol("port_plan::mixed");
+        let label = Atom::var(symbol!("port_plan::label"));
+        // The contracted pair and the label are not ports: only free slots move.
+        let dummy = port_atom(explicit(euclidean, 45));
+        let leaf = function!(
+            head,
+            &label,
+            port_atom(nu),
+            port_atom(a),
+            &dummy,
+            port_atom(mu),
+            &dummy,
+            port_atom(b)
+        );
+        let value = SymbolicTensor::new(
+            leaf.clone(),
+            PartialStructure::from_logical_slots([b, mu, a, nu]),
+        )
+        .unwrap();
+        // Displayed: label, b, mu, dummy, a, dummy, nu.
+        assert_plan(&value, &[(&[], Some(&[0, 6, 4, 3, 2, 5, 1]))]);
+        // A leaf outside the planned expression keeps its order.
+        let plan = value.presentation_port_plan();
+        assert_eq!(
+            plan.argument_order(value.expression().as_view(), leaf.as_view()),
+            None
+        );
+        // Canonical named interfaces are shown as they are written.
+        let canonical = SymbolicTensor::infer(leaf).unwrap();
+        assert_eq!(
+            canonical.presentation_port_plan(),
+            PresentationPortPlan::default()
+        );
+    }
+
+    #[test]
+    fn port_plan_claims_ports_across_factors() {
+        let euclidean = rep();
+        let minkowski = Minkowski {}.new_rep(4).to_lib();
+        let logical = [open(euclidean, 0), open(minkowski, 1), open(euclidean, 2)];
+        let first = ported("port_plan::A", &[open(euclidean, 0)]);
+        let stored = ported("port_plan::B", &[open(minkowski, 0), open(euclidean, 1)]);
+        let swapped = ported("port_plan::B", &[open(euclidean, 0), open(minkowski, 1)]);
+        for (second, order, ports) in [
+            // On its own, this factor would claim the first port and move.
+            (&stored, None, [("1/0", "mink"), ("1/1", "euc")]),
+            (
+                &swapped,
+                Some(&[1, 0][..]),
+                [("1/1", "mink"), ("1/0", "euc")],
+            ),
+        ] {
+            for product in [&first * second, bracket([first.clone(), second.clone()])] {
+                let value = produced(product, &logical);
+                assert_plan(&value, &[(&[0], None), (&[1], order)]);
+                let displayed = displayed_ports(&value);
+                let displayed = displayed
+                    .iter()
+                    .map(|(path, representation)| (path.as_str(), *representation))
+                    .collect::<Vec<_>>();
+                assert_eq!(displayed[0], ("0/0", "euc"));
+                assert_eq!(displayed[1..], ports);
+            }
+        }
+    }
+
+    #[test]
+    fn port_plan_distinguishes_equal_leaves_inside_and_outside_sums() {
+        let euclidean = rep();
+        let minkowski = Minkowski {}.new_rep(4).to_lib();
+        let leaf = ported(
+            "port_plan::repeated",
+            &[open(euclidean, 0), open(minkowski, 1)],
+        );
+        let other = ported(
+            "port_plan::other",
+            &[open(euclidean, 0), open(minkowski, 1)],
+        );
+        let sum = &leaf + &other;
+        let logical = [0, 2].map(|id| [open(minkowski, id), open(euclidean, id + 1)]);
+        let logical = logical.as_flattened();
+        // Each term of a sum records its own port map.
+        let after = produced(bracket([leaf.clone(), sum.clone()]), logical);
+        assert_plan(
+            &after,
+            &[(&[0], Some(&[1, 0])), (&[1, 0], None), (&[1, 1], None)],
+        );
+        let before = produced(bracket([sum.clone(), leaf.clone()]), logical);
+        assert_plan(
+            &before,
+            &[(&[0, 0], None), (&[0, 1], None), (&[1], Some(&[1, 0]))],
+        );
+        // Both equal factors move, each with the ports left by the other.
+        let twice = produced(bracket([leaf.clone(), leaf.clone()]), logical);
+        assert_plan(&twice, &[(&[0], Some(&[1, 0])), (&[1], Some(&[1, 0]))]);
+        let paths = displayed_ports(&after)
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>();
+        assert_eq!(paths, ["0/1", "0/0", "1/0/0", "1/0/1", "1/1/0", "1/1/1"]);
+    }
+
+    #[test]
+    fn port_plan_preserves_the_port_map_of_each_additive_term() {
         let representation = rep();
-        let a = representation.slot(PartialIndex::Explicit(AbstractIndex::Normal(31)));
-        let b = representation.slot(PartialIndex::Explicit(AbstractIndex::Normal(32)));
-        let head = SPENSO_TAG.tensor_symbol("fragment_logical_ports::P");
-        let leaf = partial_tensor(head, &[a, b], &[b, a]);
-        let coefficient = Atom::var(symbol!("fragment_logical_ports::y"));
-        let value = SymbolicTensor::new(&coefficient * leaf.expression(), leaf.structure().clone())
+        let [a, b] = [51, 52]
+            .map(|index| representation.slot(PartialIndex::Explicit(AbstractIndex::Normal(index))));
+        let [direct, transposed] =
+            [[a, b], [b, a]].map(|ports| ported("port_plan::transposed", &ports));
+        assert_plan(&produced(direct.clone(), &[b, a]), &[(&[], Some(&[1, 0]))]);
+        assert_plan(&produced(transposed.clone(), &[b, a]), &[(&[], None)]);
+        let sum = direct + transposed;
+        assert_plan(
+            &produced(sum.clone(), &[b, a]),
+            &[(&[0], None), (&[1], None)],
+        );
+        // A sum nested inside a product keeps the same maps.
+        let coefficient = Atom::var(symbol!("port_plan::y"));
+        let product = produced(&coefficient * &sum, &[b, a]);
+        let nested = product
+            .expression()
+            .as_view()
+            .children()
+            .position(|factor| matches!(factor, AtomView::Add(_)))
             .unwrap();
-        assert_eq!(
-            value.presentation_fragment(leaf.expression().as_view()),
-            leaf.presentation_atom()
-        );
-        let swapped = partial_tensor(head, &[b, a], &[b, a]);
-        let sum = leaf.expression() + swapped.expression();
-        let value = SymbolicTensor::new(coefficient * sum, leaf.structure().clone()).unwrap();
-        assert_eq!(
-            value.presentation_fragment(leaf.expression().as_view()),
-            *leaf.expression()
-        );
-        assert_eq!(
-            value.presentation_fragment(swapped.expression().as_view()),
-            *swapped.expression()
-        );
+        assert_plan(&product, &[(&[nested, 0], None), (&[nested, 1], None)]);
+    }
+
+    #[test]
+    fn port_plan_renders_logical_scripts_with_original_paths() {
+        let representation = rep();
+        let [a, b] = [61, 62]
+            .map(|index| representation.slot(PartialIndex::Explicit(AbstractIndex::Normal(index))));
+        let head = SPENSO_TAG.tensor_symbol("port_plan::rendered");
+        let value = partial_tensor(head, &[a, b], &[b, a]);
+        let plan = value.presentation_port_plan();
+        let root = value.expression().as_view();
+        let html = Render::new(RenderOptions::mathml())
+            .strict(true)
+            .with_print(|leaf, print| {
+                let context = StructuredPrintContext {
+                    argument_order: plan.argument_order(root, leaf),
+                    ..StructuredPrintContext::default()
+                };
+                structured::structured_print(leaf, print.options(), &context)
+            })
+            .mathml(&root, &MathMlLimits::new())
+            .unwrap();
+        let position = |text: &str| {
+            html.find(text)
+                .unwrap_or_else(|| panic!("missing {text}: {html}"))
+        };
+        // The palette names index 62 `j` and index 61 `i`.
+        assert!(position("<mi>j</mi>") < position("<mi>i</mi>"), "{html}");
     }
 
     fn vector(name: &str, port: PartialSlot) -> SymbolicTensor<PartialStructure> {
@@ -9260,8 +9632,8 @@ mod tests {
                 .add_arg(port_atom(slot))
                 .finish()
         };
-        let value = SymbolicTensor::infer(Atom::add_many((0..3).map(|n| term(n, port)))).unwrap();
-        let expected = Atom::add_many((0..3).map(|n| term(n, target)));
+        let value = SymbolicTensor::infer(Atom::sum((0..3).map(|n| term(n, port)))).unwrap();
+        let expected = Atom::sum((0..3).map(|n| term(n, target)));
         let replacements = HashMap::from([(0, port_atom(target))]);
         calls.store(0, Ordering::Relaxed);
         assert!(PortRewriteState::exact_arithmetic(
@@ -9291,7 +9663,7 @@ mod tests {
                     .add_arg(port_atom(spectator))
                     .finish()
         };
-        let atom = Atom::add_many((1..33).map(term));
+        let atom = Atom::sum((1..33).map(term));
         let slots = [port, spectator];
         let replacements = HashMap::from([(0, port_atom(target))]);
         assert!(PortRewriteState::exact_arithmetic(atom.as_view()));
@@ -10437,10 +10809,6 @@ mod tests {
         ] {
             assert_eq!(result.expression, &left.expression * &right.expression);
             assert_eq!(result.presentation_atom(), result.expression);
-            assert_eq!(
-                result.presentation_fragment(left.expression.as_view()),
-                left.expression,
-            );
             assert_eq!(result.structure.logical_slots(), expected);
             assert!(result.structure.logical_slots().contains(&right_ports[1]));
             assert!(!result.structure.logical_slots().contains(&left_ports[2]));

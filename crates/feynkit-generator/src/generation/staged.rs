@@ -2557,7 +2557,7 @@ mod tests {
                 members
             );
             assert_eq!(
-                Atom::add_many(grouped.diagrams().iter().map(|diagram| {
+                Atom::sum(grouped.diagrams().iter().map(|diagram| {
                     feynkit_graph::expressions::evaluate_overall_factor(
                         diagram.overall_factor().as_view(),
                     )

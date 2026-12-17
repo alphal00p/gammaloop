@@ -110,7 +110,8 @@ anchor = "fn load_selected_at_revision("
 # Reviewed 2026-12-06: shared read leases and save publication cover payloads plus caller settings; expected-revision loads reject changed snapshots.
 # Reviewed 2026-12-07: rebased publication leases retain main's version-26 tensor archives and transactional model-parameter display loading.
 # Reviewed 2026-12-09: artifact compilation takes the exclusive lease before checking for a published manifest; State::load, version-27 persistence and load order are unchanged.
-digest = "c4e956397337586e56d5d35da8b677c11b3a0107"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration changes only test printing to render().with(RenderOptions); state persistence and load order are unchanged.
+digest = "4ad4ba41a2914598426e9e59b1790e6c22e4f512"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -483,7 +484,8 @@ anchor = "struct GammaLoopAPI {"
 # Reviewed 2026-12-05: No public event-schema impact: only the removed, nonserialized clustering cache initializer changes.
 # Reviewed 2026-12-06: the independent StateMetadataReader is registered without constructing GammaLoopAPI.
 # Reviewed 2026-12-09: HistogramAccumulator.continuous accepts include_upper_edge and HistogramSnapshot exposes it; the API boundary is otherwise unchanged.
-digest = "76144a647ca766170d84828bc6aa9b6840c01502"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renders dotted Python names through RenderOptions::file().hide_namespace; the Python bindings are otherwise unchanged.
+digest = "5382e8e1b095bbf2dde3540b5855f3aa4201300c"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/evaluate_samples.rs"
@@ -582,7 +584,8 @@ anchor = "impl Request {"
 # precomputed coupling orders, index-based canonical sort, updated Request::explain
 # criteria, and read-only BuiltDiagramSet::prepared/sources provenance getters;
 # stage ownership, completion, and pairing semantics are unchanged.
-digest = "7e87a446768ef1d71dbeeb127145aa9d1bc3ee54"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum in a test; staged generation is unchanged.
+digest = "98585676fce7c3dc77fe6515b98a4471a82c8dfa"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -634,7 +637,8 @@ anchor = "pub struct Model {"
 # exact zeros normalize their stored value to 0 during construction, parameter cards
 # reject non-zero assignments to exact zeros, and coupling-to-coupling dependencies are
 # invalidated on zeroing. Model ownership, serialization and fingerprints are unchanged.
-digest = "22370d9b18c54c38a774f2b26d687b0de6584b15"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration adds display-only particle/parameter Typst and MathML labels and symbolic widths, and keeps UFO conjugation helpers with a static display; canonical model ownership is unchanged.
+digest = "8b1b75883650d524bce8fdd375d7ffd6aa62b9d9"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -1093,7 +1097,8 @@ end_anchor = "    fn series_preserving_factors(\n        &self,\n        variabl
 # Guard-scan review: without guards, numerator families or tensor-bearing inverses, the occurrence-local predicate is identically false. Skipping its traversal preserves every factor and all 18 replay expressions.
 # Reviewed 2026-10-18: UV owners retain IndexedStructure and strictly admit explicit public ports; the UV note preserves logical axes, ranked zeros, formal dimensions and existing Taylor/Vakint boundaries without changing forest or routing algorithms.
 # Reviewed 2026-11-30: Protected scalar collection collapses bounded exact rational and complex-rational polynomial zeros across nested sums without entering opaque function or power wrappers or altering surviving groupings.
-digest = "859c27bd0b22e669cb74b6b98299b6c681fd0ff6"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; UV numerator algebra is unchanged.
+digest = "28ba34723322154f50c994b2ba3f29188ef81897"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/overlap_numerators.rs"
@@ -1124,7 +1129,8 @@ end_anchor = "\n#[cfg(test)]"
 # exact zero proofs on bounded scalar factors at fixed tensor coordinates.
 # The captured IR-parent regression checks both a zero with an oversized
 # spectator and perturbed nonzero controls. This module is test-only.
-digest = "ec19cc6dd3544f1a8c7d8464eb9cfb5fbbb56ff6"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; overlap numerator algebra is unchanged.
+digest = "ac5bfddae5b8dc395127fd74974664954355d50d"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/local_3d/integrated_localizer.rs"
@@ -1186,7 +1192,8 @@ anchor = "pub enum ShorthandParsing {"
 # are unchanged. Registry validation must use the builder for this workspace.
 # Reviewed 2026-10-16: Realized tensor layouts now travel with eager construction; parsing-flow and Spenso architecture describe post-contraction interfaces and lazy scaled results.
 # Reviewed 2026-12-04: Sibling summands in try_from_add reuse internal contracted shorthand dummy indices while advancing past exposed open positional ports and tracking parser_dummies separately from fresh_index().
-digest = "aa4b1b23e730feb96444a6177ab0fd63df88371e"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum; the parsing flow names the new constructor and is otherwise unchanged.
+digest = "a15e92eecd1b1843b8bdab1c43790021cef2f021"
 
 [[section.note]]
 id = "schoonschip-network"
@@ -1322,7 +1329,8 @@ anchor = "pub trait IndexTooling {"
 # This replaces lazy admission, without changing the adjoint's algebra.
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
 # Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer and documented the removal of Graphica/Symbolica canonize_tensors delegation; IndexTooling API is unchanged.
-digest = "4c34ffd3f290601a860f7cf2b361d858bccd2012"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration: IndexTooling::spenso_print returns a String instead of an AtomPrinter; syntax, rewrites and ownership are unchanged.
+digest = "35c7b152bf062d5762144a3bbfd82400df650bd2"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1407,7 +1415,8 @@ anchor = "pub struct Network<S, LibKey, FunKey, Aind = AbstractIndex> {"
 # Post-stack source reconciliation. The current note describes the typed interfaces and retained index spellings.
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265) and gated
 # symbolica-only rayon import; network execution and tensor-storage ownership are unchanged.
-digest = "b099a2a7f1a4946c5b88289e3f31ea6e219bd6a4"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum; network execution is unchanged.
+digest = "4344fb2207fdbc8afda06c866c8f4dfd22bf4897"
 
 [[section.note.scope]]
 path = "crates/spenso/src/network/parsing/mod.rs"
@@ -1432,7 +1441,8 @@ anchor = "pub struct ParseSettings {"
 # are unchanged. Registry validation must use the builder for this workspace.
 # Reviewed 2026-10-16: Realized tensor layouts now travel with eager construction; parsing-flow and Spenso architecture describe post-contraction interfaces and lazy scaled results.
 # Reviewed 2026-12-04: Sibling summands in try_from_add reuse internal contracted shorthand dummy indices while advancing past exposed open positional ports and tracking parser_dummies separately from fresh_index().
-digest = "aa4b1b23e730feb96444a6177ab0fd63df88371e"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum; the parsing flow names the new constructor and is otherwise unchanged.
+digest = "a15e92eecd1b1843b8bdab1c43790021cef2f021"
 
 [[section.note.scope]]
 path = "crates/spenso/src/symbolic_parallelism.rs"
@@ -1496,7 +1506,8 @@ anchor = "pub trait IndexTooling {"
 # This replaces lazy admission, without changing the adjoint's algebra.
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
 # Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer; IndexTooling public API and ownership are unchanged.
-digest = "4c34ffd3f290601a860f7cf2b361d858bccd2012"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration: IndexTooling::spenso_print returns a String instead of an AtomPrinter; syntax, rewrites and ownership are unchanged.
+digest = "35c7b152bf062d5762144a3bbfd82400df650bd2"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1570,7 +1581,8 @@ anchor = "pub struct SymbolicTensor<S = OrderedStructure<LibraryRep, AbstractInd
 # resolve_private_collisions_between), and expanded compacts surviving temporary
 # dummies in factor-skeleton order; both are documented in the Idenso note.
 # No architecture impact 2026-12-04: widened `mod canonicalize` to `pub(crate)` so color simplification reuses the in-crate Linnet tensor canonicalizer; SymbolicTensor public API and ownership are unchanged.
-digest = "e79029d53de93d9f31b0978cb48e753e55833fa8"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; the notebook presentation section now describes structured printing.
+digest = "17162ddd84d673a79165d52df806e31ddf21247c"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/indexed.rs"
@@ -1657,7 +1669,8 @@ anchor = "pub struct ContractSettings<'a> {"
 # It checks opaque tensor-free admission while retaining declared-interface and
 # tensor-present rejection. Contractor production code is unchanged; the Idenso
 # note documents the scalar admission policy and strict declared boundary.
-digest = "b52c3931f46b525fce899f22bd2617cfd14086c5"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; contraction is unchanged.
+digest = "67683c81f18488f4237a8cfb0a9e699b688a5801"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification.rs"
@@ -1694,7 +1707,8 @@ anchor = "pub struct AlgebraSettings {"
 # Post-stack source reconciliation. The current note describes the observed colour domains and contraction paths.
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 moved frontier
 # and domain observations into tensor work state); planner policies and scheduling are unchanged.
-digest = "f6a397c2312f78ff18d2f532bbe72c673271f529"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::mul_many to Atom::product; simplification is unchanged.
+digest = "189a19a836b3ebb5ac08eb8c2cb8dc918dd83c62"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1774,7 +1788,8 @@ anchor = "    fn simplify_product("
 # Reviewed 2026-12-07: simplify_color_parts marks closed colour invariants (cas, idx, gram)
 # as CollectedOutput basis variables so coefficient collection agrees with expanded-invariant
 # emission and avoids alternating with color_sum_factor; color identities and policies unchanged.
-digest = "db200e4a21f5a65a4369b6ff8cd1c95b29b0c0d7"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; color simplification is unchanged.
+digest = "2ea117e5e8566ca604e1cae102fe958d6f69cea0"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection/collected.rs"
@@ -1797,7 +1812,8 @@ anchor = "pub(crate) struct CollectedOutput"
 # emit expanded invariant polynomials (such as color) keep those scalar invariants
 # as main polynomial variables alongside tensors; polynomial arithmetic and refusal
 # gates are unchanged.
-digest = "9f75d1aee0793f3a44c1d8bd70762cfd88a24190"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; collected terms are unchanged.
+digest = "707d6c736274e8dd0406f854df5386f9e3519303"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection.rs"
@@ -1814,7 +1830,8 @@ end_anchor = "    fn collection_observations("
 # selected composite factors while carrying raw leaf ports and keeping unopened
 # sums and closed powers private, deferring only when freshening would rebuild
 # a function with a non-intrinsic normalizer.
-digest = "a14954e67bb3b0f4dc90ed50e350bfe50c121c82"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; collection is unchanged.
+digest = "f4f1225775bb4da105cf9f059bb58ed6832da463"
 
 [[section.note]]
 id = "idenso-form-color-dirac-source-map"
@@ -1888,7 +1905,8 @@ anchor = "pub trait SubGraphLike: SubSetLike<Hedge> + Inclusion<HedgePair> {"
 # lookup; existing labels and the printer body are unchanged. Errors propagate
 # after releasing the lock.
 # Post-stack source reconciliation. The current note follows NodeForest, remaps, and the recursive DOT parser.
-digest = "929ee2f716f95ba3a0bf7a9afdb8f8bf2a458765"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration: subset display symbols return an atom-precedence PrintFragment with RenderOptions; the restored printer and subset semantics are unchanged.
+digest = "e55566a708584edc1f59834c3ebdc89d25852ce3"
 
 [[section.note.scope]]
 # Documentation-impact attestation 2026-08-21: malformed DOT endpoint,
@@ -1970,7 +1988,8 @@ anchor = "pub struct Vakint {"
 # vector ports restores the existing compact and external-vector conversion
 # contract. Scalar-private metadata stays opaque; factorization, tensor backend
 # selection and scalar evaluation policy are unchanged.
-digest = "eb7630417f5d0f3cff9f5aa025edba918d85f351"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration replaces AtomPrinter/PrintOptions with render().with(RenderOptions::file_no_namespace()) and Atom::add_many with Atom::sum; output and evaluation are unchanged.
+digest = "223ccee5a0f3fbfa3a7fb8f702a898ed318f9214"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
@@ -2070,7 +2089,8 @@ path = "crates/feynkit-cff/src/surface.rs"
 symbol = "feynkit_cff::SurfaceCache"
 anchor = "pub struct SurfaceCache {"
 # Post-stack source reconciliation. The CFF surface pool and runtime selection retain their documented owners.
-digest = "f439b20bf8594d583a00539e30b03c213403cbcd"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration builds η(i) and H(i) atoms from the crate's surface symbols instead of parsing text; surface cache ownership is unchanged.
+digest = "656e6b2de3ed311141ba4fbf0b7e3ee064bc3d1d"
 
 [[section]]
 id = "proposals"
@@ -2746,7 +2766,8 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # crates/feynkit-py/src/explorer.{py,js,css} and crates/linnest/src/svg/interactive.js
 # alongside collection.{css,js}; production and runtime source-tier ownership are unchanged.
 # Reviewed 2026-12-08: the observable protocol fixture is an owner-specific compile-time test input.
-digest = "cc94a47df9d72f186e3087590b1d7fb2ef7a49a8"
+# Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration adds the installed_energy_notation.py FeynKit Python test to the source allowlist; cache reuse is unchanged.
+digest = "4022d32308c2158a6ee79c0c97ed9700bdc3cc39"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

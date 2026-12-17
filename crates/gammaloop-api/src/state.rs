@@ -4214,6 +4214,7 @@ mod tests {
     use serde_json::json;
     use std::fs;
     use std::process::Command;
+    use symbolica::printer::RenderExt;
 
     use crate::commands::generate::ProcessArgs;
     use crate::commands::set::{KvPair, ModelSetValue};
@@ -4241,7 +4242,7 @@ mod tests {
     use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
     use symbolica::atom::{Atom, AtomCore, NamespacedSymbol, Symbol};
     use symbolica::numerical_integration::Sample;
-    use symbolica::printer::PrintOptions;
+    use symbolica::printer::RenderOptions;
     use tempfile::tempdir;
 
     use crate::commands::display::Display;
@@ -4370,7 +4371,8 @@ mod tests {
                     let symbol = UFOSymbol::from(name);
                     assert!(symbol.0.get_print_function().is_some(), "{name}");
                     let rendered = Atom::from(symbol)
-                        .printer(SpensoPrintSettings::typst_options())
+                        .render()
+                        .with(&SpensoPrintSettings::typst_options())
                         .to_string();
                     assert_eq!(rendered, format!("\"{name}\""));
                 }
@@ -4379,7 +4381,8 @@ mod tests {
                     assert!(symbol.get_print_function().is_some(), "{label}");
                     assert_eq!(
                         Atom::var(symbol)
-                            .printer(SpensoPrintSettings::typst_options())
+                            .render()
+                            .with(&SpensoPrintSettings::typst_options())
                             .to_string(),
                         format!("#S(g,\"{label}\")")
                     );
@@ -7771,11 +7774,11 @@ helicities = [0, 0]
         let expression = &atom * &atom;
         let printed = || {
             [
-                PrintOptions::latex(),
-                PrintOptions::typst(),
-                PrintOptions::mathml(),
+                RenderOptions::latex(),
+                RenderOptions::typst(),
+                RenderOptions::mathml(),
             ]
-            .map(|options| expression.printer(options).to_string())
+            .map(|options| expression.render().with(&options).to_string())
         };
         let previous_display = printed();
         definition["parameters"][0]["texname"] = "loaded_after_latex".into();

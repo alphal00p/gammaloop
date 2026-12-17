@@ -634,7 +634,7 @@ impl SlotContraction {
                 slots,
                 selection.as_deref(),
             ) else {
-                let result = Atom::mul_many(factors);
+                let result = Atom::product(factors);
                 return Some(result);
             };
             contraction = next;
@@ -832,14 +832,14 @@ impl SlotContraction {
                         self.contract_linear_source(term, partner, chain_like, rank_one, slots)?;
                     terms.push(term);
                 }
-                Some(Atom::add_many(terms))
+                Some(Atom::sum(terms))
             }
             AtomView::Mul(product) => {
                 for (position, factor) in product.iter().enumerate() {
                     if let Some(replaced) =
                         self.contract_linear_source(factor, partner, chain_like, rank_one, slots)
                     {
-                        return Some(Atom::mul_many(product.iter().enumerate().map(
+                        return Some(Atom::product(product.iter().enumerate().map(
                             |(i, factor)| {
                                 if i == position {
                                     replaced.as_view()
@@ -930,7 +930,7 @@ impl SlotContraction {
                 if absent {
                     SlotReplacement::Absent
                 } else {
-                    SlotReplacement::Replaced(Atom::add_many(replaced))
+                    SlotReplacement::Replaced(Atom::sum(replaced))
                 }
             }
             AtomView::Mul(product) => {
@@ -947,7 +947,7 @@ impl SlotContraction {
                 let Some((position, replacement)) = changed else {
                     return SlotReplacement::Absent;
                 };
-                SlotReplacement::Replaced(Atom::mul_many(product.iter().enumerate().map(
+                SlotReplacement::Replaced(Atom::product(product.iter().enumerate().map(
                     |(i, factor)| {
                         if i == position {
                             replacement.as_view()
@@ -2100,11 +2100,11 @@ mod tests {
             );
             let left = function!(p, rp.to_symbolic([Atom::from(a)]));
             let right = function!(q, rq.to_symbolic([Atom::from(b)]));
-            let expected = Atom::add_many(vp.iter().zip(vq).map(|(p, q)| p * q));
+            let expected = Atom::sum(vp.iter().zip(vq).map(|(p, q)| p * q));
             let wrong_partner = if rp == base { &entries[2] } else { &entries[3] };
             assert_ne!(
                 expected,
-                Atom::add_many(vp.iter().zip(wrong_partner).map(|(p, q)| p * q))
+                Atom::sum(vp.iter().zip(wrong_partner).map(|(p, q)| p * q))
             );
             let factors = [&metric, &left, &right]
                 .map(|factor| SymbolicTensor::infer_indexed(factor.clone()).unwrap());
@@ -2215,7 +2215,7 @@ mod tests {
                     * function!(denom, k).pow(-2)
             })
             .collect::<Vec<_>>();
-        let sum = SymbolicTensor::infer(Atom::add_many(terms)).unwrap();
+        let sum = SymbolicTensor::infer(Atom::sum(terms)).unwrap();
         let contractor = SlotContraction::new().admitted(&sum);
         let rewritten = contractor.contract_ordered(
             sum.expression().as_view(),

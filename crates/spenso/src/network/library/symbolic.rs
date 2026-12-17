@@ -5,13 +5,12 @@ use eyre::eyre;
 use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomCore, AtomView, MulView, Symbol};
 use symbolica::atom::{AtomOrView, FunctionBuilder};
-use symbolica::printer::{PrintState, PrintUserData};
+use symbolica::printer::{PrintFragment, PrintUserData};
 #[cfg(test)]
 use symbolica::symbol;
 
 use crate::network::parsing::{AtomStructureExt, StrictTensorFilter};
-use crate::network::tags::{SPENSO_TAG, mathml, tensor_print};
-use crate::shadowing::symbolica_utils::{SpensoPrintBackend, SpensoPrintSettings};
+use crate::network::tags::{SPENSO_TAG, tensor_print};
 use crate::tensor_symbol;
 use crate::{
     structure::{
@@ -130,7 +129,7 @@ impl MetricNormalization {
         let contracted = result.add_arg(slot_value).finish();
         match matched.product {
             Some((product, position)) => Some(
-                Atom::mul_many(
+                Atom::product(
                     product
                         .iter()
                         .enumerate()
@@ -457,50 +456,7 @@ impl ExplicitTensorSymbols {
 
 crate::symbolica_init_lazy_static! {
 pub static ETS, ETS_INNER: ExplicitTensorSymbols = || ExplicitTensorSymbols {
-    flat: tensor_symbol!("♭";Symmetric;print = |a, opt, _state| {
-
-        match SpensoPrintSettings::resolve(opt) {
-            Some(resolved)=>{
-                let SpensoPrintSettings{
-                    parens,
-                    commas,..
-                } = resolved.presentation;
-
-
-                let AtomView::Fun(f)=a else {
-                    return None;
-                };
-                if f.get_nargs()!=2 {
-                    return None;
-                }
-                let mut argitem = f.iter();
-                let a = argitem.next().unwrap();
-                let b = argitem.next().unwrap();
-
-                let mut out = if opt.color_builtin_symbols {
-                    nu_ansi_term::Color::Magenta.paint("♭_").to_string()
-                } else {
-                    "♭_".to_string()
-                };
-
-                if parens{
-                    out.push('(');
-                }
-                a.format(&mut out, opt, PrintState::new()).unwrap();
-                if commas{
-                    out.push(',');
-                } else {
-                    out.push(' ');
-                }
-                b.format(&mut out, opt, PrintState::new()).unwrap();
-                if parens{
-                    out.push(')');
-                }
-                Some(out)
-            }
-            _=>None}
-
-    }),
+    flat: tensor_symbol!("♭"; Symmetric; print = tensor_print),
     delta: crate::vector_symbol!("δ", norm = |f, out| {
         if let AtomView::Fun(ff) = f
             && ff.get_nargs() == 2
@@ -525,21 +481,9 @@ pub static ETS, ETS_INNER: ExplicitTensorSymbols = || ExplicitTensorSymbols {
         }
     }),
     // sharp: symbol!("♯";Symmetric),
-    metric: tensor_symbol!("g";Symmetric,Real,Linear;print = |a, opt, state| {
-
-        if opt.mode.is_mathml() {
-            return mathml::render(a, opt, state, &|_, _| None);
-        }
-
-        if opt.mode.is_typst()
-            && let Some(output) = tensor_print(a, opt, state)
-        {
-            return Some(output);
-        }
-
-
+    metric: tensor_symbol!("g";Symmetric,Real,Linear;print = |a, ctx| {
         if matches!(
-            opt.custom_print_mode.get("typst"),
+            ctx.options().custom_print_mode.get("typst"),
             Some(PrintUserData::Integer(1))
         ) && let AtomView::Fun(_) = a
         {
@@ -556,190 +500,10 @@ $eta^(#to-eq(a)^#to-eq(b))$
 $g(#to-eq(a),#to-eq(b))$
 }
 }"#;
-            return Some(body.into());
+            return Some(PrintFragment::raw(body).into());
         }
 
-        if let Some(resolved) = SpensoPrintSettings::resolve(opt) {
-                 let (script_open, script_close) = resolved.script_delimiters();
-                 let backend = resolved.backend;
-                 let SpensoPrintSettings{
-                     parens,
-                     commas,
-                     ..
-                 } = resolved.presentation;
-                let AtomView::Fun(f)=a else {
-                    return None;
-                };
-
-
-                if f.get_nargs()==2 {
-                    let mut argitem = f.iter();
-                    let a = argitem.next().unwrap();
-                    let b = argitem.next().unwrap();
-
-                    let AtomView::Fun(mut f_a)=a else {
-                     return None;
-                    };
-                    let AtomView::Fun(mut f_b)=b else {
-                     return None;
-                    };
-
-                    let mut a_sym = f_a.get_symbol();
-                    let mut b_sym = f_b.get_symbol();
-
-                    if a_sym.has_tag(&SPENSO_TAG.rank1) &&b_sym.has_tag(&SPENSO_TAG.rank1) {
-                            let mut out = String::new();
-                            if parens {
-                                out.push('(');
-                            }
-                            f_a.as_view().format(&mut out, opt,PrintState::new()).unwrap();
-                            out.push_str(match backend {
-                                SpensoPrintBackend::Plain => ".",
-                                SpensoPrintBackend::Typst => " dot ",
-                                SpensoPrintBackend::Latex => r"\cdot ",
-                            });
-                            f_b.as_view().format(&mut out, opt,PrintState::new()).unwrap();
-                            if parens {
-                                out.push(')');
-                            }
-                            return Some(out);
-                    }
-
-                    let a_is_dind = a_sym == AIND_SYMBOLS.dind;
-                    if a_is_dind {
-                        if f_a.get_nargs()==1{
-                            let new_a = f_a.iter().next().unwrap();
-                            let AtomView::Fun(new_f_a)=new_a else {
-                                return None;
-                            };
-                            a_sym = new_f_a.get_symbol();
-                            f_a = new_f_a;
-                        }else{
-                            return None;
-                        }
-                    }
-                    let b_is_dind = b_sym == AIND_SYMBOLS.dind;
-                    if b_is_dind {
-                        if f_b.get_nargs()==1{
-                            let new_b = f_b.iter().next().unwrap();
-                            let AtomView::Fun(new_f_b)=new_b else {
-                                return None;
-                            };
-                            b_sym = new_f_b.get_symbol();
-                            f_b = new_f_b;
-                        }else{
-                            return None;
-                        }
-                    }
-
-                    if a_sym != b_sym {
-                        return None;
-                    }
-
-                    match (a_is_dind,b_is_dind){
-                        (true,true)=>{
-                            let mut out = if opt.color_builtin_symbols {
-                                nu_ansi_term::Color::Magenta.paint("g_").to_string()
-                            } else {
-                                "g_".to_string()
-                            };
-
-                            if parens{
-                                out.push(script_open);
-                            }
-                            f_a.as_view().format(&mut out, opt, PrintState::new()).unwrap();
-
-                            if commas{
-                                out.push(',');
-                            } else {
-                                out.push(' ');
-                            }
-                            f_b.as_view().format(&mut out, opt, PrintState::new()).unwrap();
-                            if parens{
-                                out.push(script_close);
-                            }
-                            return Some(out)
-
-                        }
-                        (true,false)=>{
-                            let mut out = if opt.color_builtin_symbols {
-                                nu_ansi_term::Color::Magenta.paint("δ_").to_string()
-                            } else {
-                                "δ_".to_string()
-                            };
-                            if parens{
-                                out.push(script_open);
-                            }
-                            f_a.as_view().format(&mut out, opt, PrintState::new()).unwrap();
-                            if parens{
-                                out.push(script_close);
-                            }
-                            if opt.color_builtin_symbols {
-                                out.push_str( &nu_ansi_term::Color::Magenta.paint("^").to_string())
-                            } else {
-                                out.push('^');
-                            };
-                            if parens{
-                                out.push(script_open);
-                            }
-                            f_b.as_view().format(&mut out, opt, PrintState::new()).unwrap();
-                            if parens{
-                                out.push(script_close);
-                            }
-                            return Some(out)
-                        }
-                        (false,true)=>{
-                            let mut out = if opt.color_builtin_symbols {
-                                nu_ansi_term::Color::Magenta.paint("δ_").to_string()
-                            } else {
-                                "δ_".to_string()
-                            };
-                            if parens{
-                                out.push(script_open);
-                            }
-                            f_b.as_view().format(&mut out, opt, PrintState::new()).unwrap();
-                            if parens{
-                                out.push(script_close);
-                            }
-                            if opt.color_builtin_symbols {
-                                out.push_str( &nu_ansi_term::Color::Magenta.paint("^").to_string())
-                            } else {
-                                out.push('^');
-                            };
-                            if parens{
-                                out.push(script_open);
-                            }
-                            f_a.as_view().format(&mut out, opt, PrintState::new()).unwrap();
-                            if parens{
-                                out.push(script_close);
-                            }
-                            return Some(out)
-                        }
-                        (false,false)=>{
-                            let mut out = if opt.color_builtin_symbols {
-                                nu_ansi_term::Color::Magenta.paint("g^").to_string()
-                            } else {
-                                "g^".to_string()
-                            };
-                            if parens{
-                                out.push(script_open);
-                            }
-                            f_a.as_view().format(&mut out, opt, PrintState::new()).unwrap();
-                            if commas{
-                                out.push(',');
-                            } else {
-                                out.push(' ');
-                            }
-                            f_b.as_view().format(&mut out, opt, PrintState::new()).unwrap();
-                            if parens{
-                                out.push(script_close);
-                            }
-                            return Some(out)
-                        }
-                    }
-                }
-        }
-        None
+        tensor_print(a, ctx)
     },norm = |value, out| {
         if let Some(normalized) = MetricNormalization::normalize(value, false) {
             **out = normalized;

@@ -5,6 +5,30 @@ It can be used to perform mathematical operations,
 such as symbolic differentiation, integration, simplification,
 pattern matching and solving equations.
 
+Threads
+-------
+Heavy computations, such as factorization, expansion, solving and the evaluation
+of batches, release the GIL, so that other Python threads can run meanwhile.
+
+Python callbacks, such as pattern conditions, `map` functions and the `eval`,
+`print`, `normalize` and `derivative` functions of symbols, can run concurrently
+on several OS threads, such as Symbolica's worker threads. They must be thread
+safe.
+
+Do not modify or resize a NumPy array while a call reads it.
+
+An `Evaluator` and the compiled evaluators can be shared between threads: several
+threads can evaluate the same evaluator at the same time, without making copies. A
+`TermStreamer` can be shared as well: calls on it wait for each other. So do the
+in-place methods of a `Matrix`, such as `row_reduce`. See the documentation of these
+classes.
+
+Do not share other objects with mutating methods, such as `NumericalIntegrator`,
+`RandomNumberGenerator` and iterators, between threads. Using one from several
+threads at the same time can raise a `RuntimeError` saying that it is already
+borrowed. Give each thread its own object instead, for example a copy made with
+`copy.copy`.
+
 Examples
 --------
 
@@ -18,7 +42,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Callable, Iterator, Literal, Protocol, Sequence, overload
+from typing import Any, Callable, Iterable, Iterator, Literal, Protocol, Sequence, overload
 
 import numpy as np
 import numpy.typing as npt
@@ -86,6 +110,11 @@ class Float:
         53 bits. The rational is rounded directly without conversion through a
         native float. A zero denominator raises ZeroDivisionError.
 
+        Examples
+        --------
+        >>> Float.from_ratio(1, 8, precision=100).to_decimal()
+        Decimal('0.125')
+
         Parameters
         ----------
         numerator : int
@@ -100,11 +129,6 @@ class Float:
             Positive decimal working precision, converted to ceil(decimal_digits *
             log2(10)) bits. Mutually exclusive with precision. If neither option is
             supplied, use 53 bits.
-
-        Examples
-        --------
-        >>> Float.from_ratio(1, 8, precision=100).to_decimal()
-        Decimal('0.125')
         """
     @property
     def precision(self) -> int:
@@ -142,17 +166,17 @@ class Float:
         signed zero, NaN and infinity. Zero digits raises ValueError; negative or
         out-of-range integer digits raise OverflowError.
 
+        Examples
+        --------
+        >>> Float.from_ratio(1, 3, precision=100).to_decimal(digits=5)
+        Decimal('0.33333')
+
         Parameters
         ----------
         digits : int, optional
             Positive number of significant decimal digits per converted value.
             Omitted or None converts the stored binary value exactly; otherwise
             round half-even.
-
-        Examples
-        --------
-        >>> Float.from_ratio(1, 3, precision=100).to_decimal(digits=5)
-        Decimal('0.33333')
         """
     def as_integer_ratio(self) -> tuple[int, int]:
         """Return the exact (numerator, denominator) of the stored binary value.
@@ -803,17 +827,17 @@ class ComplexFloat:
         decimal digits, using round-half-even. Conversion is independent of
         Python's global decimal context and preserves signed zero and special values.
 
+        Examples
+        --------
+        >>> ComplexFloat("1.25", "-2.5").to_decimal_tuple()
+        (Decimal('1.25'), Decimal('-2.5'))
+
         Parameters
         ----------
         digits : int, optional
             Positive number of significant decimal digits per converted value.
             Omitted or None converts the stored binary value exactly; otherwise
             round half-even.
-
-        Examples
-        --------
-        >>> ComplexFloat("1.25", "-2.5").to_decimal_tuple()
-        (Decimal('1.25'), Decimal('-2.5'))
         """
     def as_tuple(self) -> tuple[Float, Float]:
         """Return (real, imag) as two Float values, preserving their individual precisions."""
@@ -1137,6 +1161,11 @@ class ComplexFloat:
         53 bits. The rational is rounded directly without conversion through a
         native float. A zero denominator raises ZeroDivisionError.
 
+        Examples
+        --------
+        >>> Float.from_ratio(1, 8, precision=100).to_decimal()
+        Decimal('0.125')
+
         Parameters
         ----------
         numerator : int
@@ -1152,11 +1181,6 @@ class ComplexFloat:
             Positive decimal working precision, converted to ceil(decimal_digits *
             log2(10)) bits. Mutually exclusive with precision. If neither option is
             supplied, use 53 bits. Applies to both components.
-
-        Examples
-        --------
-        >>> Float.from_ratio(1, 8, precision=100).to_decimal()
-        Decimal('0.125')
         """
     def conj(self) -> ComplexFloat:
         """Alias for conjugate()."""
@@ -1309,6 +1333,32 @@ def set_namespace(namespace: str) -> None:
         The namespace to set for subsequently created symbols.
     """
 
+def set_mathml_font_size(size: float | None) -> None:
+    """
+    Set the font size of all MathML output, in CSS pixels.
+
+    Applies to outputs displayed afterwards, unless they set their own `font_size`.
+    `None` restores the default of 21 pixels, which a notebook may also override
+    with the CSS custom property `--symbolica-math-font-size`.
+
+    Examples
+    --------
+    >>> from symbolica import *
+    >>> set_mathml_font_size(16)
+    >>> E('x^2 + y')  # displayed at 16 pixels in a notebook
+
+    Parameters
+    ----------
+    size: float | None
+        The font size in CSS pixels, between 1 and 1000, or `None` for the default.
+    """
+
+def get_mathml_font_size() -> float | None:
+    """
+    Get the font size of MathML output in CSS pixels, set with `set_mathml_font_size`,
+    or `None` for the default.
+    """
+
 def set_library_key(key: str) -> None:
     """
     Set the Symbolica library key for this Python package.
@@ -1421,7 +1471,7 @@ def S(
     tags: Sequence[str] | None = None,
     aliases: Sequence[str] | None = None,
     normalization: Transformer | Callable[[Expression], Expression] | None = None,
-    print: Callable[..., str | None] | dict[str, str] | dict[PrintMode, str] | dict[str | PrintMode, str] | None = None,
+    print: Print | Callable[..., str | Print | None] | dict[str, str] | dict[PrintMode, str] | dict[str | PrintMode, str] | None = None,
     derivative: Callable[[Expression, int], Expression] | None = None,
     series: Callable[[Sequence[Series]], tuple[Expression, Expression] | None]
     | None = None,
@@ -1452,35 +1502,23 @@ def S(
     >>> e = f(1,2)
     >>> print(e)  # f(1,2)
 
-
     Define a symmetric function:
     >>> f = S('f', is_symmetric=True)
     >>> e = f(2,1)
     >>> print(e)  # f(1,2)
 
-
-    Define a linear and symmetric function:
-    >>> p1, p2, p3, p4 = ES('p1', 'p2', 'p3', 'p4')
-    >>> dot = S('dot', is_symmetric=True, is_linear=True)
-    >>> e = dot(p2+2*p3,p1+3*p2-p3)
-    dot(p1,p2)+2*dot(p1,p3)+3*dot(p2,p2)-dot(p2,p3)+6*dot(p2,p3)-2*dot(p3,p3)
+    Display vectors with numeric subscripts and a symmetric, linear dot product.
+    >>> from symbolica import Print, S
+    >>> p = S("p", print=Print.text("p", style="bold").subscript(Print.arg(0)))
+    >>> dot = S("dot", is_symmetric=True, is_linear=True, print=Print.infix("·"))
+    >>> dot(p(1), p(2)).format()
+    '𝐩₁·𝐩₂'
+    >>> dot(p(1) + p(2), p(3)).format()
+    '𝐩₁·𝐩₃+𝐩₂·𝐩₃'
 
     Define a custom normalization function:
     >>> e = S('real_log', normalization=T().replace(E("x_(exp(x1_))"), E("x1_")))
     >>> E("real_log(exp(x)) + real_log(5)")
-
-    Define a custom print function:
-    >>> def print_mu(mu: Expression, mode: PrintMode, **kwargs) -> str | None:
-    >>>     if mode == PrintMode.Latex:
-    >>>         if mu.get_type() == AtomType.Fn:
-    >>>             return "\\mu_{" + ",".join(a.format() for a in mu) + "}"
-    >>>         else:
-    >>>             return "\\mu"
-    >>> mu = S("mu", print=print_mu)
-    >>> expr = E("mu + mu(1,2)")
-    >>> print(expr.to_latex())
-
-    If the function returns `None`, the default print function is used.
 
     Define a custom derivative function:
     >>> tag = S('tag', derivative=lambda f, index: f)
@@ -1539,12 +1577,12 @@ def S(
         A transformer that is called after every normalization. Note that the symbol
         name cannot be used in the transformer as this will lead to a definition of the
         symbol. Use a wildcard with the same attributes instead.
-    print : Callable[..., str | None] | dict[str | PrintMode, str] | None:
-        A function that is called when printing the variable/function, which is provided as its first argument.
-        This function should return a string, or `None` if the default print function should be used.
-        The custom print function takes in keyword arguments that are the same as the arguments of the `format` function.
+    print : Print | Callable[..., str | Print | None] | dict[str | PrintMode, str] | None:
+        Pass a `Print` template, even for an existing symbol, or a function receiving the variable or call as its first argument.
+        Return a `Print` template for pageable arguments, `None` for default printing, or a verbatim string.
+        Use `def printer(atom, ctx)` to receive a PrintContext, or `def printer(atom, **options)` for formatting keywords.
         Alternatively, provide a dictionary mapping mode names (case-insensitive strings
-        or `PrintMode` values) to strings, e.g. `{'latex': r'\overline{a}', PrintMode.Typst: '#overline(a)'}`.
+        or `PrintMode` values) to strings, e.g. `{'latex': r'\\overline{a}', PrintMode.Typst: '#overline(a)'}`.
         Values replace the entire variable or function call verbatim. Missing modes use default printing.
         The dictionary is copied when the symbol is defined; duplicate modes are rejected.
     derivative: Callable[[Expression, int], Expression] | None:
@@ -1594,7 +1632,7 @@ def S(
     tags: Sequence[str] | None = None,
     aliases: Sequence[str] | None = None,
     normalization: Transformer | Callable[[Expression], Expression] | None = None,
-    print: Callable[..., str | None] | dict[str, str] | dict[PrintMode, str] | dict[str | PrintMode, str] | None = None,
+    print: Print | Callable[..., str | Print | None] | dict[str, str] | dict[PrintMode, str] | dict[str | PrintMode, str] | None = None,
     derivative: Callable[[Expression, int], Expression] | None = None,
     series: Callable[[Sequence[Series]], tuple[Expression, Expression] | None]
     | None = None,
@@ -1890,6 +1928,58 @@ class UnsupportedProblem(SolveError):
 class IncompleteCoverage(SolveError):
     """The requested conclusion cannot be established for all relevant cases."""
 
+class ReconstructionError(RuntimeError):
+    """
+    A reconstruction of a rational function, a polynomial or a number failed or
+    reached a limit.
+
+    Every ReconstructionError that Symbolica raises, or returns as an entry of
+    the list of `reconstruct_multiple`, `reconstruct_numbers` or of the
+    `finished` entries of `progress`, has two attributes:
+
+    - `kind`: the reason, a str that names the variant of the Rust
+      `ReconstructionError`: "probe_limit", "attempt_limit", "time_limit",
+      "prime_limit", "bad_prime_limit", "interrupted", "degree_limit", "no_values", "not_a_polynomial", "stopped"
+      (by `progress`) or "unusable_prime" (over a finite field).
+    - `stats`: for a raised error, the work of the call until it failed, as a
+      dict in the form that `return_stats=True` returns, also without
+      `return_stats`; None for the entries of a list, whose work is in
+      `output_stats`.
+
+    Invalid settings raise ValueError instead, and an exception raised by the
+    black box or by either callback is re-raised unchanged.
+    """
+
+    kind: Literal[
+        "probe_limit",
+        "attempt_limit",
+        "time_limit",
+        "interrupted",
+        "bad_prime_limit",
+        "prime_limit",
+        "degree_limit",
+        "no_values",
+        "not_a_polynomial",
+        "stopped",
+        "unusable_prime",
+    ] | None
+    """
+    The reason of the failure: "probe_limit", "attempt_limit", "time_limit",
+    "prime_limit", "bad_prime_limit", "interrupted", "degree_limit", "no_values", "not_a_polynomial", "stopped"
+    or "unusable_prime". None for an instance that Symbolica did not create.
+    """
+
+    stats: dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]] | None
+    """
+    The work of the call that raised the error, as `return_stats=True` would
+    have returned it with the result, with `output_stats` for the calls that
+    reconstruct several functions or numbers. None for an error that is an
+    entry of a list of results, or that Symbolica did not create.
+    """
+
+class UnusablePrime(Exception):
+    """Raised by the black box of a reconstruction when it cannot evaluate the function modulo the current prime at any point, for example because it divides by a number that this prime divides. Over the rationals the reconstruction moves on to the next prime; over a finite field it fails with ReconstructionError."""
+
 class SolutionCondition:
     """A formula or domain restriction under which a solution branch is valid."""
 
@@ -2093,6 +2183,811 @@ class SolutionSet:
             Whether this object is already being displayed.
         """
 
+class Precedence(Enum):
+    """Binding strength from weakest to strongest."""
+
+    Lowest = ...
+    Relation = ...
+    Sum = ...
+    Product = ...
+    Power = ...
+    Atom = ...
+
+class Associativity(Enum):
+    """Sides on which equal-precedence operands may omit parentheses."""
+
+    NonAssociative = ...
+    Left = ...
+    Right = ...
+    Both = ...
+
+_MathStyle = Literal["upright", "italic", "bold", "calligraphic", "blackboard", "fraktur"]
+_Accent = Literal["hat", "tilde", "bar", "vec", "dot", "ddot", "slashed", "cancel", "overline", "underline"]
+
+class Print:
+    """An immutable display template for a variable or function.
+
+    Strings inside a layout are escaped literal text. Select each argument
+    at most once. A missing argument restores ordinary printing for the
+    whole call. Use Print.arguments() to show all arguments with paging.
+
+    Examples
+    --------
+    >>> from symbolica import Print, S
+    >>> p = S("printDemo::momentum", print=Print.text("p", style="bold").subscript(Print.arg(0)))
+    >>> dot = S("printDemo::dot", print=Print.infix("·"))
+    >>> print(dot(p(1), p(2)))
+    𝐩₁·𝐩₂
+    """
+
+    def validate(self) -> None:
+        """Check the layout without applying it to an expression. Raise ValueError for
+        conflicting argument references or an invalid layout.
+
+        Examples
+        --------
+        >>> from symbolica import Print
+        >>> Print.fraction().validate()
+
+        Parameters
+        ----------
+        None
+        """
+
+    def validate_for(self, expression: Expression) -> None:
+        """Check that the layout fits an expression. Raise ValueError for invalid
+        layouts or missing arguments, including inside Print.at.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> pair = S("pair")
+        >>> Print.fraction().validate_for(pair(1, 2))
+
+        Parameters
+        ----------
+        expression : Expression
+            Variable or call whose arguments the layout will use.
+        """
+
+    @staticmethod
+    def text(
+        text: str,
+        style: _MathStyle | Sequence[_MathStyle] | None = None,
+    ) -> Print:
+        """Create a literal identifier. The renderer escapes special characters for
+        each output format.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::velocity", print=Print.text("v", style=("bold", "italic")))
+        >>> f.format()
+        '𝒗'
+
+        Parameters
+        ----------
+        text : str
+            Label to display.
+        style : str | Sequence[str] | None
+            Use "upright" or "italic" for shape and at most one of "calligraphic",
+            "blackboard" and "fraktur" for the family. A family takes priority over
+            shape. Combine "bold" with ordinary, calligraphic or fraktur letters.
+            None uses the default lettering.
+        """
+
+    @staticmethod
+    def map_arg(index: int, transform: Callable[[Print], Print | str]) -> Print:
+        """Edit a child's usual layout just for this call. Use Print.at to supply a
+        replacement layout instead. A failed edit keeps the original layout unless
+        strict printing is enabled.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> p = S("printDemo::p", print=Print.text("p").subscript(Print.arg(0)))
+        >>> edit = Print.map_arg(0, lambda child: child.map_base(Print.hat))
+        >>> unit = S("printDemo::unitVector", print=edit)
+        >>> unit(p(1)).format()
+        'hat(p)₁'
+
+        Parameters
+        ----------
+        index : int
+            Zero-based position of the argument to show.
+        transform : Callable[[Print], Print | str]
+            Function that receives the child's layout. Argument references in the
+            result select that child's arguments.
+        """
+
+    def map_base(self, transform: Callable[[Print], Print | str]) -> Print:
+        """Transform the base beneath the scripts. The original template stays
+        unchanged.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> p = Print.text("p").subscript(Print.arg(0))
+        >>> S("printDemo::unit", print=p.map_base(Print.hat))(1).format()
+        'hat(p)₁'
+
+        Parameters
+        ----------
+        transform : Callable[[Print], Print | str]
+            Function that receives the base and returns its replacement.
+        """
+
+    def with_base(self, base: Print | str) -> Print:
+        """Replace the base while keeping its scripts, head color and precedence.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> p = Print.text("p").subscript(Print.arg(0))
+        >>> S("printDemo::renamed", print=p.with_base("q"))(2).format()
+        'q₂'
+
+        Parameters
+        ----------
+        base : Print | str
+            New base for the existing scripts.
+        """
+
+    def with_style(self, style: _MathStyle | Sequence[_MathStyle]) -> Print:
+        """Change the lettering of a literal base and keep its scripts. Composite bases
+        are unchanged.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> p = Print.text("p").subscript(Print.arg(0))
+        >>> S("printDemo::bold", print=p.with_style("bold"))(2).format()
+        '𝐩₂'
+
+        Parameters
+        ----------
+        style : str | Sequence[str]
+            One style name or a combination such as ("bold", "italic"). See
+            Print.text for available styles.
+        """
+
+    def with_subscript(self, script: Print | str) -> Print:
+        """Set or replace the subscript, keeping any aligned superscript.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> t = Print.text("T").scripts("i", "j")
+        >>> S("printDemo::editsub", print=t.with_subscript("k")).format()
+        'T_(k)^(j)'
+
+        Parameters
+        ----------
+        script : Print | str
+            New subscript.
+        """
+
+    def with_superscript(self, script: Print | str) -> Print:
+        """Set or replace the superscript, keeping any aligned subscript.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> t = Print.text("T").scripts("i", "j")
+        >>> S("printDemo::editsuper", print=t.with_superscript("k")).format()
+        'T_(i)^(k)'
+
+        Parameters
+        ----------
+        script : Print | str
+            New superscript.
+        """
+
+    def as_head(self) -> Print:
+        """Use the terminal color for function names. Apply this before attaching a
+        script to color only the base.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> layout = Print.text("p").as_head().subscript(Print.arg(0))
+        >>> p = S("printDemo::head", print=layout)
+        >>> p(2).format(color=False)
+        'p₂'
+
+        Parameters
+        ----------
+        None
+        """
+
+    def accent(self, kind: _Accent) -> Print:
+        """Decorate this fragment, including any scripts already attached. Apply the
+        accent first to decorate only the base.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> layout = Print.text("p").accent("hat").subscript(Print.arg(0))
+        >>> S("printDemo::axis", print=layout)(1).format()
+        'hat(p)₁'
+
+        Parameters
+        ----------
+        kind : str
+            One of "hat", "tilde", "bar", "vec", "dot", "ddot", "slashed", "cancel",
+            "overline" or "underline".
+        """
+
+    def hat(self) -> Print:
+        """Place a hat over the fragment, for example to mark a unit vector.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::hat", print=Print.text("n").hat())
+        >>> f.format()
+        'hat(n)'
+
+        Parameters
+        ----------
+        None
+        """
+
+    def tilde(self) -> Print:
+        """Place a tilde over the fragment, for example to mark a transformed quantity.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::tilde", print=Print.text("f").tilde())
+        >>> f.format()
+        'tilde(f)'
+
+        Parameters
+        ----------
+        None
+        """
+
+    def bar(self) -> Print:
+        """Place a short bar over the fragment. Use Print.overline for a line spanning
+        several symbols.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::bar", print=Print.text("z").bar())
+        >>> f.format()
+        'bar(z)'
+
+        Parameters
+        ----------
+        None
+        """
+
+    def vec(self) -> Print:
+        """Mark a vector with a right arrow.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::vec", print=Print.text("v").vec())
+        >>> f.format()
+        'vec(v)'
+
+        Parameters
+        ----------
+        None
+        """
+
+    def dot(self) -> Print:
+        """Place one dot above the fragment, for example for a time derivative. Use
+        Print.infix("·") for a dot product.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::dot", print=Print.text("x").dot())
+        >>> f.format()
+        'dot(x)'
+
+        Parameters
+        ----------
+        None
+        """
+
+    def ddot(self) -> Print:
+        """Place two dots above the fragment to denote a second time derivative.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::ddot", print=Print.text("x").ddot())
+        >>> f.format()
+        'ddot(x)'
+
+        Parameters
+        ----------
+        None
+        """
+
+    def slashed(self) -> Print:
+        """Apply Feynman slash notation. LaTeX output requires the slashed package.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> p, q = S("p", "q")
+        >>> slash = S("printDemo::slash", is_linear=True, print=Print.arg(0).slashed())
+        >>> slash(p + q).format()
+        'slashed(p)+slashed(q)'
+
+        Parameters
+        ----------
+        None
+        """
+
+    def cancel(self) -> Print:
+        """Strike through the fragment. LaTeX output requires the cancel package.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::cancel", print=Print.text("x").cancel())
+        >>> f.format()
+        'cancel(x)'
+
+        Parameters
+        ----------
+        None
+        """
+
+    def overline(self) -> Print:
+        """Draw a line across the full width of the fragment.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::overline", print=Print.text("AB").overline())
+        >>> f.format()
+        'overline(AB)'
+
+        Parameters
+        ----------
+        None
+        """
+
+    def underline(self) -> Print:
+        """Underline the full width of the fragment.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::underline", print=Print.text("AB").underline())
+        >>> f.format()
+        'underline(AB)'
+
+        Parameters
+        ----------
+        None
+        """
+
+    @staticmethod
+    def raw(source: str) -> Print:
+        """Insert source verbatim. Only use trusted input intended for the selected
+        format. Use Print.text for an escaped label.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S, PrintMode
+        >>> x = S("printDemo::raw", print=Print.raw("<mi>x</mi>"))
+        >>> x.format(mode=PrintMode.MathML)
+        '<mrow><mi>x</mi></mrow>'
+
+        Parameters
+        ----------
+        source : str
+            Source in the target format, inserted without escaping.
+        """
+
+    @staticmethod
+    def arg(index: int) -> Print:
+        """Show one argument using its own notation. Unselected arguments stay hidden.
+        A missing argument restores ordinary printing for the whole call.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::second", print=Print.arg(1))
+        >>> f(3, 5, 7).format()
+        '5'
+
+        Parameters
+        ----------
+        index : int
+            Zero-based position of the argument to show.
+        """
+
+    @staticmethod
+    def at(index: int, layout: Print) -> Print:
+        """Display an argument with a local layout. Visible descendants keep their
+        printers and MathML paths. A missing reference restores ordinary printing
+        for the outer call.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> slot = S("slot")
+        >>> layout = Print.text("T").superscript(Print.at(0, Print.arg(1)))
+        >>> T = S("printDemo::tensorSlot", print=layout)
+        >>> T(slot(4, S("mu"))).format()
+        'T^(mu)'
+
+        Parameters
+        ----------
+        index : int
+            Zero-based position of the argument to show.
+        layout : Print
+            Layout whose references select arguments of the chosen child.
+        """
+
+    @staticmethod
+    def index(argument: int) -> Print:
+        """Display nonnegative integers below 2**63 as i, j, …, h, ii, ij, and so on.
+        Other values retain their notation. Use Print.arg to keep numeric indices.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> layout = Print.text("p").subscript(Print.index(0))
+        >>> p = S("printDemo::indexed", print=layout)
+        >>> p(4).format()
+        'p_(m)'
+
+        Parameters
+        ----------
+        argument : int
+            Zero-based position of the argument to name.
+        """
+
+    @staticmethod
+    def infix(
+        operator: str, left: Print | str | None = None, right: Print | str | None = None, *,
+        precedence: Precedence | None = None,
+        associativity: Associativity | None = None,
+    ) -> Print:
+        """Join two or more arguments with an operator. Supplying either operand
+        selects a binary layout. Parentheses follow the binding strength and
+        associativity of the operator.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> concat = S("printDemo::concat", print=Print.infix("++"))
+        >>> concat(1, 2, 3).format()
+        '1++2++3'
+        >>> reverse = S("printDemo::reverse", print=Print.infix("/", Print.arg(1), Print.arg(0)))
+        >>> reverse(2, 3).format()
+        '3/2'
+
+        Parameters
+        ----------
+        operator : str
+            Operator to place between operands.
+        left : Print | str | None
+            Left operand for a binary layout. Defaults to Print.arg(0).
+        right : Print | str | None
+            Right operand for a binary layout. Defaults to Print.arg(1).
+        precedence : Precedence | None
+            Binding strength. Relations, sums and powers are recognized. Other
+            operators default to product precedence.
+        associativity : Associativity | None
+            Sides on which operands of equal precedence may omit parentheses. The
+            default groups both sides.
+        """
+
+    def in_role(self, name: str) -> Print:
+        """Give this layout a name that child printers can test with ctx.has_role.
+
+        Examples
+        --------
+        >>> layout = Print.arguments().in_role("trace")
+
+        Parameters
+        ----------
+        name : str
+            Application-defined role for this layout and its descendants.
+        """
+    def with_precedence(self, precedence: Precedence) -> Print:
+        """Set the binding strength of the fragment. For an infix operator this also
+        controls how its operands are grouped.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S, Precedence
+        >>> layout = Print.infix("⊕").with_precedence(Precedence.Sum)
+        >>> add = S("printDemo::add", print=layout)
+        >>> dot = S("printDemo::product", print=Print.infix("·"))
+        >>> dot(add(1, 2), 3).format()
+        '(1⊕2)·3'
+
+        Parameters
+        ----------
+        precedence : Precedence
+            Binding strength used when deciding where to add parentheses.
+        """
+
+    @staticmethod
+    def fraction(numerator: Print | str | None = None, denominator: Print | str | None = None) -> Print:
+        """Display a fraction. The numerator and denominator can be paged independently
+        in MathML.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::ratio", print=Print.fraction())
+        >>> f(1, 2).format()
+        '1/2'
+
+        Parameters
+        ----------
+        numerator : Print | str | None
+            Top of the fraction. Defaults to Print.arg(0).
+        denominator : Print | str | None
+            Bottom of the fraction. Defaults to Print.arg(1).
+        """
+
+    @staticmethod
+    def root(radicand: Print | str | None = None, degree: Print | str | None = None) -> Print:
+        """Display a square root or a root of a specified degree.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::cubeRoot", print=Print.root(degree="3"))
+        >>> f(8).format()
+        'root(3,8)'
+
+        Parameters
+        ----------
+        radicand : Print | str | None
+            Expression under the radical. Defaults to Print.arg(0).
+        degree : Print | str | None
+            Index of the root. None selects a square root.
+        """
+
+    @staticmethod
+    def arguments() -> Print:
+        """Show all arguments with commas and MathML paging. Use Print.args to select a
+        range or change the separator.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::list", print=Print.fenced("[", Print.arguments(), "]"))
+        >>> f(1, 2, 3).format()
+        '[1,2,3]'
+
+        Parameters
+        ----------
+        None
+        """
+
+    @staticmethod
+    def args(
+        start: int = 0, stop: int | None = None, *,
+        separator: Literal["comma", "space", "product"] = "comma",
+    ) -> Print:
+        """Display a pageable range of arguments. Arguments outside the range can
+        appear elsewhere in the layout.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::slice", print=Print.args(1, 3))
+        >>> f(1, 2, 3, 4).format()
+        '2,3'
+
+        Parameters
+        ----------
+        start : int
+            Zero-based position of the first argument to show.
+        stop : int | None
+            Exclusive end of the range. None includes all remaining arguments.
+        separator : str
+            Use "comma", "space" or "product". The renderer chooses spacing and
+            multiplication notation.
+        """
+
+    @staticmethod
+    def factors(start: int = 0, stop: int | None = None) -> Print:
+        """Display the selected arguments as a product in their original order. Sums
+        are grouped with parentheses.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> x, y, z = S("x", "y", "z")
+        >>> chain = S("printDemo::chain", print=Print.factors())
+        >>> chain(x + y, z).format()
+        '(x+y)·z'
+
+        Parameters
+        ----------
+        start : int
+            Zero-based position of the first argument to show.
+        stop : int | None
+            Exclusive end of the range. None includes all remaining arguments.
+        """
+
+    @staticmethod
+    def sequence(parts: Sequence[Print | str]) -> Print:
+        """Place fragments next to one another in order, without a separator.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::delta", print=Print.sequence(["Δ", Print.arg(0)]))
+        >>> f(S("x")).format()
+        'Δx'
+
+        Parameters
+        ----------
+        parts : Sequence[Print | str]
+            Fragments and literal labels to display from left to right.
+        """
+
+    @staticmethod
+    def fenced(open: str, body: Print | str, close: str) -> Print:
+        """Surround a fragment with literal delimiters.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> f = S("printDemo::abs", print=Print.fenced("|", Print.arg(0), "|"))
+        >>> f(-3).format()
+        '|-3|'
+
+        Parameters
+        ----------
+        open : str
+            Opening delimiter.
+        body : Print | str
+            Content between the delimiters.
+        close : str
+            Closing delimiter.
+        """
+
+    @staticmethod
+    def tensor(base: Print | str, positions: str, *, indices: Sequence[Print | str] | None = None) -> Print:
+        """Attach an ordered sequence of upper and lower indices. Use Print.scripts to
+        align a lower and an upper index in one column.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> R = S("printDemo::curvature", print=Print.tensor("R", "^___"))
+        >>> R(0, 1, 2, 3).format()
+        'R⁰₍₁,₂,₃₎'
+        >>> layout = Print.tensor("g", "__", indices=[Print.index(0), Print.index(1)])
+        >>> S("printDemo::metric", print=layout)(0, 1).format()
+        'g_(i,j)'
+
+        Parameters
+        ----------
+        base : Print | str
+            Symbol or layout to annotate.
+        positions : str
+            One character per index, "^" for upper and "_" for lower.
+        indices : Sequence[Print | str] | None
+            One layout per position. By default the arguments appear in order with
+            their numeric values.
+        """
+
+    def scripts(self, lower: Print | str, upper: Print | str) -> Print:
+        """Align a subscript and superscript in one column to the right of the base.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> layout = Print.text("T").scripts(lower=Print.arg(0), upper="a")
+        >>> S("printDemo::component", print=layout)(2).format()
+        'T₂^(a)'
+
+        Parameters
+        ----------
+        lower : Print | str
+            Subscript in the column.
+        upper : Print | str
+            Superscript in the same column.
+        """
+
+    def multiscripts(
+        self,
+        *,
+        left: Sequence[tuple[Print | str | None, Print | str | None]] | None = None,
+        right: Sequence[tuple[Print | str | None, Print | str | None]] | None = None,
+    ) -> Print:
+        """Place columns of scripts on either side of the base. Each column is a
+        (lower, upper) pair. Use None for a missing script and supply at least one
+        column.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> layout = Print.text("C").multiscripts(
+        ...     left=[(Print.arg(0), Print.arg(1))], right=[(None, "+")])
+        >>> S("printDemo::carbon", print=layout)(6, 14).format()
+        '₆¹⁴C^(+)'
+
+        Parameters
+        ----------
+        left : Sequence[tuple[Print | str | None, Print | str | None]] | None
+            Columns on the left, in left-to-right order.
+        right : Sequence[tuple[Print | str | None, Print | str | None]] | None
+            Columns on the right, in left-to-right order.
+        """
+
+    def subscript(self, script: Print | str) -> Print:
+        """Attach a script below the base. Use Print.scripts to align a subscript and a
+        superscript in one column.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> layout = Print.text("p").subscript(Print.arg(0))
+        >>> p = S("printDemo::subscript", print=layout)
+        >>> print(p(2))
+        p₂
+
+        Parameters
+        ----------
+        script : Print | str
+            Label or argument to display below the base. Use Print.arg for numbers
+            and Print.index for index names.
+        """
+
+    def superscript(self, script: Print | str) -> Print:
+        """Attach a script above the base. Use Print.scripts to align a subscript and a
+        superscript in one column.
+
+        Examples
+        --------
+        >>> from symbolica import Print, S
+        >>> layout = Print.text("p").superscript(Print.arg(0))
+        >>> p = S("printDemo::superscript", print=layout)
+        >>> p(2).format()
+        'p²'
+
+        Parameters
+        ----------
+        script : Print | str
+            Label or argument to display above the base. Use Print.arg for numbers
+            and Print.index for index names.
+        """
+
+class PrintContext:
+    """Position and notation passed to a print callback declared as printer(atom, ctx)."""
+    @property
+    def mode(self) -> PrintMode: ...
+    @property
+    def role(self) -> str: ...
+    @property
+    def depth(self) -> int: ...
+    @property
+    def script_depth(self) -> int: ...
+    @property
+    def custom_role(self) -> str | None: ...
+    @property
+    def accent(self) -> str | None: ...
+    @property
+    def parent_precedence(self) -> Precedence | None: ...
+    @property
+    def custom_print_mode(self) -> dict[str, object]: ...
+    def is_script(self) -> bool: ...
+    def has_accent(self, kind: str) -> bool: ...
+    def has_role(self, name: str) -> bool: ...
+
+
 class PrintMode(Enum):
     """Specifies the print mode."""
 
@@ -2212,10 +3107,15 @@ class MathMLViewer:
 
     Reuses popup pagination, inspection/back, keyboard zoom and notebook display.
     Responsive layouts and in-place expansion are optional source capabilities.
+    page() includes the resolved font_size in CSS pixels, or None for the default,
+    which a host page may set with the CSS property --symbolica-math-font-size.
     """
     def __init__(self, source: MathMLPageSource, page_size: int = 25, *,
                  layout_count: int = 1, supports_expansion: bool = False,
-                 _automatic_product_preview: bool = False) -> None: ...
+                 font_size: float | None = None,
+                 _automatic_product_preview: bool = False) -> None:
+        """Create a viewer. font_size sets the MathML font size in CSS pixels
+        (1–1000); None uses set_mathml_font_size, or 21 pixels."""
     def close(self) -> None:
         """Release the retained source, widget and cached pages."""
         ...
@@ -2492,7 +3392,7 @@ class Expression:
         tags: Sequence[str] | None = None,
         aliases: Sequence[str] | None = None,
         normalization: Transformer | Callable[[Expression], Expression] | None = None,
-        print: Callable[..., str | None] | dict[str, str] | dict[PrintMode, str] | dict[str | PrintMode, str] | None = None,
+        print: Print | Callable[..., str | Print | None] | dict[str, str] | dict[PrintMode, str] | dict[str | PrintMode, str] | None = None,
         derivative: Callable[[Expression, int], Expression] | None = None,
         series: Callable[[Sequence[Series]], tuple[Expression, Expression] | None]
         | None = None,
@@ -2523,35 +3423,23 @@ class Expression:
         >>> e = f(1,2)
         >>> print(e)  # f(1,2)
 
-
         Define a symmetric function:
         >>> f = S('f', is_symmetric=True)
         >>> e = f(2,1)
         >>> print(e)  # f(1,2)
 
-
-        Define a linear and symmetric function:
-        >>> p1, p2, p3, p4 = S('p1', 'p2', 'p3', 'p4')
-        >>> dot = S('dot', is_symmetric=True, is_linear=True)
-        >>> e = dot(p2+2*p3,p1+3*p2-p3)
-        dot(p1,p2)+2*dot(p1,p3)+3*dot(p2,p2)-dot(p2,p3)+6*dot(p2,p3)-2*dot(p3,p3)
+        Display vectors with numeric subscripts and a symmetric, linear dot product.
+        >>> from symbolica import Print, S
+        >>> p = S("p", print=Print.text("p", style="bold").subscript(Print.arg(0)))
+        >>> dot = S("dot", is_symmetric=True, is_linear=True, print=Print.infix("·"))
+        >>> dot(p(1), p(2)).format()
+        '𝐩₁·𝐩₂'
+        >>> dot(p(1) + p(2), p(3)).format()
+        '𝐩₁·𝐩₃+𝐩₂·𝐩₃'
 
         Define a custom normalization function:
         >>> e = S('real_log', normalization=T().replace(E("x_(exp(x1_))"), E("x1_")))
         >>> E("real_log(exp(x)) + real_log(5)")
-
-        Define a custom print function:
-        >>> def print_mu(mu: Expression, mode: PrintMode, **kwargs) -> str | None:
-        >>>     if mode == PrintMode.Latex:
-        >>>         if mu.get_type() == AtomType.Fn:
-        >>>             return "\\mu_{" + ",".join(a.format() for a in mu) + "}"
-        >>>         else:
-        >>>             return "\\mu"
-        >>> mu = S("mu", print=print_mu)
-        >>> expr = E("mu + mu(1,2)")
-        >>> print(expr.to_latex())
-
-        If the function returns `None`, the default print function is used.
 
         Define a custom derivative function:
         >>> tag = S('tag', derivative=lambda f, index: f)
@@ -2610,12 +3498,12 @@ class Expression:
             A transformer that is called after every normalization. Note that the symbol
             name cannot be used in the transformer as this will lead to a definition of the
             symbol. Use a wildcard with the same attributes instead.
-        print : Callable[..., str | None] | dict[str | PrintMode, str] | None:
-            A function that is called when printing the variable/function, which is provided as its first argument.
-            This function should return a string, or `None` if the default print function should be used.
-            The custom print function takes in keyword arguments that are the same as the arguments of the `format` function.
+        print : Print | Callable[..., str | Print | None] | dict[str | PrintMode, str] | None:
+            Pass a `Print` template, even for an existing symbol, or a function receiving the variable or call as its first argument.
+            Return a `Print` template for pageable arguments, `None` for default printing, or a verbatim string.
+            Use `def printer(atom, ctx)` to receive a PrintContext, or `def printer(atom, **options)` for formatting keywords.
             Alternatively, provide a dictionary mapping mode names (case-insensitive strings
-            or `PrintMode` values) to strings, e.g. `{'latex': r'\overline{a}', PrintMode.Typst: '#overline(a)'}`.
+            or `PrintMode` values) to strings, e.g. `{'latex': r'\\overline{a}', PrintMode.Typst: '#overline(a)'}`.
             Values replace the entire variable or function call verbatim. Missing modes use default printing.
             The dictionary is copied when the symbol is defined; duplicate modes are rejected.
         derivative: Callable[[Expression, int], Expression] | None:
@@ -2667,7 +3555,7 @@ class Expression:
         tags: Sequence[str] | None = None,
         aliases: Sequence[str] | None = None,
         normalization: Transformer | Callable[[Expression], Expression] | None = None,
-        print: Callable[..., str | None] | dict[str, str] | dict[PrintMode, str] | dict[str | PrintMode, str] | None = None,
+        print: Print | Callable[..., str | Print | None] | dict[str, str] | dict[PrintMode, str] | dict[str | PrintMode, str] | None = None,
         derivative: Callable[[Expression, int], Expression] | None = None,
         series: Callable[[Sequence[Series]], tuple[Expression, Expression] | None]
         | None = None,
@@ -2812,6 +3700,975 @@ class Expression:
         """
 
     @classmethod
+    def sum(
+        _cls,
+        terms: Iterable[Expression | int | float | complex | Float | ComplexFloat | Decimal],
+    ) -> Expression:
+        """
+        Add all expressions in `terms` at once.
+
+        This is much faster than repeated addition, such as with Python's built-in `sum`
+        or `+=` in a loop, which copies the growing sum for every term and therefore
+        scales quadratically with the number of terms.
+
+        Examples
+        --------
+        >>> from symbolica import *
+        >>> x = S('x')
+        >>> e = Expression.sum(x**i for i in range(5))
+        >>> print(e)
+        1+x+x^2+x^3+x^4
+
+        Parameters
+        ----------
+        terms: Iterable[Expression | int | float | complex | Float | ComplexFloat | Decimal]
+            The terms to add. An empty iterable gives `0`.
+        """
+
+    @classmethod
+    def product(
+        _cls,
+        factors: Iterable[Expression | int | float | complex | Float | ComplexFloat | Decimal],
+    ) -> Expression:
+        """
+        Multiply all expressions in `factors` at once.
+
+        This is much faster than repeated multiplication, such as with `math.prod`
+        or `*=` in a loop, which renormalizes the growing product for every factor.
+
+        Examples
+        --------
+        >>> from symbolica import *
+        >>> x = S('x')
+        >>> e = Expression.product(x + i for i in range(3))
+        >>> print(e)
+        x*(1+x)*(2+x)
+
+        Parameters
+        ----------
+        factors: Iterable[Expression | int | float | complex | Float | ComplexFloat | Decimal]
+            The factors to multiply. An empty iterable gives `1`.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_number(
+        _cls,
+        black_box: Callable[[int], int | None],
+        *,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[False] = False,
+    ) -> Expression:
+        """
+        Reconstruct a rational number from its values modulo primes, given by a black
+        box.
+
+        Use it for a number that is expensive to compute over the rationals but cheap
+        modulo a prime, such as a determinant, a component of the solution of a linear
+        system, or the value of a function at a rational point. The cost is counted in
+        calls of the black box, one per prime.
+
+        `black_box(prime)` returns the number modulo `prime`: an int (any int: it is
+        reduced modulo `prime`, negative values are allowed), or None where the number
+        has no value modulo `prime`, for example where its computation would divide by
+        a multiple of `prime`. Where it cannot compute the number modulo `prime` at
+        all, it raises `UnusablePrime`. Either way the reconstruction moves on to the
+        next prime.
+
+        The black box is called once per prime, at the consecutive primes above 2^61,
+        and the reconstruction reads the values in increasing order of the primes.
+        Each value checks the current candidate. Acceptance requires agreement at
+        `verification_primes` distinct primes. A mismatch joins the earlier values
+        in the Chinese remainder calculation to give a new candidate. By default
+        a small number costs two calls, with about one more per 61 bits
+        of `|numerator| * denominator`. The values at all primes must be the
+        reductions of the same rationals: otherwise no candidate ever agrees, so set
+        `max_primes` or `max_time` for a call that must end.
+
+        The primes are the same in every call, so the same black box gives the same
+        calls and the same result. A wrong result needs a spurious candidate, and then
+        a prime of the check that divides the numerator of its difference with the
+        number, which is very unlikely; another call would repeat it, so check a
+        result independently, where needed, against the black box at a prime below
+        2^61.
+
+        With `n_cores=1`, the black box is called on this thread, one call at a time,
+        in increasing order of the primes, and never at an earlier prime again, so it
+        can prepare its data for one prime at a time. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. Ctrl-C interrupts the
+        reconstruction between two calls.
+
+        With `n_cores` above 1, the black box is called at up to `n_cores` primes at
+        once, each call on a worker thread of the reconstruction, so it must be thread
+        safe, and the calls can start and finish in any order. The calls overlap where
+        the black box releases the GIL: while it waits for a process pool, while it
+        runs Symbolica code that releases the GIL, or on a free-threaded build of
+        Python. With a process pool, the function of the workers must be at the top
+        level of a module, so that it can be pickled:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime):
+                ...  # the number modulo prime, as without n_cores
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    r = Expression.reconstruct_number(lambda p: pool.submit(f, p).result(), n_cores=8)
+
+        `lookahead` decides at which primes the black box is called before the
+        reconstruction reads them (see below). The primes at which it is called follow
+        from `n_cores`, `lookahead` and the values read, and not from the timing of
+        the threads, and neither `n_cores` nor `lookahead` changes the result or the
+        error. An exception raised by the black box, or a return value of another
+        type, is an error of its prime, as on one core: the reconstruction raises it
+        unchanged when it reads that prime, once the calls that it has started have
+        returned, and ignores it at a prime that it does not read. So the black box
+        can still be called at up to `n_cores - 1` primes after the prime of an
+        exception. Ctrl-C interrupts the reconstruction once the call that it waits
+        for has returned. Worker processes that run only Python code or other programs
+        need no license; workers that call Symbolica themselves need one, since
+        without a license Symbolica runs on one thread per user, across all processes,
+        and `n_cores` is then capped at 1.
+
+        Examples
+        --------
+        >>> from symbolica import E, Expression
+        >>> def black_box(prime):
+        ...     return 22 * pow(7, -1, prime) - pow(3, -1, prime)
+        >>> r = Expression.reconstruct_number(black_box)
+        >>> r == E('22/7-1/3')
+        True
+        >>> r, stats = Expression.reconstruct_number(black_box, return_stats=True)
+        >>> stats['probes']  # a value and its check
+        2
+
+        Parameters
+        ----------
+        black_box: Callable[[int], int | None]
+            Computes the number modulo a prime, see above.
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes, and so of calls of the black box, also with
+            `n_cores` above 1 (default: no limit). At least 2: one value and one
+            check.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is checked
+            between the calls of the black box, so a long call can overrun it.
+        n_cores: int
+            The largest number of primes at which the black box is called at once
+            (default: 1), capped by the threads that the license allows. See above.
+            Each of these calls runs on a thread of its own, and unless `lookahead`
+            is "none", `max_primes` is smaller or `replay` answers the primes, the
+            black box is called at least `n_cores` times, so keep it to the calls
+            that can usefully run at once.
+        lookahead: str
+            At which primes the black box is called before the reconstruction reads
+            them, with `n_cores` above 1 (default: "certain"). For a call that reads
+            `J` primes: "certain" calls it at windows of `n_cores` primes, the next
+            window once the reconstruction reads its first prime, which makes
+            `n_cores * ceil(J / n_cores)` calls; "speculative", before the
+            reconstruction reads a prime, also at the `n_cores - 1` primes after it,
+            so that a slow call holds back no other, which makes `J + n_cores - 1`
+            calls; "none" only at the prime that the reconstruction reads, one call
+            at a time, `J` calls.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` on this thread after each prime that the
+            reconstruction reads, and at the end if the reconstruction ended without
+            a prime, at `max_primes` (default: None). `info` is a dict with the work
+            of the call so far, keyed as with `return_stats`, and with the keys
+            `prime` (the prime that was read, or None), `finished` (a list of
+            `(index, result)` pairs, here `(0, result)` once the number is known,
+            with the ReconstructionError of a failure, not raised), `done` (1 once
+            the number is known, else 0) and `outputs` (1). A truthy return value
+            stops the reconstruction, which then raises ReconstructionError unless
+            the number is known. An exception raised by `progress` stops it as well,
+            and is re-raised unchanged. Once `progress` has stopped the
+            reconstruction, it is not called again. A `progress` that returns a
+            falsy value changes neither the result nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[tuple[int, int | None] | tuple[int, list[int] | None, int | None]] | None
+            Answers of the black box recorded during earlier calls, to resume a call
+            that was interrupted or crashed without calling the black box again at
+            their primes (default: None). Each entry is a `(prime, value)` tuple or
+            list, with the value that the black box returned at `prime`, or
+            `(prime, None, None)` for a prime at which it raised `UnusablePrime`, as
+            in the `replay` of `RationalPolynomial.reconstruct`. So `(prime, None)`
+            is a prime at which the black box returned None. The form of that
+            `replay`, `(prime, [], value)` with the empty point of a number, is
+            accepted as well. The primes are the same in every call, so the
+            black box is called only at the primes without an entry. The entries must
+            be answers of the same black box, which is not checked; entries of other
+            primes are not used, and do not change the result. With
+            `return_stats=True`, `replayed_probes` counts the primes answered from
+            `replay`, included in `probes`, and `unused_replay_samples` the entries
+            that were not used. The values are reduced modulo the prime, as those
+            that the black box returns are, so the raw return values can be
+            recorded. Points that are not empty, and two entries at the same prime
+            with different values, raise ValueError. To record, wrap the black box,
+            with `record` as in `RationalPolynomial.reconstruct`:
+
+                def recorded(prime):
+                    try:
+                        value = black_box(prime)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, value])
+                    return value
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`.
+        return_stats: bool
+            Also return the statistics of the call (default: False).
+
+        Returns
+        -------
+        Expression | tuple[Expression, dict[str, int | list[int] | list[str]]]
+            The number, as an Expression.
+            With `return_stats=True`, a tuple of the number and a dict with the work
+            of the call, keyed as for `RationalPolynomial.reconstruct`: `probes` (the
+            calls of the black box), `primes` and `used_primes` (the primes at which
+            it was called), `unusable_primes` (those at which it raised
+            UnusablePrime), `poles` (the calls that returned None),
+            `successful_images` (the values combined into a candidate) and
+            `unused_probes` (with `n_cores` above 1, the calls at primes that the
+            reconstruction did not read, included in `probes`), `replayed_probes`
+            and `unused_replay_samples` (see `replay`). The counters of the
+            interpolation of functions are zero.
+
+        Raises
+        ------
+        ValueError
+            If a setting is invalid: `max_primes` below 2, `n_cores` below 1, an
+            unknown `lookahead` or an invalid entry of `replay`.
+        ReconstructionError
+            If the reconstruction fails: the black box returned None at 4 primes in
+            a row or raised UnusablePrime at 8 primes in a row, or `max_primes` is
+            reached (all with `kind` "prime_limit"), `max_time` is exceeded
+            ("time_limit"), a verified lift exceeds `max_bad_primes` ("bad_prime_limit"),
+            `interrupt_check` cancels the call ("interrupted") or `progress` stops it
+            ("stopped"). Its `stats` holds
+            the work of the call.
+        TypeError
+            If the black box is not callable or returns something else than an int
+            or None.
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_number(
+        _cls,
+        black_box: Callable[[int], int | None],
+        *,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[True],
+    ) -> tuple[Expression, dict[str, int | list[int] | list[str]]]:
+        """
+        Reconstruct a rational number from its values modulo primes, given by a black
+        box.
+
+        Use it for a number that is expensive to compute over the rationals but cheap
+        modulo a prime, such as a determinant, a component of the solution of a linear
+        system, or the value of a function at a rational point. The cost is counted in
+        calls of the black box, one per prime.
+
+        `black_box(prime)` returns the number modulo `prime`: an int (any int: it is
+        reduced modulo `prime`, negative values are allowed), or None where the number
+        has no value modulo `prime`, for example where its computation would divide by
+        a multiple of `prime`. Where it cannot compute the number modulo `prime` at
+        all, it raises `UnusablePrime`. Either way the reconstruction moves on to the
+        next prime.
+
+        The black box is called once per prime, at the consecutive primes above 2^61,
+        and the reconstruction reads the values in increasing order of the primes.
+        Each value checks the current candidate. Acceptance requires agreement at
+        `verification_primes` distinct primes. A mismatch joins the earlier values
+        in the Chinese remainder calculation to give a new candidate. By default
+        a small number costs two calls, with about one more per 61 bits
+        of `|numerator| * denominator`. The values at all primes must be the
+        reductions of the same rationals: otherwise no candidate ever agrees, so set
+        `max_primes` or `max_time` for a call that must end.
+
+        The primes are the same in every call, so the same black box gives the same
+        calls and the same result. A wrong result needs a spurious candidate, and then
+        a prime of the check that divides the numerator of its difference with the
+        number, which is very unlikely; another call would repeat it, so check a
+        result independently, where needed, against the black box at a prime below
+        2^61.
+
+        With `n_cores=1`, the black box is called on this thread, one call at a time,
+        in increasing order of the primes, and never at an earlier prime again, so it
+        can prepare its data for one prime at a time. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. Ctrl-C interrupts the
+        reconstruction between two calls.
+
+        With `n_cores` above 1, the black box is called at up to `n_cores` primes at
+        once, each call on a worker thread of the reconstruction, so it must be thread
+        safe, and the calls can start and finish in any order. The calls overlap where
+        the black box releases the GIL: while it waits for a process pool, while it
+        runs Symbolica code that releases the GIL, or on a free-threaded build of
+        Python. With a process pool, the function of the workers must be at the top
+        level of a module, so that it can be pickled:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime):
+                ...  # the number modulo prime, as without n_cores
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    r = Expression.reconstruct_number(lambda p: pool.submit(f, p).result(), n_cores=8)
+
+        `lookahead` decides at which primes the black box is called before the
+        reconstruction reads them (see below). The primes at which it is called follow
+        from `n_cores`, `lookahead` and the values read, and not from the timing of
+        the threads, and neither `n_cores` nor `lookahead` changes the result or the
+        error. An exception raised by the black box, or a return value of another
+        type, is an error of its prime, as on one core: the reconstruction raises it
+        unchanged when it reads that prime, once the calls that it has started have
+        returned, and ignores it at a prime that it does not read. So the black box
+        can still be called at up to `n_cores - 1` primes after the prime of an
+        exception. Ctrl-C interrupts the reconstruction once the call that it waits
+        for has returned. Worker processes that run only Python code or other programs
+        need no license; workers that call Symbolica themselves need one, since
+        without a license Symbolica runs on one thread per user, across all processes,
+        and `n_cores` is then capped at 1.
+
+        Examples
+        --------
+        >>> from symbolica import E, Expression
+        >>> def black_box(prime):
+        ...     return 22 * pow(7, -1, prime) - pow(3, -1, prime)
+        >>> r = Expression.reconstruct_number(black_box)
+        >>> r == E('22/7-1/3')
+        True
+        >>> r, stats = Expression.reconstruct_number(black_box, return_stats=True)
+        >>> stats['probes']  # a value and its check
+        2
+
+        Parameters
+        ----------
+        black_box: Callable[[int], int | None]
+            Computes the number modulo a prime, see above.
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes, and so of calls of the black box, also with
+            `n_cores` above 1 (default: no limit). At least 2: one value and one
+            check.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is checked
+            between the calls of the black box, so a long call can overrun it.
+        n_cores: int
+            The largest number of primes at which the black box is called at once
+            (default: 1), capped by the threads that the license allows. See above.
+            Each of these calls runs on a thread of its own, and unless `lookahead`
+            is "none", `max_primes` is smaller or `replay` answers the primes, the
+            black box is called at least `n_cores` times, so keep it to the calls
+            that can usefully run at once.
+        lookahead: str
+            At which primes the black box is called before the reconstruction reads
+            them, with `n_cores` above 1 (default: "certain"). For a call that reads
+            `J` primes: "certain" calls it at windows of `n_cores` primes, the next
+            window once the reconstruction reads its first prime, which makes
+            `n_cores * ceil(J / n_cores)` calls; "speculative", before the
+            reconstruction reads a prime, also at the `n_cores - 1` primes after it,
+            so that a slow call holds back no other, which makes `J + n_cores - 1`
+            calls; "none" only at the prime that the reconstruction reads, one call
+            at a time, `J` calls.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` on this thread after each prime that the
+            reconstruction reads, and at the end if the reconstruction ended without
+            a prime, at `max_primes` (default: None). `info` is a dict with the work
+            of the call so far, keyed as with `return_stats`, and with the keys
+            `prime` (the prime that was read, or None), `finished` (a list of
+            `(index, result)` pairs, here `(0, result)` once the number is known,
+            with the ReconstructionError of a failure, not raised), `done` (1 once
+            the number is known, else 0) and `outputs` (1). A truthy return value
+            stops the reconstruction, which then raises ReconstructionError unless
+            the number is known. An exception raised by `progress` stops it as well,
+            and is re-raised unchanged. Once `progress` has stopped the
+            reconstruction, it is not called again. A `progress` that returns a
+            falsy value changes neither the result nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[tuple[int, int | None] | tuple[int, list[int] | None, int | None]] | None
+            Answers of the black box recorded during earlier calls, to resume a call
+            that was interrupted or crashed without calling the black box again at
+            their primes (default: None). Each entry is a `(prime, value)` tuple or
+            list, with the value that the black box returned at `prime`, or
+            `(prime, None, None)` for a prime at which it raised `UnusablePrime`, as
+            in the `replay` of `RationalPolynomial.reconstruct`. So `(prime, None)`
+            is a prime at which the black box returned None. The form of that
+            `replay`, `(prime, [], value)` with the empty point of a number, is
+            accepted as well. The primes are the same in every call, so the
+            black box is called only at the primes without an entry. The entries must
+            be answers of the same black box, which is not checked; entries of other
+            primes are not used, and do not change the result. With
+            `return_stats=True`, `replayed_probes` counts the primes answered from
+            `replay`, included in `probes`, and `unused_replay_samples` the entries
+            that were not used. The values are reduced modulo the prime, as those
+            that the black box returns are, so the raw return values can be
+            recorded. Points that are not empty, and two entries at the same prime
+            with different values, raise ValueError. To record, wrap the black box,
+            with `record` as in `RationalPolynomial.reconstruct`:
+
+                def recorded(prime):
+                    try:
+                        value = black_box(prime)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, value])
+                    return value
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`.
+        return_stats: bool
+            Also return the statistics of the call (default: False).
+
+        Returns
+        -------
+        Expression | tuple[Expression, dict[str, int | list[int] | list[str]]]
+            The number, as an Expression.
+            With `return_stats=True`, a tuple of the number and a dict with the work
+            of the call, keyed as for `RationalPolynomial.reconstruct`: `probes` (the
+            calls of the black box), `primes` and `used_primes` (the primes at which
+            it was called), `unusable_primes` (those at which it raised
+            UnusablePrime), `poles` (the calls that returned None),
+            `successful_images` (the values combined into a candidate) and
+            `unused_probes` (with `n_cores` above 1, the calls at primes that the
+            reconstruction did not read, included in `probes`), `replayed_probes`
+            and `unused_replay_samples` (see `replay`). The counters of the
+            interpolation of functions are zero.
+
+        Raises
+        ------
+        ValueError
+            If a setting is invalid: `max_primes` below 2, `n_cores` below 1, an
+            unknown `lookahead` or an invalid entry of `replay`.
+        ReconstructionError
+            If the reconstruction fails: the black box returned None at 4 primes in
+            a row or raised UnusablePrime at 8 primes in a row, or `max_primes` is
+            reached (all with `kind` "prime_limit"), `max_time` is exceeded
+            ("time_limit"), a verified lift exceeds `max_bad_primes` ("bad_prime_limit"),
+            `interrupt_check` cancels the call ("interrupted") or `progress` stops it
+            ("stopped"). Its `stats` holds
+            the work of the call.
+        TypeError
+            If the black box is not callable or returns something else than an int
+            or None.
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_numbers(
+        _cls,
+        black_box: Callable[[int], Sequence[int | None] | None],
+        *,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[False] = False,
+    ) -> list[Expression | ReconstructionError]:
+        """
+        Reconstruct several rational numbers from their values modulo primes, given by
+        one black box that computes them all.
+
+        `black_box(prime)` returns a list with each number modulo `prime`, each an int
+        or None as for `reconstruct_number`, or None where no number has a value. The
+        first list sets the count of the numbers, and every later list must have the
+        same length. Where the black box cannot compute the numbers modulo `prime` at
+        all, it raises `UnusablePrime`, and the reconstruction moves on to the next
+        prime.
+
+        The numbers share the calls of the black box: it is called once per prime,
+        until every number is known, so the call costs the calls of its costliest
+        number. Each number gets the result that `reconstruct_number` would give it
+        alone, unless a limit of the whole call intervenes, and its work alone in
+        `output_stats`. A number that fails does not stop the others: its entry of
+        the result is the ReconstructionError of its failure, which is not raised.
+
+        The black box is called once per prime, at the consecutive primes above 2^61,
+        and the reconstruction reads the values in increasing order of the primes.
+        Each value checks the current candidate. Acceptance requires agreement at
+        `verification_primes` distinct primes. A mismatch joins the earlier values
+        in the Chinese remainder calculation to give a new candidate. By default
+        a small number costs two calls, with about one more per 61 bits
+        of `|numerator| * denominator`. The values at all primes must be the
+        reductions of the same rationals: otherwise no candidate ever agrees, so set
+        `max_primes` or `max_time` for a call that must end.
+
+        The primes are the same in every call, so the same black box gives the same
+        calls and the same result. A wrong result needs a spurious candidate, and then
+        a prime of the check that divides the numerator of its difference with the
+        number, which is very unlikely; another call would repeat it, so check a
+        result independently, where needed, against the black box at a prime below
+        2^61.
+
+        With `n_cores=1`, the black box is called on this thread, one call at a time,
+        in increasing order of the primes, and never at an earlier prime again, so it
+        can prepare its data for one prime at a time. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. Ctrl-C interrupts the
+        reconstruction between two calls.
+
+        With `n_cores` above 1, the black box is called at up to `n_cores` primes at
+        once, each call on a worker thread of the reconstruction, so it must be thread
+        safe, and the calls can start and finish in any order. The calls overlap where
+        the black box releases the GIL: while it waits for a process pool, while it
+        runs Symbolica code that releases the GIL, or on a free-threaded build of
+        Python. With a process pool, the function of the workers must be at the top
+        level of a module, so that it can be pickled:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime):
+                ...  # the list of the numbers modulo prime, as without n_cores
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    r = Expression.reconstruct_numbers(lambda p: pool.submit(f, p).result(), n_cores=8)
+
+        `lookahead` decides at which primes the black box is called before the
+        reconstruction reads them (see below). The primes at which it is called follow
+        from `n_cores`, `lookahead` and the values read, and not from the timing of
+        the threads, and neither `n_cores` nor `lookahead` changes the result or the
+        error. An exception raised by the black box, or a return value of another
+        type, is an error of its prime, as on one core: the reconstruction raises it
+        unchanged when it reads that prime, once the calls that it has started have
+        returned, and ignores it at a prime that it does not read. So the black box
+        can still be called at up to `n_cores - 1` primes after the prime of an
+        exception. Ctrl-C interrupts the reconstruction once the call that it waits
+        for has returned. Worker processes that run only Python code or other programs
+        need no license; workers that call Symbolica themselves need one, since
+        without a license Symbolica runs on one thread per user, across all processes,
+        and `n_cores` is then capped at 1.
+
+        Examples
+        --------
+        >>> from symbolica import E, Expression
+        >>> def black_box(prime):
+        ...     third = pow(3, -1, prime)
+        ...     return [third, -5 * pow(2, -1, prime), 10**40 * third]
+        >>> a, b, c = Expression.reconstruct_numbers(black_box)
+        >>> (a, b, c) == (E('1/3'), E('-5/2'), E('10^40/3'))
+        True
+        >>> numbers, stats = Expression.reconstruct_numbers(black_box, return_stats=True)
+        >>> [s['probes'] for s in stats['output_stats']], stats['probes']
+        ([2, 2, 4], 4)
+
+        Parameters
+        ----------
+        black_box: Callable[[int], Sequence[int | None] | None]
+            Computes every number modulo a prime, see above.
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes, and so of calls of the black box, also with
+            `n_cores` above 1 (default: no limit). At least 2: one value and one
+            check.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is checked
+            between the calls of the black box, so a long call can overrun it.
+        n_cores: int
+            The largest number of primes at which the black box is called at once
+            (default: 1), capped by the threads that the license allows. See above.
+            Each of these calls runs on a thread of its own, and unless `lookahead`
+            is "none", `max_primes` is smaller or `replay` answers the primes, the
+            black box is called at least `n_cores` times, so keep it to the calls
+            that can usefully run at once.
+        lookahead: str
+            At which primes the black box is called before the reconstruction reads
+            them, with `n_cores` above 1 (default: "certain"). For a call that reads
+            `J` primes: "certain" calls it at windows of `n_cores` primes, the next
+            window once the reconstruction reads its first prime, which makes
+            `n_cores * ceil(J / n_cores)` calls; "speculative", before the
+            reconstruction reads a prime, also at the `n_cores - 1` primes after it,
+            so that a slow call holds back no other, which makes `J + n_cores - 1`
+            calls; "none" only at the prime that the reconstruction reads, one call
+            at a time, `J` calls.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` on this thread after each prime that the
+            reconstruction reads, and at the end if numbers ended without a prime, at
+            `max_primes` (default: None). `info` is a dict with the work of the call
+            so far, keyed as with `return_stats` (without `output_stats`), and with
+            the keys `prime` (the prime that was read, or None), `finished` (a list
+            of `(index, result)` pairs of the numbers that have finished since the
+            previous call, with the entry that the returned list will have for
+            each), `done` (the count of the numbers that have finished) and
+            `outputs` (the count of the numbers, or None before the black box has
+            returned a list). So the numbers can be used before the others have
+            finished. A truthy return value stops the reconstruction: the numbers
+            that have finished keep their results, and the others get a
+            ReconstructionError. An exception raised by `progress` stops it as well,
+            and is re-raised unchanged. Once `progress` has stopped the
+            reconstruction, it is not called again. A `progress` that returns a
+            falsy value changes neither the results nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[tuple[int, list[int | None] | None] | tuple[int, list[int] | None, list[int | None] | None]] | None
+            Answers of the black box recorded during earlier calls, to resume a call
+            that was interrupted or crashed without calling the black box again at
+            their primes (default: None). Each entry is a `(prime, values)` tuple or
+            list, with the list or None that the black box returned at `prime`, or
+            `(prime, None, None)` for a prime at which it raised `UnusablePrime`, as
+            in the `replay` of `RationalPolynomial.reconstruct_multiple`. So
+            `(prime, None)` is a prime at which the black box returned None. The
+            form of that `replay`, `(prime, [], values)` with the empty point of a
+            number, is accepted as well. The primes are the same in every call,
+            so the black box is called only at the primes without an entry. The
+            entries must be answers of the same black box, which is not checked;
+            entries of other primes are not used, and do not change the results.
+            With `return_stats=True`, `replayed_probes` counts the primes answered
+            from `replay`, included in `probes`, and `unused_replay_samples` the
+            entries that were not used. The values are reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not empty, two entries at the same prime with
+            different values, and lists of values of different lengths or of none
+            raise ValueError. To record, wrap the black box, with `record` as in
+            `RationalPolynomial.reconstruct`:
+
+                def recorded(prime):
+                    try:
+                        values = black_box(prime)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, values])
+                    return values
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`.
+        return_stats: bool
+            Also return the statistics of the call and of each number (default:
+            False).
+
+        Returns
+        -------
+        list[Expression | ReconstructionError] | tuple[list[Expression | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]
+            A list with an entry per number, in the order of the lists of the black
+            box: the number, as an Expression, or the ReconstructionError of its
+            failure.
+            With `return_stats=True`, a tuple of the list and a dict with the work of
+            the call, keyed as for `reconstruct_number`, and with the key
+            `output_stats`: a list with a dict per number, of the same form, with the
+            work of that number alone.
+
+        Raises
+        ------
+        ValueError
+            If a setting is invalid: `max_primes` below 2, `n_cores` below 1, an
+            unknown `lookahead` or an invalid entry of `replay`. Also if the black
+            box returns lists of different lengths.
+        ReconstructionError
+            If interrupted, if `max_time` is exceeded or if the black box never
+            returns a list of values; the error is then that of the first number.
+            Its `stats` holds the work of the call.
+        TypeError
+            If the black box is not callable or returns something else than a list
+            of ints or None, or None.
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_numbers(
+        _cls,
+        black_box: Callable[[int], Sequence[int | None] | None],
+        *,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[True],
+    ) -> tuple[list[Expression | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]:
+        """
+        Reconstruct several rational numbers from their values modulo primes, given by
+        one black box that computes them all.
+
+        `black_box(prime)` returns a list with each number modulo `prime`, each an int
+        or None as for `reconstruct_number`, or None where no number has a value. The
+        first list sets the count of the numbers, and every later list must have the
+        same length. Where the black box cannot compute the numbers modulo `prime` at
+        all, it raises `UnusablePrime`, and the reconstruction moves on to the next
+        prime.
+
+        The numbers share the calls of the black box: it is called once per prime,
+        until every number is known, so the call costs the calls of its costliest
+        number. Each number gets the result that `reconstruct_number` would give it
+        alone, unless a limit of the whole call intervenes, and its work alone in
+        `output_stats`. A number that fails does not stop the others: its entry of
+        the result is the ReconstructionError of its failure, which is not raised.
+
+        The black box is called once per prime, at the consecutive primes above 2^61,
+        and the reconstruction reads the values in increasing order of the primes.
+        Each value checks the current candidate. Acceptance requires agreement at
+        `verification_primes` distinct primes. A mismatch joins the earlier values
+        in the Chinese remainder calculation to give a new candidate. By default
+        a small number costs two calls, with about one more per 61 bits
+        of `|numerator| * denominator`. The values at all primes must be the
+        reductions of the same rationals: otherwise no candidate ever agrees, so set
+        `max_primes` or `max_time` for a call that must end.
+
+        The primes are the same in every call, so the same black box gives the same
+        calls and the same result. A wrong result needs a spurious candidate, and then
+        a prime of the check that divides the numerator of its difference with the
+        number, which is very unlikely; another call would repeat it, so check a
+        result independently, where needed, against the black box at a prime below
+        2^61.
+
+        With `n_cores=1`, the black box is called on this thread, one call at a time,
+        in increasing order of the primes, and never at an earlier prime again, so it
+        can prepare its data for one prime at a time. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. Ctrl-C interrupts the
+        reconstruction between two calls.
+
+        With `n_cores` above 1, the black box is called at up to `n_cores` primes at
+        once, each call on a worker thread of the reconstruction, so it must be thread
+        safe, and the calls can start and finish in any order. The calls overlap where
+        the black box releases the GIL: while it waits for a process pool, while it
+        runs Symbolica code that releases the GIL, or on a free-threaded build of
+        Python. With a process pool, the function of the workers must be at the top
+        level of a module, so that it can be pickled:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime):
+                ...  # the list of the numbers modulo prime, as without n_cores
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    r = Expression.reconstruct_numbers(lambda p: pool.submit(f, p).result(), n_cores=8)
+
+        `lookahead` decides at which primes the black box is called before the
+        reconstruction reads them (see below). The primes at which it is called follow
+        from `n_cores`, `lookahead` and the values read, and not from the timing of
+        the threads, and neither `n_cores` nor `lookahead` changes the result or the
+        error. An exception raised by the black box, or a return value of another
+        type, is an error of its prime, as on one core: the reconstruction raises it
+        unchanged when it reads that prime, once the calls that it has started have
+        returned, and ignores it at a prime that it does not read. So the black box
+        can still be called at up to `n_cores - 1` primes after the prime of an
+        exception. Ctrl-C interrupts the reconstruction once the call that it waits
+        for has returned. Worker processes that run only Python code or other programs
+        need no license; workers that call Symbolica themselves need one, since
+        without a license Symbolica runs on one thread per user, across all processes,
+        and `n_cores` is then capped at 1.
+
+        Examples
+        --------
+        >>> from symbolica import E, Expression
+        >>> def black_box(prime):
+        ...     third = pow(3, -1, prime)
+        ...     return [third, -5 * pow(2, -1, prime), 10**40 * third]
+        >>> a, b, c = Expression.reconstruct_numbers(black_box)
+        >>> (a, b, c) == (E('1/3'), E('-5/2'), E('10^40/3'))
+        True
+        >>> numbers, stats = Expression.reconstruct_numbers(black_box, return_stats=True)
+        >>> [s['probes'] for s in stats['output_stats']], stats['probes']
+        ([2, 2, 4], 4)
+
+        Parameters
+        ----------
+        black_box: Callable[[int], Sequence[int | None] | None]
+            Computes every number modulo a prime, see above.
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes, and so of calls of the black box, also with
+            `n_cores` above 1 (default: no limit). At least 2: one value and one
+            check.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is checked
+            between the calls of the black box, so a long call can overrun it.
+        n_cores: int
+            The largest number of primes at which the black box is called at once
+            (default: 1), capped by the threads that the license allows. See above.
+            Each of these calls runs on a thread of its own, and unless `lookahead`
+            is "none", `max_primes` is smaller or `replay` answers the primes, the
+            black box is called at least `n_cores` times, so keep it to the calls
+            that can usefully run at once.
+        lookahead: str
+            At which primes the black box is called before the reconstruction reads
+            them, with `n_cores` above 1 (default: "certain"). For a call that reads
+            `J` primes: "certain" calls it at windows of `n_cores` primes, the next
+            window once the reconstruction reads its first prime, which makes
+            `n_cores * ceil(J / n_cores)` calls; "speculative", before the
+            reconstruction reads a prime, also at the `n_cores - 1` primes after it,
+            so that a slow call holds back no other, which makes `J + n_cores - 1`
+            calls; "none" only at the prime that the reconstruction reads, one call
+            at a time, `J` calls.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` on this thread after each prime that the
+            reconstruction reads, and at the end if numbers ended without a prime, at
+            `max_primes` (default: None). `info` is a dict with the work of the call
+            so far, keyed as with `return_stats` (without `output_stats`), and with
+            the keys `prime` (the prime that was read, or None), `finished` (a list
+            of `(index, result)` pairs of the numbers that have finished since the
+            previous call, with the entry that the returned list will have for
+            each), `done` (the count of the numbers that have finished) and
+            `outputs` (the count of the numbers, or None before the black box has
+            returned a list). So the numbers can be used before the others have
+            finished. A truthy return value stops the reconstruction: the numbers
+            that have finished keep their results, and the others get a
+            ReconstructionError. An exception raised by `progress` stops it as well,
+            and is re-raised unchanged. Once `progress` has stopped the
+            reconstruction, it is not called again. A `progress` that returns a
+            falsy value changes neither the results nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[tuple[int, list[int | None] | None] | tuple[int, list[int] | None, list[int | None] | None]] | None
+            Answers of the black box recorded during earlier calls, to resume a call
+            that was interrupted or crashed without calling the black box again at
+            their primes (default: None). Each entry is a `(prime, values)` tuple or
+            list, with the list or None that the black box returned at `prime`, or
+            `(prime, None, None)` for a prime at which it raised `UnusablePrime`, as
+            in the `replay` of `RationalPolynomial.reconstruct_multiple`. So
+            `(prime, None)` is a prime at which the black box returned None. The
+            form of that `replay`, `(prime, [], values)` with the empty point of a
+            number, is accepted as well. The primes are the same in every call,
+            so the black box is called only at the primes without an entry. The
+            entries must be answers of the same black box, which is not checked;
+            entries of other primes are not used, and do not change the results.
+            With `return_stats=True`, `replayed_probes` counts the primes answered
+            from `replay`, included in `probes`, and `unused_replay_samples` the
+            entries that were not used. The values are reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not empty, two entries at the same prime with
+            different values, and lists of values of different lengths or of none
+            raise ValueError. To record, wrap the black box, with `record` as in
+            `RationalPolynomial.reconstruct`:
+
+                def recorded(prime):
+                    try:
+                        values = black_box(prime)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, values])
+                    return values
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`.
+        return_stats: bool
+            Also return the statistics of the call and of each number (default:
+            False).
+
+        Returns
+        -------
+        list[Expression | ReconstructionError] | tuple[list[Expression | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]
+            A list with an entry per number, in the order of the lists of the black
+            box: the number, as an Expression, or the ReconstructionError of its
+            failure.
+            With `return_stats=True`, a tuple of the list and a dict with the work of
+            the call, keyed as for `reconstruct_number`, and with the key
+            `output_stats`: a list with a dict per number, of the same form, with the
+            work of that number alone.
+
+        Raises
+        ------
+        ValueError
+            If a setting is invalid: `max_primes` below 2, `n_cores` below 1, an
+            unknown `lookahead` or an invalid entry of `replay`. Also if the black
+            box returns lists of different lengths.
+        ReconstructionError
+            If interrupted, if `max_time` is exceeded or if the black box never
+            returns a list of values; the error is then that of the first number.
+            Its `stats` holds the work of the call.
+        TypeError
+            If the black box is not callable or returns something else than a list
+            of ints or None, or None.
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @classmethod
     def get_all_symbol_names(_cls) -> list[str]:
         """
         Return all defined symbol names (function names and variables).
@@ -2858,17 +4715,31 @@ class Expression:
 
     def __getstate__(self) -> bytes:
         """
-        Get a serialized version of the expression.
+        Get a serialized version of the expression and its required state.
         """
 
     def __reduce__(self) -> tuple[Callable[[bytes], Expression], tuple[bytes]]:
         """
-        Reconstruct an expression from a serialized version.
+        Pickle the expression and its required state. Unpickling merges the state
+        into the current session and raises ValueError on a symbol conflict.
+        Older pickles without state are not supported.
+
+        Pickling requires the module exposing Expression to be importable.
         """
 
     def __copy__(self) -> Expression:
         """
         Copy the expression.
+        """
+
+    def __deepcopy__(self, memo: Any) -> Expression:
+        """
+        Copy the expression (equivalent to `__copy__`).
+
+        Parameters
+        ----------
+        memo : dict
+            Memo dictionary supplied by copy.deepcopy.
         """
 
     def __str__(self) -> str:
@@ -2885,10 +4756,11 @@ class Expression:
 
     @classmethod
     def load(
-        _cls, filename: str, conflict_fn: Callable[[str], str] | None = None
+        _cls, filename: str | bytes, conflict_fn: Callable[[str], str] | None = None
     ) -> Expression:
         """
-        Load an expression and its state from a file. The state will be merged
+        Load an expression and its state from a file or bytes returned by save().
+        The state will be merged
         with the current one. If a symbol has conflicting attributes, the conflict
         can be resolved using the renaming function `conflict_fn`.
 
@@ -2918,15 +4790,17 @@ class Expression:
 
         Parameters
         ----------
-        filename: str
-            The file path to load from or save to.
+        filename: str | bytes
+            The file path to load from, or the serialized bytes.
         conflict_fn: Callable[[str], str] | None
             A callback that resolves symbol conflicts during loading.
         """
 
-    def save(self, filename: str, compression_level: int = 9):
+    @overload
+    def save(self, filename: None = None, compression_level: int = 9) -> bytes:
         """
-        Save the expression and its state to a binary file.
+        Save the expression and its state to a binary file, or return bytes if
+        no filename is supplied. Pickling uses the same format.
         The data is compressed and the compression level can be set between 0 and 11.
 
         The data can be loaded using `Expression.load`.
@@ -2938,11 +4812,14 @@ class Expression:
 
         Parameters
         ----------
-        filename: str
-            The file path to load from or save to.
+        filename: str | None
+            The file path to save to. Omit it to return the serialized bytes.
         compression_level: int
             The compression level for serialized output.
         """
+
+    @overload
+    def save(self, filename: str, compression_level: int = 9) -> None: ...
 
     def get_byte_size(self) -> int:
         """
@@ -2954,13 +4831,6 @@ class Expression:
 
     def _repr_mimebundle_(self, include: list[str] | None = None, exclude: list[str] | None = None) -> dict[str, Any]:
         """Return native MathML with optional live zoom and pagination."""
-
-    def mathml_viewer(self, page_size: int | None = None) -> MathMLViewer:
-        """Create a bounded viewer without importing notebook or widget packages.
-
-        None permits a small complete product to extend the initial 25-factor
-        preview within the output budget. An explicit size remains the maximum.
-        """
 
     def _repr_html_(self) -> str:
         """
@@ -3009,7 +4879,7 @@ class Expression:
         symmetric_representation_for_finite_field: bool = False,
         explicit_rational_polynomial: bool = False,
         number_thousands_separator: str | None = None,
-        multiplication_operator: str = "·",
+        multiplication_operator: str | None = None,
         double_star_for_exponentiation: bool = False,
         function_brackets: tuple[str, str] = ("(", ")"),
         num_exp_as_superscript: bool = True,
@@ -3018,10 +4888,21 @@ class Expression:
         hide_namespace: str | None = None,
         include_attributes: bool = False,
         custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None = None,
+        *,
+        print: Callable[..., str | Print | None] | None = None,
+        strict: bool = False,
+        color: bool | None = None,
+        num_sub_as_subscript: bool = True,
+        printer_order: Literal["scoped_first", "registered_first"] = "scoped_first",
     ) -> str:
         """
         Convert the expression into a human-readable string, with tunable settings.
-        Use `formatted` instead if you need rich output for interactive notebooks.
+        Use `formatted` for interactive notebooks and `to_mathml` for complete export.
+        The local print callback may return Print, trusted source or None to delegate.
+        strict raises ValueError for a rejected layout. color overrides automatic
+        ANSI terminal detection in Symbolica mode. num_sub_as_subscript
+        compacts exact integer indices. Use printer_order="registered_first"
+        to let symbol printers delegate to the local callback.
 
         Examples
         --------
@@ -3069,8 +4950,8 @@ class Expression:
             Whether rational polynomials should be printed explicitly as numerator and denominator.
         number_thousands_separator: str | None
             The separator inserted between groups of digits in printed integers.
-        multiplication_operator: str
-            The string used to print multiplication.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
         double_star_for_exponentiation: bool
             Whether exponentiation should be printed as `**` instead of `^`.
         function_brackets: tuple[str, str]
@@ -3121,7 +5002,7 @@ class Expression:
         symmetric_representation_for_finite_field: bool = False,
         explicit_rational_polynomial: bool = False,
         number_thousands_separator: str | None = None,
-        multiplication_operator: str = "·",
+        multiplication_operator: str | None = None,
         double_star_for_exponentiation: bool = False,
         function_brackets: tuple[str, str] = ("(", ")"),
         num_exp_as_superscript: bool = True,
@@ -3132,18 +5013,27 @@ class Expression:
         custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None = None,
         *,
         mathml: bool = True,
-        page_size: int = 25,
+        page_size: int | None = None,
+        font_size: float | None = None,
+        print: Callable[..., str | Print | None] | None = None,
+        strict: bool = False,
+        num_sub_as_subscript: bool = True,
+        printer_order: Literal["scoped_first", "registered_first"] = "scoped_first",
     ) -> FormattedOutput:
         """
         Display native MathML with bounded pagination. Use mathml=False for the
         highlighted text view. Install symbolica[notebook] for zoom and live navigation.
-        page_size (1–500) sets the initial preview and popup page size. Nested detail adapts
-        to the available width. Paged output uses a short text
+        page_size (1–500) sets the initial preview and popup page size. The default,
+        None, shows 25 items and lets a compact product extend that preview when it
+        fits, as in automatic display. font_size sets the MathML font size in CSS
+        pixels (1–1000); None uses set_mathml_font_size, or 21 pixels. Use
+        .mathml_viewer() on the result for a pager without notebook packages, for
+        example to connect a custom frontend. Nested detail adapts to the available width. Paged output uses a short text
         summary; max_terms controls the legacy text view and small expressions.
-        Custom printers receive PrintMode.MathML and return bounded MathML fragments,
-        or None for the standard renderer. Fragments are atomic for paging;
-        callback implementations must bound their own work. Text-layout options
-        apply to the text view. Explicit mode=PrintMode.MathML also selects MathML.
+        The callback is local to this output. Return a Print layout, trusted
+        source for the requested mode, or None to delegate. Structured layouts
+        keep visible children pageable. With strict=True, a rejected layout
+        raises ValueError when its representation or page is rendered.
 
         Parameters
         ----------
@@ -3173,8 +5063,8 @@ class Expression:
             Whether rational polynomials should be printed explicitly as numerator and denominator.
         number_thousands_separator: str | None
             The separator inserted between groups of digits in printed integers.
-        multiplication_operator: str
-            The string used to print multiplication.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
         double_star_for_exponentiation: bool
             Whether exponentiation should be printed as `**` instead of `^`.
         function_brackets: tuple[str, str]
@@ -3205,7 +5095,13 @@ class Expression:
         Yields `5 + x^2`, without any coloring.
         """
 
-    def to_latex(self, max_line_length: int | None = None) -> str:
+    def to_latex(
+        self, max_line_length: int | None = None,
+        *,
+        print: Callable[..., str | Print | None] | None = None,
+        strict: bool = False,
+        printer_order: Literal["scoped_first", "registered_first"] = "scoped_first",
+    ) -> str:
         """
         Convert the expression into a LaTeX string.
 
@@ -3222,7 +5118,13 @@ class Expression:
             The preferred maximum line length before wrapping top-level sums.
         """
 
-    def to_typst(self, show_namespaces: bool = False) -> str:
+    def to_typst(
+        self, show_namespaces: bool = False,
+        *,
+        print: Callable[..., str | Print | None] | None = None,
+        strict: bool = False,
+        printer_order: Literal["scoped_first", "registered_first"] = "scoped_first",
+    ) -> str:
         """
         Convert the expression into a Typst string.
 
@@ -3237,6 +5139,27 @@ class Expression:
         ----------
         show_namespaces: bool
             Whether namespaces should be included in the formatted output.
+        """
+
+    def to_mathml(
+        self,
+        *,
+        max_nodes: int = 1_000_000,
+        max_bytes: int = 16_777_216,
+        max_depth: int = 64,
+        show_namespaces: bool = False,
+        preserve_letters: bool = False,
+        multiplication_operator: str | None = None,
+        print: Callable[..., str | Print | None] | None = None,
+        strict: bool = False,
+        printer_order: Literal["scoped_first", "registered_first"] = "scoped_first",
+    ) -> str:
+        """Export a complete math element or raise ValueError on a limit.
+
+        Limits count rendered expression visits, UTF-8 bytes, and nesting
+        levels (up to 64). With strict=True a rejected layout raises ValueError.
+        Multiplication is implicit by default. Set multiplication_operator="×" to show a cross.
+        Set preserve_letters=True to keep the original letters and put styling in mathvariant.
         """
 
     def to_sympy(self) -> str:
@@ -3357,6 +5280,17 @@ class Expression:
         are assumed independent unless identical, which can give false nonzero
         results for identities involving those functions.
 
+        Examples
+        --------
+        >>> E('(x+1)^2-x^2-2*x-1').check_zero()
+        True
+        >>> E('sin(x)^2+cos(x)^2-1').check_zero()
+        True
+        >>> E('x').check_zero()
+        False
+        >>> E('log(2)+log(3)-log(6)').check_zero() is None
+        True
+
         Parameters
         ----------
         finite_field_samples: int, optional
@@ -3374,17 +5308,6 @@ class Expression:
             Interpret finite floating coefficients as their exact stored values
             (default: False), including in function arguments and exponents.
             This ignores their rounding uncertainty and cannot recover lost accuracy.
-
-        Examples
-        --------
-        >>> E('(x+1)^2-x^2-2*x-1').check_zero()
-        True
-        >>> E('sin(x)^2+cos(x)^2-1').check_zero()
-        True
-        >>> E('x').check_zero()
-        False
-        >>> E('log(2)+log(3)-log(6)').check_zero() is None
-        True
         """
 
     def is_scalar(self) -> bool | None:
@@ -5064,6 +6987,14 @@ class Expression:
             The variables treated as polynomial variables, in the given order.
         """
 
+    def to_factorized_rational_polynomial(
+        self, vars: Sequence[Expression] | None = None,
+    ) -> FactorizedRationalPolynomial:
+        """
+        Convert to a rational polynomial with a factorized denominator.
+        The optional `vars` list sets the variable order.
+        """
+
     def match(
         self,
         lhs: Expression | int | float | complex | Float | ComplexFloat | Decimal,
@@ -5441,7 +7372,7 @@ class Expression:
     def nsolve(
         self,
         variable: Expression,
-        init: Float | int | float | str | Decimal,
+        init: Float | int | float | Decimal,
         prec: float = 1e-4,
         max_iterations: int = 1000,
     ) -> Float:
@@ -5456,7 +7387,7 @@ class Expression:
         _cls,
         system: Sequence[Expression | int | float | complex | Float | ComplexFloat | Decimal],
         variables: Sequence[Expression],
-        init: Sequence[Float | int | float | str | Decimal],
+        init: Sequence[Float | int | float | Decimal],
         prec: float = 1e-4,
         max_iterations: int = 1000,
     ) -> list[Float]:
@@ -5580,7 +7511,10 @@ class Expression:
             Print the progress of the optimization.
         jit_compile: bool, optional
             Just-in-time compile the evaluator upon first use with SymJIT. This can provide
-            significant performance improvements.
+            significant performance improvements. In WebAssembly builds, such as Pyodide, the
+            evaluator is compiled to WebAssembly; if that is not possible, for example because
+            it uses a retained function body with several outputs, a `RuntimeWarning` is
+            issued and the evaluator is interpreted.
         direct_translation: bool, optional
             If set to `True`, the optimized expression will be directly constructed from atoms without building a tree.
         jit_direct_translation: bool, optional
@@ -5652,7 +7586,8 @@ class Expression:
         verbose: bool, optional
             Whether verbose output should be enabled.
         jit_compile: bool, optional
-            Whether JIT compilation should be enabled.
+            Whether JIT compilation should be enabled. In WebAssembly builds, such as Pyodide, an
+            evaluator that cannot be compiled to WebAssembly is interpreted, with a `RuntimeWarning`.
         direct_translation: bool, optional
             Whether to prefer direct translation when compiling the evaluator.
         jit_direct_translation: bool, optional
@@ -7122,7 +9057,7 @@ class Transformer:
         symmetric_representation_for_finite_field: bool = False,
         explicit_rational_polynomial: bool = False,
         number_thousands_separator: str | None = None,
-        multiplication_operator: str = "*",
+        multiplication_operator: str | None = None,
         double_star_for_exponentiation: bool = False,
         function_brackets: tuple[str, str] = ("(", ")"),
         num_exp_as_superscript: bool = True,
@@ -7165,8 +9100,8 @@ class Transformer:
             Whether rational polynomials should be printed explicitly as numerator and denominator.
         number_thousands_separator: str | None
             The separator inserted between groups of digits in printed integers.
-        multiplication_operator: str
-            The string used to print multiplication.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
         double_star_for_exponentiation: bool
             Whether exponentiation should be printed as `**` instead of `^`.
         function_brackets: tuple[str, str]
@@ -7375,6 +9310,9 @@ class Series:
     >>> print(s)
     """
 
+    def rational_reconstruct(self) -> tuple[Expression, Expression, int]:
+        """Return numerator and denominator in the original variable, and surplus after removing the Laurent shift. Raises ValueError for ramified series or insufficient precision."""
+
     def __getitem__(self, expr: Expression | int) -> Expression:
         """
         Get the coefficient of `(x - expansion_point)**exp`.
@@ -7413,8 +9351,6 @@ class Series:
         Convert the series into an HTML representation.
         """
 
-    def mathml_viewer(self, page_size: int = 25) -> MathMLViewer:
-        """Create a native pager without importing notebook or widget packages."""
     def _repr_mimebundle_(self, include: list[str] | None = None, exclude: list[str] | None = None) -> Any:
         """Prefer the shared MathML pager in notebooks."""
     def _display_(self) -> Any:
@@ -7465,7 +9401,7 @@ class Series:
         symmetric_representation_for_finite_field: bool = False,
         explicit_rational_polynomial: bool = False,
         number_thousands_separator: str | None = None,
-        multiplication_operator: str = "*",
+        multiplication_operator: str | None = None,
         double_star_for_exponentiation: bool = False,
         function_brackets: tuple[str, str] = ("(", ")"),
         num_exp_as_superscript: bool = True,
@@ -7505,8 +9441,8 @@ class Series:
             Whether rational polynomials should be printed explicitly as numerator and denominator.
         number_thousands_separator: str | None
             The separator inserted between groups of digits in printed integers.
-        multiplication_operator: str
-            The string used to print multiplication.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
         double_star_for_exponentiation: bool
             Whether exponentiation should be printed as `**` instead of `^`.
         function_brackets: tuple[str, str]
@@ -7559,7 +9495,7 @@ class Series:
         symmetric_representation_for_finite_field: bool = False,
         explicit_rational_polynomial: bool = False,
         number_thousands_separator: str | None = None,
-        multiplication_operator: str = "*",
+        multiplication_operator: str | None = None,
         double_star_for_exponentiation: bool = False,
         function_brackets: tuple[str, str] = ("(", ")"),
         num_exp_as_superscript: bool = True,
@@ -7570,11 +9506,16 @@ class Series:
         custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None = None,
         *,
         mathml: bool = True,
-        page_size: int = 25,
+        page_size: int | None = None,
+        font_size: float | None = None,
     ) -> FormattedOutput:
         """
         Convert the series into a rich display object, with tunable settings.
         Native MathML is used by default; mathml=False restores highlighted text.
+        page_size (1–500) sets the initial preview and popup page size; None
+        shows 25 terms. font_size sets the MathML font size in CSS pixels
+        (1–1000); None uses set_mathml_font_size, or 21 pixels. Use
+        .mathml_viewer() on the result for a pager without notebook packages.
         str(...) continues to return plain text.
 
         Parameters
@@ -7605,8 +9546,8 @@ class Series:
             Whether rational polynomials should be printed explicitly as numerator and denominator.
         number_thousands_separator: str | None
             The separator inserted between groups of digits in printed integers.
-        multiplication_operator: str
-            The string used to print multiplication.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
         double_star_for_exponentiation: bool
             Whether exponentiation should be printed as `**` instead of `^`.
         function_brackets: tuple[str, str]
@@ -7801,6 +9742,22 @@ class TermStreamer:
     """
     A term streamer that can handle large expressions, by
     streaming terms to and from disk.
+
+    Threads
+    -------
+    A term streamer can be shared between threads. Calls on the same term streamer
+    wait for each other, without holding the GIL, so for example several threads can
+    push terms into one term streamer.
+
+    Calling a method of a term streamer from a callback of one of its own operations,
+    such as a Python function in the transformer of `map`, raises a `RuntimeError`.
+    Callbacks may use other term streamers, but callbacks on two threads that each use
+    the term streamer of the other thread's operation, for example when the
+    transformer of `s.map` pushes into `t` while that of `t.map` pushes into `s`,
+    wait for each other forever.
+
+    If an operation fails halfway, for example because a Python callback raised an
+    exception, the term streamer stays usable but may hold only part of its terms.
     """
 
     def __new__(
@@ -8001,6 +9958,12 @@ class IsolatedRoot:
 class Polynomial:
     """A Symbolica polynomial with rational coefficients."""
 
+    def rational_reconstruct_mod_pow(self, order: int) -> tuple[Polynomial, Polynomial, int] | None:
+        """Reconstruct from coefficients below x**order. Return numerator, denominator with constant term one, and unused orders, or None at order zero."""
+
+    def rational_approximant(self, deg_n: int, deg_d: int) -> tuple[Polynomial, Polynomial, int] | None:
+        """Return the Padé numerator, normalized denominator, and surplus, or None if no admissible pair exists. Each degree bound must be between 0 and 65535."""
+
     @classmethod
     def parse(
         _cls, input: str, vars: Sequence[str], default_namespace: str | None = None
@@ -8037,6 +10000,11 @@ class Polynomial:
         Copy the polynomial.
         """
 
+    def __deepcopy__(self, memo: Any) -> Polynomial:
+        """
+        Deep copy this object.
+        """
+
     def __str__(self) -> str:
         """
         Print the polynomial in a human-readable format.
@@ -8052,8 +10020,6 @@ class Polynomial:
         Convert the polynomial into an HTML representation.
         """
 
-    def mathml_viewer(self, page_size: int = 25) -> MathMLViewer:
-        """Create a native pager without importing notebook or widget packages."""
     def _repr_mimebundle_(self, include: list[str] | None = None, exclude: list[str] | None = None) -> Any:
         """Prefer the shared MathML pager in notebooks."""
     def _display_(self) -> Any:
@@ -8105,7 +10071,7 @@ class Polynomial:
         symmetric_representation_for_finite_field: bool = False,
         explicit_rational_polynomial: bool = False,
         number_thousands_separator: str | None = None,
-        multiplication_operator: str = "*",
+        multiplication_operator: str | None = None,
         double_star_for_exponentiation: bool = False,
         function_brackets: tuple[str, str] = ("(", ")"),
         num_exp_as_superscript: bool = True,
@@ -8153,8 +10119,8 @@ class Polynomial:
             Whether rational polynomials should be printed explicitly as numerator and denominator.
         number_thousands_separator: str | None
             The separator inserted between groups of digits in printed integers.
-        multiplication_operator: str
-            The string used to print multiplication.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
         double_star_for_exponentiation: bool
             Whether exponentiation should be printed as `**` instead of `^`.
         function_brackets: tuple[str, str]
@@ -8188,7 +10154,7 @@ class Polynomial:
         symmetric_representation_for_finite_field: bool = False,
         explicit_rational_polynomial: bool = False,
         number_thousands_separator: str | None = None,
-        multiplication_operator: str = "*",
+        multiplication_operator: str | None = None,
         double_star_for_exponentiation: bool = False,
         function_brackets: tuple[str, str] = ("(", ")"),
         num_exp_as_superscript: bool = True,
@@ -8199,11 +10165,16 @@ class Polynomial:
         custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None = None,
         *,
         mathml: bool = True,
-        page_size: int = 25,
+        page_size: int | None = None,
+        font_size: float | None = None,
     ) -> FormattedOutput:
         """
         Convert the polynomial into a rich display object, with tunable settings.
         Native MathML is used by default; mathml=False restores highlighted text.
+        page_size (1–500) sets the initial preview and popup page size; None
+        shows 25 terms. font_size sets the MathML font size in CSS pixels
+        (1–1000); None uses set_mathml_font_size, or 21 pixels. Use
+        .mathml_viewer() on the result for a pager without notebook packages.
         str(...) continues to return plain text.
 
         Parameters
@@ -8234,8 +10205,8 @@ class Polynomial:
             Whether rational polynomials should be printed explicitly as numerator and denominator.
         number_thousands_separator: str | None
             The separator inserted between groups of digits in printed integers.
-        multiplication_operator: str
-            The string used to print multiplication.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
         double_star_for_exponentiation: bool
             Whether exponentiation should be printed as `**` instead of `^`.
         function_brackets: tuple[str, str]
@@ -8905,6 +10876,1344 @@ class Polynomial:
             The values associated with the sample points.
         """
 
+    @overload
+    @classmethod
+    def reconstruct(
+        _cls,
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]],
+        variables: Sequence[Expression],
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[False] = False,
+    ) -> Polynomial:
+        """
+        Reconstruct a polynomial with rational coefficients from its values modulo
+        primes, given by a black box.
+
+        No degrees or monomials need to be known: they are found adaptively, and the
+        cost, counted in black-box calls (probes), grows with the number of terms and
+        the degrees of the result.
+
+        `black_box(prime, point)` returns the value of the unknown function `f`
+        modulo `prime` at `point`, a list of ints in `[0, prime)` with one coordinate
+        per entry of `variables`, in the same order. It returns an int (any int: it is
+        reduced modulo `prime`, negative values are allowed) or None where `f` has no
+        value, for example at a pole; such points are skipped, so they must be the
+        exception. The reconstruction chooses the primes (above 2^61, or smooth primes
+        for the BMA methods), so the black box must return `f mod prime` for the same
+        `f` at every prime. Where it cannot evaluate `f` modulo `prime` at all, for
+        example at a prime that divides the denominator of a coefficient of `f`, it
+        raises `UnusablePrime`, and the reconstruction moves on to another prime.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same result, for a given Symbolica version. The result is
+        probabilistic: a candidate is accepted only after it agrees with the black box
+        at `verification_points` fresh random points for each of `verification_primes`
+        distinct primes outside the set used to build the candidate.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the value at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the value at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = Polynomial.reconstruct(black_box, [x, y], batch=True)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, Polynomial
+        >>> x, y = S('x', 'y')
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     return pow(x, 100, prime) * y * pow(7, -1, prime) + 3 * pow(y, 50, prime) + 1
+        >>> f = Polynomial.reconstruct(black_box, [x, y])
+        >>> f == E('x^100*y/7+3*y^50+1').to_polynomial(vars=[x, y])
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]]
+            Evaluates the function modulo a prime at a point, or with `batch=True`
+            at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the function, as for `Expression.to_polynomial(vars=...)`.
+            Their order affects the cost, not the result.
+        method: str
+            The method of each prime image (default: "automatic"). "automatic"
+            alternates "polynomial_bma", whose probes grow with the number of
+            terms, with "balanced_zippel" where the field allows it, and rejects a
+            function that is not a polynomial.
+            The others: "balanced_zippel" for sparse functions with high degrees in
+            single variables; "balanced_zippel_separated" when the denominator is a
+            polynomial in the last variable times one in the others; "cuyt_lee" and
+            "cuyt_lee_pruned" for a low total degree; "hu_monagan" for sparse rational
+            functions with high degrees in all but the last variable; and
+            "polynomial_bma" for sparse polynomials.
+        seed: int | None
+            The seed of the random sample points, between 0 and 2^64 - 1 (default:
+            a fixed constant).
+        verification_points: int
+            The number of fresh random points at which a candidate must agree with
+            the black box (default: 3), between 1 and 65536. More points make a
+            wrong result less likely, at the cost of more probes.
+        initial_degree_bound: int | None
+            The starting degree bound of the adaptive degree search (default: 128).
+            It is doubled after four failed attempts, and at once when a univariate
+            slice exceeds it. A bound close to the actual degree saves work.
+        max_degree: int | None
+            A hard cap on the degree bound (default: none, only the limits of the
+            field and of the 16-bit exponents).
+        bma_degree_bounds: Sequence[int] | None
+            The degree of each variable in the Kronecker box of "polynomial_bma" and
+            "hu_monagan", one entry per variable (default: none, the adaptive degree
+            bound). Ignored by the other methods.
+        max_probes: int | None
+            The largest number of black-box calls, over all primes (default: no
+            limit).
+        max_attempts: int | None
+            The largest number of attempts per prime image (default: no limit).
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes, verification primes included (default:
+            no limit). At least 2.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is
+            checked between black-box calls and between the steps of the
+            reconstruction, so a long step can overrun it.
+        degree_race: bool
+            On each univariate slice, try unequal numerator and denominator
+            degrees alongside standard interpolation using the same samples
+            (default: True). The first method to pass its checks wins. This
+            extra arithmetic can save probes when the degrees differ greatly.
+        degree_race_limit: int | None
+            Cap the smaller of the two degrees tried by the race (default:
+            None, no extra cap). For example, 5 allows degrees (100, 5) and
+            (5, 100). Zero tries only polynomials and their reciprocals.
+            Standard interpolation still runs up to `max_degree`. Ignored
+            when `degree_race=False`. A smaller cap can save time when probes
+            are cheap or the two degrees are nearly equal.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            Above 1, it needs `batch=True` (default: 1). One function is
+            reconstructed on one lane, so a batch already holds every point that can
+            be evaluated at that moment, since the next batch depends on its values:
+            evaluating the points of a batch in parallel is the job of the black
+            box, for example with a process pool or vectorised code. With
+            `lookahead="speculative"`, `n_cores` sets how far ahead the
+            reconstruction reads, and so how many optional points a batch can hold:
+            set it to the number of points that the black box evaluates at once.
+            With "none" or "certain" it has no effect here.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            point that the reconstruction waits for, so that the batches are the
+            points of `batch=False`, in the same order; "certain" also for the points
+            that it will ask for unless an attempt fails, which makes the batches
+            larger at the cost of a few points that are evaluated but not used
+            (`unused_probes`); "speculative" also for points that it may ask for,
+            which the black box may leave out (see above), at the cost of more
+            unused points. For a black box that raises no exception (see above), it
+            never changes the result. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field once the
+            function has finished. `info` is a dict with the work of the call so
+            far, keyed as with `return_stats`, and with the keys `prime` (the prime
+            of the step, or None), `finished` (a list of `(index, result)` pairs of
+            the functions that have finished since the previous call, here
+            `(0, result)` once the function has finished, with the
+            ReconstructionError of a failure, not raised), `done` (the number of
+            functions that have finished) and `outputs` (the number of functions).
+            A truthy return value stops the reconstruction, which then raises
+            ReconstructionError unless the function has finished. An exception
+            raised by `progress` stops it as well, and is re-raised unchanged. A
+            `progress` that returns a falsy value changes neither the result nor
+            the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, value)` tuple or list,
+            with the point and the value as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the result. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            rejects a record of another call at the first call of `progress`,
+            after one prime, with a ReconstructionError of `kind` "stopped": the
+            second test catches a record without an entry at the first prime. It
+            holds for a non-empty record of a call with the same settings, apart
+            from the limits and `progress`, and not with `lookahead="speculative"`
+            and `n_cores` above 1. The values are reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, and two entries at the same point
+            with different values raise ValueError. To record, wrap the black box,
+            here in a file of JSON lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call (default: False).
+
+        Returns
+        -------
+        Polynomial | tuple[Polynomial, dict[str, int | list[int] | list[str]]]
+            The polynomial.
+            With `return_stats=True`, a tuple of the result and a dict with the
+            work of the call, keyed by the fields of the Rust `ReconstructionStats`:
+            `probes` (the points at which the black box was evaluated, including
+            those that gave None), `poles`, `attempts`, `primes`, `used_primes` (the
+            primes at which the black box was called, in order), `unusable_primes`
+            (those at which it raised UnusablePrime), `batches` (the calls of a batch
+            black box), `unused_probes` (points of batches that no attempt used),
+            `replayed_probes` and `unused_replay_samples` (see `replay`),
+            `selected_methods` (a list of method names) and more counters.
+
+        Raises
+        ------
+        ValueError
+            If the settings or the variables are invalid, or the method is unknown
+            or does not support the field.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the reconstruction fails: no candidate verifies up to the largest
+            degree bound, the black box gives no values, the primes run out, the function is not a polynomial,
+            or a limit of the settings is reached.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than an int
+            or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct(
+        _cls,
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]],
+        variables: Sequence[Expression],
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[True],
+    ) -> tuple[Polynomial, dict[str, int | list[int] | list[str]]]:
+        """
+        Reconstruct a polynomial with rational coefficients from its values modulo
+        primes, given by a black box.
+
+        No degrees or monomials need to be known: they are found adaptively, and the
+        cost, counted in black-box calls (probes), grows with the number of terms and
+        the degrees of the result.
+
+        `black_box(prime, point)` returns the value of the unknown function `f`
+        modulo `prime` at `point`, a list of ints in `[0, prime)` with one coordinate
+        per entry of `variables`, in the same order. It returns an int (any int: it is
+        reduced modulo `prime`, negative values are allowed) or None where `f` has no
+        value, for example at a pole; such points are skipped, so they must be the
+        exception. The reconstruction chooses the primes (above 2^61, or smooth primes
+        for the BMA methods), so the black box must return `f mod prime` for the same
+        `f` at every prime. Where it cannot evaluate `f` modulo `prime` at all, for
+        example at a prime that divides the denominator of a coefficient of `f`, it
+        raises `UnusablePrime`, and the reconstruction moves on to another prime.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same result, for a given Symbolica version. The result is
+        probabilistic: a candidate is accepted only after it agrees with the black box
+        at `verification_points` fresh random points for each of `verification_primes`
+        distinct primes outside the set used to build the candidate.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the value at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the value at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = Polynomial.reconstruct(black_box, [x, y], batch=True)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, Polynomial
+        >>> x, y = S('x', 'y')
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     return pow(x, 100, prime) * y * pow(7, -1, prime) + 3 * pow(y, 50, prime) + 1
+        >>> f = Polynomial.reconstruct(black_box, [x, y])
+        >>> f == E('x^100*y/7+3*y^50+1').to_polynomial(vars=[x, y])
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]]
+            Evaluates the function modulo a prime at a point, or with `batch=True`
+            at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the function, as for `Expression.to_polynomial(vars=...)`.
+            Their order affects the cost, not the result.
+        method: str
+            The method of each prime image (default: "automatic"). "automatic"
+            alternates "polynomial_bma", whose probes grow with the number of
+            terms, with "balanced_zippel" where the field allows it, and rejects a
+            function that is not a polynomial.
+            The others: "balanced_zippel" for sparse functions with high degrees in
+            single variables; "balanced_zippel_separated" when the denominator is a
+            polynomial in the last variable times one in the others; "cuyt_lee" and
+            "cuyt_lee_pruned" for a low total degree; "hu_monagan" for sparse rational
+            functions with high degrees in all but the last variable; and
+            "polynomial_bma" for sparse polynomials.
+        seed: int | None
+            The seed of the random sample points, between 0 and 2^64 - 1 (default:
+            a fixed constant).
+        verification_points: int
+            The number of fresh random points at which a candidate must agree with
+            the black box (default: 3), between 1 and 65536. More points make a
+            wrong result less likely, at the cost of more probes.
+        initial_degree_bound: int | None
+            The starting degree bound of the adaptive degree search (default: 128).
+            It is doubled after four failed attempts, and at once when a univariate
+            slice exceeds it. A bound close to the actual degree saves work.
+        max_degree: int | None
+            A hard cap on the degree bound (default: none, only the limits of the
+            field and of the 16-bit exponents).
+        bma_degree_bounds: Sequence[int] | None
+            The degree of each variable in the Kronecker box of "polynomial_bma" and
+            "hu_monagan", one entry per variable (default: none, the adaptive degree
+            bound). Ignored by the other methods.
+        max_probes: int | None
+            The largest number of black-box calls, over all primes (default: no
+            limit).
+        max_attempts: int | None
+            The largest number of attempts per prime image (default: no limit).
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes, verification primes included (default:
+            no limit). At least 2.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is
+            checked between black-box calls and between the steps of the
+            reconstruction, so a long step can overrun it.
+        degree_race: bool
+            On each univariate slice, try unequal numerator and denominator
+            degrees alongside standard interpolation using the same samples
+            (default: True). The first method to pass its checks wins. This
+            extra arithmetic can save probes when the degrees differ greatly.
+        degree_race_limit: int | None
+            Cap the smaller of the two degrees tried by the race (default:
+            None, no extra cap). For example, 5 allows degrees (100, 5) and
+            (5, 100). Zero tries only polynomials and their reciprocals.
+            Standard interpolation still runs up to `max_degree`. Ignored
+            when `degree_race=False`. A smaller cap can save time when probes
+            are cheap or the two degrees are nearly equal.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            Above 1, it needs `batch=True` (default: 1). One function is
+            reconstructed on one lane, so a batch already holds every point that can
+            be evaluated at that moment, since the next batch depends on its values:
+            evaluating the points of a batch in parallel is the job of the black
+            box, for example with a process pool or vectorised code. With
+            `lookahead="speculative"`, `n_cores` sets how far ahead the
+            reconstruction reads, and so how many optional points a batch can hold:
+            set it to the number of points that the black box evaluates at once.
+            With "none" or "certain" it has no effect here.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            point that the reconstruction waits for, so that the batches are the
+            points of `batch=False`, in the same order; "certain" also for the points
+            that it will ask for unless an attempt fails, which makes the batches
+            larger at the cost of a few points that are evaluated but not used
+            (`unused_probes`); "speculative" also for points that it may ask for,
+            which the black box may leave out (see above), at the cost of more
+            unused points. For a black box that raises no exception (see above), it
+            never changes the result. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field once the
+            function has finished. `info` is a dict with the work of the call so
+            far, keyed as with `return_stats`, and with the keys `prime` (the prime
+            of the step, or None), `finished` (a list of `(index, result)` pairs of
+            the functions that have finished since the previous call, here
+            `(0, result)` once the function has finished, with the
+            ReconstructionError of a failure, not raised), `done` (the number of
+            functions that have finished) and `outputs` (the number of functions).
+            A truthy return value stops the reconstruction, which then raises
+            ReconstructionError unless the function has finished. An exception
+            raised by `progress` stops it as well, and is re-raised unchanged. A
+            `progress` that returns a falsy value changes neither the result nor
+            the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, value)` tuple or list,
+            with the point and the value as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the result. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            rejects a record of another call at the first call of `progress`,
+            after one prime, with a ReconstructionError of `kind` "stopped": the
+            second test catches a record without an entry at the first prime. It
+            holds for a non-empty record of a call with the same settings, apart
+            from the limits and `progress`, and not with `lookahead="speculative"`
+            and `n_cores` above 1. The values are reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, and two entries at the same point
+            with different values raise ValueError. To record, wrap the black box,
+            here in a file of JSON lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call (default: False).
+
+        Returns
+        -------
+        Polynomial | tuple[Polynomial, dict[str, int | list[int] | list[str]]]
+            The polynomial.
+            With `return_stats=True`, a tuple of the result and a dict with the
+            work of the call, keyed by the fields of the Rust `ReconstructionStats`:
+            `probes` (the points at which the black box was evaluated, including
+            those that gave None), `poles`, `attempts`, `primes`, `used_primes` (the
+            primes at which the black box was called, in order), `unusable_primes`
+            (those at which it raised UnusablePrime), `batches` (the calls of a batch
+            black box), `unused_probes` (points of batches that no attempt used),
+            `replayed_probes` and `unused_replay_samples` (see `replay`),
+            `selected_methods` (a list of method names) and more counters.
+
+        Raises
+        ------
+        ValueError
+            If the settings or the variables are invalid, or the method is unknown
+            or does not support the field.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the reconstruction fails: no candidate verifies up to the largest
+            degree bound, the black box gives no values, the primes run out, the function is not a polynomial,
+            or a limit of the settings is reached.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than an int
+            or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_multiple(
+        _cls,
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]],
+        variables: Sequence[Expression],
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        verify_on_image_primes: bool = True,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[False] = False,
+    ) -> list[Polynomial | ReconstructionError]:
+        """
+        Reconstruct several polynomials with rational coefficients from their values
+        modulo primes, given by one black box that evaluates them all.
+
+        `black_box(prime, point)` returns a list with the value of each polynomial
+        modulo `prime` at `point`, each an int or None as for `reconstruct`, or None
+        where no polynomial has a value. The first list sets the number of
+        polynomials, and every later list must have the same length. Where the black
+        box cannot evaluate the polynomials modulo `prime` at all, it raises
+        `UnusablePrime`, and the reconstruction moves on to another prime.
+
+        The black box is evaluated once at each point shared by several functions.
+        Changing the set or order of functions can change the points used and the
+        cost per function. If a function fails, its entry in the result is a
+        ReconstructionError and the other functions continue.
+        A function that is not a polynomial fails this way. Over the rationals, the
+        functions also share the primes: the black box is called for one prime at a
+        time, and never again for a prime once the next one has started.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same results, for a given Symbolica version. Each result
+        is probabilistic, as for `reconstruct`.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the list of values at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the list of values at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = Polynomial.reconstruct_multiple(black_box, [x, y], batch=True, n_cores=8)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, Polynomial
+        >>> x, y = S('x', 'y')
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     return [x * y + 1, pow(x, 20, prime) * pow(7, -1, prime) + y]
+        >>> f, g = Polynomial.reconstruct_multiple(black_box, [x, y])
+        >>> g == E('x^20/7+y').to_polynomial(vars=[x, y])
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]]
+            Evaluates every polynomial modulo a prime at a point, or with
+            `batch=True` at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the polynomials, as for `Expression.to_polynomial(vars=...)`.
+        method, seed, verification_points, initial_degree_bound, max_degree, bma_degree_bounds, degree_race, degree_race_limit
+            As for `reconstruct`; they apply to every polynomial.
+        max_probes: int | None
+            The largest number of points that each polynomial uses, over all primes
+            (default: no limit). A point counts for every polynomial that uses it.
+        max_attempts: int | None
+            The largest number of attempts of each polynomial per prime image
+            (default: no limit).
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        verify_on_image_primes: bool
+            By default (True), check waiting candidates at the next image prime
+            needed by another function if it exceeds 2^61. Each check still uses
+            a fresh prime for that candidate. Set to False to use only dedicated
+            verification primes.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes of the whole call, verification primes
+            included (default: no limit). At least 2.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none), as for
+            `reconstruct`.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            The number of functions that are reconstructed at once (default: 1),
+            capped by the threads that the license allows. Above 1, it needs
+            `batch=True`: a batch then holds the points of all functions that are
+            being reconstructed, so the batches are larger. With
+            `lookahead="speculative"`, it also sets how far ahead each function
+            reads. For a black box that raises no exception (see above), it never
+            changes the results.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            points that the functions wait for, one per function that is being
+            reconstructed; "certain" also for the points that they will ask for
+            unless an attempt fails, which makes the batches larger at the cost of a
+            few points that are evaluated but not used (`unused_probes`);
+            "speculative" also for points that they may ask for, which the black box
+            may leave out (see above), at the cost of more unused points. For a
+            black box that raises no exception (see above), it never changes the
+            results. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field after each
+            function, or with `n_cores` above 1 once all functions have finished.
+            `info` is a dict with the work of the call so far, keyed as with
+            `return_stats` (without `output_stats`), and with the keys `prime` (the
+            prime of the step, or None), `finished` (a list of `(index, result)`
+            pairs of the functions that have finished since the previous call, with
+            the entry that the returned list will have for each), `done` (the
+            number of functions that have finished) and `outputs` (the number of
+            functions, or None before the black box has returned a list). So the
+            results can be used before the other functions have finished. A truthy
+            return value stops the reconstruction: the functions that have finished
+            keep their results, and the others get a ReconstructionError. An
+            exception raised by `progress` stops it as well, and is re-raised
+            unchanged. A `progress` that returns a falsy value changes neither the
+            results nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, values)` tuple or list,
+            with the point and the values as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the results. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            stops the call at the first call of `progress`, after one prime, if the
+            record is one of another call: the second test catches a record without
+            an entry at the first prime. It holds for a non-empty record of a call
+            with the same settings, apart from the limits and `progress`, and not
+            with `lookahead="speculative"` and `n_cores` above 1. The values are
+            reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, two entries at the same point with
+            different values, and lists of values of different lengths or of none
+            raise ValueError. To record, wrap the black box, here in a file of JSON
+            lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call and of each polynomial (default:
+            False).
+
+        Returns
+        -------
+        list[Polynomial | ReconstructionError] | tuple[list[Polynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]
+            A list with an entry per function, in the order of the lists of the
+            black box: the function, as `reconstruct` returns it, or the
+            ReconstructionError of its failure.
+            With `return_stats=True`, a tuple of the list and a dict with the work
+            of the call, keyed as for `reconstruct`, in which `probes` counts the
+            points at which the black box was evaluated, and with the key
+            `output_stats`: a list with a dict per function, of the same form,
+            with its work in this call. Its `probes` are the points that
+            the function used, whichever function asked for them first.
+
+        Raises
+        ------
+        ValueError
+            If the settings or the variables are invalid, the method is unknown or
+            does not support the field, or the black box returns lists of different
+            lengths.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If interrupted, if `max_time` is exceeded or if the black box never returns a list of
+            values; the error is then that of the first polynomial.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than a list
+            of ints or None, or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_multiple(
+        _cls,
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]],
+        variables: Sequence[Expression],
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        verify_on_image_primes: bool = True,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[True],
+    ) -> tuple[list[Polynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]:
+        """
+        Reconstruct several polynomials with rational coefficients from their values
+        modulo primes, given by one black box that evaluates them all.
+
+        `black_box(prime, point)` returns a list with the value of each polynomial
+        modulo `prime` at `point`, each an int or None as for `reconstruct`, or None
+        where no polynomial has a value. The first list sets the number of
+        polynomials, and every later list must have the same length. Where the black
+        box cannot evaluate the polynomials modulo `prime` at all, it raises
+        `UnusablePrime`, and the reconstruction moves on to another prime.
+
+        The black box is evaluated once at each point shared by several functions.
+        Changing the set or order of functions can change the points used and the
+        cost per function. If a function fails, its entry in the result is a
+        ReconstructionError and the other functions continue.
+        A function that is not a polynomial fails this way. Over the rationals, the
+        functions also share the primes: the black box is called for one prime at a
+        time, and never again for a prime once the next one has started.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same results, for a given Symbolica version. Each result
+        is probabilistic, as for `reconstruct`.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the list of values at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the list of values at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = Polynomial.reconstruct_multiple(black_box, [x, y], batch=True, n_cores=8)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, Polynomial
+        >>> x, y = S('x', 'y')
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     return [x * y + 1, pow(x, 20, prime) * pow(7, -1, prime) + y]
+        >>> f, g = Polynomial.reconstruct_multiple(black_box, [x, y])
+        >>> g == E('x^20/7+y').to_polynomial(vars=[x, y])
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]]
+            Evaluates every polynomial modulo a prime at a point, or with
+            `batch=True` at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the polynomials, as for `Expression.to_polynomial(vars=...)`.
+        method, seed, verification_points, initial_degree_bound, max_degree, bma_degree_bounds, degree_race, degree_race_limit
+            As for `reconstruct`; they apply to every polynomial.
+        max_probes: int | None
+            The largest number of points that each polynomial uses, over all primes
+            (default: no limit). A point counts for every polynomial that uses it.
+        max_attempts: int | None
+            The largest number of attempts of each polynomial per prime image
+            (default: no limit).
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        verify_on_image_primes: bool
+            By default (True), check waiting candidates at the next image prime
+            needed by another function if it exceeds 2^61. Each check still uses
+            a fresh prime for that candidate. Set to False to use only dedicated
+            verification primes.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes of the whole call, verification primes
+            included (default: no limit). At least 2.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none), as for
+            `reconstruct`.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            The number of functions that are reconstructed at once (default: 1),
+            capped by the threads that the license allows. Above 1, it needs
+            `batch=True`: a batch then holds the points of all functions that are
+            being reconstructed, so the batches are larger. With
+            `lookahead="speculative"`, it also sets how far ahead each function
+            reads. For a black box that raises no exception (see above), it never
+            changes the results.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            points that the functions wait for, one per function that is being
+            reconstructed; "certain" also for the points that they will ask for
+            unless an attempt fails, which makes the batches larger at the cost of a
+            few points that are evaluated but not used (`unused_probes`);
+            "speculative" also for points that they may ask for, which the black box
+            may leave out (see above), at the cost of more unused points. For a
+            black box that raises no exception (see above), it never changes the
+            results. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field after each
+            function, or with `n_cores` above 1 once all functions have finished.
+            `info` is a dict with the work of the call so far, keyed as with
+            `return_stats` (without `output_stats`), and with the keys `prime` (the
+            prime of the step, or None), `finished` (a list of `(index, result)`
+            pairs of the functions that have finished since the previous call, with
+            the entry that the returned list will have for each), `done` (the
+            number of functions that have finished) and `outputs` (the number of
+            functions, or None before the black box has returned a list). So the
+            results can be used before the other functions have finished. A truthy
+            return value stops the reconstruction: the functions that have finished
+            keep their results, and the others get a ReconstructionError. An
+            exception raised by `progress` stops it as well, and is re-raised
+            unchanged. A `progress` that returns a falsy value changes neither the
+            results nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, values)` tuple or list,
+            with the point and the values as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the results. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            stops the call at the first call of `progress`, after one prime, if the
+            record is one of another call: the second test catches a record without
+            an entry at the first prime. It holds for a non-empty record of a call
+            with the same settings, apart from the limits and `progress`, and not
+            with `lookahead="speculative"` and `n_cores` above 1. The values are
+            reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, two entries at the same point with
+            different values, and lists of values of different lengths or of none
+            raise ValueError. To record, wrap the black box, here in a file of JSON
+            lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call and of each polynomial (default:
+            False).
+
+        Returns
+        -------
+        list[Polynomial | ReconstructionError] | tuple[list[Polynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]
+            A list with an entry per function, in the order of the lists of the
+            black box: the function, as `reconstruct` returns it, or the
+            ReconstructionError of its failure.
+            With `return_stats=True`, a tuple of the list and a dict with the work
+            of the call, keyed as for `reconstruct`, in which `probes` counts the
+            points at which the black box was evaluated, and with the key
+            `output_stats`: a list with a dict per function, of the same form,
+            with its work in this call. Its `probes` are the points that
+            the function used, whichever function asked for them first.
+
+        Raises
+        ------
+        ValueError
+            If the settings or the variables are invalid, the method is unknown or
+            does not support the field, or the black box returns lists of different
+            lengths.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If interrupted, if `max_time` is exceeded or if the black box never returns a list of
+            values; the error is then that of the first polynomial.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than a list
+            of ints or None, or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
     def to_number_field(self, min_poly: Polynomial) -> NumberFieldPolynomial:
         """
         Convert the coefficients of the polynomial to a number field defined by the minimal polynomial `min_poly`.
@@ -8974,9 +12283,20 @@ class Polynomial:
 class NumberFieldPolynomial:
     """A Symbolica polynomial with rational coefficients."""
 
+    def rational_reconstruct_mod_pow(self, order: int) -> tuple[NumberFieldPolynomial, NumberFieldPolynomial, int] | None:
+        """Reconstruct from coefficients below x**order. Return numerator, denominator with constant term one, and unused orders, or None at order zero."""
+
+    def rational_approximant(self, deg_n: int, deg_d: int) -> tuple[NumberFieldPolynomial, NumberFieldPolynomial, int] | None:
+        """Return the Padé numerator, normalized denominator, and surplus, or None if no admissible pair exists. Each degree bound must be between 0 and 65535."""
+
     def __copy__(self) -> NumberFieldPolynomial:
         """
         Copy the polynomial.
+        """
+
+    def __deepcopy__(self, memo: Any) -> NumberFieldPolynomial:
+        """
+        Deep copy this object.
         """
 
     def __str__(self) -> str:
@@ -8994,8 +12314,92 @@ class NumberFieldPolynomial:
         Convert the polynomial into an HTML representation.
         """
 
-    def mathml_viewer(self, page_size: int = 25) -> MathMLViewer:
-        """Create a native pager without importing notebook or widget packages."""
+    def formatted(
+        self,
+        max_terms: int | None = None,
+        mode: PrintMode = PrintMode.Symbolica,
+        max_line_length: int | None = 80,
+        indentation: int = 4,
+        fill_indented_lines: bool = True,
+        terms_on_new_line: bool = False,
+        color_top_level_sum: bool = True,
+        color_builtin_symbols: bool = True,
+        bracket_level_colors: Sequence[int] | None = None,
+        print_ring: bool = True,
+        symmetric_representation_for_finite_field: bool = False,
+        explicit_rational_polynomial: bool = False,
+        number_thousands_separator: str | None = None,
+        multiplication_operator: str | None = None,
+        double_star_for_exponentiation: bool = False,
+        function_brackets: tuple[str, str] = ("(", ")"),
+        num_exp_as_superscript: bool = True,
+        precision: int | None = None,
+        show_namespaces: bool = False,
+        hide_namespace: str | None = None,
+        include_attributes: bool = False,
+        custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None = None,
+        *,
+        mathml: bool = True,
+        page_size: int | None = None,
+        font_size: float | None = None,
+    ) -> FormattedOutput:
+        """
+        Convert the polynomial into a rich display object, with tunable settings.
+        Native MathML is used by default; mathml=False restores highlighted text.
+        page_size (1–500) sets the initial preview and popup page size; None
+        shows 25 terms. font_size sets the MathML font size in CSS pixels
+        (1–1000); None uses set_mathml_font_size, or 21 pixels. Use
+        .mathml_viewer() on the result for a pager without notebook packages.
+        str(...) continues to return plain text.
+
+        Parameters
+        ----------
+        max_terms: int | None
+            The maximum number of terms to print before truncating the output.
+        mode: PrintMode
+            The mode that controls how the input is interpreted or formatted.
+        max_line_length: int | None
+            The preferred maximum line length before wrapping.
+        indentation: int
+            The number of spaces used for wrapped lines.
+        fill_indented_lines: bool
+            Whether wrapped lines should be padded to the configured indentation.
+        terms_on_new_line: bool
+            Whether wrapped output should place terms on separate lines.
+        color_top_level_sum: bool
+            Whether top-level sums should be colorized.
+        color_builtin_symbols: bool
+            Whether built-in symbols should be colorized.
+        bracket_level_colors: Sequence[int] | None
+            The colors assigned to successive nested bracket levels.
+        print_ring: bool
+            Whether the coefficient ring should be included in the printed output.
+        symmetric_representation_for_finite_field: bool
+            Whether finite-field elements should be printed using symmetric representatives.
+        explicit_rational_polynomial: bool
+            Whether rational polynomials should be printed explicitly as numerator and denominator.
+        number_thousands_separator: str | None
+            The separator inserted between groups of digits in printed integers.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
+        double_star_for_exponentiation: bool
+            Whether exponentiation should be printed as `**` instead of `^`.
+        function_brackets: tuple[str, str]
+            The opening and closing brackets used when printing function arguments.
+        num_exp_as_superscript: bool
+            Whether small integer exponents should be printed as superscripts.
+        precision: int | None
+            The decimal precision used when printing numeric coefficients.
+        show_namespaces: bool
+            Whether namespaces should be included in the formatted output.
+        hide_namespace: str | None
+            A namespace prefix to omit from printed symbol names.
+        include_attributes: bool
+            Whether symbol attributes should be included in the printed output.
+        custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None
+            Custom print data passed through to custom print callbacks.
+        """
+
     def _repr_mimebundle_(self, include: list[str] | None = None, exclude: list[str] | None = None) -> Any:
         """Prefer the shared MathML pager in notebooks."""
     def _display_(self) -> Any:
@@ -9046,7 +12450,7 @@ class NumberFieldPolynomial:
         symmetric_representation_for_finite_field: bool = False,
         explicit_rational_polynomial: bool = False,
         number_thousands_separator: str | None = None,
-        multiplication_operator: str = "*",
+        multiplication_operator: str | None = None,
         double_star_for_exponentiation: bool = False,
         function_brackets: tuple[str, str] = ("(", ")"),
         num_exp_as_superscript: bool = True,
@@ -9093,8 +12497,8 @@ class NumberFieldPolynomial:
             Whether rational polynomials should be printed explicitly as numerator and denominator.
         number_thousands_separator: str | None
             The separator inserted between groups of digits in printed integers.
-        multiplication_operator: str
-            The string used to print multiplication.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
         double_star_for_exponentiation: bool
             Whether exponentiation should be printed as `**` instead of `^`.
         function_brackets: tuple[str, str]
@@ -9608,6 +13012,12 @@ class NumberFieldPolynomial:
 class FiniteFieldPolynomial:
     """A Symbolica polynomial with finite field coefficients."""
 
+    def rational_reconstruct_mod_pow(self, order: int) -> tuple[FiniteFieldPolynomial, FiniteFieldPolynomial, int] | None:
+        """Reconstruct from coefficients below x**order. Return numerator, denominator with constant term one, and unused orders, or None at order zero."""
+
+    def rational_approximant(self, deg_n: int, deg_d: int) -> tuple[FiniteFieldPolynomial, FiniteFieldPolynomial, int] | None:
+        """Return the Padé numerator, normalized denominator, and surplus, or None if no admissible pair exists. Each degree bound must be between 0 and 65535."""
+
     @classmethod
     def parse(
         _cls,
@@ -9650,6 +13060,11 @@ class FiniteFieldPolynomial:
         Copy the polynomial.
         """
 
+    def __deepcopy__(self, memo: Any) -> FiniteFieldPolynomial:
+        """
+        Deep copy this object.
+        """
+
     def __str__(self) -> str:
         """
         Print the polynomial in a human-readable format.
@@ -9665,8 +13080,92 @@ class FiniteFieldPolynomial:
         Convert the polynomial into an HTML representation.
         """
 
-    def mathml_viewer(self, page_size: int = 25) -> MathMLViewer:
-        """Create a native pager without importing notebook or widget packages."""
+    def formatted(
+        self,
+        max_terms: int | None = None,
+        mode: PrintMode = PrintMode.Symbolica,
+        max_line_length: int | None = 80,
+        indentation: int = 4,
+        fill_indented_lines: bool = True,
+        terms_on_new_line: bool = False,
+        color_top_level_sum: bool = True,
+        color_builtin_symbols: bool = True,
+        bracket_level_colors: Sequence[int] | None = None,
+        print_ring: bool = True,
+        symmetric_representation_for_finite_field: bool = False,
+        explicit_rational_polynomial: bool = False,
+        number_thousands_separator: str | None = None,
+        multiplication_operator: str | None = None,
+        double_star_for_exponentiation: bool = False,
+        function_brackets: tuple[str, str] = ("(", ")"),
+        num_exp_as_superscript: bool = True,
+        precision: int | None = None,
+        show_namespaces: bool = False,
+        hide_namespace: str | None = None,
+        include_attributes: bool = False,
+        custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None = None,
+        *,
+        mathml: bool = True,
+        page_size: int | None = None,
+        font_size: float | None = None,
+    ) -> FormattedOutput:
+        """
+        Convert the polynomial into a rich display object, with tunable settings.
+        Native MathML is used by default; mathml=False restores highlighted text.
+        page_size (1–500) sets the initial preview and popup page size; None
+        shows 25 terms. font_size sets the MathML font size in CSS pixels
+        (1–1000); None uses set_mathml_font_size, or 21 pixels. Use
+        .mathml_viewer() on the result for a pager without notebook packages.
+        str(...) continues to return plain text.
+
+        Parameters
+        ----------
+        max_terms: int | None
+            The maximum number of terms to print before truncating the output.
+        mode: PrintMode
+            The mode that controls how the input is interpreted or formatted.
+        max_line_length: int | None
+            The preferred maximum line length before wrapping.
+        indentation: int
+            The number of spaces used for wrapped lines.
+        fill_indented_lines: bool
+            Whether wrapped lines should be padded to the configured indentation.
+        terms_on_new_line: bool
+            Whether wrapped output should place terms on separate lines.
+        color_top_level_sum: bool
+            Whether top-level sums should be colorized.
+        color_builtin_symbols: bool
+            Whether built-in symbols should be colorized.
+        bracket_level_colors: Sequence[int] | None
+            The colors assigned to successive nested bracket levels.
+        print_ring: bool
+            Whether the coefficient ring should be included in the printed output.
+        symmetric_representation_for_finite_field: bool
+            Whether finite-field elements should be printed using symmetric representatives.
+        explicit_rational_polynomial: bool
+            Whether rational polynomials should be printed explicitly as numerator and denominator.
+        number_thousands_separator: str | None
+            The separator inserted between groups of digits in printed integers.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
+        double_star_for_exponentiation: bool
+            Whether exponentiation should be printed as `**` instead of `^`.
+        function_brackets: tuple[str, str]
+            The opening and closing brackets used when printing function arguments.
+        num_exp_as_superscript: bool
+            Whether small integer exponents should be printed as superscripts.
+        precision: int | None
+            The decimal precision used when printing numeric coefficients.
+        show_namespaces: bool
+            Whether namespaces should be included in the formatted output.
+        hide_namespace: str | None
+            A namespace prefix to omit from printed symbol names.
+        include_attributes: bool
+            Whether symbol attributes should be included in the printed output.
+        custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None
+            Custom print data passed through to custom print callbacks.
+        """
+
     def _repr_mimebundle_(self, include: list[str] | None = None, exclude: list[str] | None = None) -> Any:
         """Prefer the shared MathML pager in notebooks."""
     def _display_(self) -> Any:
@@ -9717,7 +13216,7 @@ class FiniteFieldPolynomial:
         symmetric_representation_for_finite_field: bool = False,
         explicit_rational_polynomial: bool = False,
         number_thousands_separator: str | None = None,
-        multiplication_operator: str = "*",
+        multiplication_operator: str | None = None,
         double_star_for_exponentiation: bool = False,
         function_brackets: tuple[str, str] = ("(", ")"),
         num_exp_as_superscript: bool = True,
@@ -9764,8 +13263,8 @@ class FiniteFieldPolynomial:
             Whether rational polynomials should be printed explicitly as numerator and denominator.
         number_thousands_separator: str | None
             The separator inserted between groups of digits in printed integers.
-        multiplication_operator: str
-            The string used to print multiplication.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
         double_star_for_exponentiation: bool
             Whether exponentiation should be printed as `**` instead of `^`.
         function_brackets: tuple[str, str]
@@ -10295,6 +13794,1314 @@ class FiniteFieldPolynomial:
             The minimal polynomial that defines the algebraic extension.
         """
 
+    @overload
+    @classmethod
+    def reconstruct(
+        _cls,
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]],
+        variables: Sequence[Expression],
+        prime: int,
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[False] = False,
+    ) -> FiniteFieldPolynomial:
+        """
+        Reconstruct a polynomial over the finite field of `prime` from its values,
+        given by a black box.
+
+        No degrees or monomials need to be known: they are found adaptively, and the
+        cost, counted in black-box calls (probes), grows with the number of terms and
+        the degrees of the result.
+
+        `black_box(prime, point)` returns the value of the unknown function `f`
+        modulo `prime` at `point`, a list of ints in `[0, prime)` with one coordinate
+        per entry of `variables`, in the same order. It is only called with the
+        `prime` of this call, and each distinct point is requested at most once. It
+        returns an int (any int: it is reduced modulo `prime`, negative values are
+        allowed) or None where `f` has no value, for example at a pole; such points
+        are skipped, so they must be the exception. A black box that cannot evaluate
+        `f` modulo `prime` at all raises `UnusablePrime`, which over a finite field
+        raises ReconstructionError, since there is no other prime.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same result, for a given Symbolica version. The result is
+        probabilistic: a candidate is accepted only after it agrees with the black box
+        at `verification_points` fresh random points. A wrong candidate passes one
+        check with probability at most `d / (prime - 1)`, with `d` about the total
+        degree of the result. Prefer a prime of 61 bits or more, or raise
+        `verification_points` for a small prime.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the value at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the value at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = FiniteFieldPolynomial.reconstruct(black_box, [x, y], p, batch=True)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, FiniteFieldPolynomial
+        >>> x, y = S('x', 'y')
+        >>> p = 2305843009213693951  # 2^61 - 1
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     return x**3 * y + 5 * x - 2
+        >>> f = FiniteFieldPolynomial.reconstruct(black_box, [x, y], p)
+        >>> f == E('x^3*y+5*x-2').to_polynomial(modulus=p, vars=[x, y])
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]]
+            Evaluates the function modulo a prime at a point, or with `batch=True`
+            at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the function, as for `Expression.to_polynomial(vars=...)`.
+            Their order affects the cost, not the result.
+        prime: int
+            The odd prime of the finite field. The degree bound cannot exceed about
+            `prime / 8`.
+        method: str
+            The method of each prime image (default: "automatic"). "automatic"
+            alternates "polynomial_bma", whose probes grow with the number of
+            terms, with "balanced_zippel" where the field allows it, and rejects a
+            function that is not a polynomial.
+            The others: "balanced_zippel" for sparse functions with high degrees in
+            single variables; "balanced_zippel_separated" when the denominator is a
+            polynomial in the last variable times one in the others; "cuyt_lee" and
+            "cuyt_lee_pruned" for a low total degree; "hu_monagan" for sparse rational
+            functions with high degrees in all but the last variable; and
+            "polynomial_bma" for sparse polynomials.
+            "hu_monagan" and "polynomial_bma" need a prime whose `p - 1` is
+            smooth; with another prime they raise ValueError.
+        seed: int | None
+            The seed of the random sample points, between 0 and 2^64 - 1 (default:
+            a fixed constant).
+        verification_points: int
+            The number of fresh random points at which a candidate must agree with
+            the black box (default: 3), between 1 and 65536. More points make a
+            wrong result less likely, at the cost of more probes.
+        initial_degree_bound: int | None
+            The starting degree bound of the adaptive degree search (default: 128).
+            It is doubled after four failed attempts, and at once when a univariate
+            slice exceeds it. A bound close to the actual degree saves work.
+        max_degree: int | None
+            A hard cap on the degree bound (default: none, only the limits of the
+            field and of the 16-bit exponents).
+        bma_degree_bounds: Sequence[int] | None
+            The degree of each variable in the Kronecker box of "polynomial_bma" and
+            "hu_monagan", one entry per variable (default: none, the adaptive degree
+            bound). Ignored by the other methods.
+        max_probes: int | None
+            The largest number of black-box calls (default: no
+            limit).
+        max_attempts: int | None
+            The largest number of attempts (default: no limit).
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is
+            checked between black-box calls and between the steps of the
+            reconstruction, so a long step can overrun it.
+        degree_race: bool
+            On each univariate slice, try unequal numerator and denominator
+            degrees alongside standard interpolation using the same samples
+            (default: True). The first method to pass its checks wins. This
+            extra arithmetic can save probes when the degrees differ greatly.
+        degree_race_limit: int | None
+            Cap the smaller of the two degrees tried by the race (default:
+            None, no extra cap). For example, 5 allows degrees (100, 5) and
+            (5, 100). Zero tries only polynomials and their reciprocals.
+            Standard interpolation still runs up to `max_degree`. Ignored
+            when `degree_race=False`. A smaller cap can save time when probes
+            are cheap or the two degrees are nearly equal.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            Above 1, it needs `batch=True` (default: 1). One function is
+            reconstructed on one lane, so a batch already holds every point that can
+            be evaluated at that moment, since the next batch depends on its values:
+            evaluating the points of a batch in parallel is the job of the black
+            box, for example with a process pool or vectorised code. With
+            `lookahead="speculative"`, `n_cores` sets how far ahead the
+            reconstruction reads, and so how many optional points a batch can hold:
+            set it to the number of points that the black box evaluates at once.
+            With "none" or "certain" it has no effect here.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            point that the reconstruction waits for, so that the batches are the
+            points of `batch=False`, in the same order; "certain" also for the points
+            that it will ask for unless an attempt fails, which makes the batches
+            larger at the cost of a few points that are evaluated but not used
+            (`unused_probes`); "speculative" also for points that it may ask for,
+            which the black box may leave out (see above), at the cost of more
+            unused points. For a black box that raises no exception (see above), it
+            never changes the result. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field once the
+            function has finished. `info` is a dict with the work of the call so
+            far, keyed as with `return_stats`, and with the keys `prime` (the prime
+            of the step, or None), `finished` (a list of `(index, result)` pairs of
+            the functions that have finished since the previous call, here
+            `(0, result)` once the function has finished, with the
+            ReconstructionError of a failure, not raised), `done` (the number of
+            functions that have finished) and `outputs` (the number of functions).
+            A truthy return value stops the reconstruction, which then raises
+            ReconstructionError unless the function has finished. An exception
+            raised by `progress` stops it as well, and is re-raised unchanged. A
+            `progress` that returns a falsy value changes neither the result nor
+            the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, value)` tuple or list,
+            with the point and the value as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the result. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            rejects a record of another call at the first call of `progress`,
+            after one prime, with a ReconstructionError of `kind` "stopped": the
+            second test catches a record without an entry at the first prime. It
+            holds for a non-empty record of a call with the same settings, apart
+            from the limits and `progress`, and not with `lookahead="speculative"`
+            and `n_cores` above 1. The values are reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, and two entries at the same point
+            with different values raise ValueError. To record, wrap the black box,
+            here in a file of JSON lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call (default: False).
+
+        Returns
+        -------
+        FiniteFieldPolynomial | tuple[FiniteFieldPolynomial, dict[str, int | list[int] | list[str]]]
+            The polynomial.
+            With `return_stats=True`, a tuple of the result and a dict with the
+            work of the call, keyed by the fields of the Rust `ReconstructionStats`:
+            `probes` (the points at which the black box was evaluated, including
+            those that gave None), `poles`, `attempts`, `primes`, `used_primes` (the
+            primes at which the black box was called, in order), `unusable_primes`
+            (those at which it raised UnusablePrime), `batches` (the calls of a batch
+            black box), `unused_probes` (points of batches that no attempt used),
+            `replayed_probes` and `unused_replay_samples` (see `replay`),
+            `selected_methods` (a list of method names) and more counters.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables or the prime are invalid, or the method
+            is unknown or does not support the field.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the reconstruction fails: no candidate verifies up to the largest
+            degree bound, the black box gives no values, the function is not a polynomial,
+            the black box raises UnusablePrime, or a limit of the settings is reached.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than an int
+            or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct(
+        _cls,
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]],
+        variables: Sequence[Expression],
+        prime: int,
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[True],
+    ) -> tuple[FiniteFieldPolynomial, dict[str, int | list[int] | list[str]]]:
+        """
+        Reconstruct a polynomial over the finite field of `prime` from its values,
+        given by a black box.
+
+        No degrees or monomials need to be known: they are found adaptively, and the
+        cost, counted in black-box calls (probes), grows with the number of terms and
+        the degrees of the result.
+
+        `black_box(prime, point)` returns the value of the unknown function `f`
+        modulo `prime` at `point`, a list of ints in `[0, prime)` with one coordinate
+        per entry of `variables`, in the same order. It is only called with the
+        `prime` of this call, and each distinct point is requested at most once. It
+        returns an int (any int: it is reduced modulo `prime`, negative values are
+        allowed) or None where `f` has no value, for example at a pole; such points
+        are skipped, so they must be the exception. A black box that cannot evaluate
+        `f` modulo `prime` at all raises `UnusablePrime`, which over a finite field
+        raises ReconstructionError, since there is no other prime.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same result, for a given Symbolica version. The result is
+        probabilistic: a candidate is accepted only after it agrees with the black box
+        at `verification_points` fresh random points. A wrong candidate passes one
+        check with probability at most `d / (prime - 1)`, with `d` about the total
+        degree of the result. Prefer a prime of 61 bits or more, or raise
+        `verification_points` for a small prime.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the value at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the value at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = FiniteFieldPolynomial.reconstruct(black_box, [x, y], p, batch=True)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, FiniteFieldPolynomial
+        >>> x, y = S('x', 'y')
+        >>> p = 2305843009213693951  # 2^61 - 1
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     return x**3 * y + 5 * x - 2
+        >>> f = FiniteFieldPolynomial.reconstruct(black_box, [x, y], p)
+        >>> f == E('x^3*y+5*x-2').to_polynomial(modulus=p, vars=[x, y])
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]]
+            Evaluates the function modulo a prime at a point, or with `batch=True`
+            at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the function, as for `Expression.to_polynomial(vars=...)`.
+            Their order affects the cost, not the result.
+        prime: int
+            The odd prime of the finite field. The degree bound cannot exceed about
+            `prime / 8`.
+        method: str
+            The method of each prime image (default: "automatic"). "automatic"
+            alternates "polynomial_bma", whose probes grow with the number of
+            terms, with "balanced_zippel" where the field allows it, and rejects a
+            function that is not a polynomial.
+            The others: "balanced_zippel" for sparse functions with high degrees in
+            single variables; "balanced_zippel_separated" when the denominator is a
+            polynomial in the last variable times one in the others; "cuyt_lee" and
+            "cuyt_lee_pruned" for a low total degree; "hu_monagan" for sparse rational
+            functions with high degrees in all but the last variable; and
+            "polynomial_bma" for sparse polynomials.
+            "hu_monagan" and "polynomial_bma" need a prime whose `p - 1` is
+            smooth; with another prime they raise ValueError.
+        seed: int | None
+            The seed of the random sample points, between 0 and 2^64 - 1 (default:
+            a fixed constant).
+        verification_points: int
+            The number of fresh random points at which a candidate must agree with
+            the black box (default: 3), between 1 and 65536. More points make a
+            wrong result less likely, at the cost of more probes.
+        initial_degree_bound: int | None
+            The starting degree bound of the adaptive degree search (default: 128).
+            It is doubled after four failed attempts, and at once when a univariate
+            slice exceeds it. A bound close to the actual degree saves work.
+        max_degree: int | None
+            A hard cap on the degree bound (default: none, only the limits of the
+            field and of the 16-bit exponents).
+        bma_degree_bounds: Sequence[int] | None
+            The degree of each variable in the Kronecker box of "polynomial_bma" and
+            "hu_monagan", one entry per variable (default: none, the adaptive degree
+            bound). Ignored by the other methods.
+        max_probes: int | None
+            The largest number of black-box calls (default: no
+            limit).
+        max_attempts: int | None
+            The largest number of attempts (default: no limit).
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is
+            checked between black-box calls and between the steps of the
+            reconstruction, so a long step can overrun it.
+        degree_race: bool
+            On each univariate slice, try unequal numerator and denominator
+            degrees alongside standard interpolation using the same samples
+            (default: True). The first method to pass its checks wins. This
+            extra arithmetic can save probes when the degrees differ greatly.
+        degree_race_limit: int | None
+            Cap the smaller of the two degrees tried by the race (default:
+            None, no extra cap). For example, 5 allows degrees (100, 5) and
+            (5, 100). Zero tries only polynomials and their reciprocals.
+            Standard interpolation still runs up to `max_degree`. Ignored
+            when `degree_race=False`. A smaller cap can save time when probes
+            are cheap or the two degrees are nearly equal.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            Above 1, it needs `batch=True` (default: 1). One function is
+            reconstructed on one lane, so a batch already holds every point that can
+            be evaluated at that moment, since the next batch depends on its values:
+            evaluating the points of a batch in parallel is the job of the black
+            box, for example with a process pool or vectorised code. With
+            `lookahead="speculative"`, `n_cores` sets how far ahead the
+            reconstruction reads, and so how many optional points a batch can hold:
+            set it to the number of points that the black box evaluates at once.
+            With "none" or "certain" it has no effect here.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            point that the reconstruction waits for, so that the batches are the
+            points of `batch=False`, in the same order; "certain" also for the points
+            that it will ask for unless an attempt fails, which makes the batches
+            larger at the cost of a few points that are evaluated but not used
+            (`unused_probes`); "speculative" also for points that it may ask for,
+            which the black box may leave out (see above), at the cost of more
+            unused points. For a black box that raises no exception (see above), it
+            never changes the result. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field once the
+            function has finished. `info` is a dict with the work of the call so
+            far, keyed as with `return_stats`, and with the keys `prime` (the prime
+            of the step, or None), `finished` (a list of `(index, result)` pairs of
+            the functions that have finished since the previous call, here
+            `(0, result)` once the function has finished, with the
+            ReconstructionError of a failure, not raised), `done` (the number of
+            functions that have finished) and `outputs` (the number of functions).
+            A truthy return value stops the reconstruction, which then raises
+            ReconstructionError unless the function has finished. An exception
+            raised by `progress` stops it as well, and is re-raised unchanged. A
+            `progress` that returns a falsy value changes neither the result nor
+            the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, value)` tuple or list,
+            with the point and the value as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the result. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            rejects a record of another call at the first call of `progress`,
+            after one prime, with a ReconstructionError of `kind` "stopped": the
+            second test catches a record without an entry at the first prime. It
+            holds for a non-empty record of a call with the same settings, apart
+            from the limits and `progress`, and not with `lookahead="speculative"`
+            and `n_cores` above 1. The values are reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, and two entries at the same point
+            with different values raise ValueError. To record, wrap the black box,
+            here in a file of JSON lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call (default: False).
+
+        Returns
+        -------
+        FiniteFieldPolynomial | tuple[FiniteFieldPolynomial, dict[str, int | list[int] | list[str]]]
+            The polynomial.
+            With `return_stats=True`, a tuple of the result and a dict with the
+            work of the call, keyed by the fields of the Rust `ReconstructionStats`:
+            `probes` (the points at which the black box was evaluated, including
+            those that gave None), `poles`, `attempts`, `primes`, `used_primes` (the
+            primes at which the black box was called, in order), `unusable_primes`
+            (those at which it raised UnusablePrime), `batches` (the calls of a batch
+            black box), `unused_probes` (points of batches that no attempt used),
+            `replayed_probes` and `unused_replay_samples` (see `replay`),
+            `selected_methods` (a list of method names) and more counters.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables or the prime are invalid, or the method
+            is unknown or does not support the field.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the reconstruction fails: no candidate verifies up to the largest
+            degree bound, the black box gives no values, the function is not a polynomial,
+            the black box raises UnusablePrime, or a limit of the settings is reached.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than an int
+            or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_multiple(
+        _cls,
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]],
+        variables: Sequence[Expression],
+        prime: int,
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[False] = False,
+    ) -> list[FiniteFieldPolynomial | ReconstructionError]:
+        """
+        Reconstruct several polynomials over the finite field of `prime` from their
+        values, given by one black box that evaluates them all.
+
+        `black_box(prime, point)` returns a list with the value of each polynomial
+        modulo `prime` at `point`, each an int or None as for `reconstruct`, or None
+        where no polynomial has a value. It is only called with the `prime` of this
+        call, and each distinct point is requested at most once. The first list sets
+        the number of polynomials, and every later list must have the same length. A
+        black box that cannot evaluate the polynomials modulo `prime` at all raises
+        `UnusablePrime`, which over a finite field raises ReconstructionError, since
+        there is no other prime.
+
+        The black box is evaluated once at each point shared by several functions.
+        Changing the set or order of functions can change the points used and the
+        cost per function. If a function fails, its entry in the result is a
+        ReconstructionError and the other functions continue.
+        A function that is not a polynomial fails this way.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same results, for a given Symbolica version. Each result
+        is probabilistic, as for `reconstruct`.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the list of values at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the list of values at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = FiniteFieldPolynomial.reconstruct_multiple(black_box, [x, y], p, batch=True, n_cores=8)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, FiniteFieldPolynomial
+        >>> x, y = S('x', 'y')
+        >>> p = 2305843009213693951  # 2^61 - 1
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     return [x**3 * y + 5 * x - 2, x - y]
+        >>> f, g = FiniteFieldPolynomial.reconstruct_multiple(black_box, [x, y], p)
+        >>> f == E('x^3*y+5*x-2').to_polynomial(modulus=p, vars=[x, y])
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]]
+            Evaluates every polynomial modulo a prime at a point, or with
+            `batch=True` at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the polynomials, as for `Expression.to_polynomial(vars=...)`.
+        prime: int
+            The odd prime of the finite field, as for `reconstruct`.
+        method, seed, verification_points, initial_degree_bound, max_degree, bma_degree_bounds, degree_race, degree_race_limit
+            As for `reconstruct`; they apply to every polynomial.
+        max_probes: int | None
+            The largest number of points that each polynomial uses (default: no
+            limit). A point counts for every polynomial that uses it.
+        max_attempts: int | None
+            The largest number of attempts of each polynomial (default: no limit).
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none), as for
+            `reconstruct`.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            The number of functions that are reconstructed at once (default: 1),
+            capped by the threads that the license allows. Above 1, it needs
+            `batch=True`: a batch then holds the points of all functions that are
+            being reconstructed, so the batches are larger. With
+            `lookahead="speculative"`, it also sets how far ahead each function
+            reads. For a black box that raises no exception (see above), it never
+            changes the results.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            points that the functions wait for, one per function that is being
+            reconstructed; "certain" also for the points that they will ask for
+            unless an attempt fails, which makes the batches larger at the cost of a
+            few points that are evaluated but not used (`unused_probes`);
+            "speculative" also for points that they may ask for, which the black box
+            may leave out (see above), at the cost of more unused points. For a
+            black box that raises no exception (see above), it never changes the
+            results. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field after each
+            function, or with `n_cores` above 1 once all functions have finished.
+            `info` is a dict with the work of the call so far, keyed as with
+            `return_stats` (without `output_stats`), and with the keys `prime` (the
+            prime of the step, or None), `finished` (a list of `(index, result)`
+            pairs of the functions that have finished since the previous call, with
+            the entry that the returned list will have for each), `done` (the
+            number of functions that have finished) and `outputs` (the number of
+            functions, or None before the black box has returned a list). So the
+            results can be used before the other functions have finished. A truthy
+            return value stops the reconstruction: the functions that have finished
+            keep their results, and the others get a ReconstructionError. An
+            exception raised by `progress` stops it as well, and is re-raised
+            unchanged. A `progress` that returns a falsy value changes neither the
+            results nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, values)` tuple or list,
+            with the point and the values as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the results. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            stops the call at the first call of `progress`, after one prime, if the
+            record is one of another call: the second test catches a record without
+            an entry at the first prime. It holds for a non-empty record of a call
+            with the same settings, apart from the limits and `progress`, and not
+            with `lookahead="speculative"` and `n_cores` above 1. The values are
+            reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, two entries at the same point with
+            different values, and lists of values of different lengths or of none
+            raise ValueError. To record, wrap the black box, here in a file of JSON
+            lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call and of each polynomial (default:
+            False).
+
+        Returns
+        -------
+        list[FiniteFieldPolynomial | ReconstructionError] | tuple[list[FiniteFieldPolynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]
+            A list with an entry per function, in the order of the lists of the
+            black box: the function, as `reconstruct` returns it, or the
+            ReconstructionError of its failure.
+            With `return_stats=True`, a tuple of the list and a dict with the work
+            of the call, keyed as for `reconstruct`, in which `probes` counts the
+            points at which the black box was evaluated, and with the key
+            `output_stats`: a list with a dict per function, of the same form,
+            with its work in this call. Its `probes` are the points that
+            the function used, whichever function asked for them first.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables or the prime are invalid, the method is
+            unknown or does not support the field, or the black box returns lists of
+            different lengths.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the black box raises UnusablePrime, `max_time` is exceeded, or the
+            black box never returns a list of values; the error is then that of the
+            first polynomial.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than a list
+            of ints or None, or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_multiple(
+        _cls,
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]],
+        variables: Sequence[Expression],
+        prime: int,
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[True],
+    ) -> tuple[list[FiniteFieldPolynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]:
+        """
+        Reconstruct several polynomials over the finite field of `prime` from their
+        values, given by one black box that evaluates them all.
+
+        `black_box(prime, point)` returns a list with the value of each polynomial
+        modulo `prime` at `point`, each an int or None as for `reconstruct`, or None
+        where no polynomial has a value. It is only called with the `prime` of this
+        call, and each distinct point is requested at most once. The first list sets
+        the number of polynomials, and every later list must have the same length. A
+        black box that cannot evaluate the polynomials modulo `prime` at all raises
+        `UnusablePrime`, which over a finite field raises ReconstructionError, since
+        there is no other prime.
+
+        The black box is evaluated once at each point shared by several functions.
+        Changing the set or order of functions can change the points used and the
+        cost per function. If a function fails, its entry in the result is a
+        ReconstructionError and the other functions continue.
+        A function that is not a polynomial fails this way.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same results, for a given Symbolica version. Each result
+        is probabilistic, as for `reconstruct`.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the list of values at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the list of values at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = FiniteFieldPolynomial.reconstruct_multiple(black_box, [x, y], p, batch=True, n_cores=8)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, FiniteFieldPolynomial
+        >>> x, y = S('x', 'y')
+        >>> p = 2305843009213693951  # 2^61 - 1
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     return [x**3 * y + 5 * x - 2, x - y]
+        >>> f, g = FiniteFieldPolynomial.reconstruct_multiple(black_box, [x, y], p)
+        >>> f == E('x^3*y+5*x-2').to_polynomial(modulus=p, vars=[x, y])
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]]
+            Evaluates every polynomial modulo a prime at a point, or with
+            `batch=True` at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the polynomials, as for `Expression.to_polynomial(vars=...)`.
+        prime: int
+            The odd prime of the finite field, as for `reconstruct`.
+        method, seed, verification_points, initial_degree_bound, max_degree, bma_degree_bounds, degree_race, degree_race_limit
+            As for `reconstruct`; they apply to every polynomial.
+        max_probes: int | None
+            The largest number of points that each polynomial uses (default: no
+            limit). A point counts for every polynomial that uses it.
+        max_attempts: int | None
+            The largest number of attempts of each polynomial (default: no limit).
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none), as for
+            `reconstruct`.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            The number of functions that are reconstructed at once (default: 1),
+            capped by the threads that the license allows. Above 1, it needs
+            `batch=True`: a batch then holds the points of all functions that are
+            being reconstructed, so the batches are larger. With
+            `lookahead="speculative"`, it also sets how far ahead each function
+            reads. For a black box that raises no exception (see above), it never
+            changes the results.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            points that the functions wait for, one per function that is being
+            reconstructed; "certain" also for the points that they will ask for
+            unless an attempt fails, which makes the batches larger at the cost of a
+            few points that are evaluated but not used (`unused_probes`);
+            "speculative" also for points that they may ask for, which the black box
+            may leave out (see above), at the cost of more unused points. For a
+            black box that raises no exception (see above), it never changes the
+            results. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field after each
+            function, or with `n_cores` above 1 once all functions have finished.
+            `info` is a dict with the work of the call so far, keyed as with
+            `return_stats` (without `output_stats`), and with the keys `prime` (the
+            prime of the step, or None), `finished` (a list of `(index, result)`
+            pairs of the functions that have finished since the previous call, with
+            the entry that the returned list will have for each), `done` (the
+            number of functions that have finished) and `outputs` (the number of
+            functions, or None before the black box has returned a list). So the
+            results can be used before the other functions have finished. A truthy
+            return value stops the reconstruction: the functions that have finished
+            keep their results, and the others get a ReconstructionError. An
+            exception raised by `progress` stops it as well, and is re-raised
+            unchanged. A `progress` that returns a falsy value changes neither the
+            results nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, values)` tuple or list,
+            with the point and the values as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the results. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            stops the call at the first call of `progress`, after one prime, if the
+            record is one of another call: the second test catches a record without
+            an entry at the first prime. It holds for a non-empty record of a call
+            with the same settings, apart from the limits and `progress`, and not
+            with `lookahead="speculative"` and `n_cores` above 1. The values are
+            reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, two entries at the same point with
+            different values, and lists of values of different lengths or of none
+            raise ValueError. To record, wrap the black box, here in a file of JSON
+            lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call and of each polynomial (default:
+            False).
+
+        Returns
+        -------
+        list[FiniteFieldPolynomial | ReconstructionError] | tuple[list[FiniteFieldPolynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]
+            A list with an entry per function, in the order of the lists of the
+            black box: the function, as `reconstruct` returns it, or the
+            ReconstructionError of its failure.
+            With `return_stats=True`, a tuple of the list and a dict with the work
+            of the call, keyed as for `reconstruct`, in which `probes` counts the
+            points at which the black box was evaluated, and with the key
+            `output_stats`: a list with a dict per function, of the same form,
+            with its work in this call. Its `probes` are the points that
+            the function used, whichever function asked for them first.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables or the prime are invalid, the method is
+            unknown or does not support the field, or the black box returns lists of
+            different lengths.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the black box raises UnusablePrime, `max_time` is exceeded, or the
+            black box never returns a list of values; the error is then that of the
+            first polynomial.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than a list
+            of ints or None, or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+class FactorizedRationalPolynomial:
+    """A rational polynomial with a factorized denominator, created by
+    `Expression.to_factorized_rational_polynomial()`.
+    """
+    def __repr__(self) -> str: ...
+    def __str__(self) -> str: ...
+    def get_variables(self) -> list[Expression]:
+        """Get the polynomial variables in their internal order."""
+
+    def to_expression(self) -> Expression:
+        """Convert to an expression, preserving the denominator factors."""
+
+    def series(
+        self,
+        x: Expression,
+        expansion_point: Expression | int,
+        depth: int,
+        depth_denom: int = 1,
+        depth_is_absolute: bool = True,
+    ) -> Series:
+        """Like `RationalPolynomial.series`, keeping the denominator factorized."""
+
 class RationalPolynomial:
     """A Symbolica rational polynomial."""
 
@@ -10308,6 +15115,11 @@ class RationalPolynomial:
             The numerator polynomial.
         den: Polynomial
             The denominator polynomial.
+
+        Raises
+        ------
+        ZeroDivisionError
+            If `den` is zero.
         """
 
     @classmethod
@@ -10337,11 +15149,18 @@ class RationalPolynomial:
         ------
         ValueError
             If the input is not a valid Symbolica rational polynomial.
+        ZeroDivisionError
+            If the input divides by zero.
         """
 
     def __copy__(self) -> RationalPolynomial:
         """
         Copy the rational polynomial.
+        """
+
+    def __deepcopy__(self, memo: Any) -> RationalPolynomial:
+        """
+        Deep copy this object.
         """
 
     def __str__(self) -> str:
@@ -10359,8 +15178,92 @@ class RationalPolynomial:
         Convert the rational polynomial into an HTML representation.
         """
 
-    def mathml_viewer(self, page_size: int = 25) -> MathMLViewer:
-        """Create a native pager without importing notebook or widget packages."""
+    def formatted(
+        self,
+        max_terms: int | None = None,
+        mode: PrintMode = PrintMode.Symbolica,
+        max_line_length: int | None = 80,
+        indentation: int = 4,
+        fill_indented_lines: bool = True,
+        terms_on_new_line: bool = False,
+        color_top_level_sum: bool = True,
+        color_builtin_symbols: bool = True,
+        bracket_level_colors: Sequence[int] | None = None,
+        print_ring: bool = True,
+        symmetric_representation_for_finite_field: bool = False,
+        explicit_rational_polynomial: bool = False,
+        number_thousands_separator: str | None = None,
+        multiplication_operator: str | None = None,
+        double_star_for_exponentiation: bool = False,
+        function_brackets: tuple[str, str] = ("(", ")"),
+        num_exp_as_superscript: bool = True,
+        precision: int | None = None,
+        show_namespaces: bool = False,
+        hide_namespace: str | None = None,
+        include_attributes: bool = False,
+        custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None = None,
+        *,
+        mathml: bool = True,
+        page_size: int | None = None,
+        font_size: float | None = None,
+    ) -> FormattedOutput:
+        """
+        Convert the rational polynomial into a rich display object, with tunable settings.
+        Native MathML is used by default; mathml=False restores highlighted text.
+        page_size (1–500) sets the initial preview and popup page size; None
+        shows 25 terms. font_size sets the MathML font size in CSS pixels
+        (1–1000); None uses set_mathml_font_size, or 21 pixels. Use
+        .mathml_viewer() on the result for a pager without notebook packages.
+        str(...) continues to return plain text.
+
+        Parameters
+        ----------
+        max_terms: int | None
+            The maximum number of terms to print before truncating the output.
+        mode: PrintMode
+            The mode that controls how the input is interpreted or formatted.
+        max_line_length: int | None
+            The preferred maximum line length before wrapping.
+        indentation: int
+            The number of spaces used for wrapped lines.
+        fill_indented_lines: bool
+            Whether wrapped lines should be padded to the configured indentation.
+        terms_on_new_line: bool
+            Whether wrapped output should place terms on separate lines.
+        color_top_level_sum: bool
+            Whether top-level sums should be colorized.
+        color_builtin_symbols: bool
+            Whether built-in symbols should be colorized.
+        bracket_level_colors: Sequence[int] | None
+            The colors assigned to successive nested bracket levels.
+        print_ring: bool
+            Whether the coefficient ring should be included in the printed output.
+        symmetric_representation_for_finite_field: bool
+            Whether finite-field elements should be printed using symmetric representatives.
+        explicit_rational_polynomial: bool
+            Whether rational polynomials should be printed explicitly as numerator and denominator.
+        number_thousands_separator: str | None
+            The separator inserted between groups of digits in printed integers.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
+        double_star_for_exponentiation: bool
+            Whether exponentiation should be printed as `**` instead of `^`.
+        function_brackets: tuple[str, str]
+            The opening and closing brackets used when printing function arguments.
+        num_exp_as_superscript: bool
+            Whether small integer exponents should be printed as superscripts.
+        precision: int | None
+            The decimal precision used when printing numeric coefficients.
+        show_namespaces: bool
+            Whether namespaces should be included in the formatted output.
+        hide_namespace: str | None
+            A namespace prefix to omit from printed symbol names.
+        include_attributes: bool
+            Whether symbol attributes should be included in the printed output.
+        custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None
+            Custom print data passed through to custom print callbacks.
+        """
+
     def _repr_mimebundle_(self, include: list[str] | None = None, exclude: list[str] | None = None) -> Any:
         """Prefer the shared MathML pager in notebooks."""
     def _display_(self) -> Any:
@@ -10415,46 +15318,6 @@ class RationalPolynomial:
             The right-hand-side operand.
         """
 
-    def __lt__(self, rhs: int) -> bool:
-        """
-        Check if the rational polynomial is less than an integer.
-
-        Parameters
-        ----------
-        rhs: int
-            The right-hand-side operand.
-        """
-
-    def __le__(self, rhs: int) -> bool:
-        """
-        Check if the rational polynomial is less than or equal to an integer.
-
-        Parameters
-        ----------
-        rhs: int
-            The right-hand-side operand.
-        """
-
-    def __gt__(self, rhs: int) -> bool:
-        """
-        Check if the rational polynomial is greater than an integer.
-
-        Parameters
-        ----------
-        rhs: int
-            The right-hand-side operand.
-        """
-
-    def __ge__(self, rhs: int) -> bool:
-        """
-        Check if the polynomial is greater than or equal to an integer.
-
-        Parameters
-        ----------
-        rhs: int
-            The right-hand-side operand.
-        """
-
     def __add__(self, rhs: RationalPolynomial) -> RationalPolynomial:
         """
         Add two rational polynomials `self` and `rhs`, returning the result.
@@ -10485,16 +15348,6 @@ class RationalPolynomial:
             The right-hand-side operand.
         """
 
-    def __floordiv__(self, rhs: Polynomial) -> Polynomial:
-        """
-        Divide the polynomial `self` by `rhs`, rounding down, returning the result.
-
-        Parameters
-        ----------
-        rhs: Polynomial
-            The right-hand-side operand.
-        """
-
     def __truediv__(self, rhs: RationalPolynomial) -> RationalPolynomial:
         """
         Divide the rational polynomial `self` by `rhs` if possible, returning the result.
@@ -10503,6 +15356,11 @@ class RationalPolynomial:
         ----------
         rhs: RationalPolynomial
             The right-hand-side operand.
+
+        Raises
+        ------
+        ZeroDivisionError
+            If `rhs` is zero.
         """
 
     def __neg__(self) -> RationalPolynomial:
@@ -10528,6 +15386,13 @@ class RationalPolynomial:
         ----------
         prime: int
             The prime modulus of the target finite field.
+
+        Raises
+        ------
+        ValueError
+            If `prime` is not an odd prime.
+        ZeroDivisionError
+            If the denominator vanishes modulo `prime`.
         """
 
     def to_expression(self) -> Expression:
@@ -10561,6 +15426,19 @@ class RationalPolynomial:
             The variable with respect to which to differentiate.
         """
 
+    def series(
+        self,
+        x: Expression,
+        expansion_point: Expression | int,
+        depth: int,
+        depth_denom: int = 1,
+        depth_is_absolute: bool = True,
+    ) -> Series:
+        """Expand in `x` about an exact rational number or rational function
+        independent of `x`, treating other variables as parameters.
+        The depth `depth / depth_denom` includes the specified power for an
+        absolute depth, or counts from the lowest power for a relative depth."""
+
     def apart(self, x: Expression | None = None) -> list[RationalPolynomial]:
         """
         Compute the partial fraction decomposition in `x`.
@@ -10583,6 +15461,1508 @@ class RationalPolynomial:
             The variable with respect to which to perform the partial-fraction decomposition.
         """
 
+    @overload
+    @classmethod
+    def reconstruct(
+        _cls,
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]],
+        variables: Sequence[Expression],
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[False] = False,
+    ) -> RationalPolynomial:
+        """
+        Reconstruct a rational function with rational coefficients from its values
+        modulo primes, given by a black box.
+
+        No degrees or monomials need to be known: they are found adaptively, and the
+        cost, counted in black-box calls (probes), grows with the number of terms and
+        the degrees of the result.
+
+        `black_box(prime, point)` returns the value of the unknown function `f`
+        modulo `prime` at `point`, a list of ints in `[0, prime)` with one coordinate
+        per entry of `variables`, in the same order. It returns an int (any int: it is
+        reduced modulo `prime`, negative values are allowed) or None where `f` has no
+        value, for example at a pole; such points are skipped, so they must be the
+        exception. The reconstruction chooses the primes (above 2^61, or smooth primes
+        for the BMA methods), so the black box must return `f mod prime` for the same
+        `f` at every prime. Where it cannot evaluate `f` modulo `prime` at all, for
+        example at a prime that divides the denominator of a coefficient of `f`, it
+        raises `UnusablePrime`, and the reconstruction moves on to another prime.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same result, for a given Symbolica version. The result is
+        probabilistic: a candidate is accepted only after it agrees with the black box
+        at `verification_points` fresh random points for each of `verification_primes`
+        distinct primes outside the set used to build the candidate.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the value at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the value at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = RationalPolynomial.reconstruct(black_box, [x, y], batch=True)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, RationalPolynomial
+        >>> x, y = S('x', 'y')
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     den = (x * y - 7) % prime
+        ...     if den == 0:
+        ...         return None  # a pole
+        ...     num = x * x * pow(3, -1, prime) + 5 * y
+        ...     return num * pow(den, -1, prime)
+        >>> f = RationalPolynomial.reconstruct(black_box, [x, y])
+        >>> f == E('(x^2/3+5*y)/(x*y-7)').to_rational_polynomial([x, y])
+        True
+        >>> f, stats = RationalPolynomial.reconstruct(
+        ...     black_box, [x, y], denominator_hints=[E('x*y-7')], return_stats=True)
+        >>> stats['probes'] > 0
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]]
+            Evaluates the function modulo a prime at a point, or with `batch=True`
+            at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the function, as for `Expression.to_polynomial(vars=...)`.
+            Their order affects the cost, not the result.
+        method: str
+            The method of each prime image (default: "automatic"). "automatic"
+            probes a few univariate slices in each attempt and selects
+            "balanced_zippel", "balanced_zippel_separated" or "cuyt_lee_pruned".
+            The others: "balanced_zippel" for sparse functions with high degrees in
+            single variables; "balanced_zippel_separated" when the denominator is a
+            polynomial in the last variable times one in the others; "cuyt_lee" and
+            "cuyt_lee_pruned" for a low total degree; "hu_monagan" for sparse rational
+            functions with high degrees in all but the last variable; and
+            "polynomial_bma", only with denominator hints that contain the whole
+            denominator.
+        seed: int | None
+            The seed of the random sample points, between 0 and 2^64 - 1 (default:
+            a fixed constant).
+        verification_points: int
+            The number of fresh random points at which a candidate must agree with
+            the black box (default: 3), between 1 and 65536. More points make a
+            wrong result less likely, at the cost of more probes.
+        initial_degree_bound: int | None
+            The starting degree bound of the adaptive degree search (default: 128).
+            It is doubled after four failed attempts, and at once when a univariate
+            slice exceeds it. A bound close to the actual degree saves work.
+        max_degree: int | None
+            A hard cap on the degree bound (default: none, only the limits of the
+            field and of the 16-bit exponents).
+        bma_degree_bounds: Sequence[int] | None
+            The degree of each variable in the Kronecker box of "polynomial_bma" and
+            "hu_monagan", one entry per variable (default: none, the adaptive degree
+            bound). Ignored by the other methods.
+        max_probes: int | None
+            The largest number of black-box calls, over all primes (default: no
+            limit).
+        max_attempts: int | None
+            The largest number of attempts per prime image (default: no limit).
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes, verification primes included (default:
+            no limit). At least 2.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is
+            checked between black-box calls and between the steps of the
+            reconstruction, so a long step can overrun it.
+        degree_race: bool
+            On each univariate slice, try unequal numerator and denominator
+            degrees alongside standard interpolation using the same samples
+            (default: True). The first method to pass its checks wins. This
+            extra arithmetic can save probes when the degrees differ greatly.
+        degree_race_limit: int | None
+            Cap the smaller of the two degrees tried by the race (default:
+            None, no extra cap). For example, 5 allows degrees (100, 5) and
+            (5, 100). Zero tries only polynomials and their reciprocals.
+            Standard interpolation still runs up to `max_degree`. Ignored
+            when `degree_race=False`. A smaller cap can save time when probes
+            are cheap or the two degrees are nearly equal.
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None
+            Known or suspected factors of the denominator, each a polynomial or a
+            `(polynomial, power)` tuple; a bare factor has power 1 (default: no
+            hints). The reconstruction interpolates the function times the hints
+            and divides them out again, so the result does not change. Hints save
+            probes when they remove much of the degree of the denominator. They may
+            be partial, composite, scaled by a constant, or wrong: a wrong hint only
+            costs probes. Their variables must be among `variables`.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            Above 1, it needs `batch=True` (default: 1). One function is
+            reconstructed on one lane, so a batch already holds every point that can
+            be evaluated at that moment, since the next batch depends on its values:
+            evaluating the points of a batch in parallel is the job of the black
+            box, for example with a process pool or vectorised code. With
+            `lookahead="speculative"`, `n_cores` sets how far ahead the
+            reconstruction reads, and so how many optional points a batch can hold:
+            set it to the number of points that the black box evaluates at once.
+            With "none" or "certain" it has no effect here.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            point that the reconstruction waits for, so that the batches are the
+            points of `batch=False`, in the same order; "certain" also for the points
+            that it will ask for unless an attempt fails, which makes the batches
+            larger at the cost of a few points that are evaluated but not used
+            (`unused_probes`); "speculative" also for points that it may ask for,
+            which the black box may leave out (see above), at the cost of more
+            unused points. For a black box that raises no exception (see above), it
+            never changes the result. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field once the
+            function has finished. `info` is a dict with the work of the call so
+            far, keyed as with `return_stats`, and with the keys `prime` (the prime
+            of the step, or None), `finished` (a list of `(index, result)` pairs of
+            the functions that have finished since the previous call, here
+            `(0, result)` once the function has finished, with the
+            ReconstructionError of a failure, not raised), `done` (the number of
+            functions that have finished) and `outputs` (the number of functions).
+            A truthy return value stops the reconstruction, which then raises
+            ReconstructionError unless the function has finished. An exception
+            raised by `progress` stops it as well, and is re-raised unchanged. A
+            `progress` that returns a falsy value changes neither the result nor
+            the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, value)` tuple or list,
+            with the point and the value as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the result. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            rejects a record of another call at the first call of `progress`,
+            after one prime, with a ReconstructionError of `kind` "stopped": the
+            second test catches a record without an entry at the first prime. It
+            holds for a non-empty record of a call with the same settings, apart
+            from the limits and `progress`, and not with `lookahead="speculative"`
+            and `n_cores` above 1. The values are reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, and two entries at the same point
+            with different values raise ValueError. To record, wrap the black box,
+            here in a file of JSON lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call (default: False).
+
+        Returns
+        -------
+        RationalPolynomial | tuple[RationalPolynomial, dict[str, int | list[int] | list[str]]]
+            The function in lowest terms, with integer coefficients and a
+            denominator with a positive leading coefficient.
+            With `return_stats=True`, a tuple of the result and a dict with the
+            work of the call, keyed by the fields of the Rust `ReconstructionStats`:
+            `probes` (the points at which the black box was evaluated, including
+            those that gave None), `poles`, `attempts`, `primes`, `used_primes` (the
+            primes at which the black box was called, in order), `unusable_primes`
+            (those at which it raised UnusablePrime), `batches` (the calls of a batch
+            black box), `unused_probes` (points of batches that no attempt used),
+            `replayed_probes` and `unused_replay_samples` (see `replay`),
+            `selected_methods` (a list of method names) and more counters.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables or a denominator hint are invalid, or the
+            method is unknown or does not support the field.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the reconstruction fails: no candidate verifies up to the largest
+            degree bound, the black box gives no values, the primes run out,
+            or a limit of the settings is reached.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than an int
+            or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct(
+        _cls,
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]],
+        variables: Sequence[Expression],
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[True],
+    ) -> tuple[RationalPolynomial, dict[str, int | list[int] | list[str]]]:
+        """
+        Reconstruct a rational function with rational coefficients from its values
+        modulo primes, given by a black box.
+
+        No degrees or monomials need to be known: they are found adaptively, and the
+        cost, counted in black-box calls (probes), grows with the number of terms and
+        the degrees of the result.
+
+        `black_box(prime, point)` returns the value of the unknown function `f`
+        modulo `prime` at `point`, a list of ints in `[0, prime)` with one coordinate
+        per entry of `variables`, in the same order. It returns an int (any int: it is
+        reduced modulo `prime`, negative values are allowed) or None where `f` has no
+        value, for example at a pole; such points are skipped, so they must be the
+        exception. The reconstruction chooses the primes (above 2^61, or smooth primes
+        for the BMA methods), so the black box must return `f mod prime` for the same
+        `f` at every prime. Where it cannot evaluate `f` modulo `prime` at all, for
+        example at a prime that divides the denominator of a coefficient of `f`, it
+        raises `UnusablePrime`, and the reconstruction moves on to another prime.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same result, for a given Symbolica version. The result is
+        probabilistic: a candidate is accepted only after it agrees with the black box
+        at `verification_points` fresh random points for each of `verification_primes`
+        distinct primes outside the set used to build the candidate.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the value at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the value at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = RationalPolynomial.reconstruct(black_box, [x, y], batch=True)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, RationalPolynomial
+        >>> x, y = S('x', 'y')
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     den = (x * y - 7) % prime
+        ...     if den == 0:
+        ...         return None  # a pole
+        ...     num = x * x * pow(3, -1, prime) + 5 * y
+        ...     return num * pow(den, -1, prime)
+        >>> f = RationalPolynomial.reconstruct(black_box, [x, y])
+        >>> f == E('(x^2/3+5*y)/(x*y-7)').to_rational_polynomial([x, y])
+        True
+        >>> f, stats = RationalPolynomial.reconstruct(
+        ...     black_box, [x, y], denominator_hints=[E('x*y-7')], return_stats=True)
+        >>> stats['probes'] > 0
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]]
+            Evaluates the function modulo a prime at a point, or with `batch=True`
+            at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the function, as for `Expression.to_polynomial(vars=...)`.
+            Their order affects the cost, not the result.
+        method: str
+            The method of each prime image (default: "automatic"). "automatic"
+            probes a few univariate slices in each attempt and selects
+            "balanced_zippel", "balanced_zippel_separated" or "cuyt_lee_pruned".
+            The others: "balanced_zippel" for sparse functions with high degrees in
+            single variables; "balanced_zippel_separated" when the denominator is a
+            polynomial in the last variable times one in the others; "cuyt_lee" and
+            "cuyt_lee_pruned" for a low total degree; "hu_monagan" for sparse rational
+            functions with high degrees in all but the last variable; and
+            "polynomial_bma", only with denominator hints that contain the whole
+            denominator.
+        seed: int | None
+            The seed of the random sample points, between 0 and 2^64 - 1 (default:
+            a fixed constant).
+        verification_points: int
+            The number of fresh random points at which a candidate must agree with
+            the black box (default: 3), between 1 and 65536. More points make a
+            wrong result less likely, at the cost of more probes.
+        initial_degree_bound: int | None
+            The starting degree bound of the adaptive degree search (default: 128).
+            It is doubled after four failed attempts, and at once when a univariate
+            slice exceeds it. A bound close to the actual degree saves work.
+        max_degree: int | None
+            A hard cap on the degree bound (default: none, only the limits of the
+            field and of the 16-bit exponents).
+        bma_degree_bounds: Sequence[int] | None
+            The degree of each variable in the Kronecker box of "polynomial_bma" and
+            "hu_monagan", one entry per variable (default: none, the adaptive degree
+            bound). Ignored by the other methods.
+        max_probes: int | None
+            The largest number of black-box calls, over all primes (default: no
+            limit).
+        max_attempts: int | None
+            The largest number of attempts per prime image (default: no limit).
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes, verification primes included (default:
+            no limit). At least 2.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is
+            checked between black-box calls and between the steps of the
+            reconstruction, so a long step can overrun it.
+        degree_race: bool
+            On each univariate slice, try unequal numerator and denominator
+            degrees alongside standard interpolation using the same samples
+            (default: True). The first method to pass its checks wins. This
+            extra arithmetic can save probes when the degrees differ greatly.
+        degree_race_limit: int | None
+            Cap the smaller of the two degrees tried by the race (default:
+            None, no extra cap). For example, 5 allows degrees (100, 5) and
+            (5, 100). Zero tries only polynomials and their reciprocals.
+            Standard interpolation still runs up to `max_degree`. Ignored
+            when `degree_race=False`. A smaller cap can save time when probes
+            are cheap or the two degrees are nearly equal.
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None
+            Known or suspected factors of the denominator, each a polynomial or a
+            `(polynomial, power)` tuple; a bare factor has power 1 (default: no
+            hints). The reconstruction interpolates the function times the hints
+            and divides them out again, so the result does not change. Hints save
+            probes when they remove much of the degree of the denominator. They may
+            be partial, composite, scaled by a constant, or wrong: a wrong hint only
+            costs probes. Their variables must be among `variables`.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            Above 1, it needs `batch=True` (default: 1). One function is
+            reconstructed on one lane, so a batch already holds every point that can
+            be evaluated at that moment, since the next batch depends on its values:
+            evaluating the points of a batch in parallel is the job of the black
+            box, for example with a process pool or vectorised code. With
+            `lookahead="speculative"`, `n_cores` sets how far ahead the
+            reconstruction reads, and so how many optional points a batch can hold:
+            set it to the number of points that the black box evaluates at once.
+            With "none" or "certain" it has no effect here.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            point that the reconstruction waits for, so that the batches are the
+            points of `batch=False`, in the same order; "certain" also for the points
+            that it will ask for unless an attempt fails, which makes the batches
+            larger at the cost of a few points that are evaluated but not used
+            (`unused_probes`); "speculative" also for points that it may ask for,
+            which the black box may leave out (see above), at the cost of more
+            unused points. For a black box that raises no exception (see above), it
+            never changes the result. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field once the
+            function has finished. `info` is a dict with the work of the call so
+            far, keyed as with `return_stats`, and with the keys `prime` (the prime
+            of the step, or None), `finished` (a list of `(index, result)` pairs of
+            the functions that have finished since the previous call, here
+            `(0, result)` once the function has finished, with the
+            ReconstructionError of a failure, not raised), `done` (the number of
+            functions that have finished) and `outputs` (the number of functions).
+            A truthy return value stops the reconstruction, which then raises
+            ReconstructionError unless the function has finished. An exception
+            raised by `progress` stops it as well, and is re-raised unchanged. A
+            `progress` that returns a falsy value changes neither the result nor
+            the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, value)` tuple or list,
+            with the point and the value as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the result. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            rejects a record of another call at the first call of `progress`,
+            after one prime, with a ReconstructionError of `kind` "stopped": the
+            second test catches a record without an entry at the first prime. It
+            holds for a non-empty record of a call with the same settings, apart
+            from the limits and `progress`, and not with `lookahead="speculative"`
+            and `n_cores` above 1. The values are reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, and two entries at the same point
+            with different values raise ValueError. To record, wrap the black box,
+            here in a file of JSON lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call (default: False).
+
+        Returns
+        -------
+        RationalPolynomial | tuple[RationalPolynomial, dict[str, int | list[int] | list[str]]]
+            The function in lowest terms, with integer coefficients and a
+            denominator with a positive leading coefficient.
+            With `return_stats=True`, a tuple of the result and a dict with the
+            work of the call, keyed by the fields of the Rust `ReconstructionStats`:
+            `probes` (the points at which the black box was evaluated, including
+            those that gave None), `poles`, `attempts`, `primes`, `used_primes` (the
+            primes at which the black box was called, in order), `unusable_primes`
+            (those at which it raised UnusablePrime), `batches` (the calls of a batch
+            black box), `unused_probes` (points of batches that no attempt used),
+            `replayed_probes` and `unused_replay_samples` (see `replay`),
+            `selected_methods` (a list of method names) and more counters.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables or a denominator hint are invalid, or the
+            method is unknown or does not support the field.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the reconstruction fails: no candidate verifies up to the largest
+            degree bound, the black box gives no values, the primes run out,
+            or a limit of the settings is reached.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than an int
+            or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_multiple(
+        _cls,
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]],
+        variables: Sequence[Expression],
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None = None,
+        output_denominator_hints: dict[int, Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]]] | None = None,
+        shared_denominator_groups: Sequence[Sequence[int]] | None = None,
+        verify_on_image_primes: bool = True,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[False] = False,
+    ) -> list[RationalPolynomial | ReconstructionError]:
+        """
+        Reconstruct several rational functions with rational coefficients from their
+        values modulo primes, given by one black box that evaluates them all.
+
+        `black_box(prime, point)` returns a list with the value of each function
+        modulo `prime` at `point`, each an int or None as for `reconstruct`, or None
+        where no function has a value. The first list sets the number of functions,
+        and every later list must have the same length. Where the black box cannot
+        evaluate the functions modulo `prime` at all, it raises `UnusablePrime`, and
+        the reconstruction moves on to another prime.
+
+        The black box is evaluated once at each point shared by several functions.
+        Changing the set or order of functions can change the points used and the
+        cost per function. If a function fails, its entry in the result is a
+        ReconstructionError and the other functions continue.
+        Over the rationals, the functions also share the primes: the black box is
+        called for one prime at a time, and never again for a prime once the next one
+        has started.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same results, for a given Symbolica version. Each result
+        is probabilistic, as for `reconstruct`.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the list of values at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the list of values at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = RationalPolynomial.reconstruct_multiple(black_box, [x, y], batch=True, n_cores=8)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, RationalPolynomial
+        >>> x, y = S('x', 'y')
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     den = (x * y - 7) % prime
+        ...     if den == 0:
+        ...         return [x + y, None]  # a pole of the second function only
+        ...     return [x + y, (x * x + pow(3, -1, prime) * y) * pow(den, -1, prime)]
+        >>> f, g = RationalPolynomial.reconstruct_multiple(black_box, [x, y])
+        >>> f == E('x+y').to_rational_polynomial([x, y])
+        True
+        >>> g == E('(x^2+y/3)/(x*y-7)').to_rational_polynomial([x, y])
+        True
+        >>> [f, g], stats = RationalPolynomial.reconstruct_multiple(
+        ...     black_box, [x, y], output_denominator_hints={1: [E('x*y-7')]},
+        ...     return_stats=True)
+        >>> stats['probes'] < sum(s['probes'] for s in stats['output_stats'])
+        True
+
+        Functions of rational inputs, here the inverse of a matrix whose entries are
+        rational functions. The entries are reduced modulo each prime once; a pole of
+        an entry gives no values, and a prime that divides a denominator of their
+        coefficients is unusable:
+
+        >>> from functools import lru_cache
+        >>> from symbolica import UnusablePrime
+        >>> entries = [E(e).to_rational_polynomial([x, y]) for e in ['x/(y+1)', '1', 'y', 'x^2/3']]
+        >>> @lru_cache(maxsize=1)
+        ... def entries_mod(prime):
+        ...     try:
+        ...         return [e.to_finite_field(prime) for e in entries]
+        ...     except ZeroDivisionError:
+        ...         return None
+        >>> def inverse(prime, point):
+        ...     m = entries_mod(prime)
+        ...     if m is None:
+        ...         raise UnusablePrime
+        ...     try:
+        ...         a, b, c, d = (e.evaluate(point) for e in m)
+        ...     except ZeroDivisionError:
+        ...         return None
+        ...     det = (a * d - b * c) % prime
+        ...     if det == 0:
+        ...         return None
+        ...     inv = pow(det, -1, prime)
+        ...     return [d * inv, -b * inv, -c * inv, a * inv]
+        >>> m = RationalPolynomial.reconstruct_multiple(inverse, [x, y])
+        >>> m[1] == E('-1/(x^3/(3*y+3)-y)').to_rational_polynomial([x, y])
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]]
+            Evaluates every function modulo a prime at a point, or with
+            `batch=True` at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the functions, as for `Expression.to_polynomial(vars=...)`.
+        method, seed, verification_points, initial_degree_bound, max_degree, bma_degree_bounds, degree_race, degree_race_limit
+            As for `reconstruct`; they apply to every function.
+        max_probes: int | None
+            The largest number of points that each function uses, over all primes
+            (default: no limit). A point counts for every function that uses it.
+        max_attempts: int | None
+            The largest number of attempts of each function per prime image
+            (default: no limit).
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        verify_on_image_primes: bool
+            By default (True), check waiting candidates at the next image prime
+            needed by another function if it exceeds 2^61. Each check still uses
+            a fresh prime for that candidate. Set to False to use only dedicated
+            verification primes.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes of the whole call, verification primes
+            included (default: no limit). At least 2.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none), as for
+            `reconstruct`.
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None
+            Known or suspected factors of the denominators of all functions, as for
+            `reconstruct` (default: no hints).
+        output_denominator_hints: dict[int, Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]]] | None
+            Known or suspected factors of the denominators of single functions,
+            keyed by the index of the function in the lists of the black box, in
+            the form of `denominator_hints` (default: no hints). Each function is
+            reconstructed with `denominator_hints` and its own hints. The degree
+            bounds, which decide the points, are raised for all functions by the
+            hints of the function that raises them most, so that functions with and
+            without hints share their points.
+        shared_denominator_groups: Sequence[Sequence[int]] | None
+            Try a common denominator for each group of zero-based output indices,
+            for example `[[0, 2, 5], [1, 3]]`. No degrees or factors are required.
+            This can save samples for univariate outputs of similar degrees when
+            many denominator factors coincide. It runs alongside balanced Zippel
+            without denominator hints. The default is no groups. The last group
+            containing an index takes precedence. An absent index prevents joint
+            interpolation for that group.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            The number of functions that are reconstructed at once (default: 1),
+            capped by the threads that the license allows. Above 1, it needs
+            `batch=True`: a batch then holds the points of all functions that are
+            being reconstructed, so the batches are larger. With
+            `lookahead="speculative"`, it also sets how far ahead each function
+            reads. For a black box that raises no exception (see above), it never
+            changes the results.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            points that the functions wait for, one per function that is being
+            reconstructed; "certain" also for the points that they will ask for
+            unless an attempt fails, which makes the batches larger at the cost of a
+            few points that are evaluated but not used (`unused_probes`);
+            "speculative" also for points that they may ask for, which the black box
+            may leave out (see above), at the cost of more unused points. For a
+            black box that raises no exception (see above), it never changes the
+            results. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field after each
+            function, or with `n_cores` above 1 once all functions have finished.
+            `info` is a dict with the work of the call so far, keyed as with
+            `return_stats` (without `output_stats`), and with the keys `prime` (the
+            prime of the step, or None), `finished` (a list of `(index, result)`
+            pairs of the functions that have finished since the previous call, with
+            the entry that the returned list will have for each), `done` (the
+            number of functions that have finished) and `outputs` (the number of
+            functions, or None before the black box has returned a list). So the
+            results can be used before the other functions have finished. A truthy
+            return value stops the reconstruction: the functions that have finished
+            keep their results, and the others get a ReconstructionError. An
+            exception raised by `progress` stops it as well, and is re-raised
+            unchanged. A `progress` that returns a falsy value changes neither the
+            results nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, values)` tuple or list,
+            with the point and the values as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the results. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            stops the call at the first call of `progress`, after one prime, if the
+            record is one of another call: the second test catches a record without
+            an entry at the first prime. It holds for a non-empty record of a call
+            with the same settings, apart from the limits and `progress`, and not
+            with `lookahead="speculative"` and `n_cores` above 1. The values are
+            reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, two entries at the same point with
+            different values, and lists of values of different lengths or of none
+            raise ValueError. To record, wrap the black box, here in a file of JSON
+            lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call and of each function (default:
+            False).
+
+        Returns
+        -------
+        list[RationalPolynomial | ReconstructionError] | tuple[list[RationalPolynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]
+            A list with an entry per function, in the order of the lists of the
+            black box: the function, as `reconstruct` returns it, or the
+            ReconstructionError of its failure.
+            With `return_stats=True`, a tuple of the list and a dict with the work
+            of the call, keyed as for `reconstruct`, in which `probes` counts the
+            points at which the black box was evaluated, and with the key
+            `output_stats`: a list with a dict per function, of the same form,
+            with its work in this call. Its `probes` are the points that
+            the function used, whichever function asked for them first.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables or a denominator hint are invalid, the
+            method is unknown or does not support the field, an output hint names a
+            function that the black box does not return, or the black box returns
+            lists of different lengths.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If interrupted, if `max_time` is exceeded or if the black box never returns a list of
+            values; the error is then that of the first function.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than a list
+            of ints or None, or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_multiple(
+        _cls,
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]],
+        variables: Sequence[Expression],
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        verification_primes: int = 1,
+        max_bad_primes: int = 0,
+        max_primes: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None = None,
+        output_denominator_hints: dict[int, Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]]] | None = None,
+        shared_denominator_groups: Sequence[Sequence[int]] | None = None,
+        verify_on_image_primes: bool = True,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[True],
+    ) -> tuple[list[RationalPolynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]:
+        """
+        Reconstruct several rational functions with rational coefficients from their
+        values modulo primes, given by one black box that evaluates them all.
+
+        `black_box(prime, point)` returns a list with the value of each function
+        modulo `prime` at `point`, each an int or None as for `reconstruct`, or None
+        where no function has a value. The first list sets the number of functions,
+        and every later list must have the same length. Where the black box cannot
+        evaluate the functions modulo `prime` at all, it raises `UnusablePrime`, and
+        the reconstruction moves on to another prime.
+
+        The black box is evaluated once at each point shared by several functions.
+        Changing the set or order of functions can change the points used and the
+        cost per function. If a function fails, its entry in the result is a
+        ReconstructionError and the other functions continue.
+        Over the rationals, the functions also share the primes: the black box is
+        called for one prime at a time, and never again for a prime once the next one
+        has started.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same results, for a given Symbolica version. Each result
+        is probabilistic, as for `reconstruct`.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the list of values at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the list of values at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = RationalPolynomial.reconstruct_multiple(black_box, [x, y], batch=True, n_cores=8)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, RationalPolynomial
+        >>> x, y = S('x', 'y')
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     den = (x * y - 7) % prime
+        ...     if den == 0:
+        ...         return [x + y, None]  # a pole of the second function only
+        ...     return [x + y, (x * x + pow(3, -1, prime) * y) * pow(den, -1, prime)]
+        >>> f, g = RationalPolynomial.reconstruct_multiple(black_box, [x, y])
+        >>> f == E('x+y').to_rational_polynomial([x, y])
+        True
+        >>> g == E('(x^2+y/3)/(x*y-7)').to_rational_polynomial([x, y])
+        True
+        >>> [f, g], stats = RationalPolynomial.reconstruct_multiple(
+        ...     black_box, [x, y], output_denominator_hints={1: [E('x*y-7')]},
+        ...     return_stats=True)
+        >>> stats['probes'] < sum(s['probes'] for s in stats['output_stats'])
+        True
+
+        Functions of rational inputs, here the inverse of a matrix whose entries are
+        rational functions. The entries are reduced modulo each prime once; a pole of
+        an entry gives no values, and a prime that divides a denominator of their
+        coefficients is unusable:
+
+        >>> from functools import lru_cache
+        >>> from symbolica import UnusablePrime
+        >>> entries = [E(e).to_rational_polynomial([x, y]) for e in ['x/(y+1)', '1', 'y', 'x^2/3']]
+        >>> @lru_cache(maxsize=1)
+        ... def entries_mod(prime):
+        ...     try:
+        ...         return [e.to_finite_field(prime) for e in entries]
+        ...     except ZeroDivisionError:
+        ...         return None
+        >>> def inverse(prime, point):
+        ...     m = entries_mod(prime)
+        ...     if m is None:
+        ...         raise UnusablePrime
+        ...     try:
+        ...         a, b, c, d = (e.evaluate(point) for e in m)
+        ...     except ZeroDivisionError:
+        ...         return None
+        ...     det = (a * d - b * c) % prime
+        ...     if det == 0:
+        ...         return None
+        ...     inv = pow(det, -1, prime)
+        ...     return [d * inv, -b * inv, -c * inv, a * inv]
+        >>> m = RationalPolynomial.reconstruct_multiple(inverse, [x, y])
+        >>> m[1] == E('-1/(x^3/(3*y+3)-y)').to_rational_polynomial([x, y])
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]]
+            Evaluates every function modulo a prime at a point, or with
+            `batch=True` at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the functions, as for `Expression.to_polynomial(vars=...)`.
+        method, seed, verification_points, initial_degree_bound, max_degree, bma_degree_bounds, degree_race, degree_race_limit
+            As for `reconstruct`; they apply to every function.
+        max_probes: int | None
+            The largest number of points that each function uses, over all primes
+            (default: no limit). A point counts for every function that uses it.
+        max_attempts: int | None
+            The largest number of attempts of each function per prime image
+            (default: no limit).
+        verification_primes: int
+            The number of distinct fresh primes at which the same candidate must
+            agree before acceptance (default 1). Must be positive. Each prime counts
+            towards `max_primes`.
+        verify_on_image_primes: bool
+            By default (True), check waiting candidates at the next image prime
+            needed by another function if it exceeds 2^61. Each check still uses
+            a fresh prime for that candidate. Set to False to use only dedicated
+            verification primes.
+        max_bad_primes: int
+            Allow this many inconsistent images per output (default 0, disabled).
+            Recovery costs extra arithmetic. Only fresh checks confirm a recovery.
+            If a verified candidate exceeds the limit, the error kind is
+            "bad_prime_limit". Stats list the offending primes in `inconsistent_primes`.
+            Use `max_primes` to bound attempts when recovery is impossible.
+        max_primes: int | None
+            The largest number of primes of the whole call, verification primes
+            included (default: no limit). At least 2.
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none), as for
+            `reconstruct`.
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None
+            Known or suspected factors of the denominators of all functions, as for
+            `reconstruct` (default: no hints).
+        output_denominator_hints: dict[int, Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]]] | None
+            Known or suspected factors of the denominators of single functions,
+            keyed by the index of the function in the lists of the black box, in
+            the form of `denominator_hints` (default: no hints). Each function is
+            reconstructed with `denominator_hints` and its own hints. The degree
+            bounds, which decide the points, are raised for all functions by the
+            hints of the function that raises them most, so that functions with and
+            without hints share their points.
+        shared_denominator_groups: Sequence[Sequence[int]] | None
+            Try a common denominator for each group of zero-based output indices,
+            for example `[[0, 2, 5], [1, 3]]`. No degrees or factors are required.
+            This can save samples for univariate outputs of similar degrees when
+            many denominator factors coincide. It runs alongside balanced Zippel
+            without denominator hints. The default is no groups. The last group
+            containing an index takes precedence. An absent index prevents joint
+            interpolation for that group.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            The number of functions that are reconstructed at once (default: 1),
+            capped by the threads that the license allows. Above 1, it needs
+            `batch=True`: a batch then holds the points of all functions that are
+            being reconstructed, so the batches are larger. With
+            `lookahead="speculative"`, it also sets how far ahead each function
+            reads. For a black box that raises no exception (see above), it never
+            changes the results.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            points that the functions wait for, one per function that is being
+            reconstructed; "certain" also for the points that they will ask for
+            unless an attempt fails, which makes the batches larger at the cost of a
+            few points that are evaluated but not used (`unused_probes`);
+            "speculative" also for points that they may ask for, which the black box
+            may leave out (see above), at the cost of more unused points. For a
+            black box that raises no exception (see above), it never changes the
+            results. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field after each
+            function, or with `n_cores` above 1 once all functions have finished.
+            `info` is a dict with the work of the call so far, keyed as with
+            `return_stats` (without `output_stats`), and with the keys `prime` (the
+            prime of the step, or None), `finished` (a list of `(index, result)`
+            pairs of the functions that have finished since the previous call, with
+            the entry that the returned list will have for each), `done` (the
+            number of functions that have finished) and `outputs` (the number of
+            functions, or None before the black box has returned a list). So the
+            results can be used before the other functions have finished. A truthy
+            return value stops the reconstruction: the functions that have finished
+            keep their results, and the others get a ReconstructionError. An
+            exception raised by `progress` stops it as well, and is re-raised
+            unchanged. A `progress` that returns a falsy value changes neither the
+            results nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, values)` tuple or list,
+            with the point and the values as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the results. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            stops the call at the first call of `progress`, after one prime, if the
+            record is one of another call: the second test catches a record without
+            an entry at the first prime. It holds for a non-empty record of a call
+            with the same settings, apart from the limits and `progress`, and not
+            with `lookahead="speculative"` and `n_cores` above 1. The values are
+            reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, two entries at the same point with
+            different values, and lists of values of different lengths or of none
+            raise ValueError. To record, wrap the black box, here in a file of JSON
+            lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call and of each function (default:
+            False).
+
+        Returns
+        -------
+        list[RationalPolynomial | ReconstructionError] | tuple[list[RationalPolynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]
+            A list with an entry per function, in the order of the lists of the
+            black box: the function, as `reconstruct` returns it, or the
+            ReconstructionError of its failure.
+            With `return_stats=True`, a tuple of the list and a dict with the work
+            of the call, keyed as for `reconstruct`, in which `probes` counts the
+            points at which the black box was evaluated, and with the key
+            `output_stats`: a list with a dict per function, of the same form,
+            with its work in this call. Its `probes` are the points that
+            the function used, whichever function asked for them first.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables or a denominator hint are invalid, the
+            method is unknown or does not support the field, an output hint names a
+            function that the black box does not return, or the black box returns
+            lists of different lengths.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If interrupted, if `max_time` is exceeded or if the black box never returns a list of
+            values; the error is then that of the first function.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than a list
+            of ints or None, or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
 class FiniteFieldRationalPolynomial:
     """A Symbolica rational polynomial."""
 
@@ -10598,6 +16978,13 @@ class FiniteFieldRationalPolynomial:
             The numerator polynomial.
         den: FiniteFieldPolynomial
             The denominator polynomial.
+
+        Raises
+        ------
+        ValueError
+            If `num` and `den` have different moduli.
+        ZeroDivisionError
+            If `den` is zero.
         """
 
     @classmethod
@@ -10632,7 +17019,10 @@ class FiniteFieldRationalPolynomial:
         Raises
         ------
         ValueError
-            If the input is not a valid Symbolica rational polynomial.
+            If the input is not a valid Symbolica rational polynomial, or if `prime`
+            is not an odd prime.
+        ZeroDivisionError
+            If a denominator in the input vanishes modulo `prime`.
         """
 
     def __eq__(self, rhs: object) -> bool:
@@ -10660,6 +17050,11 @@ class FiniteFieldRationalPolynomial:
         Copy the rational polynomial.
         """
 
+    def __deepcopy__(self, memo: Any) -> FiniteFieldRationalPolynomial:
+        """
+        Deep copy this object.
+        """
+
     def __str__(self) -> str:
         """
         Print the rational polynomial in a human-readable format.
@@ -10675,8 +17070,92 @@ class FiniteFieldRationalPolynomial:
         Convert the rational polynomial into an HTML representation.
         """
 
-    def mathml_viewer(self, page_size: int = 25) -> MathMLViewer:
-        """Create a native pager without importing notebook or widget packages."""
+    def formatted(
+        self,
+        max_terms: int | None = None,
+        mode: PrintMode = PrintMode.Symbolica,
+        max_line_length: int | None = 80,
+        indentation: int = 4,
+        fill_indented_lines: bool = True,
+        terms_on_new_line: bool = False,
+        color_top_level_sum: bool = True,
+        color_builtin_symbols: bool = True,
+        bracket_level_colors: Sequence[int] | None = None,
+        print_ring: bool = True,
+        symmetric_representation_for_finite_field: bool = False,
+        explicit_rational_polynomial: bool = False,
+        number_thousands_separator: str | None = None,
+        multiplication_operator: str | None = None,
+        double_star_for_exponentiation: bool = False,
+        function_brackets: tuple[str, str] = ("(", ")"),
+        num_exp_as_superscript: bool = True,
+        precision: int | None = None,
+        show_namespaces: bool = False,
+        hide_namespace: str | None = None,
+        include_attributes: bool = False,
+        custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None = None,
+        *,
+        mathml: bool = True,
+        page_size: int | None = None,
+        font_size: float | None = None,
+    ) -> FormattedOutput:
+        """
+        Convert the rational polynomial into a rich display object, with tunable settings.
+        Native MathML is used by default; mathml=False restores highlighted text.
+        page_size (1–500) sets the initial preview and popup page size; None
+        shows 25 terms. font_size sets the MathML font size in CSS pixels
+        (1–1000); None uses set_mathml_font_size, or 21 pixels. Use
+        .mathml_viewer() on the result for a pager without notebook packages.
+        str(...) continues to return plain text.
+
+        Parameters
+        ----------
+        max_terms: int | None
+            The maximum number of terms to print before truncating the output.
+        mode: PrintMode
+            The mode that controls how the input is interpreted or formatted.
+        max_line_length: int | None
+            The preferred maximum line length before wrapping.
+        indentation: int
+            The number of spaces used for wrapped lines.
+        fill_indented_lines: bool
+            Whether wrapped lines should be padded to the configured indentation.
+        terms_on_new_line: bool
+            Whether wrapped output should place terms on separate lines.
+        color_top_level_sum: bool
+            Whether top-level sums should be colorized.
+        color_builtin_symbols: bool
+            Whether built-in symbols should be colorized.
+        bracket_level_colors: Sequence[int] | None
+            The colors assigned to successive nested bracket levels.
+        print_ring: bool
+            Whether the coefficient ring should be included in the printed output.
+        symmetric_representation_for_finite_field: bool
+            Whether finite-field elements should be printed using symmetric representatives.
+        explicit_rational_polynomial: bool
+            Whether rational polynomials should be printed explicitly as numerator and denominator.
+        number_thousands_separator: str | None
+            The separator inserted between groups of digits in printed integers.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
+        double_star_for_exponentiation: bool
+            Whether exponentiation should be printed as `**` instead of `^`.
+        function_brackets: tuple[str, str]
+            The opening and closing brackets used when printing function arguments.
+        num_exp_as_superscript: bool
+            Whether small integer exponents should be printed as superscripts.
+        precision: int | None
+            The decimal precision used when printing numeric coefficients.
+        show_namespaces: bool
+            Whether namespaces should be included in the formatted output.
+        hide_namespace: str | None
+            A namespace prefix to omit from printed symbol names.
+        include_attributes: bool
+            Whether symbol attributes should be included in the printed output.
+        custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None
+            Custom print data passed through to custom print callbacks.
+        """
+
     def _repr_mimebundle_(self, include: list[str] | None = None, exclude: list[str] | None = None) -> Any:
         """Prefer the shared MathML pager in notebooks."""
     def _display_(self) -> Any:
@@ -10699,6 +17178,16 @@ class FiniteFieldRationalPolynomial:
     def get_variables(self) -> Sequence[Expression]:
         """
         Get the list of variables in the internal ordering of the polynomial.
+        """
+
+    def numerator(self) -> FiniteFieldPolynomial:
+        """
+        Get the numerator.
+        """
+
+    def denominator(self) -> FiniteFieldPolynomial:
+        """
+        Get the denominator.
         """
 
     def __add__(
@@ -10747,6 +17236,11 @@ class FiniteFieldRationalPolynomial:
         ----------
         rhs: FiniteFieldRationalPolynomial
             The right-hand-side operand.
+
+        Raises
+        ------
+        ZeroDivisionError
+            If `rhs` is zero.
         """
 
     def __neg__(self) -> FiniteFieldRationalPolynomial:
@@ -10769,7 +17263,38 @@ class FiniteFieldRationalPolynomial:
         Get the modulus of the finite field.
         """
 
-    def derivative(self, x: Expression) -> RationalPolynomial:
+    def evaluate(self, values: Sequence[int]) -> int:
+        """
+        Evaluate the rational polynomial at point `values`.
+
+        Examples
+        --------
+
+        >>> from symbolica import *
+        >>> f = E('(x*y+2*x+x^2)/(x-y)').to_rational_polynomial().to_finite_field(5)
+        >>> f.evaluate([2, 4])
+
+        Yields `2`.
+
+        Parameters
+        ----------
+        values: Sequence[int]
+            The input value.
+
+        Raises
+        ------
+        ZeroDivisionError
+            If the denominator vanishes at `values`.
+        """
+
+    def to_expression(self) -> Expression:
+        """
+        Convert the rational polynomial to an expression.
+
+        The coefficients are written in the symmetric representation.
+        """
+
+    def derivative(self, x: Expression) -> FiniteFieldRationalPolynomial:
         """
         Take a derivative in `x`.
 
@@ -10809,8 +17334,1374 @@ class FiniteFieldRationalPolynomial:
             The variable with respect to which to perform the partial-fraction decomposition.
         """
 
+    @overload
+    @classmethod
+    def reconstruct(
+        _cls,
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]],
+        variables: Sequence[Expression],
+        prime: int,
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[False] = False,
+    ) -> FiniteFieldRationalPolynomial:
+        """
+        Reconstruct a rational function over the finite field of `prime` from its
+        values, given by a black box.
+
+        No degrees or monomials need to be known: they are found adaptively, and the
+        cost, counted in black-box calls (probes), grows with the number of terms and
+        the degrees of the result.
+
+        `black_box(prime, point)` returns the value of the unknown function `f`
+        modulo `prime` at `point`, a list of ints in `[0, prime)` with one coordinate
+        per entry of `variables`, in the same order. It is only called with the
+        `prime` of this call, and each distinct point is requested at most once. It
+        returns an int (any int: it is reduced modulo `prime`, negative values are
+        allowed) or None where `f` has no value, for example at a pole; such points
+        are skipped, so they must be the exception. A black box that cannot evaluate
+        `f` modulo `prime` at all raises `UnusablePrime`, which over a finite field
+        raises ReconstructionError, since there is no other prime.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same result, for a given Symbolica version. The result is
+        probabilistic: a candidate is accepted only after it agrees with the black box
+        at `verification_points` fresh random points. A wrong candidate passes one
+        check with probability at most `d / (prime - 1)`, with `d` about the total
+        degree of the result. Prefer a prime of 61 bits or more, or raise
+        `verification_points` for a small prime.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the value at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the value at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = FiniteFieldRationalPolynomial.reconstruct(black_box, [x, y], p, batch=True)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, FiniteFieldRationalPolynomial
+        >>> x, y = S('x', 'y')
+        >>> p = 2305843009213693951  # 2^61 - 1
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     den = (x + y + 4 * x * y) % prime
+        ...     return None if den == 0 else (3 * x + 7 * y) * pow(den, -1, prime)
+        >>> f = FiniteFieldRationalPolynomial.reconstruct(black_box, [x, y], p)
+        >>> f == E('(3*x+7*y)/(x+y+4*x*y)').to_rational_polynomial([x, y]).to_finite_field(p)
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]]
+            Evaluates the function modulo a prime at a point, or with `batch=True`
+            at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the function, as for `Expression.to_polynomial(vars=...)`.
+            Their order affects the cost, not the result.
+        prime: int
+            The odd prime of the finite field. The degree bound cannot exceed about
+            `prime / 8`.
+        method: str
+            The method of each prime image (default: "automatic"). "automatic"
+            probes a few univariate slices in each attempt and selects
+            "balanced_zippel", "balanced_zippel_separated" or "cuyt_lee_pruned".
+            The others: "balanced_zippel" for sparse functions with high degrees in
+            single variables; "balanced_zippel_separated" when the denominator is a
+            polynomial in the last variable times one in the others; "cuyt_lee" and
+            "cuyt_lee_pruned" for a low total degree; "hu_monagan" for sparse rational
+            functions with high degrees in all but the last variable; and
+            "polynomial_bma", only with denominator hints that contain the whole
+            denominator.
+            "hu_monagan" and "polynomial_bma" need a prime whose `p - 1` is
+            smooth; with another prime they raise ValueError.
+        seed: int | None
+            The seed of the random sample points, between 0 and 2^64 - 1 (default:
+            a fixed constant).
+        verification_points: int
+            The number of fresh random points at which a candidate must agree with
+            the black box (default: 3), between 1 and 65536. More points make a
+            wrong result less likely, at the cost of more probes.
+        initial_degree_bound: int | None
+            The starting degree bound of the adaptive degree search (default: 128).
+            It is doubled after four failed attempts, and at once when a univariate
+            slice exceeds it. A bound close to the actual degree saves work.
+        max_degree: int | None
+            A hard cap on the degree bound (default: none, only the limits of the
+            field and of the 16-bit exponents).
+        bma_degree_bounds: Sequence[int] | None
+            The degree of each variable in the Kronecker box of "polynomial_bma" and
+            "hu_monagan", one entry per variable (default: none, the adaptive degree
+            bound). Ignored by the other methods.
+        max_probes: int | None
+            The largest number of black-box calls (default: no
+            limit).
+        max_attempts: int | None
+            The largest number of attempts (default: no limit).
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is
+            checked between black-box calls and between the steps of the
+            reconstruction, so a long step can overrun it.
+        degree_race: bool
+            On each univariate slice, try unequal numerator and denominator
+            degrees alongside standard interpolation using the same samples
+            (default: True). The first method to pass its checks wins. This
+            extra arithmetic can save probes when the degrees differ greatly.
+        degree_race_limit: int | None
+            Cap the smaller of the two degrees tried by the race (default:
+            None, no extra cap). For example, 5 allows degrees (100, 5) and
+            (5, 100). Zero tries only polynomials and their reciprocals.
+            Standard interpolation still runs up to `max_degree`. Ignored
+            when `degree_race=False`. A smaller cap can save time when probes
+            are cheap or the two degrees are nearly equal.
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None
+            Known or suspected factors of the denominator, each a polynomial or a
+            `(polynomial, power)` tuple; a bare factor has power 1 (default: no
+            hints). The reconstruction interpolates the function times the hints
+            and divides them out again, so the result does not change. Hints save
+            probes when they remove much of the degree of the denominator. They may
+            be partial, composite, scaled by a constant, or wrong: a wrong hint only
+            costs probes. Their variables must be among `variables`.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            Above 1, it needs `batch=True` (default: 1). One function is
+            reconstructed on one lane, so a batch already holds every point that can
+            be evaluated at that moment, since the next batch depends on its values:
+            evaluating the points of a batch in parallel is the job of the black
+            box, for example with a process pool or vectorised code. With
+            `lookahead="speculative"`, `n_cores` sets how far ahead the
+            reconstruction reads, and so how many optional points a batch can hold:
+            set it to the number of points that the black box evaluates at once.
+            With "none" or "certain" it has no effect here.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            point that the reconstruction waits for, so that the batches are the
+            points of `batch=False`, in the same order; "certain" also for the points
+            that it will ask for unless an attempt fails, which makes the batches
+            larger at the cost of a few points that are evaluated but not used
+            (`unused_probes`); "speculative" also for points that it may ask for,
+            which the black box may leave out (see above), at the cost of more
+            unused points. For a black box that raises no exception (see above), it
+            never changes the result. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field once the
+            function has finished. `info` is a dict with the work of the call so
+            far, keyed as with `return_stats`, and with the keys `prime` (the prime
+            of the step, or None), `finished` (a list of `(index, result)` pairs of
+            the functions that have finished since the previous call, here
+            `(0, result)` once the function has finished, with the
+            ReconstructionError of a failure, not raised), `done` (the number of
+            functions that have finished) and `outputs` (the number of functions).
+            A truthy return value stops the reconstruction, which then raises
+            ReconstructionError unless the function has finished. An exception
+            raised by `progress` stops it as well, and is re-raised unchanged. A
+            `progress` that returns a falsy value changes neither the result nor
+            the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, value)` tuple or list,
+            with the point and the value as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the result. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            rejects a record of another call at the first call of `progress`,
+            after one prime, with a ReconstructionError of `kind` "stopped": the
+            second test catches a record without an entry at the first prime. It
+            holds for a non-empty record of a call with the same settings, apart
+            from the limits and `progress`, and not with `lookahead="speculative"`
+            and `n_cores` above 1. The values are reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, and two entries at the same point
+            with different values raise ValueError. To record, wrap the black box,
+            here in a file of JSON lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call (default: False).
+
+        Returns
+        -------
+        FiniteFieldRationalPolynomial | tuple[FiniteFieldRationalPolynomial, dict[str, int | list[int] | list[str]]]
+            The function in lowest terms, with a monic denominator.
+            With `return_stats=True`, a tuple of the result and a dict with the
+            work of the call, keyed by the fields of the Rust `ReconstructionStats`:
+            `probes` (the points at which the black box was evaluated, including
+            those that gave None), `poles`, `attempts`, `primes`, `used_primes` (the
+            primes at which the black box was called, in order), `unusable_primes`
+            (those at which it raised UnusablePrime), `batches` (the calls of a batch
+            black box), `unused_probes` (points of batches that no attempt used),
+            `replayed_probes` and `unused_replay_samples` (see `replay`),
+            `selected_methods` (a list of method names) and more counters.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables, a denominator hint or the prime are
+            invalid, or the method is unknown or does not support the field.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the reconstruction fails: no candidate verifies up to the largest
+            degree bound, the black box gives no values,
+            the black box raises UnusablePrime, or a limit of the settings is reached.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than an int
+            or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct(
+        _cls,
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]],
+        variables: Sequence[Expression],
+        prime: int,
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[True],
+    ) -> tuple[FiniteFieldRationalPolynomial, dict[str, int | list[int] | list[str]]]:
+        """
+        Reconstruct a rational function over the finite field of `prime` from its
+        values, given by a black box.
+
+        No degrees or monomials need to be known: they are found adaptively, and the
+        cost, counted in black-box calls (probes), grows with the number of terms and
+        the degrees of the result.
+
+        `black_box(prime, point)` returns the value of the unknown function `f`
+        modulo `prime` at `point`, a list of ints in `[0, prime)` with one coordinate
+        per entry of `variables`, in the same order. It is only called with the
+        `prime` of this call, and each distinct point is requested at most once. It
+        returns an int (any int: it is reduced modulo `prime`, negative values are
+        allowed) or None where `f` has no value, for example at a pole; such points
+        are skipped, so they must be the exception. A black box that cannot evaluate
+        `f` modulo `prime` at all raises `UnusablePrime`, which over a finite field
+        raises ReconstructionError, since there is no other prime.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same result, for a given Symbolica version. The result is
+        probabilistic: a candidate is accepted only after it agrees with the black box
+        at `verification_points` fresh random points. A wrong candidate passes one
+        check with probability at most `d / (prime - 1)`, with `d` about the total
+        degree of the result. Prefer a prime of 61 bits or more, or raise
+        `verification_points` for a small prime.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the value at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the value at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = FiniteFieldRationalPolynomial.reconstruct(black_box, [x, y], p, batch=True)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, FiniteFieldRationalPolynomial
+        >>> x, y = S('x', 'y')
+        >>> p = 2305843009213693951  # 2^61 - 1
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     den = (x + y + 4 * x * y) % prime
+        ...     return None if den == 0 else (3 * x + 7 * y) * pow(den, -1, prime)
+        >>> f = FiniteFieldRationalPolynomial.reconstruct(black_box, [x, y], p)
+        >>> f == E('(3*x+7*y)/(x+y+4*x*y)').to_rational_polynomial([x, y]).to_finite_field(p)
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], int | None] | Callable[[int, list[list[int]]], Sequence[int | None]] | Callable[[int, list[list[int]], int], Sequence[int | None]]
+            Evaluates the function modulo a prime at a point, or with `batch=True`
+            at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the function, as for `Expression.to_polynomial(vars=...)`.
+            Their order affects the cost, not the result.
+        prime: int
+            The odd prime of the finite field. The degree bound cannot exceed about
+            `prime / 8`.
+        method: str
+            The method of each prime image (default: "automatic"). "automatic"
+            probes a few univariate slices in each attempt and selects
+            "balanced_zippel", "balanced_zippel_separated" or "cuyt_lee_pruned".
+            The others: "balanced_zippel" for sparse functions with high degrees in
+            single variables; "balanced_zippel_separated" when the denominator is a
+            polynomial in the last variable times one in the others; "cuyt_lee" and
+            "cuyt_lee_pruned" for a low total degree; "hu_monagan" for sparse rational
+            functions with high degrees in all but the last variable; and
+            "polynomial_bma", only with denominator hints that contain the whole
+            denominator.
+            "hu_monagan" and "polynomial_bma" need a prime whose `p - 1` is
+            smooth; with another prime they raise ValueError.
+        seed: int | None
+            The seed of the random sample points, between 0 and 2^64 - 1 (default:
+            a fixed constant).
+        verification_points: int
+            The number of fresh random points at which a candidate must agree with
+            the black box (default: 3), between 1 and 65536. More points make a
+            wrong result less likely, at the cost of more probes.
+        initial_degree_bound: int | None
+            The starting degree bound of the adaptive degree search (default: 128).
+            It is doubled after four failed attempts, and at once when a univariate
+            slice exceeds it. A bound close to the actual degree saves work.
+        max_degree: int | None
+            A hard cap on the degree bound (default: none, only the limits of the
+            field and of the 16-bit exponents).
+        bma_degree_bounds: Sequence[int] | None
+            The degree of each variable in the Kronecker box of "polynomial_bma" and
+            "hu_monagan", one entry per variable (default: none, the adaptive degree
+            bound). Ignored by the other methods.
+        max_probes: int | None
+            The largest number of black-box calls (default: no
+            limit).
+        max_attempts: int | None
+            The largest number of attempts (default: no limit).
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none). It is
+            checked between black-box calls and between the steps of the
+            reconstruction, so a long step can overrun it.
+        degree_race: bool
+            On each univariate slice, try unequal numerator and denominator
+            degrees alongside standard interpolation using the same samples
+            (default: True). The first method to pass its checks wins. This
+            extra arithmetic can save probes when the degrees differ greatly.
+        degree_race_limit: int | None
+            Cap the smaller of the two degrees tried by the race (default:
+            None, no extra cap). For example, 5 allows degrees (100, 5) and
+            (5, 100). Zero tries only polynomials and their reciprocals.
+            Standard interpolation still runs up to `max_degree`. Ignored
+            when `degree_race=False`. A smaller cap can save time when probes
+            are cheap or the two degrees are nearly equal.
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None
+            Known or suspected factors of the denominator, each a polynomial or a
+            `(polynomial, power)` tuple; a bare factor has power 1 (default: no
+            hints). The reconstruction interpolates the function times the hints
+            and divides them out again, so the result does not change. Hints save
+            probes when they remove much of the degree of the denominator. They may
+            be partial, composite, scaled by a constant, or wrong: a wrong hint only
+            costs probes. Their variables must be among `variables`.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            Above 1, it needs `batch=True` (default: 1). One function is
+            reconstructed on one lane, so a batch already holds every point that can
+            be evaluated at that moment, since the next batch depends on its values:
+            evaluating the points of a batch in parallel is the job of the black
+            box, for example with a process pool or vectorised code. With
+            `lookahead="speculative"`, `n_cores` sets how far ahead the
+            reconstruction reads, and so how many optional points a batch can hold:
+            set it to the number of points that the black box evaluates at once.
+            With "none" or "certain" it has no effect here.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            point that the reconstruction waits for, so that the batches are the
+            points of `batch=False`, in the same order; "certain" also for the points
+            that it will ask for unless an attempt fails, which makes the batches
+            larger at the cost of a few points that are evaluated but not used
+            (`unused_probes`); "speculative" also for points that it may ask for,
+            which the black box may leave out (see above), at the cost of more
+            unused points. For a black box that raises no exception (see above), it
+            never changes the result. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field once the
+            function has finished. `info` is a dict with the work of the call so
+            far, keyed as with `return_stats`, and with the keys `prime` (the prime
+            of the step, or None), `finished` (a list of `(index, result)` pairs of
+            the functions that have finished since the previous call, here
+            `(0, result)` once the function has finished, with the
+            ReconstructionError of a failure, not raised), `done` (the number of
+            functions that have finished) and `outputs` (the number of functions).
+            A truthy return value stops the reconstruction, which then raises
+            ReconstructionError unless the function has finished. An exception
+            raised by `progress` stops it as well, and is re-raised unchanged. A
+            `progress` that returns a falsy value changes neither the result nor
+            the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, value)` tuple or list,
+            with the point and the value as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the result. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            rejects a record of another call at the first call of `progress`,
+            after one prime, with a ReconstructionError of `kind` "stopped": the
+            second test catches a record without an entry at the first prime. It
+            holds for a non-empty record of a call with the same settings, apart
+            from the limits and `progress`, and not with `lookahead="speculative"`
+            and `n_cores` above 1. The values are reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, and two entries at the same point
+            with different values raise ValueError. To record, wrap the black box,
+            here in a file of JSON lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call (default: False).
+
+        Returns
+        -------
+        FiniteFieldRationalPolynomial | tuple[FiniteFieldRationalPolynomial, dict[str, int | list[int] | list[str]]]
+            The function in lowest terms, with a monic denominator.
+            With `return_stats=True`, a tuple of the result and a dict with the
+            work of the call, keyed by the fields of the Rust `ReconstructionStats`:
+            `probes` (the points at which the black box was evaluated, including
+            those that gave None), `poles`, `attempts`, `primes`, `used_primes` (the
+            primes at which the black box was called, in order), `unusable_primes`
+            (those at which it raised UnusablePrime), `batches` (the calls of a batch
+            black box), `unused_probes` (points of batches that no attempt used),
+            `replayed_probes` and `unused_replay_samples` (see `replay`),
+            `selected_methods` (a list of method names) and more counters.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables, a denominator hint or the prime are
+            invalid, or the method is unknown or does not support the field.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the reconstruction fails: no candidate verifies up to the largest
+            degree bound, the black box gives no values,
+            the black box raises UnusablePrime, or a limit of the settings is reached.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than an int
+            or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_multiple(
+        _cls,
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]],
+        variables: Sequence[Expression],
+        prime: int,
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None = None,
+        output_denominator_hints: dict[int, Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]]] | None = None,
+        shared_denominator_groups: Sequence[Sequence[int]] | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[False] = False,
+    ) -> list[FiniteFieldRationalPolynomial | ReconstructionError]:
+        """
+        Reconstruct several rational functions over the finite field of `prime` from
+        their values, given by one black box that evaluates them all.
+
+        `black_box(prime, point)` returns a list with the value of each function
+        modulo `prime` at `point`, each an int or None as for `reconstruct`, or None
+        where no function has a value. It is only called with the `prime` of this
+        call, and each distinct point is requested at most once. The first list sets
+        the number of functions, and every later list must have the same length. A
+        black box that cannot evaluate the functions modulo `prime` at all raises
+        `UnusablePrime`, which over a finite field raises ReconstructionError, since
+        there is no other prime.
+
+        The black box is evaluated once at each point shared by several functions.
+        Changing the set or order of functions can change the points used and the
+        cost per function. If a function fails, its entry in the result is a
+        ReconstructionError and the other functions continue.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same results, for a given Symbolica version. Each result
+        is probabilistic, as for `reconstruct`.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the list of values at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the list of values at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = FiniteFieldRationalPolynomial.reconstruct_multiple(black_box, [x, y], p, batch=True, n_cores=8)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, FiniteFieldRationalPolynomial
+        >>> x, y = S('x', 'y')
+        >>> p = 2305843009213693951  # 2^61 - 1
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     den = (x + y + 4 * x * y) % prime
+        ...     if den == 0:
+        ...         return [3 * x, None]
+        ...     return [3 * x, (3 * x + 7 * y) * pow(den, -1, prime)]
+        >>> f, g = FiniteFieldRationalPolynomial.reconstruct_multiple(black_box, [x, y], p)
+        >>> g == E('(3*x+7*y)/(x+y+4*x*y)').to_rational_polynomial([x, y]).to_finite_field(p)
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]]
+            Evaluates every function modulo a prime at a point, or with
+            `batch=True` at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the functions, as for `Expression.to_polynomial(vars=...)`.
+        prime: int
+            The odd prime of the finite field, as for `reconstruct`.
+        method, seed, verification_points, initial_degree_bound, max_degree, bma_degree_bounds, degree_race, degree_race_limit
+            As for `reconstruct`; they apply to every function.
+        max_probes: int | None
+            The largest number of points that each function uses (default: no
+            limit). A point counts for every function that uses it.
+        max_attempts: int | None
+            The largest number of attempts of each function (default: no limit).
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none), as for
+            `reconstruct`.
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None
+            Known or suspected factors of the denominators of all functions, as for
+            `reconstruct` (default: no hints).
+        output_denominator_hints: dict[int, Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]]] | None
+            Known or suspected factors of the denominators of single functions,
+            keyed by the index of the function in the lists of the black box, in
+            the form of `denominator_hints` (default: no hints). Each function is
+            reconstructed with `denominator_hints` and its own hints. The degree
+            bounds, which decide the points, are raised for all functions by the
+            hints of the function that raises them most, so that functions with and
+            without hints share their points.
+        shared_denominator_groups: Sequence[Sequence[int]] | None
+            Try a common denominator for each group of zero-based output indices,
+            for example `[[0, 2, 5], [1, 3]]`. No degrees or factors are required.
+            This can save samples for univariate outputs of similar degrees when
+            many denominator factors coincide. It runs alongside balanced Zippel
+            without denominator hints. The default is no groups. The last group
+            containing an index takes precedence. An absent index prevents joint
+            interpolation for that group.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            The number of functions that are reconstructed at once (default: 1),
+            capped by the threads that the license allows. Above 1, it needs
+            `batch=True`: a batch then holds the points of all functions that are
+            being reconstructed, so the batches are larger. With
+            `lookahead="speculative"`, it also sets how far ahead each function
+            reads. For a black box that raises no exception (see above), it never
+            changes the results.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            points that the functions wait for, one per function that is being
+            reconstructed; "certain" also for the points that they will ask for
+            unless an attempt fails, which makes the batches larger at the cost of a
+            few points that are evaluated but not used (`unused_probes`);
+            "speculative" also for points that they may ask for, which the black box
+            may leave out (see above), at the cost of more unused points. For a
+            black box that raises no exception (see above), it never changes the
+            results. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field after each
+            function, or with `n_cores` above 1 once all functions have finished.
+            `info` is a dict with the work of the call so far, keyed as with
+            `return_stats` (without `output_stats`), and with the keys `prime` (the
+            prime of the step, or None), `finished` (a list of `(index, result)`
+            pairs of the functions that have finished since the previous call, with
+            the entry that the returned list will have for each), `done` (the
+            number of functions that have finished) and `outputs` (the number of
+            functions, or None before the black box has returned a list). So the
+            results can be used before the other functions have finished. A truthy
+            return value stops the reconstruction: the functions that have finished
+            keep their results, and the others get a ReconstructionError. An
+            exception raised by `progress` stops it as well, and is re-raised
+            unchanged. A `progress` that returns a falsy value changes neither the
+            results nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, values)` tuple or list,
+            with the point and the values as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the results. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            stops the call at the first call of `progress`, after one prime, if the
+            record is one of another call: the second test catches a record without
+            an entry at the first prime. It holds for a non-empty record of a call
+            with the same settings, apart from the limits and `progress`, and not
+            with `lookahead="speculative"` and `n_cores` above 1. The values are
+            reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, two entries at the same point with
+            different values, and lists of values of different lengths or of none
+            raise ValueError. To record, wrap the black box, here in a file of JSON
+            lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call and of each function (default:
+            False).
+
+        Returns
+        -------
+        list[FiniteFieldRationalPolynomial | ReconstructionError] | tuple[list[FiniteFieldRationalPolynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]
+            A list with an entry per function, in the order of the lists of the
+            black box: the function, as `reconstruct` returns it, or the
+            ReconstructionError of its failure.
+            With `return_stats=True`, a tuple of the list and a dict with the work
+            of the call, keyed as for `reconstruct`, in which `probes` counts the
+            points at which the black box was evaluated, and with the key
+            `output_stats`: a list with a dict per function, of the same form,
+            with its work in this call. Its `probes` are the points that
+            the function used, whichever function asked for them first.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables, a denominator hint or the prime are
+            invalid, the method is unknown or does not support the field, an output
+            hint names a function that the black box does not return, or the black
+            box returns lists of different lengths.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the black box raises UnusablePrime, `max_time` is exceeded, or the
+            black box never returns a list of values; the error is then that of the
+            first function.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than a list
+            of ints or None, or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
+    @overload
+    @classmethod
+    def reconstruct_multiple(
+        _cls,
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]],
+        variables: Sequence[Expression],
+        prime: int,
+        *,
+        method: Literal["automatic", "cuyt_lee", "cuyt_lee_pruned", "balanced_zippel", "balanced_zippel_separated", "hu_monagan", "polynomial_bma"] = "automatic",
+        seed: int | None = None,
+        verification_points: int = 3,
+        initial_degree_bound: int | None = None,
+        max_degree: int | None = None,
+        bma_degree_bounds: Sequence[int] | None = None,
+        max_probes: int | None = None,
+        max_attempts: int | None = None,
+        max_time: float | None = None,
+        degree_race: bool = True,
+        degree_race_limit: int | None = None,
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None = None,
+        output_denominator_hints: dict[int, Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]]] | None = None,
+        shared_denominator_groups: Sequence[Sequence[int]] | None = None,
+        batch: bool = False,
+        n_cores: int = 1,
+        lookahead: Literal["none", "certain", "speculative"] = "certain",
+        progress: Callable[[dict[str, Any]], Any] | None = None,
+        interrupt_check: Callable[[], bool] | None = None,
+        replay: Iterable[Sequence[Any]] | None = None,
+        return_stats: Literal[True],
+    ) -> tuple[list[FiniteFieldRationalPolynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]:
+        """
+        Reconstruct several rational functions over the finite field of `prime` from
+        their values, given by one black box that evaluates them all.
+
+        `black_box(prime, point)` returns a list with the value of each function
+        modulo `prime` at `point`, each an int or None as for `reconstruct`, or None
+        where no function has a value. It is only called with the `prime` of this
+        call, and each distinct point is requested at most once. The first list sets
+        the number of functions, and every later list must have the same length. A
+        black box that cannot evaluate the functions modulo `prime` at all raises
+        `UnusablePrime`, which over a finite field raises ReconstructionError, since
+        there is no other prime.
+
+        The black box is evaluated once at each point shared by several functions.
+        Changing the set or order of functions can change the points used and the
+        cost per function. If a function fails, its entry in the result is a
+        ReconstructionError and the other functions continue.
+
+        The black box must be deterministic: a point must always give the same value.
+        Most coordinates are nonzero, but some methods also evaluate at points with
+        zero coordinates. It is called on this thread, one call at a time: once per
+        point, or with `batch=True` once per batch of points. An exception other than
+        `UnusablePrime` raised by the black box stops the reconstruction and is
+        re-raised unchanged, and the black box is not called again; a return value of
+        another type raises TypeError in the same way. With `batch=True` and a
+        `lookahead` other than "none", the black box is also called at points
+        evaluated ahead that the reconstruction may then not use; an exception
+        there ends the call all the same, so return None at a pole
+        instead of raising, for example instead of letting `pow(den, -1, prime)`
+        raise ValueError. Ctrl-C interrupts the reconstruction between two calls.
+
+        The primes come one at a time, and the black box is never called at an
+        earlier prime again. To prepare data once per prime, such as its inputs
+        reduced modulo the prime, cache a function of the prime with
+        `functools.lru_cache(maxsize=1)`, which keeps the data of the current prime
+        only:
+
+            from functools import lru_cache
+
+            @lru_cache(maxsize=1)
+            def setup(prime):
+                ...  # the inputs modulo prime, or None if they do not exist
+
+            def black_box(prime, point):
+                inputs = setup(prime)
+                if inputs is None:
+                    raise UnusablePrime
+                ...
+
+        With `batch=True`, call it with the prime of the batch. The cache knows only
+        the prime: define `setup` next to the call, or call `setup.cache_clear()`
+        before it, so that a call at the same prime as an earlier one does not reuse
+        the data of other inputs. Return None rather than raise in `setup`, since
+        `lru_cache` does not keep an exception and would run `setup` again.
+
+        With the same settings and black box, the black box is called at the same
+        points and gives the same results, for a given Symbolica version. Each result
+        is probabilistic, as for `reconstruct`.
+
+        With `batch=True`, the black box is called as `black_box(prime, points)` with
+        a list of points modulo one prime. It returns a list with an entry per point,
+        in order: the list of values at that point, in the same form as above. A list
+        of another length raises ValueError. With `lookahead="speculative"`, it is
+        called as `black_box(prime, points, required)` instead: the first `required`
+        points must be answered, and the others are points that the reconstruction
+        may ask for later. It returns a list for the leading points, at least
+        `required` of them and at most all; a shorter list raises ValueError, and a
+        point that it leaves out can come back in a later batch. Raising
+        `UnusablePrime` declares the whole prime unusable. Between the calls, the
+        reconstruction runs without the GIL, so that other Python threads keep
+        running. The black box can evaluate the points of a batch in parallel, for
+        example in a process pool, with a function at the top level of a module, so
+        that it can be pickled; with `lookahead="speculative"`, this one evaluates
+        the required points, and optional ones only to keep every worker busy:
+
+            from concurrent.futures import ProcessPoolExecutor
+
+            def f(prime, point):
+                ...  # the list of values at one point, as without batch=True
+
+            if __name__ == "__main__":
+                with ProcessPoolExecutor(8) as pool:
+                    def black_box(prime, points, required=None):
+                        if required is not None:
+                            points = points[:max(required, 8)]
+                        chunk = max(1, len(points) // 32)
+                        return list(pool.map(f, [prime] * len(points), points, chunksize=chunk))
+
+                    g = FiniteFieldRationalPolynomial.reconstruct_multiple(black_box, [x, y], p, batch=True, n_cores=8)
+
+        Worker processes that run only Python code or other programs need no
+        license. Workers that call Symbolica themselves need one, since without a
+        license Symbolica runs on one thread per user, across all processes. With the
+        start methods "spawn" and "forkserver" (the default on every platform since
+        Python 3.14), the workers import the main module again: keep its code that
+        uses Symbolica under `if __name__ == "__main__":`.
+
+        Examples
+        --------
+        >>> from symbolica import E, S, FiniteFieldRationalPolynomial
+        >>> x, y = S('x', 'y')
+        >>> p = 2305843009213693951  # 2^61 - 1
+        >>> def black_box(prime, point):
+        ...     x, y = point
+        ...     den = (x + y + 4 * x * y) % prime
+        ...     if den == 0:
+        ...         return [3 * x, None]
+        ...     return [3 * x, (3 * x + 7 * y) * pow(den, -1, prime)]
+        >>> f, g = FiniteFieldRationalPolynomial.reconstruct_multiple(black_box, [x, y], p)
+        >>> g == E('(3*x+7*y)/(x+y+4*x*y)').to_rational_polynomial([x, y]).to_finite_field(p)
+        True
+
+        Parameters
+        ----------
+        black_box: Callable[[int, list[int]], Sequence[int | None] | None] | Callable[[int, list[list[int]]], Sequence[Sequence[int | None] | None]] | Callable[[int, list[list[int]], int], Sequence[Sequence[int | None] | None]]
+            Evaluates every function modulo a prime at a point, or with
+            `batch=True` at each point of a list, see above.
+        variables: Sequence[Expression]
+            The variables of the functions, as for `Expression.to_polynomial(vars=...)`.
+        prime: int
+            The odd prime of the finite field, as for `reconstruct`.
+        method, seed, verification_points, initial_degree_bound, max_degree, bma_degree_bounds, degree_race, degree_race_limit
+            As for `reconstruct`; they apply to every function.
+        max_probes: int | None
+            The largest number of points that each function uses (default: no
+            limit). A point counts for every function that uses it.
+        max_attempts: int | None
+            The largest number of attempts of each function (default: no limit).
+        max_time: float | None
+            A time limit in seconds for the whole call (default: none), as for
+            `reconstruct`.
+        denominator_hints: Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]] | None
+            Known or suspected factors of the denominators of all functions, as for
+            `reconstruct` (default: no hints).
+        output_denominator_hints: dict[int, Sequence[Expression | Polynomial | tuple[Expression | Polynomial, int]]] | None
+            Known or suspected factors of the denominators of single functions,
+            keyed by the index of the function in the lists of the black box, in
+            the form of `denominator_hints` (default: no hints). Each function is
+            reconstructed with `denominator_hints` and its own hints. The degree
+            bounds, which decide the points, are raised for all functions by the
+            hints of the function that raises them most, so that functions with and
+            without hints share their points.
+        shared_denominator_groups: Sequence[Sequence[int]] | None
+            Try a common denominator for each group of zero-based output indices,
+            for example `[[0, 2, 5], [1, 3]]`. No degrees or factors are required.
+            This can save samples for univariate outputs of similar degrees when
+            many denominator factors coincide. It runs alongside balanced Zippel
+            without denominator hints. The default is no groups. The last group
+            containing an index takes precedence. An absent index prevents joint
+            interpolation for that group.
+        batch: bool
+            Call the black box once per batch of points, as
+            `black_box(prime, points)`, or `black_box(prime, points, required)` with
+            `lookahead="speculative"`, instead of once per point (default: False),
+            see above.
+        n_cores: int
+            The number of functions that are reconstructed at once (default: 1),
+            capped by the threads that the license allows. Above 1, it needs
+            `batch=True`: a batch then holds the points of all functions that are
+            being reconstructed, so the batches are larger. With
+            `lookahead="speculative"`, it also sets how far ahead each function
+            reads. For a black box that raises no exception (see above), it never
+            changes the results.
+        lookahead: str
+            Which points a batch holds (default: "certain"): "none" for only the
+            points that the functions wait for, one per function that is being
+            reconstructed; "certain" also for the points that they will ask for
+            unless an attempt fails, which makes the batches larger at the cost of a
+            few points that are evaluated but not used (`unused_probes`);
+            "speculative" also for points that they may ask for, which the black box
+            may leave out (see above), at the cost of more unused points. For a
+            black box that raises no exception (see above), it never changes the
+            results. Ignored without `batch=True`.
+        progress: Callable[[dict[str, Any]], Any] | None
+            Called as `progress(info)` between the steps of the reconstruction,
+            never per point (default: None): over the rationals after the images
+            and after the checks at each prime, over a finite field after each
+            function, or with `n_cores` above 1 once all functions have finished.
+            `info` is a dict with the work of the call so far, keyed as with
+            `return_stats` (without `output_stats`), and with the keys `prime` (the
+            prime of the step, or None), `finished` (a list of `(index, result)`
+            pairs of the functions that have finished since the previous call, with
+            the entry that the returned list will have for each), `done` (the
+            number of functions that have finished) and `outputs` (the number of
+            functions, or None before the black box has returned a list). So the
+            results can be used before the other functions have finished. A truthy
+            return value stops the reconstruction: the functions that have finished
+            keep their results, and the others get a ReconstructionError. An
+            exception raised by `progress` stops it as well, and is re-raised
+            unchanged. A `progress` that returns a falsy value changes neither the
+            results nor the calls of the black box.
+        interrupt_check: Callable[[], bool] | None
+            Optional cancellation check, called between steps and before black-box
+            calls, including on worker threads. A truthy result interrupts the whole
+            call with error kind "interrupted". For example, pass `event.is_set`.
+            Use `progress` to stop at phase boundaries and keep finished results.
+        replay: Iterable[Sequence[Any]] | None
+            Answers of the black box recorded during earlier calls, to resume a
+            call that was interrupted or crashed without evaluating its points again
+            (default: None). Each entry is a `(prime, point, values)` tuple or list,
+            with the point and the values as the black box received and returned
+            them, or `(prime, None, None)` for a prime at which it raised
+            `UnusablePrime`. The sample points follow from the settings, so a call
+            with the settings of the recorded one evaluates the same points: each
+            point is looked up first, and only the points without an entry reach
+            the black box. The entries must be answers of the same black box, which
+            is not checked; entries of other points are not used, and do not change
+            the results. With `return_stats=True`, `replayed_probes` counts the points
+            answered from `replay`, included in `probes`, and `unused_replay_samples`
+            the entries that were not used: check that it is zero to accept only a
+            record of the same call. `progress` sees both counts during the call:
+            `replayed_probes` so far, and over the rationals the entries left unused
+            at the primes that the reconstruction has left, which it never comes
+            back to (over a finite field, a single prime, the count stays 0 until
+            the call returns). So `progress=lambda info:
+            info["unused_replay_samples"] > 0 or info["replayed_probes"] == 0`
+            stops the call at the first call of `progress`, after one prime, if the
+            record is one of another call: the second test catches a record without
+            an entry at the first prime. It holds for a non-empty record of a call
+            with the same settings, apart from the limits and `progress`, and not
+            with `lookahead="speculative"` and `n_cores` above 1. The values are
+            reduced modulo the prime, as
+            those that the black box returns are, so the raw return values can be
+            recorded. Points that are not below their prime, or of another number
+            of coordinates than the variables, two entries at the same point with
+            different values, and lists of values of different lengths or of none
+            raise ValueError. To record, wrap the black box, here in a file of JSON
+            lines:
+
+                import json
+
+                def record(entry):
+                    with open("samples.jsonl", "a") as log:
+                        log.write(json.dumps(entry) + "\\n")
+
+                def recorded(prime, point):
+                    try:
+                        value = black_box(prime, point)
+                    except UnusablePrime:
+                        record([prime, None, None])
+                        raise
+                    record([prime, point, value])
+                    return value
+
+                with open("samples.jsonl") as log:
+                    samples = [json.loads(line) for line in log]
+
+            and repeat the call with `recorded` as the black box and with
+            `replay=samples`. A batch black box records the entries of
+            `zip(points, values)` for the values that it returns, which with
+            `lookahead="speculative"` can be fewer than the points, and
+            `[prime, None, None]` when it raises `UnusablePrime`. An entry
+            `(prime, None, None)` answers the points of the prime that have no
+            entry of their own, so a black box that returned values at some points
+            of a prime before it raised `UnusablePrime` is replayed as it ran.
+        return_stats: bool
+            Also return the statistics of the call and of each function (default:
+            False).
+
+        Returns
+        -------
+        list[FiniteFieldRationalPolynomial | ReconstructionError] | tuple[list[FiniteFieldRationalPolynomial | ReconstructionError], dict[str, int | list[int] | list[str] | list[dict[str, int | list[int] | list[str]]]]]
+            A list with an entry per function, in the order of the lists of the
+            black box: the function, as `reconstruct` returns it, or the
+            ReconstructionError of its failure.
+            With `return_stats=True`, a tuple of the list and a dict with the work
+            of the call, keyed as for `reconstruct`, in which `probes` counts the
+            points at which the black box was evaluated, and with the key
+            `output_stats`: a list with a dict per function, of the same form,
+            with its work in this call. Its `probes` are the points that
+            the function used, whichever function asked for them first.
+
+        Raises
+        ------
+        ValueError
+            If the settings, the variables, a denominator hint or the prime are
+            invalid, the method is unknown or does not support the field, an output
+            hint names a function that the black box does not return, or the black
+            box returns lists of different lengths.
+            Also if `n_cores` is above 1 without `batch=True`, or a batch black box
+            returns a list of the wrong length (see above).
+        ReconstructionError
+            If the black box raises UnusablePrime, `max_time` is exceeded, or the
+            black box never returns a list of values; the error is then that of the
+            first function.
+            Its `kind` says why, and its `stats` holds the work of the call (see
+            ReconstructionError).
+        TypeError
+            If the black box is not callable or returns something else than a list
+            of ints or None, or None (with `batch=True`, a list of them).
+        Exception
+            Any exception raised by the black box, `progress` or `interrupt_check`, unchanged.
+        """
+
 class Matrix:
-    """A matrix with rational polynomial coefficients."""
+    """A matrix with rational polynomial coefficients.
+
+    Threads
+    -------
+    A matrix can be shared between threads. The in-place methods `row_reduce`,
+    `swap_rows` and `swap_cols` wait for each other, without holding the GIL. They
+    store their result at once: a thread that reads the matrix while another thread
+    row-reduces it sees the matrix as it was before the reduction. Printing and `map`
+    work on a copy of the matrix, so their callbacks, such as the `print` function of a
+    symbol, can change the matrix in place.
+    """
 
     def __new__(cls, nrows: int, ncols: int) -> Matrix:
         """
@@ -10981,6 +18872,10 @@ class Matrix:
         """
         Row-reduce the first `max_col` columns of the matrix in-place using Gaussian elimination and return the rank.
 
+        The reduction runs on a copy of the matrix without the GIL, and the result is
+        stored at the end, so other threads can read the matrix meanwhile. Concurrent
+        in-place operations on the same matrix wait for each other.
+
         Parameters
         ----------
         max_col: int
@@ -11037,7 +18932,7 @@ class Matrix:
         fill_indented_lines: bool = True,
         pretty_matrix=True,
         number_thousands_separator: str | None = None,
-        multiplication_operator: str = "*",
+        multiplication_operator: str | None = None,
         double_star_for_exponentiation: bool = False,
         function_brackets: tuple[str, str] = ("(", ")"),
         num_exp_as_superscript: bool = True,
@@ -11065,8 +18960,8 @@ class Matrix:
             Whether matrices should be printed in the pretty multi-line layout.
         number_thousands_separator: str | None
             The separator inserted between groups of digits in printed integers.
-        multiplication_operator: str
-            The string used to print multiplication.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
         double_star_for_exponentiation: bool
             Whether exponentiation should be printed as `**` instead of `^`.
         function_brackets: tuple[str, str]
@@ -11097,6 +18992,11 @@ class Matrix:
         Copy the matrix.
         """
 
+    def __deepcopy__(self, memo: Any) -> Matrix:
+        """
+        Deep copy this object.
+        """
+
     def __getitem__(self, key: tuple[int, int]) -> RationalPolynomial:
         """
         Get the entry at position `key` in the matrix.
@@ -11120,8 +19020,72 @@ class Matrix:
     def _repr_html_(self) -> str:
         """Render bounded native MathML cells in a matrix layout."""
 
-    def mathml_viewer(self, page_size: int = 25) -> MathMLViewer:
-        """Create a pager for complete matrix rows and individual entry terms."""
+    def formatted(
+        self,
+        mode: PrintMode = PrintMode.Symbolica,
+        max_line_length: int | None = 80,
+        indentation: int = 4,
+        fill_indented_lines: bool = True,
+        pretty_matrix: bool = True,
+        number_thousands_separator: str | None = None,
+        multiplication_operator: str | None = None,
+        double_star_for_exponentiation: bool = False,
+        function_brackets: tuple[str, str] = ("(", ")"),
+        num_exp_as_superscript: bool = True,
+        precision: int | None = None,
+        show_namespaces: bool = False,
+        hide_namespace: str | None = None,
+        include_attributes: bool = False,
+        max_terms: int | None = None,
+        custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None = None,
+        *,
+        mathml: bool = True,
+        page_size: int | None = None,
+        font_size: float | None = None,
+    ) -> FormattedOutput:
+        """
+        Convert the matrix into a rich display object, with tunable settings.
+        Native MathML is used by default; mathml=False restores highlighted text.
+        page_size (1–500) sets the number of rows and of terms per entry in the
+        preview; None shows 25. font_size sets the MathML font size in CSS pixels
+        (1–1000); None uses set_mathml_font_size, or 21 pixels. Use
+        .mathml_viewer() on the result for a pager without notebook packages.
+
+        Parameters
+        ----------
+        mode: PrintMode
+            The mode that controls how the input is interpreted or formatted.
+        max_line_length: int | None
+            The preferred maximum line length before wrapping.
+        indentation: int
+            The number of spaces used for wrapped lines.
+        fill_indented_lines: bool
+            Whether wrapped lines should be padded to the configured indentation.
+        pretty_matrix: bool
+            Whether matrices should be printed in the pretty multi-line layout.
+        number_thousands_separator: str | None
+            The separator inserted between groups of digits in printed integers.
+        multiplication_operator: str | None
+            Defaults to '·' in text and implicit multiplication in MathML. LaTeX and Typst always use implicit multiplication.
+        double_star_for_exponentiation: bool
+            Whether exponentiation should be printed as `**` instead of `^`.
+        function_brackets: tuple[str, str]
+            The opening and closing brackets used when printing function arguments.
+        num_exp_as_superscript: bool
+            Whether small integer exponents should be printed as superscripts.
+        precision: int | None
+            The decimal precision used when printing numeric coefficients.
+        show_namespaces: bool
+            Whether namespaces should be included in the formatted output.
+        hide_namespace: str | None
+            A namespace prefix to omit from printed symbol names.
+        include_attributes: bool
+            Whether symbol attributes should be included in the printed output.
+        max_terms: int | None
+            The maximum number of terms to print before truncating the output.
+        custom_print_mode: dict[str, int | str | dict[str | int, Any]] | None
+            Custom print data passed through to custom print callbacks.
+        """
 
     def _repr_mimebundle_(self, include: list[str] | None = None, exclude: list[str] | None = None) -> Any:
         """Prefer the shared MathML pager in notebooks."""
@@ -11363,7 +19327,36 @@ class EvaluatorFunction:
     def __repr__(self) -> str: ...
 
 class Evaluator:
-    """An optimized evaluator of an expression."""
+    """An optimized evaluator of an expression.
+
+    Notes
+    -----
+    An evaluator can be shared between threads: several threads can call its evaluation
+    methods on the same evaluator at the same time, without making copies. Each call
+    takes its own working memory from a small pool that the evaluator keeps, while the
+    instructions, the JIT-compiled code and the registered functions are shared.
+    `evaluate` and `evaluate_complex` release the GIL while they evaluate more than one
+    input row, so that threads evaluate in parallel. Python functions registered with
+    `eval` are called with the GIL held. If the evaluator calls such functions, a build
+    of Python with a GIL keeps it during the whole evaluation, as taking it back for
+    every call is slow, unless the JIT-compiled code evaluates on several threads.
+
+    The first evaluation compiles the evaluator if JIT compilation is enabled (the
+    default), and the first evaluation with a precision prepares an evaluator for that
+    precision; threads that evaluate in the meantime wait for the compilation. Methods
+    that change the evaluator, such as `merge`, `dualize`, `set_real_params` and
+    `jit_compile`, raise a `RuntimeError` saying that the evaluator is already borrowed
+    when another thread is evaluating it at that moment.
+
+    In WebAssembly builds, such as Pyodide, the JIT compiles the evaluator to a WebAssembly
+    module. Registered `eval` functions are supported, as are retained function bodies with
+    one output. If the evaluator cannot be compiled, a
+    `RuntimeWarning` is issued once and the evaluator is interpreted. An evaluation that the
+    JavaScript host refuses, such as evaluating the evaluator again from one of its own
+    `eval` functions, is interpreted as well.
+
+    Do not modify a NumPy input array while it is being evaluated.
+    """
 
     @classmethod
     def from_instructions(cls, instructions: EvaluatorInstructions) -> Evaluator:
@@ -11376,7 +19369,13 @@ class Evaluator:
 
     def __copy__(self) -> Evaluator:
         """
-        Copy the evaluator.
+        Copy the evaluator. The copy shares the JIT-compiled code. Copies are not needed
+        to evaluate from several threads, as an evaluator can be shared between threads.
+        """
+
+    def __deepcopy__(self, memo: Any) -> Evaluator:
+        """
+        Deep copy the evaluator without serializing it.
         """
 
     @classmethod
@@ -11386,6 +19385,10 @@ class Evaluator:
     ) -> Evaluator:
         """
         Load the evaluator into memory, preparing it for evaluation.
+
+        Evaluators saved by native and WebAssembly (Pyodide) builds can be loaded in both.
+        JIT-compiled code stored by a native build is only reused by native builds; other
+        builds JIT-compile the evaluator again when it is first evaluated.
 
         Parameters
         ----------
@@ -11398,9 +19401,15 @@ class Evaluator:
         jit_compile: bool,
         direct_translation: bool | None = None,
         optimization_level: int | None = None,
+        options: dict[str, str] | None = None,
     ) -> None:
         """
         JIT compile the evaluator for faster evaluation. This may take some time, but will speed up subsequent evaluations.
+        The evaluator is compiled when it is first evaluated.
+
+        In WebAssembly builds, such as Pyodide, the evaluator is compiled to WebAssembly. If
+        that is not possible, for example because it uses a retained function body with several
+        outputs, a `RuntimeWarning` is issued and the evaluator is interpreted instead.
 
         Parameters
         ----------
@@ -11410,19 +19419,28 @@ class Evaluator:
             If set, controls direct translation from Symbolica instructions to SymJIT IR.
         optimization_level: int | None
             If set, controls the JIT optimization level.
+        options: dict[str, str] | None
+            If set, options to pass to the JIT compiler, in addition to the current ones.
         """
 
     def save(self) -> bytes:
         """
         Save the evaluator to a byte string that can be imported in another thread or machine.
         The external functions are not exported, so they need to be provided separately when importing.
-        Symbolica's symbolic state is included and restored automatically by `load`.
+        If the evaluator refers to functions or tags that are not built-in, Symbolica's symbolic
+        state is included and restored automatically by `load`.
+
+        Native builds also store the JIT-compiled code; WebAssembly (Pyodide) builds store
+        only the JIT settings.
         """
 
     def export_symjit(self, complex: bool = False) -> bytes:
         """
         Export the serialized SymJIT application used for double or complex evaluation, which
         can be loaded by the `symjit` module.
+
+        Only native builds can export a SymJIT application. WebAssembly (Pyodide) builds raise
+        a `RuntimeError`, as their JIT compiles to WebAssembly modules.
 
         Parameters
         ----------
@@ -11886,17 +19904,24 @@ class Evaluator:
         """
 
     def evaluate_with_prec(
-        self, inputs: Sequence[Float | int | float | str | Decimal], decimal_digit_precision: int
+        self, inputs: Sequence[Float | int | float | Decimal], decimal_digit_precision: int
     ) -> list[Float]:
         """
         Input counts must match the evaluator. Precision must be positive and
         fit the supported range; violations raise ValueError. Values outside
         the u32 argument range raise OverflowError during Python conversion.
 
-        Evaluate the expression for a single input. The precision of the input parameters is honored, and
-        all constants are converted to a float with a decimal precision set by `decimal_digit_precision`.
+        Evaluate one set of real inputs.
 
-        If `decimal_digit_precision` is set to 32, a much faster evaluation using double-float arithmetic is performed.
+        A request for 32 decimal digits selects 106-bit double-float arithmetic and
+        a request for 77 selects 256-bit Float256 arithmetic. These fixed precisions
+        apply to inputs, constants and intermediate results. They cannot recover
+        digits already lost in the inputs.
+
+        Other precisions use arbitrary-precision arithmetic, which keeps input
+        precision and uses `decimal_digit_precision` for constants. At 77 digits,
+        evaluations with user callbacks, negative zero inputs or values outside
+        the Float256 range also use this path.
 
         Examples
         --------
@@ -11910,7 +19935,7 @@ class Evaluator:
 
         Parameters
         ----------
-        inputs: Sequence[Float | int | float | str | Decimal]
+        inputs: Sequence[Float | int | float | Decimal]
             The input values or batches to evaluate.
         decimal_digit_precision: int
             Positive decimal precision. Invalid precision or input counts raise ValueError.
@@ -11944,7 +19969,7 @@ class Evaluator:
 
     def evaluate_complex_with_prec(
         self,
-        inputs: Sequence[ComplexFloat | Float | int | float | complex | str | Decimal | tuple[Float | int | float | str | Decimal, Float | int | float | str | Decimal]],
+        inputs: Sequence[ComplexFloat | Float | int | float | complex | Decimal | tuple[Float | int | float | Decimal, Float | int | float | Decimal]],
         decimal_digit_precision: int,
     ) -> list[ComplexFloat]:
         """
@@ -11952,10 +19977,19 @@ class Evaluator:
         fit the supported range; violations raise ValueError. Values outside
         the u32 argument range raise OverflowError during Python conversion.
 
-        Evaluate the expression for a single complex input, represented as a tuple of real and imaginary parts.
-        The precision of the input parameters is honored, and all constants are converted to a float with a decimal precision set by `decimal_digit_precision`.
+        Evaluate one set of complex inputs.
 
-        If `decimal_digit_precision` is set to 32, a much faster evaluation using double-float arithmetic is performed.
+        A request for 32 decimal digits selects 106-bit double-float arithmetic and
+        a request for 77 selects 256-bit Float256 arithmetic. These fixed precisions
+        apply to inputs, constants and intermediate results. They cannot recover
+        digits already lost in the inputs.
+
+        Other precisions use arbitrary-precision arithmetic, which keeps input
+        precision and uses `decimal_digit_precision` for constants. At 77 digits,
+        evaluations with user callbacks, negative zero inputs or values outside
+        the Float256 range also use this path. Complex square roots, logarithms
+        and general powers of intermediate results use arbitrary precision
+        to preserve signed zeros on branch cuts.
 
         Examples
         --------
@@ -11970,14 +20004,31 @@ class Evaluator:
 
         Parameters
         ----------
-        inputs: Sequence[ComplexFloat | Float | int | float | complex | str | Decimal | tuple[Float | int | float | str | Decimal, Float | int | float | str | Decimal]]
+        inputs: Sequence[ComplexFloat | Float | int | float | complex | Decimal | tuple[Float | int | float | Decimal, Float | int | float | Decimal]]
             The input values or batches to evaluate.
         decimal_digit_precision: int
             Positive decimal precision. Invalid precision or input counts raise ValueError.
         """
 
 class CompiledRealEvaluator:
-    """A compiled evaluator of an expression."""
+    """A compiled evaluator of an expression.
+
+    An evaluator can be shared between threads: several threads can call `evaluate` on
+    the same evaluator at the same time, without making copies. Each call takes its own
+    evaluation buffer from a small pool that the evaluator keeps, while the loaded library
+    is shared. `evaluate` releases the GIL while it evaluates a batch.
+    """
+
+    def __copy__(self) -> CompiledRealEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library. Copies are not needed
+        to evaluate from several threads, as an evaluator can be shared between threads.
+        """
+
+    def __deepcopy__(self, memo: Any) -> CompiledRealEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library.
+        """
 
     @classmethod
     def load(
@@ -12011,7 +20062,24 @@ class CompiledRealEvaluator:
         """
 
 class CompiledComplexEvaluator:
-    """A compiled evaluator of an expression."""
+    """A compiled evaluator of an expression.
+
+    An evaluator can be shared between threads: several threads can call `evaluate` on
+    the same evaluator at the same time, without making copies. Each call takes its own
+    evaluation buffer from a small pool that the evaluator keeps, while the loaded library
+    is shared. `evaluate` releases the GIL while it evaluates a batch.
+    """
+
+    def __copy__(self) -> CompiledComplexEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library. Copies are not needed
+        to evaluate from several threads, as an evaluator can be shared between threads.
+        """
+
+    def __deepcopy__(self, memo: Any) -> CompiledComplexEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library.
+        """
 
     @classmethod
     def load(
@@ -12045,7 +20113,24 @@ class CompiledComplexEvaluator:
         """
 
 class CompiledSimdRealEvaluator:
-    """A compiled evaluator of an expression that packs 4 double using SIMD."""
+    """A compiled evaluator of an expression that packs 4 double using SIMD.
+
+    An evaluator can be shared between threads: several threads can call `evaluate` on
+    the same evaluator at the same time, without making copies. Each call takes its own
+    evaluation buffer from a small pool that the evaluator keeps, while the loaded library
+    is shared. `evaluate` releases the GIL while it evaluates a batch.
+    """
+
+    def __copy__(self) -> CompiledSimdRealEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library. Copies are not needed
+        to evaluate from several threads, as an evaluator can be shared between threads.
+        """
+
+    def __deepcopy__(self, memo: Any) -> CompiledSimdRealEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library.
+        """
 
     @classmethod
     def load(
@@ -12079,7 +20164,24 @@ class CompiledSimdRealEvaluator:
         """
 
 class CompiledSimdComplexEvaluator:
-    """A compiled evaluator of an expression that packs 4 double using SIMD."""
+    """A compiled evaluator of an expression that packs 4 double using SIMD.
+
+    An evaluator can be shared between threads: several threads can call `evaluate` on
+    the same evaluator at the same time, without making copies. Each call takes its own
+    evaluation buffer from a small pool that the evaluator keeps, while the loaded library
+    is shared. `evaluate` releases the GIL while it evaluates a batch.
+    """
+
+    def __copy__(self) -> CompiledSimdComplexEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library. Copies are not needed
+        to evaluate from several threads, as an evaluator can be shared between threads.
+        """
+
+    def __deepcopy__(self, memo: Any) -> CompiledSimdComplexEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library.
+        """
 
     @classmethod
     def load(
@@ -12113,7 +20215,25 @@ class CompiledSimdComplexEvaluator:
         """
 
 class CompiledCudaRealEvaluator:
-    """A compiled evaluator of an expression that uses CUDA for GPU acceleration."""
+    """A compiled evaluator of an expression that uses CUDA for GPU acceleration.
+
+    An evaluator can be shared between threads. `evaluate` releases the GIL while it
+    evaluates, but calls on the same evaluator run one at a time, as they use the device
+    buffers of the evaluator. A copy made with `copy.copy` has its own device buffers, so
+    that threads with their own copy can launch evaluations concurrently.
+    """
+
+    def __copy__(self) -> CompiledCudaRealEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library but has its own device
+        buffers, so that threads with their own copy can evaluate concurrently.
+        """
+
+    def __deepcopy__(self, memo: Any) -> CompiledCudaRealEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library but has its own device
+        buffers.
+        """
 
     @classmethod
     def load(
@@ -12153,7 +20273,25 @@ class CompiledCudaRealEvaluator:
         """
 
 class CompiledCudaComplexEvaluator:
-    """A compiled evaluator of an expression that uses CUDA for GPU acceleration."""
+    """A compiled evaluator of an expression that uses CUDA for GPU acceleration.
+
+    An evaluator can be shared between threads. `evaluate` releases the GIL while it
+    evaluates, but calls on the same evaluator run one at a time, as they use the device
+    buffers of the evaluator. A copy made with `copy.copy` has its own device buffers, so
+    that threads with their own copy can launch evaluations concurrently.
+    """
+
+    def __copy__(self) -> CompiledCudaComplexEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library but has its own device
+        buffers, so that threads with their own copy can evaluate concurrently.
+        """
+
+    def __deepcopy__(self, memo: Any) -> CompiledCudaComplexEvaluator:
+        """
+        Copy the evaluator. The copy shares the loaded library but has its own device
+        buffers.
+        """
 
     @classmethod
     def load(
@@ -12193,11 +20331,24 @@ class CompiledCudaComplexEvaluator:
         """
 
 class NumericalIntegrator:
-    """A numerical integrator for high-dimensional integrals."""
+    """A numerical integrator for high-dimensional integrals.
+
+    Threads
+    -------
+    Do not share an integrator between threads: using it from several threads at the
+    same time can raise a `RuntimeError` saying that it is already borrowed. Give each
+    thread its own copy, made with `copy.copy`, and combine their training samples
+    with `merge`.
+    """
 
     def __copy__(self) -> NumericalIntegrator:
         """
         Copy the grid without any unprocessed samples.
+        """
+
+    def __deepcopy__(self, memo: Any) -> NumericalIntegrator:
+        """
+        Deep copy the integration grid, including unprocessed samples.
         """
 
     @classmethod
@@ -12563,7 +20714,12 @@ class RandomNumberGenerator:
     A `seed` has to be set, which can be any `u64` number (small numbers work just as well as large numbers).
 
     Each thread or instance generating samples should use the same `seed` but a different `stream_id`,
-    which is an instance counter starting at 0."""
+    which is an instance counter starting at 0.
+
+    Threads
+    -------
+    Do not share a generator between threads: using it from several threads at the same
+    time can raise a `RuntimeError` saying that it is already borrowed."""
 
     def __new__(_cls, seed: int, stream_id: int):
         """
@@ -12581,6 +20737,11 @@ class RandomNumberGenerator:
     def __copy__(self) -> RandomNumberGenerator:
         """
         Copy the random number generator, so that the copy will generate the same sequence of random numbers.
+        """
+
+    def __deepcopy__(self, memo: Any) -> RandomNumberGenerator:
+        """
+        Deep copy this object.
         """
 
     def next(self) -> int:
@@ -12669,6 +20830,11 @@ class Graph:
     def __copy__(self) -> Graph:
         """
         Copy the graph.
+        """
+
+    def __deepcopy__(self, memo: Any) -> Graph:
+        """
+        Deep copy this object.
         """
 
     def __len__(self) -> int:
@@ -13028,11 +21194,12 @@ class Integer:
     @classmethod
     def solve_integer_relation(
         _cls,
-        x: Sequence[int | float | complex | Float | ComplexFloat | Decimal],
-        tolerance: Float | float | Decimal,
+        x: Sequence[Float | int | float | str | Decimal],
+        tolerance: Float | int | float | str | Decimal,
+        max_iter: int = 1000,
         max_coeff: int | None = None,
-        gamma: Float | float | Decimal | None = None,
-    ) -> Sequence[int]:
+        gamma: Float | int | float | str | Decimal | None = None,
+    ) -> list[int]:
         """
         Use the PSLQ algorithm to find a vector of integers `a` that satisfies `a.x = 0`,
         where every element of `a` is less than `max_coeff`, using a specified tolerance and number
@@ -13042,16 +21209,18 @@ class Integer:
         --------
         Solve a `32.0177=b*pi+c*e` where `b` and `c` are integers:
 
-        >>> r = Integer.solve_integer_relation([-32.0177, 3.1416, 2.7183], 1e-5, 100)
+        >>> r = Integer.solve_integer_relation([-32.0177, 3.1416, 2.7183], 1e-5, max_iter=100)
         >>> print(r)  # [1,5,6]
         Parameters
         ----------
-        x: Sequence[int | float | complex | Float | ComplexFloat | Decimal]
+        x: Sequence[Float | int | float | str | Decimal]
             The numeric vector for which an integer relation is sought.
-        tolerance: Float | float | Decimal
+        tolerance: Float | int | float | str | Decimal
             The tolerance used to accept an integer relation.
+        max_iter: int
+            Maximum number of PSLQ iterations (default 1000).
         max_coeff: int | None
             The maximum coefficient size to consider.
-        gamma: Float | float | Decimal | None
+        gamma: Float | int | float | str | Decimal | None
             The PSLQ gamma parameter controlling the reduction strategy.
         """

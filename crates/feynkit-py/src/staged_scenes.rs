@@ -360,12 +360,17 @@ fn joined_label(components: &[LabelSource]) -> Option<LabelSource> {
     })
 }
 
-/// The particle name as an escaped Typst string literal and MathML text.
+/// The particle's MathML notation, with its name as an escaped Typst string literal.
 ///
 /// Imported `typstname` metadata is executable Typst source, so it never enters a
-/// staged drawing: only the literal name crosses this boundary.
+/// staged drawing: only the literal name crosses this boundary. The MathML label is
+/// parsed from the LaTeX name, as in full diagram scenes, falling back to the name.
 fn particle_label(particle: &Particle) -> LabelSource {
-    LabelSource::text(&particle.name)
+    let mut label = LabelSource::text(&particle.name);
+    if let Some(mathml) = particle.mathml_label() {
+        label.mathml = mathml;
+    }
+    label
 }
 
 fn edge_index_label(index: usize) -> LabelSource {

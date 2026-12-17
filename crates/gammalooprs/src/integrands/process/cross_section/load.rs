@@ -1988,10 +1988,7 @@ mod tests {
         let global = symbolica::parse!("standalone_policy::global");
         let alias = symbolica::parse!("standalone_policy::alias(0)");
         let function = symbol!("standalone_policy::function");
-        let print = |atom: &Atom| {
-            atom.printer(symbolica::printer::PrintOptions::file())
-                .to_string()
-        };
+        let print = |atom: &Atom| atom.render().file().to_string();
         for tags in [Vec::new(), vec![Atom::num(7)]] {
             let call = |argument: Atom| {
                 FunctionBuilder::new(function)

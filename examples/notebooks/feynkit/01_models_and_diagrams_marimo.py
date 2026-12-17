@@ -7,6 +7,8 @@
 # ]
 # ///
 
+# ruff: noqa: PLR1711 -- marimo uses explicit cell returns.
+
 import marimo
 
 __generated_with = "0.24.0"
@@ -85,7 +87,7 @@ def _(mo, model, table):
             "pdg": particle.pdg_code,
             "spin (2s+1)": particle.spin,
             "color rep": particle.color,
-            "mass parameter": particle.mass_parameter,
+            "mass parameter": mo.as_html(particle.mass.formatted()),
             "massless": particle.is_massless,
         }
         for particle in model.particles
@@ -109,7 +111,7 @@ def _(mo):
 
 
 @app.cell
-def _(ModelError, mo, model, table):
+def _(ModelError, model, table):
     _card = model.default_parameter_card()
     _card.set("lam", 2.5)
     _updated = model.with_parameter_card(_card)
@@ -283,10 +285,10 @@ def _(mo):
 
 
 @app.cell
-def _(from_json, mo, table):
+def _(from_json, mo, model, table):
     selected_region = from_json.filter(edge=lambda edge: not edge.is_external)
     _basis = selected_region.momentum_basis()
-    _numerator = selected_region.numerator_expression()
+    _numerator = model.expand_couplings(selected_region.numerator_expression())
     mo.vstack(
         [
             selected_region,
@@ -327,8 +329,8 @@ def _(from_json, mo, table):
     _basis = _bases[0]
 
     _momentum_rows = [
-        {"edge": edge, "momentum": signature.format_momentum()}
-        for edge, signature in _basis.edge_signatures.items()
+        {"edge": edge.id, "momentum": mo.as_html(edge.momentum_expression(lmb=_basis))}
+        for edge in from_json.edges
     ]
 
     mo.vstack(

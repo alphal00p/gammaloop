@@ -930,10 +930,14 @@ The shared concrete syntax and which crate owns each rewrite are specified in th
 
 == Notebook presentation
 
-Spenso's existing `network::tags::mathml` printer emits bounded semantic leaves
-directly as MathML, reusing the tensor, slot, representation and chain
-recognizers. Gamma and slash notation, ordered chains and traces, bra/ket ports,
-color invariants and display settings use native MathML. Idenso retains ownership
+Spenso's `network::tags::structured` printer describes tensors, gamma and slash
+notation, ordered chains and traces, and bra/ket ports as Symbolica print
+templates, reusing the tensor, slot, representation and chain recognizers.
+Symbolica renders, groups and pages them in plain text, LaTeX, Typst and MathML;
+`network::tags::mathml` only adapts that rendering for embedded fragments. Idenso's
+Dirac matrices, color tensors and color invariants return structured layouts
+through the same path, while output without Spenso settings, such as
+`RenderOptions::file()`, stays native and parseable. Idenso retains ownership
 of color-invariant semantics. Presentation preserves the source Atom bytes and
 the typed logical interface; it does not rewrite tensor algebra.
 

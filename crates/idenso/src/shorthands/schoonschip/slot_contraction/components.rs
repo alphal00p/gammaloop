@@ -295,7 +295,7 @@ impl SlotContraction {
         if spectators.is_empty() {
             Some(result)
         } else {
-            Some(Atom::mul_many(
+            Some(Atom::product(
                 spectators
                     .into_iter()
                     .map(|value| value.to_owned())
@@ -1352,8 +1352,7 @@ mod tests {
             INFERENCE_VISITS.with(|count| count.set(0));
             let result = source.contract(Default::default()).unwrap();
             assert_eq!(result.rank(), 1);
-            let expected =
-                Atom::add_many(heads.iter().map(|&head| function!(head, &compact, &free)));
+            let expected = Atom::sum(heads.iter().map(|&head| function!(head, &compact, &free)));
             assert_eq!(result.expression, expected);
             for head in heads {
                 let leaf = function!(head, &compact, &free);
@@ -2522,7 +2521,7 @@ mod tests {
                         for i in 0..extra {
                             factors.push(input(&format!("g(mink(4,j{i}),mink(4,k{i}))")));
                         }
-                        let product = Atom::mul_many(factors);
+                        let product = Atom::product(factors);
                         // The flat and ordered reducers may retain different
                         // original dummy representatives. Compare their exact
                         // alpha key, including all free ports and metadata.
@@ -2895,7 +2894,7 @@ mod tests {
         state.monomials.push(state.factors.clone());
         assert_eq!(state.emit_polynomial().unwrap(), source.schoonschip());
 
-        let source = Atom::add_many((0..64).flat_map(|label| {
+        let source = Atom::sum((0..64).flat_map(|label| {
             [
                 input(&format!(
                     "g(mink(4,a),mink(4,b))*t({label},mink(4,a))*u(mink(4,b))"
@@ -2933,7 +2932,7 @@ mod tests {
         let AtomView::Add(terms) = source.as_view() else {
             panic!("two metadata alternatives")
         };
-        let after_contraction = Atom::add_many(
+        let after_contraction = Atom::sum(
             terms
                 .iter()
                 .map(|term| SlotContraction::new().run(term, false, true))

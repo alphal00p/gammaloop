@@ -46,12 +46,13 @@ def _(mo):
 
 @app.cell
 def _():
-    from symbolica import S
+    from math import prod
+
     from symbolica.community.graph import Bridges
     from symbolica.community.hepkit import Model, TopologyRules
 
     model = Model.phi3()
-    return Bridges, Model, S, TopologyRules, model
+    return Bridges, Model, TopologyRules, model, prod
 
 
 @app.cell
@@ -98,7 +99,7 @@ def _(mo):
 
 
 @app.cell
-def _(diagram, mo, table):
+def _(diagram, table):
     _edge_rows = [
         {
             "id": edge.id,
@@ -150,7 +151,7 @@ def _(mo):
 def _(cff, mo, table):
     _surface_rows = [
         {
-            "symbol": str(surface.symbol),
+            "symbol": mo.as_html(surface.symbol.formatted()),
             "kind": surface.kind,
             "energy coefficients": {
                 edge: str(c) for edge, c in surface.energy_coefficients.items()
@@ -167,13 +168,16 @@ def _(cff, mo, table):
 
 
 @app.cell
-def _(cff, mo, table):
+def _(cff, mo, prod, table):
     _orientation = cff.orientations[0]
     _product_rows = [
         {
             "product": index,
-            "surfaces": " × ".join(
-                str(factor.surface.symbol) for factor in family.factors
+            "surfaces": mo.as_html(
+                prod(
+                    factor.to_expression(expand_surfaces=False)
+                    for factor in family.factors
+                )
             ),
         }
         for index, family in enumerate(_orientation.families)
@@ -211,9 +215,9 @@ def _(mo):
 
 
 @app.cell
-def _(S, cff, mo, table):
+def _(cff, mo, model, table):
     _expression = cff.to_expression()
-    _weighted = S("g") ** 2 * _expression
+    _weighted = model.parameter("g").symbol ** 2 * _expression
 
     table(
         [

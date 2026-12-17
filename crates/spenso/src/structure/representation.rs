@@ -36,12 +36,18 @@ use symbolica::{
     },
     coefficient::CoefficientView,
     function,
-    printer::PrintUserData,
+    printer::{PrintFragment, PrintUserData, RenderExt},
     symbol,
 };
 
 #[cfg(feature = "symbolica")]
 use crate::network::tags::mathml;
+#[cfg(feature = "symbolica")]
+use crate::network::tags::structured::yields_to_scope;
+#[cfg(feature = "symbolica")]
+use crate::shadowing::symbolica_utils::SpensoPrintSettings;
+#[cfg(feature = "symbolica")]
+use nu_ansi_term::Color::DarkGray;
 
 use thiserror::Error;
 
@@ -1022,10 +1028,6 @@ impl LibraryRep {
         index_palette: IndexPalette,
         index_row: IndexRow,
     ) -> Result<Symbol, RepLibraryError> {
-        use symbolica::{atom::AtomCore, printer::PrintState};
-
-        use crate::shadowing::symbolica_utils::SpensoPrintSettings;
-
         let (class, rep_name, tags) = match self {
             LibraryRep::SelfDual(a) => (
                 RepresentationClass::SelfDual,
@@ -1090,15 +1092,20 @@ impl LibraryRep {
         SymbolBuilder::new(namespaced)
             .with_tags(tags)
             .with_user_data(metadata.to_user_data())
-            .with_print_function(move |a, opt, state| {
+            .with_print_output(move |a, ctx| {
+                let opt = ctx.options();
+                if yields_to_scope(opt) {
+                    return None;
+                }
                 if opt.mode.is_mathml() {
-                    return mathml::render(a, opt, state, &|_, _| None);
+                    return mathml::render(a, opt, ctx.role(), &|_, _| None)
+                        .map(PrintFragment::raw);
                 }
                 if matches!(
                     opt.custom_print_mode.get("typst"),
                     Some(PrintUserData::Integer(1))
                 ) {
-                    return Some(body.clone());
+                    return Some(PrintFragment::raw(body.as_str()));
                 }
 
                 if let Some(resolved) = SpensoPrintSettings::resolve(opt) {
@@ -1114,21 +1121,17 @@ impl LibraryRep {
                         return None;
                     };
 
-                    let mut out = if opt.color_builtin_symbols {
-                        nu_ansi_term::Color::DarkGray.paint(&rep_name).to_string()
-                    } else {
-                        rep_name.clone()
-                    };
+                    let mut out = SpensoPrintSettings::highlight(opt, DarkGray, &rep_name);
 
                     let mut arg_iter = f.iter();
                     let dim = arg_iter.next()?;
                     if f.get_nargs() == 1 {
                         if with_dim {
                             out.push('(');
-                            dim.format(&mut out, opt, PrintState::new()).ok()?;
+                            out.push_str(&dim.render().with(opt).to_string());
                             out.push(')');
                         }
-                        return Some(out);
+                        return Some(PrintFragment::raw(out));
                     }
 
                     if f.get_nargs() == 2 {
@@ -1139,7 +1142,7 @@ impl LibraryRep {
                             out.push(script_open);
                         }
                         if with_dim {
-                            dim.format(&mut out, opt, PrintState::new()).ok()?;
+                            out.push_str(&dim.render().with(opt).to_string());
                             if commas {
                                 out.push(',');
                             } else {
@@ -1170,20 +1173,20 @@ impl LibraryRep {
                         {
                             out.push_str(&display.to_native_string());
                         } else {
-                            ind.format(&mut out, opt, PrintState::new()).ok()?;
+                            out.push_str(&ind.render().with(opt).to_string());
                         }
                         if parens && index_subscripts {
                             out.push(script_close);
                         }
 
-                        return Some(out);
+                        return Some(PrintFragment::raw(out));
                     }
 
                     return None;
                 }
 
                 // Ordinary expressions use Symbolica's namespace, bracket,
-                // and color handling, including the current nested print state.
+                // and color handling, including the position in the parent.
                 None
             })
             .build()
@@ -2165,9 +2168,11 @@ mod test {
 #[cfg(feature = "symbolica")]
 mod shadowing_tests {
     use symbolica::atom::{Atom, AtomView, NamespacedSymbol, Symbol, SymbolBuilder};
+    use symbolica::printer::{ColorMode, RenderExt, RenderOptions};
     use symbolica_notation::IndexDisplay;
 
     use crate::network::tags::SPENSO_TAG;
+    use crate::shadowing::symbolica_utils::SpensoPrintSettings;
 
     use super::{
         IndexPalette, IndexRow, LibraryRep, Minkowski, RepLibraryError, RepName,
@@ -2429,12 +2434,7 @@ mod shadowing_tests {
 
     #[test]
     fn ordinary_representation_calls_reuse_symbolica_namespace_and_color_handling() {
-        use symbolica::{
-            atom::AtomCore,
-            function,
-            printer::{ColorMode, PrintOptions},
-            symbol,
-        };
+        use symbolica::{atom::AtomCore, function, symbol};
 
         let dimension = function!(
             symbol!("representation_print_test::dim"),
@@ -2448,28 +2448,52 @@ mod shadowing_tests {
         let canonical = actual.to_canonical_string();
 
         for brackets in [('(', ')'), ('[', ']')] {
-            let options = PrintOptions {
-                function_brackets: brackets,
-                hide_all_namespaces: true,
-                color_mode: ColorMode::Always,
-                ..PrintOptions::new()
-            };
-            let actual_text = actual.printer(options.clone()).to_string();
-            let expected_text = control.printer(options).to_string();
+            let options = RenderOptions::new()
+                .function_brackets(brackets)
+                .hide_all_namespaces(true)
+                .color_mode(ColorMode::Always);
+            let actual_text = actual.render().with(&options).to_string();
+            let expected_text = control.render().with(&options).to_string();
             assert!(!actual_text.contains("::"));
             assert!(actual_text.contains("\x1b["));
             assert_eq!(actual_text, expected_text);
         }
         let explicit = actual
-            .printer(PrintOptions {
-                hide_all_namespaces: false,
-                color_mode: ColorMode::Never,
-                ..PrintOptions::new()
-            })
+            .render()
+            .with(
+                &RenderOptions::new()
+                    .hide_all_namespaces(false)
+                    .color_mode(ColorMode::Never),
+            )
             .to_string();
         assert!(explicit.contains("spenso::mink("));
         assert!(explicit.contains("representation_print_test::D"));
         assert_eq!(actual.to_canonical_string(), canonical);
+    }
+
+    #[test]
+    fn standalone_representations_follow_the_color_policy() {
+        let representation = LibraryRep::from(Minkowski {});
+        let open = representation.to_symbolic([Atom::num(4)]);
+        let indexed = representation.to_symbolic([Atom::num(4), Atom::num(3)]);
+        let terminal = SpensoPrintSettings::compact().nice_symbolica();
+        assert!(terminal.style.color_builtin_symbols);
+        let latex = RenderOptions::latex()
+            .custom_print_mode(SpensoPrintSettings::compact().print_mode())
+            .color_builtin_symbols(true);
+        for atom in [open, indexed] {
+            let printed = |options: &RenderOptions, color_mode| {
+                atom.render()
+                    .with(&options.clone().color_mode(color_mode))
+                    .to_string()
+            };
+            let plain = printed(&terminal, ColorMode::Never);
+            assert!(!plain.contains('\u{1b}'), "{plain:?}");
+            let colored = printed(&terminal, ColorMode::Always);
+            assert!(colored.starts_with("\u{1b}[90m"), "{colored:?}");
+            let latex = printed(&latex, ColorMode::Always);
+            assert!(!latex.contains('\u{1b}'), "{latex:?}");
+        }
     }
 
     #[test]

@@ -26,7 +26,7 @@ fn fk0032_adjoint_boxes_match_form_and_preserve_spectators() {
         [11, 13, 15],
         [17, 19, 21],
     ];
-    let network = Atom::mul_many(triples.map(|[a, b, c]| color_f!(slot(a), slot(b), slot(c))));
+    let network = Atom::product(triples.map(|[a, b, c]| color_f!(slot(a), slot(b), slot(c))));
     let scalar = parse_lit!((adjoint_box_x + adjoint_box_y) ^ 12);
     // A foreign open port and its scalar metadata survive the local colour
     // decomposition. Its index deliberately uses the old global trace dummy.
@@ -93,7 +93,7 @@ fn four_adjoint_loop_components_preserve_orientation_and_dummy_scope() {
         for i in 1..4 {
             factors.push(color_f!(&internal[i - 1], &internal[i], &external[i]));
         }
-        let source = SymbolicTensor::infer(Atom::mul_many(factors)).unwrap();
+        let source = SymbolicTensor::infer(Atom::product(factors)).unwrap();
         let result = source.simplify_algebra(&settings).unwrap();
         assert_ne!(result.expression, source.expression);
         assert_eq!(result.structure, source.structure);
@@ -208,7 +208,7 @@ fn adjoint_box_requires_compatible_ports_and_enabled_trace_evaluation() {
     }
     // Each f has a valid homogeneous representation. Equal index labels
     // across different dimensions must not be mistaken for connecting edges.
-    let incompatible = Atom::mul_many((0..4).map(|i| {
+    let incompatible = Atom::product((0..4).map(|i| {
         let representation = ColorAdjoint {}.new_rep(if i % 2 == 0 { 3 } else { 8 });
         let port = |j| representation.to_symbolic([function!(label, j, 0)]);
         color_f!(port((i + 3) % 4), port(i), port(4 + i))

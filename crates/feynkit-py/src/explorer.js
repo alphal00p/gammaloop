@@ -326,6 +326,7 @@ class Explorer {
     this.collapsed = false;
     this.nav = { prev: null, next: null };
     this.synced = { selected_index: null, selected_group: null, selected_name: null };
+    this.syncingModel = false;
     this.mounted = null;
     this.thumbnails = new Map();
     this.terms = new Map();
@@ -355,7 +356,7 @@ class Explorer {
   /* Reconcile this view with the model's live selection traits when a widget is
      redisplayed after an earlier selection or updated from Python / another view. */
   adoptModelSelection() {
-    if (this.disposed) return;
+    if (this.disposed || this.syncingModel) return;
     const rawIndex = this.model.get('selected_index');
     if (rawIndex === undefined) return;
     const rawGroup = this.model.get('selected_group');
@@ -798,10 +799,17 @@ class Explorer {
     ) return;
     this.synced = next;
     if (typeof this.model.set === 'function' && typeof this.model.save_changes === 'function') {
-      this.model.set('selected_index', next.selected_index);
-      this.model.set('selected_group', next.selected_group);
-      this.model.set('selected_name', next.selected_name);
-      this.model.save_changes();
+      /* Trait writes emit change events synchronously; ignore our own writes so a
+         half-updated selection is never adopted back as a new request. */
+      this.syncingModel = true;
+      try {
+        this.model.set('selected_group', next.selected_group);
+        this.model.set('selected_name', next.selected_name);
+        this.model.set('selected_index', next.selected_index);
+        this.model.save_changes();
+      } finally {
+        this.syncingModel = false;
+      }
     }
   }
 

@@ -256,10 +256,7 @@ impl FeynmanDiagram {
                 (options.show_particle || show_momentum || options.show_edge_index).then(|| {
                     let mut components = Vec::new();
                     if options.show_particle {
-                        // Typst metadata is executable source, not a MathML label.
-                        let mut label = LabelSource::text(&particle.name);
-                        label.typst = Some(particle.typst_label());
-                        components.push(label);
+                        components.push(SceneOptions::particle_label(particle));
                     }
                     if show_momentum {
                         let (loops, external) = momentum.integer_coefficients();
@@ -503,6 +500,19 @@ impl FeynmanDiagram {
 }
 
 impl SceneOptions {
+    /// The particle's notation, with its escaped name for models without a label.
+    ///
+    /// Typst metadata is executable source, so the MathML label comes from the
+    /// particle's LaTeX name instead.
+    fn particle_label(particle: &Particle) -> LabelSource {
+        let mut label = LabelSource::text(&particle.name);
+        if let Some(mathml) = particle.mathml_label() {
+            label.mathml = mathml;
+        }
+        label.typst = Some(particle.typst_label());
+        label
+    }
+
     /// Resolve the physics stroke, pattern, and fermion-flow arrow for `particle`.
     ///
     /// `orientation` is the edge's fermion-flow orientation relative to its stored
@@ -693,8 +703,8 @@ impl SceneOptions {
                 let mut drawing = self.particle_drawing(particle, model, direction);
                 if self.show_particle {
                     drawing.label = Some(scene.pages.len());
-                    let mut label = LabelSource::text(&particle.name);
-                    label.typst = Some(format!("[$ {} $]", particle.typst_label()));
+                    let mut label = Self::particle_label(particle);
+                    label.typst = label.typst.map(|typst| format!("[$ {typst} $]"));
                     scene.pages.push(label);
                 }
                 drawing.details = [
@@ -813,7 +823,10 @@ mod tests {
         );
         // Every edge shares one particle label; the name stays outside the SVG.
         assert_eq!(scene.pages.len(), 1);
-        assert_eq!(scene.pages[0].mathml, "<mrow><mtext>phi</mtext></mrow>");
+        assert_eq!(
+            scene.pages[0].mathml,
+            "<mrow><mrow><mi>φ</mi></mrow></mrow>"
+        );
         assert_eq!(scene.pages[0].typst.as_deref(), Some("[$ \"phi\" $]"));
         assert!(scene.edges.iter().all(|edge| edge.label == Some(0)));
         assert!(scene.title.is_none());
@@ -908,6 +921,46 @@ mod tests {
     }
 
     #[test]
+    fn particle_labels_use_the_notation_of_the_model() {
+        let bar = |body: &str, stretchy: bool| {
+            format!(
+                "<mover accent=\"true\">{body}<mo stretchy=\"{stretchy}\">\u{203e}</mo></mover>"
+            )
+        };
+        let power = |body: &str, sign: char| format!("<msup>{body}<mo>{sign}</mo></msup>");
+        let ghost = "<mover accent=\"true\"><mi>g</mi><mo stretchy=\"false\">˜</mo></mover>";
+        let standard = Model::standard_model();
+        let neutrino = format!("<msub>{}<mi>μ</mi></msub>", bar("<mi>ν</mi>", true));
+        for (model, name, expected) in [
+            (&Model::phi4(), "phi", "<mi>φ</mi>".to_owned()),
+            (&Model::scalar_qed(), "phi+", power("<mi>φ</mi>", '+')),
+            (&standard, "a", "<mi>γ</mi>".to_owned()),
+            (&standard, "Z", "<mi>Z</mi>".to_owned()),
+            (&standard, "e-", power("<mi>e</mi>", '−')),
+            (&standard, "e+", power("<mi>e</mi>", '+')),
+            (&standard, "mu-", power("<mi>μ</mi>", '−')),
+            (&standard, "ta+", power("<mi>τ</mi>", '+')),
+            (&standard, "W-", power("<mi>W</mi>", '−')),
+            (&standard, "d~", bar("<mi>d</mi>", true)),
+            (&standard, "vm~", neutrino),
+            (&standard, "ghG", ghost.to_owned()),
+            (&standard, "ghG~", bar(ghost, false)),
+        ] {
+            let particle = model.particle_id(name).unwrap();
+            let scene = SceneOptions::default()
+                .process_scene(model, &[particle], &[], &Default::default())
+                .unwrap();
+            assert_eq!(scene.pages[0].mathml, format!("<mrow>{expected}</mrow>"));
+            // The renderer accepts and measures the label without a fallback.
+            assert!(scene.pages[0].estimated_metrics().unwrap().width > 0.0);
+        }
+        // No particle of the model falls back to its identifier.
+        for particle in standard.particles() {
+            assert!(particle.mathml_label().is_some(), "{}", particle.name);
+        }
+    }
+
+    #[test]
     fn process_mathml_escapes_names_and_keeps_custom_typst_vector_only() {
         let diagram = one_loop();
         let mut definition: serde_json::Value = serde_json::from_str(
@@ -918,6 +971,8 @@ mod tests {
                 .replace("\"phi\"", "\"p<&\""),
         )
         .unwrap();
+        // A name beyond the notation of ordinary labels must not reach the output.
+        definition["particles"][0]["texname"] = r"\href{x}{p<&}".into();
         definition["particles"][0]["typstname"] = "overline(phi)_\"custom\"".into();
         let model = Model::from_json(&definition.to_string()).unwrap();
         let particle = model.particle_id("p<&").unwrap();

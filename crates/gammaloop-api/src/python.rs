@@ -89,7 +89,7 @@ use std::str::FromStr;
 
 use symbolica::atom::AtomCore;
 use symbolica::parse;
-use symbolica::printer::PrintOptions;
+use symbolica::printer::{RenderExt, RenderOptions};
 // const GIT_VERSION: &str = git_version!(fallback = "unavailable");
 
 use pyo3::prelude::{
@@ -208,10 +208,10 @@ pub(crate) fn atom_contract(atom_str: &str) -> Result<String> {
         .into_expression();
     Ok(format!(
         "{}",
-        dotted.as_view().printer(PrintOptions {
-            hide_namespace: Some(std::borrow::Cow::Borrowed("python")),
-            ..PrintOptions::file()
-        })
+        dotted
+            .as_view()
+            .render()
+            .with(&RenderOptions::file().hide_namespace("python"))
     ))
 }
 

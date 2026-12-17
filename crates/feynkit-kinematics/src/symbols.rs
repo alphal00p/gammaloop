@@ -7,19 +7,22 @@
 //! ```
 //! use feynkit_kinematics::symbols;
 //! use symbolica::atom::AtomCore;
-//! use symbolica::printer::PrintOptions;
+//! use symbolica::printer::RenderExt;
 //! for (head, label) in [
 //!     (symbols::momentum(), "q"),
 //!     (symbols::loop_momentum(), "k"),
 //!     (symbols::external_momentum(), "p"),
 //! ] {
 //!     assert_eq!(
-//!         head.call(27).printer(PrintOptions::typst()).to_string(),
-//!         format!("{label}_27"),
+//!         head.call(27).render().typst().to_string(),
+//!         format!("{label}_(27)"),
 //!     );
 //! }
 //! ```
-use spenso::network::tags;
+mod notation;
+
+pub use notation::{labelled_tensor_print, labelled_tensor_print_without_open_ports};
+
 use spenso::network::tags::{COMPONENT_LABELS_SUBSCRIPT_TAG, SPENSO_TAG};
 use spenso::structure::representation::{Minkowski, RepName};
 use spenso::symbolica_init;
@@ -44,7 +47,7 @@ pub fn momentum() -> Symbol {
     static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| {
         let symbol = symbol!(
             "gammalooprs::Q",
-            print = tags::tensor_print,
+            print = labelled_tensor_print,
             tags = [
                 SPENSO_TAG.rank1.clone(),
                 SPENSO_TAG.tensor.clone(),
@@ -68,7 +71,7 @@ pub fn loop_momentum() -> Symbol {
     static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| {
         let symbol = symbol!(
             "gammalooprs::K",
-            print = tags::tensor_print,
+            print = labelled_tensor_print,
             tags = [
                 SPENSO_TAG.rank1.clone(),
                 SPENSO_TAG.tensor.clone(),
@@ -92,7 +95,7 @@ pub fn external_momentum() -> Symbol {
     static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| {
         let symbol = symbol!(
             "gammalooprs::P",
-            print = tags::tensor_print,
+            print = labelled_tensor_print,
             tags = [
                 SPENSO_TAG.rank1.clone(),
                 SPENSO_TAG.tensor.clone(),
@@ -116,7 +119,9 @@ mod tests {
     use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
     use spenso::structure::abstract_index::AIND_SYMBOLS;
     use symbolica::atom::AtomCore;
-    use symbolica::printer::{PrintMode, PrintOptions};
+    use symbolica::atom::{FunctionBuilder, SymbolBuilder};
+    use symbolica::printer::{ColorMode, PrintMode, Render, RenderExt, RenderOptions};
+    use symbolica::wrap_symbol;
 
     #[test]
     fn momentum_identity_survives_parse_and_canonical_roundtrip() {
@@ -149,10 +154,8 @@ mod tests {
             assert_eq!(reparsed.to_canonical_string(), canonical);
             let bytes = expression.as_view().get_data().to_vec();
             let mathml = expression
-                .printer(PrintOptions {
-                    mode: PrintMode::MathML,
-                    ..PrintOptions::default()
-                })
+                .render()
+                .with(&RenderOptions::new().mode(PrintMode::MathML))
                 .to_string();
             assert!(mathml.contains(&format!(">{label}</mi>")), "{mathml}");
             assert_eq!(expression.as_view().get_data(), bytes);
@@ -167,37 +170,148 @@ mod tests {
             (external_momentum(), "p"),
         ] {
             assert_eq!(
-                head.call(27).printer(PrintOptions::typst()).to_string(),
-                format!("{label}_27")
+                head.call(27).render().typst().to_string(),
+                format!("{label}_(27)")
             );
             let component = head.call_args([Atom::num(27), AIND_SYMBOLS.cind.call(0)]);
             assert_eq!(
-                component.printer(PrintOptions::typst()).to_string(),
-                format!("attach(attach({label},b:(27)),t:0)")
+                component.render().typst().to_string(),
+                format!("{label}_(27)^(0)")
             );
-            let plain = PrintOptions {
-                custom_print_mode: SpensoPrintSettings::typst().into(),
-                ..Default::default()
-            };
+            let plain =
+                RenderOptions::new().custom_print_mode(SpensoPrintSettings::typst().print_mode());
             assert_eq!(
-                component.printer(plain).to_string(),
+                component.render().with(&plain).to_string(),
                 format!("{label}₂₇^(0)")
             );
-            let latex = PrintOptions {
-                custom_print_mode: SpensoPrintSettings::typst().into(),
-                ..PrintOptions::latex()
-            };
+            // A numeric index is not mistaken for a power.
+            let raised = plain.clone().num_exp_as_superscript(true);
             assert_eq!(
-                component.printer(latex).to_string(),
+                component.render().with(&raised).to_string(),
+                format!("{label}₂₇^(0)")
+            );
+            let numbered = head.call((6, 16));
+            assert_eq!(
+                numbered.render().with(&raised).to_string(),
+                format!("{label}₆^(16)")
+            );
+            let latex =
+                RenderOptions::latex().custom_print_mode(SpensoPrintSettings::typst().print_mode());
+            assert_eq!(
+                component.render().with(&latex).to_string(),
                 format!("{label}_{{27}}^{{0}}")
             );
-            assert!(
-                component
-                    .pow(2)
-                    .printer(PrintOptions::typst())
-                    .to_string()
-                    .contains("lr((attach(")
+            assert_eq!(
+                component.pow(2).render().typst().to_string(),
+                format!("({label}_(27)^(0))^2")
             );
+            assert_eq!(
+                (Atom::var(symbol!("kinematics_test::a")) * &numbered)
+                    .render()
+                    .with(&plain)
+                    .to_string(),
+                format!("a*{label}₆^(16)")
+            );
+            // Native output stays reparsable.
+            let name = head.get_stripped_name();
+            assert_eq!(
+                numbered.render().file().to_string(),
+                format!("gammalooprs::{name}(6,16)")
+            );
+            assert_eq!(numbered.to_string(), format!("{name}(6,16)"));
+            let mathml = numbered
+                .render()
+                .with(
+                    &RenderOptions::new()
+                        .mode(PrintMode::MathML)
+                        .custom_print_mode(SpensoPrintSettings::typst().print_mode()),
+                )
+                .to_string();
+            assert!(mathml.starts_with('<'), "{mathml}");
+            assert!(mathml.contains(&format!("<mi>{label}</mi>")), "{mathml}");
+            assert!(!mathml.contains('₆'), "{mathml}");
         }
+    }
+
+    #[test]
+    fn momentum_heads_are_highlighted_only_with_colors() {
+        let component = momentum().call_args([Atom::num(27), AIND_SYMBOLS.cind.call(0)]);
+        let colored = |color_mode| {
+            RenderOptions::new()
+                .custom_print_mode(SpensoPrintSettings::typst().print_mode())
+                .color_builtin_symbols(true)
+                .color_mode(color_mode)
+        };
+        let printed = component
+            .render()
+            .with(&colored(ColorMode::Always))
+            .to_string();
+        assert!(
+            printed.starts_with("\u{1b}[0;38;5;5mq₂₇\u{1b}[0m^"),
+            "{printed}"
+        );
+        assert_eq!(
+            component
+                .render()
+                .with(&colored(ColorMode::Never))
+                .to_string(),
+            "q₂₇^(0)"
+        );
+    }
+
+    #[test]
+    fn calls_without_a_label_keep_their_native_spelling() {
+        let spatial = SymbolBuilder::new(wrap_symbol!("gammalooprs::Q3"))
+            .with_tags([&SPENSO_TAG.tensor, &SPENSO_TAG.rank1])
+            .with_print_output(labelled_tensor_print_without_open_ports)
+            .build()
+            .expect("a new symbol");
+        for (head, name) in [(momentum(), "Q"), (spatial, "Q3")] {
+            let empty = FunctionBuilder::new(head).finish();
+            for options in [
+                RenderOptions::new(),
+                RenderOptions::latex(),
+                RenderOptions::typst(),
+                RenderOptions::mathml(),
+            ] {
+                let options = options
+                    .custom_print_mode(SpensoPrintSettings::typst().print_mode())
+                    .hide_all_namespaces(true);
+                for callback in [
+                    labelled_tensor_print,
+                    labelled_tensor_print_without_open_ports,
+                ] {
+                    let mut declined = false;
+                    let printed = Render::new(options.clone())
+                        .with_print(|atom, context| {
+                            let output = callback(atom, context);
+                            declined = output.is_none();
+                            output
+                        })
+                        .format(&empty)
+                        .unwrap();
+                    assert!(declined, "{printed}");
+                }
+                let printed = empty.render().with(&options).to_string();
+                assert!(printed.contains(name), "{printed}");
+            }
+            assert_eq!(empty.to_string(), format!("{name}()"));
+        }
+    }
+
+    #[test]
+    fn momentum_dot_products_compose() {
+        let slot = Minkowski {}.new_rep(4).to_symbolic([]);
+        let dot = SPENSO_TAG.dot.call((
+            momentum().call((1, &slot)),
+            loop_momentum().call((2, &slot)),
+        ));
+        let plain =
+            RenderOptions::new().custom_print_mode(SpensoPrintSettings::typst().print_mode());
+        assert_eq!(dot.render().with(&plain).to_string(), "q₁·k₂");
+        assert_eq!(
+            dot.render().file().to_string(),
+            "spenso::dot(gammalooprs::Q(1,spenso::mink(4)),gammalooprs::K(2,spenso::mink(4)))"
+        );
     }
 }

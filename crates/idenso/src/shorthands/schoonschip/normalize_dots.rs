@@ -308,7 +308,7 @@ impl DotNormalizer {
             }
         }
         scalar_factors.push(FunctionBuilder::new(T.dot).add_args(operands).finish());
-        Some(Atom::mul_many(scalar_factors))
+        Some(Atom::product(scalar_factors))
     }
 
     fn normalize_nested_vector(&mut self, function: FunView<'_>) -> Option<Atom> {
@@ -794,9 +794,9 @@ mod tests {
             Atom::var(d).pow(3)
         );
         assert_eq!(DotNormalizer::run(vector.pow(-3).as_view()), vector.pow(-3));
-        let coefficient =
-            Atom::add_many((0..256).map(|i| function!(opaque, i)).collect::<Vec<_>>()).pow(7)
-                * (Atom::var(x) + function!(opaque, x)).pow(5);
+        let coefficient = Atom::sum((0..256).map(|i| function!(opaque, i)).collect::<Vec<_>>())
+            .pow(7)
+            * (Atom::var(x) + function!(opaque, x)).pow(5);
         let expression = &coefficient * (&closed + &nested);
         assert_eq!(
             DotNormalizer::run(expression.as_view()),

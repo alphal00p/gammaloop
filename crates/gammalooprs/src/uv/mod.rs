@@ -592,7 +592,7 @@ impl Integrands {
         Self {
             atoms: terms
                 .into_iter()
-                .map(|(key, terms)| (key, Atom::add_many(terms)))
+                .map(|(key, terms)| (key, Atom::sum(terms)))
                 .collect(),
             numerators: Vec::new(),
             scalars: Vec::new(),

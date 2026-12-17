@@ -33,6 +33,12 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 - Add `TryFrom<Vec<usize>>` for `Permutation`, with `PermutationError` as its error type.
 - Add `Copy` and `Hash` implementations for `PermutationError`.
 
+=== Changed
+
+- Subset display symbols (`S_<label>`) return a structured Symbolica print fragment
+  that binds as an atom, so their Typst call is never parenthesized inside sums,
+  products or powers. Other print modes and file output are unchanged.
+
 === Removed
 
 - *Breaking:* remove `all_s_t_cuts_impl`; use `all_cuts` / `all_cuts_from_ids`, which

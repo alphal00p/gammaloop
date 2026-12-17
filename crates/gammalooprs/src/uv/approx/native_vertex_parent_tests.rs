@@ -63,8 +63,8 @@ fn native_parent_scalar_certificate_preserves_factored_cancellation() -> Result<
     });
     let common = Atom::var(symbol!("UFO::GC_10")).pow(2)
         * Atom::var(symbol!("UFO::GC_11")).pow(2)
-        * Atom::mul_many(inverses);
-    let scalar = Atom::add_many([
+        * Atom::product(inverses);
+    let scalar = Atom::sum([
         (Atom::num(-2) * &imaginary * &dimension + Atom::num(4) * &imaginary)
             * Atom::num(4)
             * &common,
@@ -118,7 +118,7 @@ fn native_parent_external_frame_preserves_spin_color_component_selectors() -> Re
     let b = Atom::var(symbol!("native_frame_selector_regression::b"; Scalar));
     let spectator = (&a + &b).pow(11);
     let source = &spectator
-        * Atom::mul_many(selectors.iter().map(|(component, port)| {
+        * Atom::product(selectors.iter().map(|(component, port)| {
             function!(ETS.delta, function!(AIND_SYMBOLS.cind, *component), port)
         }));
     let input = AppliedFeynmanRule::new(source)?.expr;
@@ -845,12 +845,12 @@ impl QcdMassReference {
                         .ok_or_else(|| eyre!("D09 exact grid variable is unbound"))?;
                     Atom::num(point[index])
                 }
-                AtomView::Add(sum) => Atom::add_many(
+                AtomView::Add(sum) => Atom::sum(
                     sum.iter()
                         .map(|term| value(term, variables, point))
                         .collect::<Result<Vec<_>>>()?,
                 ),
-                AtomView::Mul(product) => Atom::mul_many(
+                AtomView::Mul(product) => Atom::product(
                     product
                         .iter()
                         .map(|factor| value(factor, variables, point))
@@ -1311,7 +1311,7 @@ impl QcdMassReference {
             let emit_term = |term: FourDTerm| -> Result<SymbolicTensor<IndexedStructure>> {
                 let numerator = normalize(&term.numerator)?;
                 let denominators =
-                    Atom::mul_many(term.denominators.into_iter().map(|denominator| {
+                    Atom::product(term.denominators.into_iter().map(|denominator| {
                         GS.den(
                             usize::from(denominator.source_edge),
                             denominator.momentum,
@@ -1451,7 +1451,7 @@ impl QcdMassReference {
             };
             let source = emit(&source)?;
             let local = emit(output)?;
-            let frozen = scalar_tail(&Atom::mul_many(
+            let frozen = scalar_tail(&Atom::product(
                 input
                     .frozen_lmbs
                     .iter()
@@ -1547,7 +1547,7 @@ impl QcdMassReference {
                 "D09 signed recursive finite carrier matches the actual physical Integrated output",
                 &transported.try_sub(&finite)?,
             )?;
-            let kernel = scalar_tail(&Atom::mul_many(
+            let kernel = scalar_tail(&Atom::product(
                 completion
                     .frozen_lmbs
                     .iter()
@@ -2117,7 +2117,7 @@ impl QcdMassReference {
                         "D09 raw finite input must retain its one factorized cograph denominator"
                     );
                     let literal_denominator =
-                        Atom::mul_many(raw_terms[0].denominators.iter().map(|denominator| {
+                        Atom::product(raw_terms[0].denominators.iter().map(|denominator| {
                             GS.den(
                                 usize::from(denominator.source_edge),
                                 denominator.momentum.clone(),
@@ -2898,7 +2898,7 @@ impl QcdMassReference {
                     {
                         // The retained body is only a key; all algebra below acts
                         // on its scalar CFF coefficients, never on that Phi body.
-                        let sum = Atom::add_many(
+                        let sum = Atom::sum(
                             members
                                 .iter()
                                 .map(|(_, _, sign, coefficient)| Atom::num(*sign) * coefficient),
@@ -3034,9 +3034,9 @@ impl QcdMassReference {
                             }
                             let k = spatial(*hard);
                             let l = spatial(*soft);
-                            let hard_base = Atom::add_many(k.iter().map(|x| x.pow(2)))
+                            let hard_base = Atom::sum(k.iter().map(|x| x.pow(2)))
                                 + Atom::var(GS.m_uv_vacuum).pow(2);
-                            let soft_base = Atom::add_many(l.iter().map(|x| x.pow(2)));
+                            let soft_base = Atom::sum(l.iter().map(|x| x.pow(2)));
                             if [&hard_base, &soft_base, &(&soft_base + Atom::one())]
                                 .into_iter()
                                 .all(|base| radicands.contains(base))
@@ -3051,7 +3051,7 @@ impl QcdMassReference {
                         charts.len()
                     );
                     let (hard, soft, k, l, hard_base, soft_base) = charts.pop().unwrap();
-                    let dot = Atom::add_many(k.iter().zip(&l).map(|(x, y)| x * y));
+                    let dot = Atom::sum(k.iter().zip(&l).map(|(x, y)| x * y));
                     let names = ["A", "B", "C", "H", "K", "L", "t"];
                     let symbols =
                         names.map(|name| symbol!(&format!("native_d09_phi_chart::{name}"); Scalar));
@@ -3106,9 +3106,7 @@ impl QcdMassReference {
                         }
                         view = view
                             .replace(Atom::var(GS.m_uv_vacuum).pow(2).to_pattern())
-                            .with(
-                                (&big_k + Atom::add_many(k.iter().map(|x| -x.pow(2)))).to_pattern(),
-                            )
+                            .with((&big_k + Atom::sum(k.iter().map(|x| -x.pow(2)))).to_pattern())
                             .replace((&k[2] * &l[2]).to_pattern())
                             .with((&h - &k[0] * &l[0] - &k[1] * &l[1]).to_pattern())
                             .replace(l[2].pow(2).to_pattern())
@@ -3179,7 +3177,7 @@ impl QcdMassReference {
                     let mut direct_groups = 0usize;
                     let mut invariant_groups = 0usize;
                     for ((cut, coefficient), (members, bodies)) in groups {
-                        let original_body = Atom::add_many(bodies);
+                        let original_body = Atom::sum(bodies);
                         let body = original_body.collect_compact_factors();
                         let direct = body.is_zero();
                         let invariant = if direct {
@@ -3218,7 +3216,7 @@ impl QcdMassReference {
                                 let keys = std::slice::from_ref(&coupling);
                                 let rows = original_control.coefficient_list_exact(keys)
                                     .ok_or_else(|| eyre!("D09 original+1 coupling collection refused its unchanged budget"))?;
-                                let recomposed = Atom::add_many(
+                                let recomposed = Atom::sum(
                                     rows.iter()
                                         .map(|(monomial, coefficient)| monomial * coefficient),
                                 );
@@ -3440,7 +3438,7 @@ impl QcdMassReference {
                                 "The original CFF weight is bound to one known-energy-unit linear relation"
                             );
                         }
-                        let original_chart = Atom::add_many(terms);
+                        let original_chart = Atom::sum(terms);
                         let laurent = original_chart
                             .replace(symbols[1])
                             .with(tb.clone())
@@ -5350,7 +5348,7 @@ impl QcdMassReference {
                 } else {
                     numerator
                 };
-                let denominator = Atom::mul_many(term.denominators.iter().map(|pole| {
+                let denominator = Atom::product(term.denominators.iter().map(|pole| {
                     function!(
                         GS.den,
                         pole.source_edge.0,
@@ -5378,7 +5376,7 @@ impl QcdMassReference {
                 let partial: SymbolicTensor<PartialStructure> = open_sum.clone().into();
                 let rows = partial.coefficient_list(filter)?;
                 let recomposed = open_sum
-                    .with_checked_expression(Atom::add_many(rows.iter().map(
+                    .with_checked_expression(Atom::sum(rows.iter().map(
                         |(word, coefficient)| word.expression() * coefficient.expression(),
                     )))?;
                 Self::certify_fixed_component_rational_identity(
@@ -5561,7 +5559,7 @@ impl QcdMassReference {
                             "physical-four numerator did not expose finite momentum components"
                         );
                     }
-                    let denominator = Atom::mul_many(term.denominators.iter().map(|pole| {
+                    let denominator = Atom::product(term.denominators.iter().map(|pole| {
                         function!(
                             GS.den,
                             pole.source_edge.0,

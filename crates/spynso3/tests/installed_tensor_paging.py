@@ -16,7 +16,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
-from symbolica import AtomType, E, Expression, MathMLViewer, PrintMode, S
+from symbolica import AtomType, E, Expression, MathMLViewer, Print, PrintMode, S
 from symbolica.community.tensor import (
     AUTO,
     DisplaySettings,
@@ -25,6 +25,7 @@ from symbolica.community.tensor import (
     Tensor,
     TensorExpression,
     TensorName,
+    chain,
     dot,
     formatted,
     to_html,
@@ -140,6 +141,18 @@ class PagingAssertions(unittest.TestCase):
         )
         return "".join(normalized.split())
 
+    def assertStrokes(self, root, count):
+        """Check the number of slashes, each painted behind its base."""
+        strokes = [
+            node
+            for node in self.visibleNodes(root)
+            if "linear-gradient(" in node.get("style", "")
+        ]
+        self.assertEqual(len(strokes), count)
+        for node in strokes:
+            self.assertEqual(node.tag.rsplit("}", 1)[-1], "mrow")
+            self.assertIn("currentColor", node.get("style"))
+
     @staticmethod
     def tensorState(value):
         return (
@@ -215,7 +228,7 @@ class DirectLeafPathTests(PagingAssertions):
                 self.addCleanup(viewer.close)
                 self.assertIs(type(viewer), MathMLViewer)
                 root = self.assertPage(viewer._page())[0]
-                self.assertEqual(self.visible(root), "γab□")
+                self.assertEqual(self.visible(root), "γ□ab")
                 self.assertPage(viewer._action({"action": "size", "value": 7}))
         self.compiler.assert_not_called()
         self.assertNotIn("_spenso_paging", sys.modules)
@@ -242,6 +255,127 @@ class DirectLeafPathTests(PagingAssertions):
             )
         self.assertTrue(modes)
         self.assertEqual(set(modes), {PrintMode.MathML})
+
+    def test_context_callables_react_to_the_notation_around_them(self):
+        seen = []
+
+        def where(expression, ctx):
+            # A scoped display must not leak its private mark into the context.
+            self.assertNotIn("spenso.scoped", ctx.custom_print_mode)
+            self.assertIn("spenso", ctx.custom_print_mode)
+            self.assertIsInstance(ctx.mode, PrintMode)
+            names = ("trace", "chain", "dot", "slash", "braket")
+            around = [name for name in names if ctx.has_role(f"spenso::{name}")]
+            seen.append((ctx.mode, ctx.custom_role, tuple(around)))
+            return Print.text("W")
+
+        bis, mink = Representation.bis(4), Representation.mink(4)
+        matrix = TensorName("paging_context::M", print=where)(bis, bis)
+        vector = TensorName.vector("paging_context::v", print=where)
+        gamma = TensorExpression.dirac_gamma(4)
+        slash = (gamma(AUTO, AUTO, mink("l")) * vector(mink("l"))).contract()
+        factor = matrix(AUTO, AUTO)
+        endpoint = vector(bis).to_expression()
+        ordinary = TensorName.vector("paging_context::q")(bis).to_expression()
+        chain_head = S("spenso::chain")
+        braket = TensorExpression(chain_head(endpoint, ordinary, slash.to_expression()))
+        cases = {
+            "alone": (matrix(bis("a"), bis("b")), {(None, ())}),
+            "trace": (trace(bis, factor, factor), {("spenso::trace", ("trace",))}),
+            "chain": (
+                chain(bis("a"), bis("b"), factor),
+                {("spenso::chain", ("chain",))},
+            ),
+            "dot": (
+                dot(vector(mink), TensorName.vector("paging_context::p")(mink)),
+                {("spenso::dot", ("dot",))},
+            ),
+            "slash": (trace(bis, slash), {("spenso::slash", ("trace", "slash"))}),
+            "braket": (
+                braket,
+                {
+                    ("spenso::braket", ("braket",)),
+                    ("spenso::slash", ("chain", "slash")),
+                },
+            ),
+        }
+        for label, (value, expected) in cases.items():
+            original = self.tensorState(value)
+            for mode, render in (
+                (PrintMode.Symbolica, value.format_tensor),
+                (PrintMode.Latex, value.to_latex),
+                (PrintMode.Typst, value.to_typst),
+                (PrintMode.MathML, value.to_html),
+                (PrintMode.MathML, value.paged()._page),
+            ):
+                with self.subTest(label=label, render=render):
+                    seen.clear()
+                    output = render()
+                    output = output["html"] if isinstance(output, dict) else output
+                    self.assertIn("W", output)
+                    self.assertEqual({entry[0] for entry in seen}, {mode})
+                    self.assertEqual({entry[1:] for entry in seen}, expected)
+            self.assertEqual(self.tensorState(value), original)
+
+    def test_context_and_keyword_callables_follow_the_same_contract(self):
+        received = {}
+
+        def contextual(expression, context):
+            received["context"] = (
+                context.mode,
+                dict(context.custom_print_mode),
+                context.accent,
+            )
+            return received["display"]
+
+        def keywords(expression, **settings):
+            received["settings"] = (
+                settings["mode"],
+                settings["custom_print_mode"],
+                None,
+            )
+            return received["display"]
+
+        rep = Representation.euc(3)
+        by_context = TensorName("paging_contract::A", print=contextual)
+        by_keyword = TensorName("paging_contract_by_keyword::A", print=keywords)
+        # The same callable is recognized, so a name can be constructed again.
+        TensorName("paging_contract::A", print=contextual)
+        for display in (
+            None,
+            Print.text("X").hat(),
+            "<mi>X</mi><mo>+</mo><mi>Y</mi>",
+            "not markup",
+        ):
+            received["display"] = display
+            first = (2 * by_context(rep("i"))).to_html()
+            second = (2 * by_keyword(rep("i"))).to_html()
+            self.assertEqual(
+                first, second.replace("paging_contract_by_keyword", "paging_contract")
+            )
+            self.assertEqual(received["context"], received["settings"])
+            self.assertEqual("+" in first, isinstance(display, str) and "+" in display)
+
+    def test_recreated_printers_in_fresh_notebook_namespaces(self):
+        rep = Representation.euc(3)
+
+        def run():
+            # Each notebook run evaluates the cell in fresh globals.
+            namespace = {"P": Print}
+            hat = eval("lambda expression, ctx: P.text('K').hat()", namespace)
+            return TensorName("paging_rerun::K", print=hat)(rep("i")).to_html()
+
+        self.assertEqual(run(), run())
+
+        def register(label):
+            # A printer reading a stateful global still needs its first namespace.
+            namespace = {"P": Print, "label": label}
+            text = eval("lambda expression, ctx: P.text(label)", namespace)
+            return TensorName("paging_rerun::L", print=text)
+
+        register("a")
+        with self.assertRaisesRegex(TypeError, "print function"):
+            register("b")
 
     def test_paging_rejects_every_non_none_custom_typst_notation(self):
         for value in (TensorExpression(E("x+1")), TensorExpression.dirac_gamma(4)):
@@ -389,6 +523,137 @@ class DirectLeafPathTests(PagingAssertions):
             )
         self.assertTrue(calls)
 
+    def test_oversized_custom_displays_are_bounded_on_pages_and_complete_in_exports(
+        self,
+    ):
+        # The last two are short in characters, but not in bytes.
+        displays = {
+            "Raw": Print.raw("<mtext>" + "x" * 5000 + "</mtext>"),
+            "Text": Print.text("y" * 5000),
+            "String": "<mtext>" + "z" * 5000 + "</mtext>",
+            "RawUtf": Print.raw("<mtext>" + "𝜇" * 1100 + "</mtext>"),
+            "StringUtf": "<mtext>" + "𝜇" * 1100 + "</mtext>",
+        }
+        for name, display in displays.items():
+            calls = []
+
+            def printer(expression, *, mode, display=display, calls=calls, **options):
+                if mode != PrintMode.MathML:
+                    return None
+                calls.append(expression)
+                return display
+
+            prints = {"Callable": printer}
+            if not isinstance(display, str):
+                prints["Static"] = display
+            for kind, source in prints.items():
+                with self.subTest(name=name, kind=kind):
+                    value = TensorName(
+                        f"paging_bounds::{kind}{name}Head", print=source
+                    )(17, Representation.euc(3)("i"))
+                    viewer = value.paged()
+                    self.addCleanup(viewer.close)
+                    calls.clear()
+                    page = viewer._render_page(0)
+                    self.assertLessEqual(len(calls), 1)
+                    root = self.assertPage(page)[0]
+                    text = self.visible(root)
+                    self.assertIn(f"{kind}{name}Head", text)
+                    self.assertIn("17", text)
+                    self.assertNotIn("⋯", text)
+                    self.assertFalse(
+                        any("data-symbolica-marker" in n.attrib for n in root.iter())
+                    )
+                    calls.clear()
+                    html = value.to_html()
+                    self.assertEqual(len(calls), int(kind == "Callable"))
+                    self.assertNotIn(f"{kind}{name}Head", html)
+                    self.assertTrue(
+                        any(
+                            body in html
+                            for body in ("x" * 5000, "y" * 5000, "z" * 5000, "𝜇" * 1100)
+                        )
+                    )
+
+    def test_inapplicable_callable_templates_run_once(self):
+        calls = []
+
+        def printer(expression, *, mode, **options):
+            calls.append(mode)
+            # A stateful callable would answer a second request differently.
+            return Print.text("W").subscript(Print.arg(1)) if len(calls) == 1 else None
+
+        def outputs(value):
+            return [
+                value.to_html,
+                value.to_latex,
+                value.to_typst,
+                value.format_tensor,
+                lambda: value.paged()._render_page(0)["html"],
+            ]
+
+        value = TensorName("paging_missing::M", print=printer)(17)
+        ordinary = TensorName("paging_missing::N")(17)
+        for output, expected in zip(outputs(value), outputs(ordinary)):
+            calls.clear()
+            text = output()
+            self.assertEqual(len(calls), 1, text)
+            # The tensor keeps the notation that it has without a callable.
+            self.assertEqual(
+                re.sub(r"(?<![A-Za-z])M(?![A-Za-z])", "N", text),
+                expected(),
+            )
+
+    def test_callable_text_without_markup_runs_once_and_keeps_the_tensor(self):
+        calls = []
+
+        def printer(expression, *, mode, **options):
+            calls.append(mode)
+            return "W & <"
+
+        value = TensorName("paging_text::Plain", print=printer)(17)
+        for output in (
+            value.to_html,
+            lambda: value.paged()._render_page(0)["html"],
+        ):
+            calls.clear()
+            html = output()
+            self.assertEqual(calls, [PrintMode.MathML])
+            math = re.search(r"<math\b.*?</math>", html, re.DOTALL).group()
+            self.assertEqual(self.visible(ET.fromstring(math)), "Plain17")
+
+    def test_reversed_palette_tensors_keep_their_logical_order_on_pages(self):
+        space = Representation.mink(4)
+        rank = 100
+        # Palette labels start at 1. Index 0 is shown as a number.
+        value = TensorName("paging_order::T")(*(space(i) for i in range(1, rank + 1)))
+
+        def labels(html):
+            """Index labels in reading order, with their cyclic suffixes."""
+            math = re.search(r"<math\b.*?</math>", html, re.DOTALL).group()
+            return re.findall("[α-ω][0-9]*", self.visible(ET.fromstring(math)))
+
+        stored = labels(value.to_html())
+        self.assertEqual(len(stored), rank)
+        value = value.permute_axes(list(reversed(range(rank))))
+        original = self.tensorState(value)
+        exported = labels(value.to_html())
+        self.assertEqual(exported, stored[::-1])
+        viewer = value.paged(page_size=rank)
+        self.addCleanup(viewer.close)
+        page = viewer._render_page(0)
+        root = self.assertPage(page)[0]
+        paths = [
+            int(node.attrib["data-symbolica-path"])
+            for node in root.iter()
+            if re.fullmatch("[0-9]+", node.attrib.get("data-symbolica-path", ""))
+        ]
+        self.assertEqual(paths, list(reversed(range(rank))))
+        shown = labels(page["html"])
+        self.assertTrue(shown)
+        self.assertEqual(shown, exported[: len(shown)])
+        self.assertEqual(self.tensorState(value), original)
+
     def test_leaf_cache_distinguishes_exponents_from_function_arguments(self):
         def printer(expression, *, mode, in_exp, **options):
             if mode == PrintMode.MathML:
@@ -501,12 +766,14 @@ class BrowserPagingTests(PagingAssertions):
     def test_automatic_product_preview_preserves_explicit_page_sizes(self):
         head = TensorName("paging_automatic_product::T")
         rep = Representation.euc(3)
-        for count in (34, 51):
+        for count in (34, 51, 200):
             value = TensorExpression(1)
             for index in range(count):
                 value *= head(rep(f"i{index}"))
             original = self.tensorState(value)
-            automatic_end = count if count == 34 else 25
+            # The visible content, not the number of factors, limits the automatic
+            # preview: 51 short factors fit, 200 do not.
+            automatic_end = count if count <= 51 else 25
             for options in ({}, {"page_size": None}, {"page_size": 25}):
                 with self.subTest(count=count, options=options):
                     viewer = value.paged(**options)
@@ -805,16 +1072,7 @@ class BrowserPagingTests(PagingAssertions):
         self.addCleanup(viewer.close)
         for layout in (0, 1):
             root = self.assertPage(viewer._render_page(layout))[0]
-            strokes = [
-                node
-                for node in root.iter()
-                if node.get("data-spenso-cancel") == "updiagonal"
-            ]
-            self.assertEqual(len(strokes), 1)
-            self.assertEqual(strokes[0].tag.rsplit("}", 1)[-1], "menclose")
-            self.assertEqual(strokes[0].get("notation"), "updiagonalstrike")
-            self.assertIn("linear-gradient", strokes[0].get("style", ""))
-            self.assertIn("currentColor", strokes[0].get("style", ""))
+            self.assertStrokes(root, 1)
         self.assertEqual(bytes(value.__getstate__()), source)
         self.assertEqual(value.axes, axes)
 
@@ -952,12 +1210,12 @@ class BrowserPagingTests(PagingAssertions):
         free, left, right, mink = S(
             "alias_history::F", "alias_history::v", "alias_history::w", "spenso::mink"
         )
-        free_index, other_free_index = S("μ", "ρ")
+        free_index, other_free_index = S("σ", "ρ")
         expression = sum(
             E(f"alias_history::z^{i}")
             * free(mink(4, free_index), mink(4, other_free_index))
-            * left(mink(4, S(f"alias_history::i{i}", tags=["spenso::dummy-index"])))
-            * right(mink(4, S(f"alias_history::i{i}", tags=["spenso::dummy-index"])))
+            * left(mink(4, S(f"spenso::d_{i}", tags=["spenso::dummy-index"])))
+            * right(mink(4, S(f"spenso::d_{i}", tags=["spenso::dummy-index"])))
             for i in range(100)
         )
         interface = TensorName("alias_history::F")(
@@ -986,7 +1244,7 @@ class BrowserPagingTests(PagingAssertions):
                 and len(subscript) == 2
                 and unicodedata.normalize("NFKC", subscript[0].text or "")
                 in ("μ", "ν", "ρ", "σ")
-                and subscript[1].tag.rsplit("}", 1)[-1] == "mn"
+                and self.visible(subscript[1]).isdecimal()
                 for child in subscript.iter()
             }
             labels = [
@@ -997,13 +1255,12 @@ class BrowserPagingTests(PagingAssertions):
                 and node not in numbered_aliases
                 and node.tag.rsplit("}", 1)[-1] in ("mi", "mtext")
             ]
-            # Every shown term owns one explicit μ and ρ. Generated labels
-            # skip both, including when advancing past an earlier alias ν.
-            self.assertEqual(labels.count("μ"), page["end"] - page["start"])
+            # Every shown term owns one explicit σ and ρ. The generated index
+            # that prefers σ takes the next letter instead.
+            self.assertEqual(labels.count("σ"), page["end"] - page["start"])
             self.assertEqual(labels.count("ρ"), page["end"] - page["start"])
             if page["start"] == 0:
-                self.assertIn("ν", labels)
-                self.assertIn("σ", labels)
+                self.assertIn("μ1", "".join(map(self.visible, roots)))
             if page["end"] >= 75 or page["next"] is None:
                 break
             page = viewer._action({"action": "next"})
@@ -1019,7 +1276,7 @@ class BrowserPagingTests(PagingAssertions):
 
 
 class TensorNotationTests(PagingAssertions):
-    def test_dot_products_omit_redundant_fences_in_static_and_paged_mathml(self):
+    def test_dot_products_keep_their_fences_as_factors_in_static_and_paged_mathml(self):
         rep = Representation.mink(4)
         p, q, r = [
             TensorName.vector(f"paging_dot_fences::{name}")(rep)
@@ -1028,11 +1285,11 @@ class TensorNotationTests(PagingAssertions):
         left, right = dot(p, q), dot(p, r)
         for name, value, dots, fences in (
             ("dot", left, 1, 0),
-            ("coefficient", 2 * left, 1, 0),
+            ("coefficient", 2 * left, 1, 1),
             ("sum", left + right, 2, 0),
-            ("product", left * right, 2, 0),
-            ("power", left**2, 1, 0),
-            ("sum factor", (left + 1) * right, 2, 1),
+            ("product", left * right, 2, 2),
+            ("power", left**2, 1, 1),
+            ("sum factor", (left + 1) * right, 2, 2),
         ):
             with self.subTest(case=name):
                 original = self.tensorState(value)
@@ -1058,7 +1315,7 @@ class TensorNotationTests(PagingAssertions):
         self.assertEqual(field, "preview")
         text = self.visible(self.assertPage(preview)[0]).replace("⋅", "·")
         self.assertEqual(text.count("·"), 1, text)
-        self.assertNotIn("(", text)
+        self.assertEqual(text.count("("), 1, text)
 
     @staticmethod
     def notationCases():
@@ -1075,8 +1332,8 @@ class TensorNotationTests(PagingAssertions):
         matrix = TensorName("paging_matrix::M")
         tensor = TensorName("paging_matrix::T")(mink, mink)
         cases = [
-            ("gamma-indexed", gamma("a", "b", "mu"), None, "γabmu", 0),
-            ("gamma-open", gamma("a", "b", AUTO), None, "γab□", 0),
+            ("gamma-indexed", gamma("a", "b", "mu"), None, "γmuab", 0),
+            ("gamma-open", gamma("a", "b", AUTO), None, "γ□ab", 0),
             ("gamma-zero", TensorExpression.gamma0(4)("a", "b"), None, "γ0ab", 0),
             ("gamma-five", TensorExpression.gamma5(4)("a", "b"), None, "γ5ab", 0),
             ("projector-plus", TensorExpression.projp(4)("a", "b"), None, "P+ab", 0),
@@ -1191,10 +1448,13 @@ class TensorNotationTests(PagingAssertions):
                 ("typed-zero", 0 * indexed, None, "0", 0),
             ]
         )
-        for style in ("alphabet", "graph", "raw"):
-            cases.append(
-                (f"index-{style}", scoped, DisplaySettings(index_style=style), None, 0)
-            )
+        for style, expected in (
+            ("alphabet", None),
+            ("graph", None),
+            ("raw", "Scopedindex_scope(scope,h2.1)"),
+        ):
+            settings = DisplaySettings(index_style=style)
+            cases.append((f"index-{style}", scoped, settings, expected, 0))
         return cases
 
     def test_full_notation_matrix_in_responsive_layouts(self):
@@ -1204,17 +1464,7 @@ class TensorNotationTests(PagingAssertions):
                     if expected is not None:
                         self.assertEqual(self.visible(root), expected)
                     self.assertTrue(self.visible(root))
-                    cancelled = [
-                        n
-                        for n in self.visibleNodes(root)
-                        if n.get("data-spenso-cancel") == "updiagonal"
-                    ]
-                    self.assertEqual(len(cancelled), strokes)
-                    for node in cancelled:
-                        self.assertEqual(node.tag.rsplit("}", 1)[-1], "menclose")
-                        self.assertEqual(node.get("notation"), "updiagonalstrike")
-                        self.assertIn("linear-gradient", node.get("style", ""))
-                        self.assertIn("currentColor", node.get("style", ""))
+                    self.assertStrokes(root, strokes)
 
     def test_complete_html_keeps_the_full_notation_matrix_and_source_bytes(self):
         for name, value, settings, expected, strokes in self.notationCases():
@@ -1225,32 +1475,10 @@ class TensorNotationTests(PagingAssertions):
                     re.search(r"<math\b.*?</math>", document, re.DOTALL)[0]
                 )
                 reference = self.notationRoots(value, settings)[0]
-                if name == "index-raw":
-                    # Raw disables generated aliases. The scoped leaf declines
-                    # bounded rendering, so paging retains native call syntax;
-                    # complete HTML can keep the tagged index's own notation.
-                    self.assertEqual(
-                        self.visible(reference),
-                        "Scoped(mink(4,index_scope(scope,h2.1)))",
-                    )
-                    self.assertEqual(
-                        self.visible(root), "Scopedindex_scope(scope,h2.1)"
-                    )
-                else:
-                    self.assertEqual(self.visible(root), self.visible(reference))
+                self.assertEqual(self.visible(root), self.visible(reference))
                 if expected is not None:
                     self.assertEqual(self.visible(root), expected)
-                cancelled = [
-                    n
-                    for n in self.visibleNodes(root)
-                    if n.get("data-spenso-cancel") == "updiagonal"
-                ]
-                self.assertEqual(len(cancelled), strokes)
-                for node in cancelled:
-                    self.assertEqual(node.tag.rsplit("}", 1)[-1], "menclose")
-                    self.assertEqual(node.get("notation"), "updiagonalstrike")
-                    self.assertIn("linear-gradient", node.get("style", ""))
-                    self.assertIn("currentColor", node.get("style", ""))
+                self.assertStrokes(root, strokes)
                 self.assertEqual(self.tensorState(value), original)
 
     def test_metrics_representations_and_permuted_logical_ports(self):
@@ -1340,14 +1568,9 @@ class TensorNotationTests(PagingAssertions):
         without = DisplaySettings(tensor_layout="call", commas=False)
         for root in self.notationRoots(value, without):
             self.assertNotIn(",", self.visible(root))
+        # Symbolica spaces MathML itself. Custom gaps only affect Typst.
         spaced = DisplaySettings(index_gap="0.37em", factor_gap="0.51em")
-        indexed = self.notationRoots(value, spaced)[0]
-        widths = [
-            n.get("width")
-            for n in indexed.iter()
-            if n.tag.rsplit("}", 1)[-1] == "mspace"
-        ]
-        self.assertIn("0.37em", widths)
+        self.assertEqual(value.to_html(settings=spaced), value.to_html())
         p, q = [TensorName.vector(f"paging_layout::{name}")(rep) for name in ("p", "q")]
         contraction = dot(p, q)
         for root in self.notationRoots(contraction**2, spaced):
@@ -1355,19 +1578,16 @@ class TensorNotationTests(PagingAssertions):
                 n for n in self.visibleNodes(root) if n.tag.rsplit("}", 1)[-1] == "msup"
             ]
             self.assertEqual(len(powers), 1)
-            self.assertIn(self.visible(powers[0][0]), ("p·q", "p⋅q"))
+            self.assertIn(self.visible(powers[0][0]), ("(p·q)", "(p⋅q)"))
             self.assertEqual(self.visible(powers[0][1]), "2")
         gamma = TensorExpression.dirac_gamma(4)
-        # Factor gaps apply inside semantic chains. Arithmetic between distinct
-        # scalar factors remains owned by Symbolica's native renderer.
-        product = gamma * gamma
-        for root in self.notationRoots(product, spaced):
-            widths = [
+        for root in self.notationRoots(gamma * gamma, spaced):
+            widths = {
                 n.get("width")
                 for n in root.iter()
                 if n.tag.rsplit("}", 1)[-1] == "mspace"
-            ]
-            self.assertIn("0.51em", widths)
+            }
+            self.assertEqual(widths, {"0.167em"})
         component = TensorExpression(value.components()[1])
         superscript = self.notationRoots(component)[0]
         array = self.notationRoots(component, DisplaySettings(component_style="array"))[
@@ -1395,8 +1615,7 @@ class TensorNotationTests(PagingAssertions):
             roots = self.notationRoots(wrapped, DisplaySettings(index_style=style))
             texts[style] = self.visible(roots[0])
             self.assertIn("free", texts[style])
-        self.assertIn("μ", texts["alphabet"])
-        self.assertIn("′", texts["alphabet"])
+        self.assertRegex(texts["alphabet"], r"[μνρσ]\d+′")
         self.assertNotIn("hedge", texts["alphabet"])
         self.assertIn("2", texts["graph"])
         self.assertIn("1", texts["graph"])
@@ -1450,7 +1669,50 @@ class TensorNotationTests(PagingAssertions):
             self.assertIn("1", base)
             self.assertEqual(self.visible(root).count("′"), 1)
 
-    def test_native_leaf_cache_reuses_recent_entries_and_evicts_old_entries(self):
+    def test_compound_callable_labels_are_fenced_in_products_and_powers(self):
+        settings = []
+
+        def printer(source):
+            def callback(expression, *, mode, num_exp_as_superscript, **options):
+                settings.append((mode, num_exp_as_superscript))
+                return source
+
+            return callback
+
+        # The second label is outside the parsed subset of MathML.
+        for name, source in (
+            ("Parsed", "<mi>a</mi><mo>+</mo><mi>b</mi>"),
+            (
+                "Other",
+                (
+                    "<semantics><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow>"
+                    "<annotation>a plus b</annotation></semantics>"
+                ),
+            ),
+        ):
+            label = self.visible(ET.fromstring(f"<math>{source}</math>"))
+            index = Representation.euc(3)("i")
+            head = TensorName(f"paging_compound::{name}", print=printer(source))
+            leaf = head(index).to_expression()
+            other = TensorName("paging_compound::X")(index).to_expression()
+            for case, value, fences in (
+                ("root", leaf, 0),
+                ("sum", leaf + other, 0),
+                ("product", 2 * leaf, 1),
+                ("power", leaf**2, 1),
+            ):
+                value = TensorExpression(value)
+                html = re.search(r"<math\b.*?</math>", value.to_html(), re.DOTALL)
+                for root in (ET.fromstring(html[0]), *self.notationRoots(value)):
+                    with self.subTest(label=name, case=case):
+                        text = self.visible(root)
+                        self.assertIn(f"({label})" if fences else label, text)
+                        self.assertEqual(text.count("("), fences, text)
+                        self.assertEqual(text.count(")"), fences, text)
+        # Complete exports and pages pass the same settings to a callable.
+        self.assertEqual(set(settings), {(PrintMode.MathML, False)})
+
+    def test_rendered_layouts_are_reused_and_revisited_pages_are_printed_again(self):
         calls = {}
 
         def printer(expression, *, mode, **options):

@@ -1,55 +1,55 @@
-use idenso::representations::{ColorAdjoint, ColorFundamental, ColorSextet};
+use super::ModuleInit;
+use super::expression::TensorExpression;
+use super::tensor_printer::TensorPrinter;
+use idenso::color::CS;
+use idenso::dirac::AGS;
+use idenso::representations::{Bispinor, ColorAdjoint, ColorFundamental, ColorSextet};
+use idenso::tensor::inference::InterfaceInference;
 use linnet_render_py::PyErrExt;
+use pyo3::PyTypeInfo;
+use pyo3::exceptions;
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::pybacked::PyBackedStr;
+use pyo3::types::{PyAny, PyDict, PyInt, PyTuple};
+use spenso::network::library::symbolic::ETS;
+use spenso::network::parsing::ShadowedStructure;
+use spenso::network::tags;
+use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::dimension::Dimension;
+use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
+use spenso::structure::representation::{
+    Euclidean, LibraryRep, Minkowski, RepName, Representation,
+};
+use spenso::structure::slot::{DualSlotTo, IsAbstractSlot, Slot};
+use spenso::structure::{Canonicalized, TensorStructure};
 use std::collections::BTreeMap;
+use symbolica::api::python::{
+    ConvertibleToExpression, PythonExpression, PythonNormalization, PythonPrint, PythonUserData,
+    get_namespace,
+};
+use symbolica::atom::{
+    Atom, AtomView, DefaultNamespace, FunctionBuilder, NamespacedSymbol, Symbol, SymbolAttribute,
+    SymbolBuilder,
+};
+use symbolica::symbol;
 use symbolica_notation::{DisplayText, MathMlSubset, Notation};
 
+#[cfg(feature = "python-stubs")]
+use pyo3_stub_gen::derive::*;
+#[cfg(feature = "python-stubs")]
+use pyo3_stub_gen::generate::MethodType;
+#[cfg(feature = "python-stubs")]
+use pyo3_stub_gen::inventory::submit;
+#[cfg(feature = "python-stubs")]
+use pyo3_stub_gen::type_info::{
+    MethodInfo, ParameterDefault, ParameterInfo, ParameterKind, PyMethodsInfo,
+};
+#[cfg(feature = "python-stubs")]
+use pyo3_stub_gen::{PyStubType, impl_stub_type};
 #[cfg(not(feature = "python-stubs"))]
 use pyo3_stub_gen_derive::remove_gen_stub;
-
-use pyo3::{
-    PyTypeInfo,
-    exceptions::{self, PyTypeError, PyValueError},
-    prelude::*,
-    pybacked::PyBackedStr,
-    types::{PyAny, PyDict, PyInt, PyTuple},
-};
-
-#[cfg(feature = "python-stubs")]
-use pyo3_stub_gen::{
-    generate::MethodType,
-    inventory::submit,
-    type_info::{MethodInfo, ParameterDefault, ParameterInfo, ParameterKind, PyMethodsInfo},
-};
-use spenso::structure::slot::DualSlotTo;
-use spenso::{
-    network::{library::symbolic::ETS, parsing::ShadowedStructure, tags::SPENSO_TAG},
-    structure::{
-        Canonicalized, TensorStructure,
-        abstract_index::AbstractIndex,
-        dimension::Dimension,
-        partial::{PartialIndex, PartialStructure, PartialStructureExt},
-        representation::{Euclidean, LibraryRep, Minkowski, RepName, Representation},
-        slot::{IsAbstractSlot, Slot},
-    },
-};
-use symbolica::{
-    api::python::{PythonNormalization, PythonUserData, get_namespace},
-    atom::{
-        Atom, AtomView, DefaultNamespace, FunctionBuilder, NamespacedSymbol, Symbol, SymbolBuilder,
-    },
-    symbol,
-};
-
-use symbolica::api::python::{ConvertibleToExpression, PythonExpression};
-
-use idenso::{
-    color::CS, dirac::AGS, representations::Bispinor, tensor::inference::InterfaceInference,
-};
-
-use super::{ModuleInit, expression::TensorExpression};
-
-#[cfg(feature = "python-stubs")]
-use pyo3_stub_gen::{PyStubType, derive::*, impl_stub_type};
 
 pub struct ConvertibleToSpensoName(pub SpensoName, pub Vec<Atom>);
 
@@ -218,6 +218,12 @@ pub struct SpensoName {
 impl ModuleInit for SpensoName {}
 
 impl SpensoName {
+    /// Separate Spenso's head notation from definitions Symbolica installs itself.
+    ///
+    /// A mapping only names the tensor head. A callable or a `Print` template owns
+    /// the complete display, so it is forwarded to `PythonExpression::symbol`:
+    /// templates become the symbol's static display, which identifies itself, while
+    /// callables need the process-local ownership flag.
     fn prepare_print(
         py: Python<'_>,
         print: Option<Py<PyAny>>,
@@ -251,7 +257,10 @@ impl SpensoName {
                 }
             }
             Ok((None, Some(notation)))
+        } else if print.bind(py).extract::<PythonPrint>().is_ok() {
+            Ok((Some(print), None))
         } else if print.bind(py).is_callable() {
+            let print = Py::new(py, TensorPrinter::new(print))?.into_any();
             Ok((
                 Some(print),
                 Some(Notation {
@@ -261,9 +270,104 @@ impl SpensoName {
             ))
         } else {
             Err(PyTypeError::new_err(
-                "print must be a mapping of backend names to strings, a callable, or None",
+                "print must be a mapping of backend names to strings, a Print template, a callable, or None",
             ))
         }
+    }
+
+    /// The name in the namespace of the calling Python module, as `symbolica.S` reads it.
+    fn namespaced(py: Python<'_>, name: &str) -> PyResult<NamespacedSymbol> {
+        let namespace = DefaultNamespace {
+            namespace: get_namespace(py)?.into(),
+            data: "",
+            file: "".into(),
+            line: 0,
+        };
+        Ok(namespace.attach_namespace(name))
+    }
+
+    /// Reject head notation that an existing display would hide, and the reverse.
+    ///
+    /// A `Print` template is the symbol's static display and owns its complete
+    /// output, so head notation registered beside it would never be shown. A
+    /// template added after head notation would likewise hide it.
+    fn check_display_owner(
+        name: NamespacedSymbol,
+        template: bool,
+        notation: Option<&Notation>,
+    ) -> PyResult<()> {
+        let Some(symbol) = Symbol::get_symbol(name) else {
+            return Ok(());
+        };
+        let head = notation.is_some_and(|notation| !notation.custom_print);
+        if head && symbol.get_display().is_some() {
+            return Err(PyValueError::new_err(format!(
+                "{} already has a Print template, which owns its complete display; \
+                 a print mapping for its head would never be shown",
+                symbol.get_name()
+            )));
+        }
+        let registered = Notation::lookup(symbol)
+            .map_err(|error| PyValueError::new_err(error.to_string()).with_rust_cause(&error))?;
+        if template && registered.is_some_and(|notation| !notation.custom_print) {
+            return Err(PyValueError::new_err(format!(
+                "{} already has head notation from a print mapping; \
+                 a Print template would replace its complete display",
+                symbol.get_name()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Give a new tensor name Spenso's notation as its print callback, as
+    /// [`tags::register_tensor_symbol`] does for Rust declarations.
+    ///
+    /// `PythonExpression::symbol` attaches only Python printers, so the symbol is
+    /// declared here first with the attributes, tags and aliases that it is about to
+    /// receive. Symbolica then compares that declaration as for any repeated one: it
+    /// accepts the existing printer when no other is given, and reports every other
+    /// difference. An existing symbol, or conflicting symmetries that Symbolica
+    /// rejects with its own message, is left to that comparison.
+    fn declare_tensor_print(
+        name: NamespacedSymbol,
+        flags: &[(Option<bool>, SymbolAttribute)],
+        tensor_tags: &[String],
+        aliases: &[String],
+    ) -> PyResult<()> {
+        // The first three flags are the exclusive symmetries.
+        let symmetries = flags[..3]
+            .iter()
+            .filter(|(flag, _)| *flag == Some(true))
+            .count();
+        if symmetries > 1 || Symbol::get_symbol(name.clone()).is_some() {
+            return Ok(());
+        }
+        let attributes = flags
+            .iter()
+            .filter(|(flag, _)| *flag == Some(true))
+            .map(|(_, attribute)| attribute.clone())
+            .collect::<Vec<_>>();
+        // Symbolica places tags without a namespace in `python`, but passes aliases
+        // through unchanged and reports build errors as `TypeError`; both are matched
+        // here so that its comparison sees the same declaration.
+        let tensor_tags = tensor_tags
+            .iter()
+            .map(|tag| {
+                if tag.contains("::") {
+                    tag.clone()
+                } else {
+                    format!("python::{tag}")
+                }
+            })
+            .collect::<Vec<_>>();
+        SymbolBuilder::new(name)
+            .with_attributes(attributes)
+            .with_tags(tensor_tags)
+            .with_aliases(aliases)
+            .with_print_output(tags::tensor_print)
+            .build()
+            .map(drop)
+            .map_err(|error| PyTypeError::new_err(error.to_string()))
     }
 
     /// Whether this name declares a rank-one tensor.
@@ -345,7 +449,7 @@ impl SpensoName {
     /// normalization : Transformer or callable, optional
     ///     Normalize a newly constructed call. A callable receives an Expression
     ///     and returns its normalized Expression; tensor interfaces must remain valid.
-    /// print : dict of str to str or callable, optional
+    /// print : dict of str to str, Print, or callable, optional
     ///     A mapping with keys "plain", "latex", "typst", or "mathml" changes just the
     ///     displayed tensor name. Plain, LaTeX and Typst values are bounded display
     ///     text without math delimiters, for example {"typst": "overline(J)"}.
@@ -354,8 +458,17 @@ impl SpensoName {
     ///     Notation is process-local and is not saved with expressions. Equal
     ///     re-registration succeeds; conflicting notation raises ValueError.
     ///     Spenso adds arguments and indices.
+    ///     A ``symbolica.Print`` template replaces the complete display in every
+    ///     output mode. Its argument numbers address the arguments of the call; a
+    ///     call without a selected argument uses Symbolica's ordinary notation.
     ///     A callable uses Symbolica's print callback convention and replaces
-    ///     the complete display; returning None selects the standard display.
+    ///     the complete display. It may return a ``Print`` template or a string;
+    ///     returning None selects the standard display. It receives
+    ///     ``(expression, **settings)``, or ``(expression, ctx)`` with a
+    ///     ``symbolica.PrintContext`` when its second parameter is named ``ctx`` or
+    ///     ``context``. ``ctx.has_role(name)`` tells whether the tensor is shown inside
+    ///     "spenso::trace", "spenso::chain", "spenso::dot", "spenso::slash" or
+    ///     "spenso::braket" notation.
     /// derivative, series, eval : callable, optional
     ///     Symbolica callbacks for differentiation, series expansion, and numerical
     ///     evaluation. Their arguments and results follow ``symbolica.S``.
@@ -398,8 +511,8 @@ impl SpensoName {
         ))]
         normalization: Option<PythonNormalization>,
         #[gen_stub(override_type(
-            type_repr = "typing.Optional[dict[str, str] | typing.Callable[..., str | None]]",
-            imports = ("typing",)
+            type_repr = "typing.Optional[dict[str, str] | symbolica.core.Print | typing.Callable[..., symbolica.core.Print | str | None]]",
+            imports = ("typing", "symbolica.core")
         ))]
         print: Option<Py<PyAny>>,
         derivative: Option<Py<PyAny>>,
@@ -429,18 +542,10 @@ impl SpensoName {
             && series.is_none()
             && eval.is_none()
             && data.is_none()
+            && let Some(name) = Symbol::get_symbol(Self::namespaced(py, &name)?)
+            && name.has_tag(&SPENSO_TAG.tensor)
         {
-            let namespace = DefaultNamespace {
-                namespace: get_namespace(py)?.into(),
-                data: "",
-                file: "".into(),
-                line: 0,
-            };
-            if let Some(name) = Symbol::get_symbol(namespace.attach_namespace(&name))
-                && name.has_tag(&SPENSO_TAG.tensor)
-            {
-                return Ok(Self { name });
-            }
+            return Ok(Self { name });
         }
         let rank_one = match rank {
             None => false,
@@ -461,6 +566,41 @@ impl SpensoName {
         }
 
         let (print, notation) = Self::prepare_print(py, print)?;
+        Self::check_display_owner(
+            Self::namespaced(py, &name)?,
+            print.is_some() && notation.is_none(),
+            notation.as_ref(),
+        )?;
+        // Python callbacks and user data can only be attached by Symbolica itself.
+        // Without Spenso's print callback, a plain `Expression` shows the symbol
+        // name; head notation from a print mapping is still registered and shown
+        // by `TensorExpression` and its networks, which render tensor notation
+        // themselves.
+        if print.is_none()
+            && normalization.is_none()
+            && derivative.is_none()
+            && series.is_none()
+            && eval.is_none()
+            && data.is_none()
+        {
+            let flags = [
+                (is_symmetric, SymbolAttribute::Symmetric),
+                (is_antisymmetric, SymbolAttribute::Antisymmetric),
+                (is_cyclesymmetric, SymbolAttribute::Cyclesymmetric),
+                (is_linear, SymbolAttribute::Linear),
+                (is_flat, SymbolAttribute::Flat),
+                (is_scalar, SymbolAttribute::Scalar),
+                (is_real, SymbolAttribute::Real),
+                (is_integer, SymbolAttribute::Integer),
+                (is_positive, SymbolAttribute::Positive),
+            ];
+            Self::declare_tensor_print(
+                Self::namespaced(py, &name)?,
+                &flags,
+                &tags,
+                aliases.as_deref().unwrap_or_default(),
+            )?;
+        }
         let names = PyTuple::new(py, [name])?;
         let expression_type = PythonExpression::type_object(py);
 
@@ -531,7 +671,7 @@ impl SpensoName {
     /// normalization : Transformer or callable, optional
     ///     Normalize a newly constructed call. A callable receives an Expression
     ///     and returns its normalized Expression; tensor interfaces must remain valid.
-    /// print : dict of str to str or callable, optional
+    /// print : dict of str to str, Print, or callable, optional
     ///     A mapping with keys "plain", "latex", "typst", or "mathml" changes just the
     ///     displayed tensor name. Plain, LaTeX and Typst values are bounded display
     ///     text without math delimiters, for example {"typst": "overline(J)"}.
@@ -540,8 +680,17 @@ impl SpensoName {
     ///     Notation is process-local and is not saved with expressions. Equal
     ///     re-registration succeeds; conflicting notation raises ValueError.
     ///     Spenso adds arguments and indices.
+    ///     A ``symbolica.Print`` template replaces the complete display in every
+    ///     output mode. Its argument numbers address the arguments of the call; a
+    ///     call without a selected argument uses Symbolica's ordinary notation.
     ///     A callable uses Symbolica's print callback convention and replaces
-    ///     the complete display; returning None selects the standard display.
+    ///     the complete display. It may return a ``Print`` template or a string;
+    ///     returning None selects the standard display. It receives
+    ///     ``(expression, **settings)``, or ``(expression, ctx)`` with a
+    ///     ``symbolica.PrintContext`` when its second parameter is named ``ctx`` or
+    ///     ``context``. ``ctx.has_role(name)`` tells whether the tensor is shown inside
+    ///     "spenso::trace", "spenso::chain", "spenso::dot", "spenso::slash" or
+    ///     "spenso::braket" notation.
     /// derivative, series, eval : callable, optional
     ///     Symbolica callbacks for differentiation, series expansion, and numerical
     ///     evaluation. Their arguments and results follow ``symbolica.S``.
@@ -588,8 +737,8 @@ impl SpensoName {
         ))]
         normalization: Option<PythonNormalization>,
         #[gen_stub(override_type(
-            type_repr = "typing.Optional[dict[str, str] | typing.Callable[..., str | None]]",
-            imports = ("typing",)
+            type_repr = "typing.Optional[dict[str, str] | symbolica.core.Print | typing.Callable[..., symbolica.core.Print | str | None]]",
+            imports = ("typing", "symbolica.core")
         ))]
         print: Option<Py<PyAny>>,
         derivative: Option<Py<PyAny>>,
@@ -730,7 +879,7 @@ impl SpensoName {
     /// >>> name = sp.TensorName("docs::A")
     /// >>> text = str(name)
     fn __str__(&self) -> String {
-        format!("{}", self.name)
+        crate::display::colorless_text(&Atom::var(self.name))
     }
 
     /// Return this function name as a Symbolica symbol.
@@ -1637,7 +1786,7 @@ impl SpensoRepresentation {
     /// >>> r = sp.Representation.mink(4)
     /// >>> text = repr(r)
     fn __repr__(&self) -> String {
-        format!("Representation({})", self.representation.to_symbolic([]))
+        format!("Representation({})", self.__str__())
     }
 
     /// Return a readable text representation.
@@ -1648,7 +1797,7 @@ impl SpensoRepresentation {
     /// >>> r = sp.Representation.mink(4)
     /// >>> text = str(r)
     fn __str__(&self) -> String {
-        format!("{}", self.representation.to_symbolic([]))
+        crate::display::colorless_text(&self.representation.to_symbolic([]))
     }
 
     /// Return the symbolic encoding of the space and its dimension.
@@ -1966,7 +2115,7 @@ impl SpensoSlot {
     /// >>> slot = sp.Representation.mink(4)("mu")
     /// >>> text = repr(slot)
     fn __repr__(&self) -> String {
-        format!("Slot({})", self.slot.to_atom())
+        format!("Slot({})", self.__str__())
     }
 
     /// Return a readable text representation.
@@ -1977,7 +2126,7 @@ impl SpensoSlot {
     /// >>> slot = sp.Representation.mink(4)("mu")
     /// >>> text = str(slot)
     fn __str__(&self) -> String {
-        format!("{}", self.slot.to_atom())
+        crate::display::colorless_text(&self.slot.to_atom())
     }
 
     /// The dimensioned space to which this index belongs.

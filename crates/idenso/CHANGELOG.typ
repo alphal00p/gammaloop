@@ -7,6 +7,20 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- `SymbolicTensor::presentation_port_plan` returns the argument order that shows
+  each tensor leaf in the logical order of its expression, without rebuilding the
+  leaves. The `PresentationPortPlan` is keyed by the occurrence of a leaf, so equal
+  leaves in different terms can have different orders.
+  `presentation_fragment` is removed in favour of this plan.
+- The Dirac matrices (`gamma`, `gamma0`, `gamma5`, `projp`, `projm`) and the color
+  tensors `t` and `f` print through Spenso's structured tensor notation, so Symbolica
+  renders, groups and pages them in every mode, including MathML. The color scalars
+  `gram`, `cas`, `idx` and `Nc` return structured layouts as well. Their arguments
+  keep their own notation and viewer paths, and a degree is now delimited like any
+  other script, as in `C_(2)(F)`. Output without Spenso settings, such as
+  `RenderOptions::file()`, remains native and parseable.
+- `IndexTooling::spenso_print` returns a `String` instead of Symbolica's `AtomPrinter`.
+
 == #link("https://github.com/alphal00p/spenso/compare/idenso-v0.2.4...idenso-v0.2.5")[0.2.5] - 2026-01-08
 
 === Fixed

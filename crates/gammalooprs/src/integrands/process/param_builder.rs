@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Display;
 use std::ops::Deref;
+use symbolica::printer::RenderExt;
 
 use bincode::enc::Encoder;
 use bincode::error::EncodeError;
@@ -1892,15 +1893,15 @@ impl<T: FloatLike> ParamBuilder<T> {
 
         for FnMapEntry { lhs, rhs, .. } in &self.reps {
             table.push_record(vec![
-                lhs.printer(LOGPRINTOPTS.clone()).to_string(),
-                rhs.printer(LOGPRINTOPTS.clone()).to_string(),
+                lhs.render().with(&LOGPRINTOPTS).to_string(),
+                rhs.render().with(&LOGPRINTOPTS).to_string(),
             ]);
         }
 
         for i in &self.pairs {
             for (p, v) in i.params.iter().zip(i.value_range.clone()) {
                 table.push_record(vec![
-                    p.printer(LOGPRINTOPTS.clone()).to_string().to_string(),
+                    p.render().with(&LOGPRINTOPTS).to_string().to_string(),
                     self.values[0][v].to_string(),
                     format!("{}", v),
                 ]);
@@ -1917,15 +1918,15 @@ impl<T: FloatLike> ParamBuilder<T> {
 
         for FnMapEntry { lhs, rhs, .. } in &self.reps {
             table.push_record(vec![
-                lhs.printer(LOGPRINTOPTS.clone()).to_string(),
-                rhs.printer(LOGPRINTOPTS.clone()).to_string(),
+                lhs.render().with(&LOGPRINTOPTS).to_string(),
+                rhs.render().with(&LOGPRINTOPTS).to_string(),
             ]);
         }
 
         for i in &self.pairs {
             for (p, v) in i.params.iter().zip(i.value_range.clone()) {
                 table.push_record(vec![
-                    p.printer(LOGPRINTOPTS.clone()).to_string().to_string(),
+                    p.render().with(&LOGPRINTOPTS).to_string().to_string(),
                     format!(
                         "{:?}",
                         &self.values[value_index]

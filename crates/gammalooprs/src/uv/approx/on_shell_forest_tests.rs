@@ -484,7 +484,7 @@ impl ForestOracle {
     fn assert_three_loop_hard_strata(&self, strata: &[[usize; 3]]) -> Result<()> {
         let whole = THREE_LOOP_WHOLE.node(&self.graph)?;
         let families = self.three_loop_families(&self.three_loop_prefixes()?)?;
-        let complete = Atom::add_many(&families);
+        let complete = Atom::sum(&families);
         let parameter = Atom::var(symbol!("os_forest_reference::hard"));
         for blocks in strata {
             // Zero denotes a fixed carrier. Each positive label denotes an
@@ -881,7 +881,7 @@ impl ForestOracle {
             &signed_families[0] + &signed_families[1] + &signed_families[2] + &signed_families[3];
         assert_eq!(
             complete,
-            Atom::add_many(&signed_families),
+            Atom::sum(&signed_families),
             "the complete forest adds each certified signed family once without a second depth sign",
         );
         let parameter = Atom::var(symbol!("os_forest_reference::hard"));
@@ -1596,7 +1596,7 @@ fn full_three_loop_os_forests_match_independent_component_jets() -> Result<()> {
         .0
         .iter()
         .fold(Atom::Zero, |sum, pair| sum + &pair[0] + &pair[1]);
-    assert_eq!(Atom::add_many(&families), paired_sum);
+    assert_eq!(Atom::sum(&families), paired_sum);
     Ok(())
 }
 
@@ -1611,7 +1611,7 @@ fn three_loop_open_spinor_hard_coefficient_has_exact_finite_certificate() -> Res
     let parameter = Atom::var(symbol!("os_forest_reference::hard"));
     let coefficients = oracle.hard_coefficients(
         "three-loop innermost hard logarithmic coefficient",
-        &Atom::add_many(&families),
+        &Atom::sum(&families),
         &whole,
         &[(4, function!(GS.emr_mom, 4) / parameter)],
         1,

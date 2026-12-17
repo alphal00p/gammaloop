@@ -102,6 +102,7 @@ mod simplification;
 /// ```
 pub use simplification::PyReductionStatus;
 pub mod structure;
+mod tensor_printer;
 pub mod tensor_rule;
 
 use expression::TensorExpression;
@@ -642,15 +643,11 @@ impl From<ConcreteOrParam<RealOrComplex<f64>>> for TensorElements {
     fn from(value: ConcreteOrParam<RealOrComplex<f64>>) -> Self {
         match value {
             ConcreteOrParam::Concrete(RealOrComplex::Real(f)) => {
-                TensorElements::Real(Python::attach(|py| {
-                    PyFloat::new(py, f).as_unbound().to_owned()
-                }))
+                TensorElements::Real(Python::attach(|py| PyFloat::new(py, f).unbind()))
             }
             ConcreteOrParam::Concrete(RealOrComplex::Complex(c)) => {
                 TensorElements::Complex(Python::attach(|py| {
-                    PyComplex::from_doubles(py, c.re, c.im)
-                        .as_unbound()
-                        .to_owned()
+                    PyComplex::from_doubles(py, c.re, c.im).unbind()
                 }))
             }
             ConcreteOrParam::Param(p) => TensorElements::Symbolica(PythonExpression::from(p)),

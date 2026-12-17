@@ -34,6 +34,7 @@ use pyo3_stub_gen::inventory::submit;
 use crate::display::{escape_html, expression_html, record_html};
 use crate::error;
 use crate::generation::{PyProcess, SelectorInput};
+use spenso::network::tags::mathml;
 use spynso3::display::DisplaySettings;
 use spynso3::expression::TensorExpression;
 use symbolica::api::python;
@@ -691,7 +692,10 @@ impl PyParticle {
             ("Color", p.color.to_string()),
             ("Charge", expression_html(py, self.charge())?),
             ("Mass", expression_html(py, self.mass())?),
-            ("Width", escape_html(self.width_parameter())),
+            (
+                "Width",
+                expression_html(py, p.symbolic_width(&self.model).into())?,
+            ),
             (
                 "Ghost / lepton number",
                 format!("{} / {}", p.ghost_number, p.lepton_number),
@@ -2809,15 +2813,10 @@ impl From<Arc<Model>> for PyModel {
             DisplaySettings::register_names(
                 symbol,
                 parameter.texname.as_deref().unwrap_or_default(),
-                parameter.typstname.as_deref().unwrap_or_default(),
+                // UFO models declare LaTeX names only, so use the labels derived from them.
+                parameter.typst_label().as_deref().unwrap_or_default(),
             );
-            spenso::network::tags::mathml::set_scalar_label(
-                symbol,
-                parameter
-                    .mathmlname
-                    .as_ref()
-                    .map(|label| label.presentation()),
-            );
+            mathml::set_scalar_label(symbol, parameter.mathml_label().as_ref());
         }
         Self { inner }
     }
@@ -3856,6 +3855,7 @@ mod tests {
     use std::ffi::CString;
 
     use pyo3::types::PyDict;
+    use serde_json::json;
 
     use super::*;
 
@@ -3867,6 +3867,100 @@ mod tests {
         let retained = Arc::clone(wrapper.as_model());
         drop(wrapper);
         assert!(Arc::ptr_eq(&retained, &model));
+    }
+
+    #[test]
+    fn particle_html_shows_mass_and_width_as_mathematics() {
+        Python::initialize();
+        Python::attach(|py| {
+            let model = Arc::new(Model::standard_model());
+            for (name, mass, width) in [
+                (
+                    "Z",
+                    "<msub><mi>m</mi><mi>Z</mi></msub>",
+                    "<msub><mi>Γ</mi><mi>Z</mi></msub>",
+                ),
+                ("d", "<msub><mi>m</mi><mi>d</mi></msub>", "<mn>0</mn>"),
+                ("a", "<mn>0</mn>", "<mn>0</mn>"),
+            ] {
+                let particle =
+                    PyParticle::new(model.particle_id(name).unwrap(), Arc::clone(&model));
+                let html = particle._repr_html_(py).unwrap();
+                for (label, expected) in [("Mass", mass), ("Width", width)] {
+                    let row = html
+                        .split("<tr")
+                        .find(|row| row.contains(&format!(">{label}<")))
+                        .unwrap();
+                    assert!(row.contains(expected), "{name} {label}: {row}");
+                    assert!(!row.contains("ZERO"), "{name} {label}: {row}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn external_ufo_parameters_keep_their_derived_labels() {
+        // Declarations of assets/models/ufo/scalars, which supplies LaTeX names only.
+        let parameters = [
+            ("lam", r"\lambda", "λ", "<mi>λ</mi>"),
+            (
+                "mass_scalar_1",
+                "m_1",
+                "m_(1)",
+                "<msub><mi>m</mi><mn>1</mn></msub>",
+            ),
+            (
+                "width_scalar_2",
+                "w_2",
+                "w_(2)",
+                "<msub><mi>w</mi><mn>2</mn></msub>",
+            ),
+            (
+                "aEW",
+                r"\alpha _{\text{EW}}",
+                "α_(\"EW\")",
+                "<msub><mi>α</mi><mi>EW</mi></msub>",
+            ),
+        ];
+        Python::initialize();
+        Python::attach(|py| {
+            // A symbol that precedes its model, as in a notebook, has no printer of its own.
+            for prefix in ["derived_", "existing_"] {
+                let names = parameters.map(|(name, ..)| format!("{prefix}{name}"));
+                if prefix == "existing_" {
+                    for name in &names {
+                        symbol!(&format!("UFO::{name}"));
+                    }
+                }
+                let mut definition = serde_json::to_value(Model::empty("scalars")).unwrap();
+                definition["parameters"] = names
+                    .iter()
+                    .zip(parameters)
+                    .map(|(name, (_, texname, ..))| {
+                        json!({
+                            "name": name, "nature": "external", "parameter_type": "real",
+                            "value": [1.0, 0.0], "texname": texname
+                        })
+                    })
+                    .collect();
+                let model = PyModel::from(Model::from_json(&definition.to_string()).unwrap());
+                for (name, (_, _, typst, mathml)) in names.iter().zip(parameters) {
+                    let parameter = model.inner.parameter(name).unwrap();
+                    assert!(parameter.typstname.is_none() && parameter.mathmlname.is_none());
+                    let atom = Atom::var(symbol!(&format!("UFO::{name}")));
+                    let html = expression_html(py, atom.clone().into()).unwrap();
+                    assert!(html.contains(mathml), "{name}: {html}");
+                    let source: String = TensorExpression::from_atom_interface(py, atom, None)
+                        .unwrap()
+                        .call_method0(py, "to_typst")
+                        .unwrap()
+                        .extract(py)
+                        .unwrap();
+                    assert!(source.contains(typst), "{name}: {source}");
+                    assert!(!source.contains(name), "{name}: {source}");
+                }
+            }
+        });
     }
 
     const MODEL_JSON: &str = r#"{

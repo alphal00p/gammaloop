@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Instant;
+use symbolica::printer::RenderExt;
 use three_dimensional_reps::RepresentationMode;
 
 use bincode_trait_derive::{Decode, Encode};
@@ -21,7 +22,7 @@ use momtrop::SampleGenerator;
 use rayon::iter::{IntoParallelRefMutIterator, ParallelIterator};
 
 use spenso::algebra::complex::Complex;
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::Atom;
 use symbolica::evaluate::OptimizationSettings;
 use symbolica::numerical_integration::{Grid, Sample};
 use three_dimensional_reps::utils::rank_i64;
@@ -304,7 +305,7 @@ impl AmplitudeGraphTerm {
         );
 
         crate::debug_tags!(#generation, #graph, #orientation, #compile, #dump;
-            orientation_parametric_integrand = %source.resolved_integrand()?.printer(LOGPRINTOPTS.clone()),
+            orientation_parametric_integrand = %source.resolved_integrand()?.render().with(&LOGPRINTOPTS),
             "Building evaluator for all orientations \n{}",
             graph.graph.param_builder.table()
         );

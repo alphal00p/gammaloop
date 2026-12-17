@@ -268,8 +268,8 @@ impl<F, G> RegionMapping<'_, '_, F, G> {
                                 mapped_arguments = Some(children);
                                 expression
                             }
-                            AtomView::Add(_) => Atom::add_many(children),
-                            AtomView::Mul(_) => Atom::mul_many(children),
+                            AtomView::Add(_) => Atom::sum(children),
+                            AtomView::Mul(_) => Atom::product(children),
                             AtomView::Pow(_) => {
                                 let mut children = children.into_iter();
                                 let base = children.next().expect("a power has a base");
@@ -2280,7 +2280,7 @@ mod tests {
             })
             .collect();
         let first_boundary = Arc::clone(sources[0].interface.as_ref().unwrap());
-        let input = Atom::mul_many(&factors);
+        let input = Atom::product(&factors);
         INDEXED_KEYS.with(|count| count.set(0));
         REGION_PROBES.with(|count| count.set(0));
         let mut product = AdmittedInterfaces::from_region(input.as_view(), scalar);
@@ -2321,7 +2321,7 @@ mod tests {
                 ))
             })
             .collect();
-        let large_input = Atom::mul_many(&large_factors);
+        let large_input = Atom::product(&large_factors);
         INDEXED_KEYS.with(|count| count.set(0));
         REGION_PROBES.with(|count| count.set(0));
         let mut large_product =
@@ -2486,7 +2486,7 @@ mod tests {
     fn successive_producer_roots_share_a_large_scalar_spectator() {
         test_support::test_initialize();
         let head = symbol!("regional_key_large_scalar"; Scalar);
-        let spectator = Atom::add_many((0..2048).map(|index| function!(head, index)));
+        let spectator = Atom::sum((0..2048).map(|index| function!(head, index)));
         let mut tensor = SymbolicTensor::infer(spectator.clone()).unwrap();
         let initial = tensor.proofs.admitted_interfaces.get().unwrap().storage();
         let repetitions = 48;
@@ -3084,9 +3084,8 @@ mod tests {
         );
         let contracted = routed.contract(Default::default()).unwrap();
         assert!(contracted.is_scalar());
-        let expected = Atom::add_many(
-            [q, r, s].map(|head| g!(function!(head, mink!(4)), function!(p, mink!(4)))),
-        );
+        let expected =
+            Atom::sum([q, r, s].map(|head| g!(function!(head, mink!(4)), function!(p, mink!(4)))));
         assert_eq!(contracted.expression(), &expected);
         assert_eq!(contracted.contract(Default::default()).unwrap(), contracted);
     }

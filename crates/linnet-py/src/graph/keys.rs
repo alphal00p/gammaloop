@@ -366,7 +366,8 @@ impl<'a, 'py> PayloadKeys<'a, 'py> {
         keys: ElementKeys<u32>,
     ) -> PyResult<(ElementKeys<u32>, Vec<Py<PyAny>>)> {
         let rank = self.ranks()?;
-        let mut by_rank: Vec<Option<Py<PyAny>>> = vec![None; rank.len()];
+        let mut by_rank: Vec<Option<Py<PyAny>>> =
+            std::iter::repeat_with(|| None).take(rank.len()).collect();
         for (term, &r) in rank.iter().enumerate() {
             by_rank[r as usize] = Some(self.values[term].clone_ref(self.py));
         }

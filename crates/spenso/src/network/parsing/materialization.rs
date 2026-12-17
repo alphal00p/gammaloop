@@ -715,7 +715,7 @@ impl SlotMatcher {
         }
 
         let structure = OrderedStructure::<LibraryRep, Aind>::syntactic_structure_from_atom(
-            Atom::mul_many(coefficient).as_view(),
+            Atom::product(coefficient).as_view(),
             self,
         )
         .ok()?;
@@ -999,7 +999,7 @@ impl<Aind: AbsInd + DummyAind + ParseableAind, View> ParseState<Aind, View> {
                 &arguments,
                 (true, arguments.to_vec()),
             );
-            return Ok(Atom::mul_many(endpoints.chain([metric])));
+            return Ok(Atom::product(endpoints.chain([metric])));
         }
         let count = arguments.len();
         let factors = arguments.enumerate().map(|(position, factor)| {
@@ -1025,7 +1025,7 @@ impl<Aind: AbsInd + DummyAind + ParseableAind, View> ParseState<Aind, View> {
             left = right;
             factor
         });
-        Ok(Atom::mul_many(endpoints.chain(factors)))
+        Ok(Atom::product(endpoints.chain(factors)))
     }
 
     /// Transpose a chain factor: exchange the two channel placeholders and

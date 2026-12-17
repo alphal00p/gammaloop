@@ -310,7 +310,7 @@ impl SymbolicTensor<PartialStructure> {
             Ok(nested.root.expression)
         };
         let expression = match self.expression.as_view() {
-            AtomView::Add(sum) => Atom::add_many(
+            AtomView::Add(sum) => Atom::sum(
                 sum.iter()
                     .map(|term| visit(term, Some(self.structure.clone())))
                     .collect::<Result<Vec<_>, _>>()?,
@@ -343,7 +343,7 @@ impl SymbolicTensor<PartialStructure> {
                         },
                     );
                 }
-                Atom::mul_many(factors)
+                Atom::product(factors)
             }
             _ => self.expression.clone(),
         };
@@ -437,7 +437,7 @@ impl SymbolicTensor<PartialStructure> {
         })?;
         result.status = result.status.max(contracted.status);
         spectators.push(contracted.root.expression);
-        let expression = Atom::mul_many(spectators);
+        let expression = Atom::product(spectators);
         let mut proofs = self.proofs.clone();
         proofs.publish_interfaces(
             expression.as_view(),

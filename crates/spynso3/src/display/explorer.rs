@@ -156,7 +156,7 @@ pub(super) fn to_html(
     payload.set_item("default", default)?;
     payload.set_item("entries", entries)?;
     payload.set_item("axes", view.axis_labels())?;
-    let descriptor = tensor.descriptor.presentation_atom();
+    let descriptor = tensor.descriptor.expression();
     let heading = if descriptor.as_view().get_byte_size() <= MAX_FORMULA_BYTES {
         display::structured_to_html(py, &tensor.descriptor, settings, None)?
     } else {

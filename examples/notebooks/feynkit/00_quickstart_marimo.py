@@ -7,6 +7,8 @@
 # ]
 # ///
 
+# ruff: noqa: B018, PLR1711 -- marimo uses final expressions and explicit cell returns.
+
 import marimo
 
 __generated_with = "0.24.0"
@@ -155,7 +157,7 @@ def _(generated, mo, table):
         if all(edge.source != edge.target for edge in item.edges)
     )
     diagram.validate()
-    _factor = diagram.overall_factor_expression()
+    _factor = diagram.overall_factor_expression(evaluate=True)
 
     mo.vstack(
         [

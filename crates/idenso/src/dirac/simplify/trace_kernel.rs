@@ -172,7 +172,7 @@ impl<const N: usize> TraceKernel<N> {
             .collect();
         let mut last_epsilon_key = [u8::MAX; 4];
         let mut last_epsilon = Atom::Zero;
-        Atom::add_many(self.terms.iter().map(|(indices_recipe, coefficient)| {
+        Atom::sum(self.terms.iter().map(|(indices_recipe, coefficient)| {
             let epsilon = if axial {
                 let key: [u8; 4] = indices_recipe[..4].try_into().unwrap();
                 if key != last_epsilon_key {
@@ -190,7 +190,7 @@ impl<const N: usize> TraceKernel<N> {
                 None
             };
             let pairs = &indices_recipe[if axial { 4 } else { 0 }..];
-            Atom::mul_many(
+            Atom::product(
                 std::iter::once(coefficients[(*coefficient + max_coefficient) as usize].as_view())
                     .chain(epsilon)
                     .chain(
@@ -301,7 +301,7 @@ impl TraceAlgebra for FactoredOutput {
         left - right
     }
     fn sum(&mut self, values: Vec<Atom>) -> Atom {
-        Atom::add_many(values)
+        Atom::sum(values)
     }
     #[cfg(test)]
     fn finish(self, value: Atom) -> Atom {

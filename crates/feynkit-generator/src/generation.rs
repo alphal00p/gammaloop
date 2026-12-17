@@ -3121,7 +3121,7 @@ impl Generator {
                         Self::substitute_propagator_mass(term, model_mass, new_mass, particle)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(Atom::add_many(terms))
+                Ok(Atom::sum(terms))
             }
             AtomView::Mul(mul) => {
                 let factors = mul
@@ -3130,7 +3130,7 @@ impl Generator {
                         Self::substitute_propagator_mass(factor, model_mass, new_mass, particle)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(Atom::mul_many(factors))
+                Ok(Atom::product(factors))
             }
             AtomView::Pow(pow) => {
                 let (base, exp) = pow.get_base_exp();
@@ -3417,7 +3417,7 @@ impl Generator {
         Ok(if terms.is_empty() {
             Atom::Zero
         } else {
-            Atom::add_many(terms)
+            Atom::sum(terms)
         })
     }
 
@@ -3854,7 +3854,7 @@ impl FermionSigns {
             };
             factors.push(heads.antifermion_spin_sum_sign.call(sign));
         }
-        Atom::mul_many(factors)
+        Atom::product(factors)
     }
 }
 
@@ -11199,7 +11199,7 @@ mod tests {
                 .iter()
                 .map(|diagram| diagram.id().unwrap())
                 .collect(),
-            Atom::add_many(result.diagrams().iter().map(evaluated_overall_factor)),
+            Atom::sum(result.diagrams().iter().map(evaluated_overall_factor)),
             boxes,
         )
     }
@@ -11580,8 +11580,8 @@ mod tests {
         assert_eq!(ids.len(), symmetrized.len());
         assert!(symmetrized.len() < exact.len());
         assert_eq!(
-            Atom::add_many(symmetrized.iter().map(evaluated_overall_factor)),
-            Atom::add_many(exact.iter().map(evaluated_overall_factor))
+            Atom::sum(symmetrized.iter().map(evaluated_overall_factor)),
+            Atom::sum(exact.iter().map(evaluated_overall_factor))
         );
     }
 

@@ -1798,7 +1798,7 @@ pub(crate) fn group_diagrams_with_beam_images(
     // Opposite members can cancel even though neither numerator is zero. Keep
     // the graph numerators and retained provenance of surviving groups intact.
     groups.retain(|group| {
-        let weight = Atom::add_many(group.members.iter().map(|member| {
+        let weight = Atom::sum(group.members.iter().map(|member| {
             &member.ratio * expressions::evaluate_overall_factor(member.overall_factor.as_view())
         }));
         // These are scalar normalization weights, not graph numerators.
@@ -6994,7 +6994,7 @@ mod tests {
                                     let numerator =
                                         &spectator * &projector * spenso::g!(&ports[0], &ports[1]);
                                     let routed = normalize_momentum_routing(&diagram, numerator);
-                                    let scalar = Atom::add_many((0..4).map(|i| {
+                                    let scalar = Atom::sum((0..4).map(|i| {
                                         let product = &values[0][i] * &values[1][i];
                                         if pdg == 22 && i != 0 {
                                             -product
@@ -9103,7 +9103,7 @@ mod tests {
         });
         let candidate = amplitude_bubble(&model, "g0", [25, 45], 0, false, |lines, index| {
             let x = square(lines, index);
-            Atom::mul_many(roots.iter().map(|root| &x - root))
+            Atom::product(roots.iter().map(|root| &x - root))
         });
         // The master orders first, so the candidate is compared at the master's points.
         assert!(
@@ -12183,7 +12183,7 @@ mod tests {
         for row in 0..4 {
             for column in 0..4 {
                 assert_eq!(charge(row, column), -charge(column, row));
-                let square = Atom::add_many((0..4).map(|a| charge(row, a) * charge(a, column)));
+                let square = Atom::sum((0..4).map(|a| charge(row, a) * charge(a, column)));
                 assert_eq!(
                     square,
                     if row == column {
@@ -12193,7 +12193,7 @@ mod tests {
                     }
                 );
                 for mu in 0..4 {
-                    let sandwich = Atom::add_many((0..4).flat_map(|a| {
+                    let sandwich = Atom::sum((0..4).flat_map(|a| {
                         (0..4)
                             .map(move |b| charge(row, a) * component(b, a, mu) * charge(b, column))
                     }));

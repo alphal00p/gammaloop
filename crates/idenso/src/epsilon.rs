@@ -243,7 +243,7 @@ impl EpsilonSimplifierPass {
 
                 let determinant = Self::metric_determinant(&left_args, &right_args);
                 let spectators =
-                    Atom::mul_many(product.iter().enumerate().filter_map(|(index, factor)| {
+                    Atom::product(product.iter().enumerate().filter_map(|(index, factor)| {
                         (index != left_index && index != right_index).then_some(factor)
                     }));
                 return Some(spectators * determinant);

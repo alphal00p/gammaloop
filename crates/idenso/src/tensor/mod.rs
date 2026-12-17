@@ -46,6 +46,7 @@ use std::ops::AddAssign;
 use std::sync::{Arc, OnceLock};
 use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol};
 use symbolica::function;
+use symbolica::printer::RenderExt;
 use symbolica_utils::{AtomPrintExt, IntoArgs, IntoSymbol};
 
 pub(crate) mod canonicalize;
@@ -2023,7 +2024,8 @@ impl<S: std::fmt::Display> std::fmt::Display for SymbolicTensor<S> {
             "{},{}",
             self.structure,
             self.expression
-                .printer(SpensoPrintSettings::compact().nice_symbolica())
+                .render()
+                .with(&SpensoPrintSettings::compact().nice_symbolica())
         )
     }
 }

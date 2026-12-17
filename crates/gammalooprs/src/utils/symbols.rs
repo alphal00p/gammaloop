@@ -9,6 +9,7 @@ use std::{
 use itertools::Itertools;
 use linnet::half_edge::involution::{EdgeIndex, Orientation};
 
+use spenso::network::tags;
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
     structure::{
@@ -17,12 +18,13 @@ use spenso::{
         representation::{Minkowski, RepName},
     },
 };
+use symbolica::printer::{Precedence, PrintFragment, RenderOptions};
 use symbolica::{
     atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol},
     domains::rational::Rational,
     function,
     id::Replacement,
-    printer::{PrintState, PrintUserData},
+    printer::PrintUserData,
     symbol,
 };
 use symbolica_notation::{IndexDisplay, Notation};
@@ -332,7 +334,7 @@ impl GammaloopSymbols {
                 }) else {
                     return;
                 };
-                let body = Atom::mul_many(product.iter().map(|factor| {
+                let body = Atom::product(product.iter().map(|factor| {
                     if let AtomView::Fun(branch) = factor
                         && branch.get_symbol() == Symbol::IF
                         && branch.get_nargs() == 3
@@ -394,7 +396,7 @@ impl GammaloopSymbols {
                 terms.push(group[0].0.into());
                 continue;
             }
-            let body = Atom::add_many(group.into_iter().map(|(_, body)| body));
+            let body = Atom::sum(group.into_iter().map(|(_, body)| body));
             // Joining bodies can expose another sum of conditionals. Its
             // children were already visited; only collect this new sum root.
             let body = Self::merge_orientation_branches(body.as_view()).unwrap_or(body);
@@ -404,7 +406,7 @@ impl GammaloopSymbols {
                     .into(),
             );
         }
-        Some(Atom::add_many(terms))
+        Some(Atom::sum(terms))
     }
 
     pub fn den<'a>(
@@ -533,29 +535,169 @@ pub static W_: LazyLock<WildCards> = LazyLock::new(|| WildCards {
     z___: symbol!("z___"),
 });
 
-macro_rules! spenso_print_uv_unary {
-    ($a:ident, $opt:ident, $prefix:expr, $suffix:expr) => {{
-        match $opt.custom_print_mode.get("spenso") {
-            Some(PrintUserData::Integer(_)) => {
-                let AtomView::Fun(f) = $a else {
-                    return None;
-                };
-                if f.get_nargs() != 1 {
-                    return None;
-                }
+/// Whether the options request Spenso presentation, which GammaLoop's shorthands
+/// follow. Without it, files and default strings keep the native, parsable calls.
+fn spenso_presentation(options: &RenderOptions) -> bool {
+    matches!(
+        options.custom_print_mode.get("spenso"),
+        Some(PrintUserData::Integer(_))
+    )
+}
 
-                let mut out = $prefix.to_string();
-                f.iter()
-                    .next()
-                    .unwrap()
-                    .format(&mut out, $opt, PrintState::new())
-                    .unwrap();
-                out.push_str($suffix);
-                Some(out)
-            }
-            _ => None,
+/// Delimiters of a UV operation around its single argument, per output syntax.
+struct UvUnaryNotation {
+    plain: (&'static str, &'static str),
+    latex: (&'static str, &'static str),
+    /// Raw source, since Typst would quote a literal such as `⟨` as text.
+    typst: (&'static str, &'static str),
+    /// MathML head, if any, before the fence with these delimiters.
+    mathml: (Option<&'static str>, &'static str, &'static str),
+}
+
+const UV_APPROX: UvUnaryNotation = UvUnaryNotation {
+    plain: ("K[", "]"),
+    latex: ("K[", "]"),
+    typst: ("K[", "]"),
+    mathml: (Some("K"), "[", "]"),
+};
+
+const UV_INTEGRATE: UvUnaryNotation = UvUnaryNotation {
+    plain: ("⟨", "⟩"),
+    latex: (r"\langle ", r"\rangle "),
+    typst: ("⟨", "⟩"),
+    mathml: (None, "⟨", "⟩"),
+};
+
+const UV_SERIES: UvUnaryNotation = UvUnaryNotation {
+    plain: ("Σ(", ")"),
+    latex: (r"\Sigma(", ")"),
+    typst: ("Σ(", ")"),
+    mathml: (Some("Σ"), "(", ")"),
+};
+
+const UV_TRUNCATE: UvUnaryNotation = UvUnaryNotation {
+    plain: ("Tr(", ")"),
+    latex: (r"\operatorname{Tr}(", ")"),
+    typst: (r#"op("Tr")("#, ")"),
+    mathml: (Some("Tr"), "(", ")"),
+};
+
+impl UvUnaryNotation {
+    /// The operation around its argument as one self-contained form, or `None`
+    /// for the native call.
+    fn layout(&self, atom: AtomView<'_>, options: &RenderOptions) -> Option<PrintFragment> {
+        if !spenso_presentation(options) {
+            return None;
         }
-    }};
+        let AtomView::Fun(call) = atom else {
+            return None;
+        };
+        if call.get_nargs() != 1 {
+            return None;
+        }
+        let argument = PrintFragment::arg(0);
+        let layout = if options.mode.is_mathml() {
+            let (head, open, close) = self.mathml;
+            let fenced = PrintFragment::fenced(open, argument, close);
+            match head {
+                Some(head) => PrintFragment::sequence([PrintFragment::text(head), fenced]),
+                None => fenced,
+            }
+        } else {
+            let (open, close) = if options.mode.is_latex() {
+                self.latex
+            } else if options.mode.is_typst() {
+                self.typst
+            } else {
+                self.plain
+            };
+            PrintFragment::sequence([
+                PrintFragment::raw(open),
+                argument,
+                PrintFragment::raw(close),
+            ])
+        };
+        Some(layout.with_precedence(Precedence::Atom))
+    }
+}
+
+/// The label of a subgraph symbol `S_<label>`.
+fn subgraph_label(atom: AtomView<'_>) -> Option<String> {
+    let AtomView::Var(variable) = atom else {
+        return None;
+    };
+    variable
+        .get_symbol()
+        .get_stripped_name()
+        .strip_prefix("S_")
+        .map(str::to_owned)
+}
+
+/// `S_<current>⊛<given>` for a UV subgraph marker, or `None` for the native call.
+fn uv_subgraph_layout(atom: AtomView<'_>, options: &RenderOptions) -> Option<PrintFragment> {
+    if !spenso_presentation(options) {
+        return None;
+    }
+    let AtomView::Fun(call) = atom else {
+        return None;
+    };
+    if call.get_nargs() != 2 {
+        return None;
+    }
+    let current = subgraph_label(call.get(0));
+    let given = subgraph_label(call.get(1));
+    if options.mode.is_mathml() {
+        let current = current.map_or_else(|| PrintFragment::arg(0), PrintFragment::text);
+        let given = given.map_or_else(|| PrintFragment::arg(1), PrintFragment::text);
+        let current = PrintFragment::text("S").subscript(current);
+        // The one-part sequence keeps the operator's own operand binding, while the
+        // whole marker binds like a power, as in the flat syntaxes below.
+        let marker = PrintFragment::infix_between(current, "⊛", given);
+        return Some(PrintFragment::sequence([marker]).with_precedence(Precedence::Power));
+    }
+    // Raw labels and operator, since Typst would quote them as text.
+    let current = current.map_or_else(|| PrintFragment::arg(0), PrintFragment::raw);
+    let given = given.map_or_else(|| PrintFragment::arg(1), PrintFragment::raw);
+    let (open, operator) = if options.mode.is_latex() {
+        ("S_{", r"}\circledast ")
+    } else {
+        ("S_", "⊛")
+    };
+    let parts = [
+        PrintFragment::raw(open),
+        current,
+        PrintFragment::raw(operator),
+        given,
+    ];
+    // Juxtaposition already binds the marker in a product, but a power must enclose
+    // the operator, as in `(S_1⊛0)^2`.
+    Some(PrintFragment::sequence(parts).with_precedence(Precedence::Power))
+}
+
+/// The argument of a counterterm marker, magenta in a colored terminal and grouped as
+/// if the marker were not there.
+fn ct_marker_layout(atom: AtomView<'_>, options: &RenderOptions) -> Option<PrintFragment> {
+    if !spenso_presentation(options) {
+        return None;
+    }
+    let AtomView::Fun(call) = atom else {
+        return None;
+    };
+    (call.get_nargs() == 1).then(|| PrintFragment::arg(0).as_head())
+}
+
+/// Typst source for a scalar symbol, or `None` for its native name.
+fn typst_scalar(
+    atom: AtomView<'_>,
+    options: &RenderOptions,
+    source: &'static str,
+    precedence: Precedence,
+) -> Option<PrintFragment> {
+    let AtomView::Var(_) = atom else {
+        return None;
+    };
+    (spenso_presentation(options) && options.mode.is_typst())
+        .then(|| PrintFragment::raw(source).with_precedence(precedence))
 }
 
 spenso::symbolica_init_lazy_static! {
@@ -585,7 +727,7 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     vertexaind: feynkit_graph::symbols::vertex_index(),
     dummyaind: { let symbol = symbol!(
         "dummy",
-        print = spenso::network::tags::tensor_print,
+        print = tags::tensor_print,
         tags = [SPENSO_TAG.index.clone()]
     );
         Notation { index_label: Some(IndexDisplay::symbol("d").expect("the canonical index label is valid")), ..Notation::default() }
@@ -595,79 +737,27 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     hedgeaind: feynkit_graph::symbols::hedge_index(),
     uv_subgraph: symbol!(
         "gammalooprs::uv::subgraph",
-        print = |a, opt, _state| {
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_)) => {
-                    let AtomView::Fun(f) = a else {
-                        return None;
-                    };
-                    if f.get_nargs() != 2 {
-                        return None;
-                    }
-
-                    let mut args = f.iter();
-                    let current = args.next().unwrap();
-                    let mut out = String::new();
-                    if let AtomView::Var(current) = current
-                        && current.get_symbol().get_stripped_name().starts_with("S_")
-                    {
-                        out.push_str(current.get_symbol().get_stripped_name());
-                    } else {
-                        out.push_str("S_");
-                        current
-                            .format(&mut out, opt, PrintState::new())
-                            .unwrap();
-                    }
-                    out.push('⊛');
-                    let given = args.next().unwrap();
-                    if let AtomView::Var(given) = given
-                        && let Some(label) =
-                            given.get_symbol().get_stripped_name().strip_prefix("S_")
-                    {
-                        out.push_str(label);
-                    } else {
-                        given.format(&mut out, opt, PrintState::new()).unwrap();
-                    }
-                    Some(out)
-                }
-                _ => None,
-            }
-        }
+        print = |atom, ctx| uv_subgraph_layout(atom, ctx.options())
     ),
     uv_approx: symbol!(
         "Approx",
-        print = |a, opt, _state| spenso_print_uv_unary!(a, opt, "K[", "]")
+        print = |atom, ctx| UV_APPROX.layout(atom, ctx.options())
     ),
     uv_integrate: symbol!(
         "Integrate",
-        print = |a, opt, _state| spenso_print_uv_unary!(a, opt, "⟨", "⟩")
+        print = |atom, ctx| UV_INTEGRATE.layout(atom, ctx.options())
     ),
     uv_series: symbol!(
         "Series",
-        print = |a, opt, _state| spenso_print_uv_unary!(a, opt, "Σ(", ")")
+        print = |atom, ctx| UV_SERIES.layout(atom, ctx.options())
     ),
     uv_truncate: symbol!(
         "Truncate",
-        print = |a, opt, _state| {
-            let prefix = if opt.typst_mode().is_some() {
-                r#"op("Tr")("#
-            } else {
-                "Tr("
-            };
-            spenso_print_uv_unary!(a, opt, prefix, ")")
-        }
+        print = |atom, ctx| UV_TRUNCATE.layout(atom, ctx.options())
     ),
     ct_marker: symbol!(
         "CT",
-        print = |a, opt, _state| {
-            spenso_print_uv_unary!(a, opt, "", "").map(|out| {
-                if opt.color_builtin_symbols {
-                    nu_ansi_term::Color::Magenta.paint(out).to_string()
-                } else {
-                    out
-                }
-            })
-        }
+        print = |atom, ctx| ct_marker_layout(atom, ctx.options())
     ),
     is_function: symbol!("is_function"),
     is_symbol: symbol!("is_symbol"),
@@ -736,55 +826,29 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     theta: symbol!("θ"),
     m_uv_expansion: symbol!(
         "mUVexp",
-        print = |a, opt, _state| {
-            let AtomView::Var(_a) = a else {
-                return None;
-            };
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_)) if opt.typst_mode().is_some() => {
-                    Some("m_\"UVexp\"".to_string())
-                }
-                _ => None,
-            }
+        print = |atom, ctx| {
+            typst_scalar(atom, ctx.options(), r#"m_"UVexp""#, Precedence::Atom)
         }
     ),
     m_uv_vacuum: symbol!(
         "mUV",
-        print = |a, opt, _state| {
-            let AtomView::Var(_a) = a else {
-                return None;
-            };
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_)) if opt.typst_mode().is_some() => {
-                    Some("m_\"UV\"".to_string())
-                }
-                _ => None,
-            }
-        }
+        print = |atom, ctx| typst_scalar(atom, ctx.options(), r#"m_"UV""#, Precedence::Atom)
     ),
+    // The script binds like a power, so a power of it keeps its parentheses.
     mu_r_sq: symbol!(
         "μᵣ²",
-        print = |a, opt, _state| {
-            let AtomView::Var(_a) = a else {
-                return None;
-            };
-            match opt.custom_print_mode.get("spenso") {
-                Some(PrintUserData::Integer(_)) if opt.typst_mode().is_some() => {
-                    Some("mu_r^2".to_string())
-                }
-                _ => None,
-            }
-        }
+        print = |atom, ctx| typst_scalar(atom, ctx.options(), "mu_r^2", Precedence::Power)
     ),
     numerator_sampling_scale: symbol!("M"),
     delta_vec: ETS.delta,
     expr: symbol!(
         "expr",
-        print = |_, opt, _state| {
-            Some(match opt.typst_mode()? {
-                TypstMode::Math | TypstMode::Markup => "#expr".to_string(),
-                TypstMode::Code => "expr".to_string(),
-            })
+        print = |_, ctx| {
+            let source = match ctx.options().typst_mode()? {
+                TypstMode::Math | TypstMode::Markup => "#expr",
+                TypstMode::Code => "expr",
+            };
+            Some(PrintFragment::raw(source).with_precedence(Precedence::Atom))
         }
     ),
     num: symbol!("num"),
@@ -865,7 +929,7 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
         "Esurface"; Scalar;
         norm = |view, out| {
             if let AtomView::Fun(call) = view {
-                let sum = Atom::add_many(call.iter());
+                let sum = Atom::sum(call.iter());
                 if let AtomView::Add(terms) = sum.as_view() {
                     // Pull explicit Laurent monomials outside the function
                     // before series expansion. Otherwise a function callback
@@ -1156,7 +1220,7 @@ impl GammaloopSymbols {
         if point.get_symbol() != self.os_mom || point.get_nargs() != 7 {
             return None;
         }
-        let vector = Atom::add_many((0..4).map(|component| {
+        let vector = Atom::sum((0..4).map(|component| {
             point.get(component + 2).to_owned()
                 * self
                     .delta_vec
@@ -1293,7 +1357,7 @@ impl GammaloopSymbols {
             if let AtomView::Fun(call) = view
                 && call.get_symbol() == self.esurface
             {
-                **out = Atom::add_many(call.iter());
+                **out = Atom::sum(call.iter());
             }
         })
     }
@@ -1364,10 +1428,9 @@ pub(crate) fn sign_atom(eid: EdgeIndex) -> Atom {
 mod tests {
     use std::ops::Deref;
 
-    use insta::assert_snapshot;
     use spenso::network::{ExecutionResult, Sequential, SmallestDegree};
-    use spenso::shadowing::symbolica_utils::LogPrint;
     use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
+    use symbolica::printer::{ColorMode, PrintMode, RenderExt};
 
     use super::*;
     use crate::initialisation::test_initialise;
@@ -1403,7 +1466,7 @@ mod tests {
         // while the temporal selector sees no Q3 component.
         let index = Minkowski {}.new_rep(4).to_symbolic([Atom::num(1)]);
         let spatial_dot = |a: EdgeIndex, b: EdgeIndex| {
-            -Atom::add_many((1..=3).map(|i| GS.emr_mom(a, GS.cind(i)) * GS.emr_mom(b, GS.cind(i))))
+            -Atom::sum((1..=3).map(|i| GS.emr_mom(a, GS.cind(i)) * GS.emr_mom(b, GS.cind(i))))
         };
         let cases = [
             (
@@ -1802,13 +1865,12 @@ mod tests {
             + Symbol::IF.call_args([Atom::var(key) - 9, Atom::Zero, Atom::var(x).pow(-2)])
             + Symbol::IF.call_args([condition.clone(), Atom::var(a), Atom::Zero])
             + Symbol::IF.call_args([condition.clone(), Atom::var(b), Atom::var(c)]);
-        let expression = Atom::add_many(
+        let expression = Atom::sum(
             bodies
                 .iter()
                 .map(|body| Symbol::IF.call_args([condition.clone(), Atom::Zero, body.clone()])),
         ) + &unrelated;
-        let expected =
-            Symbol::IF.call_args([condition, Atom::Zero, Atom::add_many(bodies)]) + unrelated;
+        let expected = Symbol::IF.call_args([condition, Atom::Zero, Atom::sum(bodies)]) + unrelated;
         let collected = GS.collect_orientation_if(expression);
         assert_eq!(collected, expected);
         assert_eq!(GS.collect_orientation_if(collected.clone()), collected);
@@ -1984,11 +2046,11 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let unrelated = function!(spectator, &factor).pow(-1);
-        let expected = Atom::add_many((0..4).map(|group| {
+        let expected = Atom::sum((0..4).map(|group| {
             Symbol::IF.call_args([
                 function!(key, group),
                 Atom::Zero,
-                Atom::add_many(
+                Atom::sum(
                     (group..3004)
                         .step_by(4)
                         .map(|index| function!(body, index) * &factor),
@@ -1996,8 +2058,8 @@ mod tests {
             ])
         })) + &unrelated;
         for expression in [
-            Atom::add_many(branches.iter()) + &unrelated,
-            Atom::add_many(branches.iter().rev()) + &unrelated,
+            Atom::sum(branches.iter()) + &unrelated,
+            Atom::sum(branches.iter().rev()) + &unrelated,
         ] {
             let collected = GS.collect_orientation_if(expression);
             assert_eq!(collected, expected);
@@ -2192,7 +2254,19 @@ mod tests {
     fn test_print() {
         let p = GS.emr_mom(EdgeIndex(1), Atom::Zero);
 
-        assert_snapshot!(p.log_print(None),@"[35mq₁[0m(0)")
+        let printed = |color_mode| {
+            p.render()
+                .with(
+                    &SpensoPrintSettings::compact()
+                        .nice_symbolica()
+                        .color_mode(color_mode)
+                        .color_builtin_symbols(true)
+                        .bracket_level_colors(None),
+                )
+                .to_string()
+        };
+        assert_eq!(printed(ColorMode::Always), "\u{1b}[0;38;5;5mq₁\u{1b}[0m(0)");
+        assert_eq!(printed(ColorMode::Never), "q₁(0)");
     }
 
     #[test]
@@ -2200,31 +2274,32 @@ mod tests {
         let expressions = [
             (
                 GS.ubar.call_args([Atom::num(1), Atom::num(11)]),
-                "overline(u)_1^(11)",
+                "overline(u)_(1)^(11)",
             ),
             (
                 GS.vbar.call_args([Atom::num(2), Atom::num(12)]),
-                "overline(v)_2^(12)",
+                "overline(v)_(2)^(12)",
             ),
             (GS.ose.call_args([Atom::num(3)]), r#"E^("os")_(3)"#),
             (
                 GS.emr_vec(EdgeIndex(4), Minkowski {}.new_rep(4).to_symbolic([])),
-                "arrow(q)_4",
+                "arrow(q)_(4)",
             ),
             (
                 GS.epsilonbar.call_args([Atom::num(5), Atom::num(15)]),
-                "overline(epsilon.alt)_5^(15)",
+                "overline(epsilon.alt)_(5)^(15)",
             ),
             (
                 GS.emr_mom.call_args([Atom::num(6), Atom::num(16)]),
-                "q_6^(16)",
+                "q_(6)^(16)",
             ),
         ];
 
         for (expression, expected) in expressions {
             assert_eq!(
                 expression
-                    .printer(SpensoPrintSettings::typst_options())
+                    .render()
+                    .with(&SpensoPrintSettings::typst_options())
                     .to_string(),
                 expected
             );
@@ -2234,37 +2309,168 @@ mod tests {
     #[test]
     fn typst_syntax_requires_real_typst_mode() {
         let mut symbolica = SpensoPrintSettings::typst().nice_symbolica();
-        symbolica.color_builtin_symbols = false;
+        symbolica.style.color_builtin_symbols = false;
 
         assert_eq!(
             GS.ubar
                 .call_args([Atom::num(1), Atom::num(11)])
-                .printer(symbolica.clone())
+                .render()
+                .with(&symbolica)
                 .to_string(),
             "u̅₁^(11)"
         );
         assert_eq!(
-            Atom::var(GS.m_uv_vacuum).printer(symbolica).to_string(),
+            Atom::var(GS.m_uv_vacuum)
+                .render()
+                .with(&symbolica)
+                .to_string(),
             "mUV"
         );
 
         assert_eq!(
             Atom::var(GS.m_uv_expansion)
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             r#"m_"UVexp""#
         );
         assert_eq!(
             Atom::var(GS.m_uv_vacuum)
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             r#"m_"UV""#
         );
         assert_eq!(
             Atom::var(GS.mu_r_sq)
-                .printer(SpensoPrintSettings::typst_options())
+                .render()
+                .with(&SpensoPrintSettings::typst_options())
                 .to_string(),
             "mu_r^2"
         );
+    }
+
+    #[test]
+    fn typst_scalars_compose_and_stay_native_in_files() {
+        let typst = SpensoPrintSettings::typst_options();
+        let x = Atom::var(symbol!("x"));
+        let mu = Atom::var(GS.mu_r_sq);
+
+        // The scripted source binds like a power.
+        assert_eq!(mu.pow(2).render().with(&typst).to_string(), "(mu_r^2)^2");
+        assert_eq!((&mu * &x).render().with(&typst).to_string(), "mu_r^2 x");
+        assert_eq!(
+            (Atom::var(GS.expr) * &x).render().with(&typst).to_string(),
+            "#expr x"
+        );
+        let mut code = typst.clone();
+        code.set_typst_mode(TypstMode::Code);
+        assert_eq!(Atom::var(GS.expr).render().with(&code).to_string(), "expr");
+        // Typst source never enters files or default strings.
+        for symbol in [GS.mu_r_sq, GS.m_uv_vacuum, GS.m_uv_expansion] {
+            let file = Atom::var(symbol).render().file().to_string();
+            assert!(file.ends_with(symbol.get_stripped_name()), "{file}");
+            assert_eq!(Atom::var(symbol).to_string(), symbol.get_stripped_name());
+        }
+    }
+
+    /// `text` without ANSI SGR escapes.
+    fn strip_ansi(text: &str) -> String {
+        let mut stripped = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find("\u{1b}[") {
+            stripped.push_str(&rest[..start]);
+            let escape = &rest[start..];
+            let end = escape.find('m').expect("an SGR escape ends with m");
+            rest = &escape[end + 1..];
+        }
+        stripped.push_str(rest);
+        stripped
+    }
+
+    /// Spenso presentation in `mode`, without colors.
+    fn presentation(mode: PrintMode) -> RenderOptions {
+        RenderOptions::new()
+            .mode(mode)
+            .custom_print_mode(SpensoPrintSettings::compact().print_mode())
+            .color_mode(ColorMode::Never)
+    }
+
+    #[test]
+    fn uv_subgraph_marker_binds_like_a_power() {
+        let marker = function!(GS.uv_subgraph, Atom::var(symbol!("S_47")), Atom::num(0));
+        let a = Atom::var(symbol!("a"));
+        let squared = marker.pow(2);
+        let scaled = &a * &marker;
+        let printed = |atom: &Atom, mode| atom.render().with(&presentation(mode)).to_string();
+
+        // A power fences the operator, while a product juxtaposes the marker.
+        for (mode, expected_squared, expected_scaled) in [
+            (PrintMode::Symbolica, "(S_47⊛0)^2", "a*S_47⊛0"),
+            (
+                PrintMode::Latex,
+                r"(S_{47}\circledast 0)^{2}",
+                r"a S_{47}\circledast 0",
+            ),
+            (PrintMode::Typst, "(S_47⊛0)^2", "a S_47⊛0"),
+        ] {
+            assert_eq!(printed(&squared, mode), expected_squared, "{mode:?}");
+            assert_eq!(printed(&scaled, mode), expected_scaled, "{mode:?}");
+        }
+
+        let marker_mathml = "<msub><mi>S</mi><mi>47</mi></msub><mo>⊛</mo><mrow><mn>0</mn></mrow>";
+        let squared = printed(&squared, PrintMode::MathML);
+        assert!(squared.starts_with("<msup>"), "{squared}");
+        let fence = squared.find("<mo>(</mo>").expect(&squared);
+        let operand = squared.find(marker_mathml).expect(&squared);
+        let close = squared.find("<mo>)</mo>").expect(&squared);
+        assert!(fence < operand && operand < close, "{squared}");
+        let scaled = printed(&scaled, PrintMode::MathML);
+        assert!(scaled.contains(marker_mathml), "{scaled}");
+        assert!(!scaled.contains("<mo>(</mo>"), "{scaled}");
+    }
+
+    #[test]
+    fn colored_counterterms_group_like_uncolored_ones() {
+        let [a, b, c, p, q] = ["a", "b", "c", "p", "q"].map(|name| Atom::var(symbol!(name)));
+        // A static infix display, whose binding the atom kind does not reveal.
+        let dot = symbol!(
+            "gammalooprs_ct_test::dot",
+            print = PrintFragment::infix("·")
+        );
+        let counterterm = |argument: Atom| function!(GS.ct_marker, argument);
+        let printed = |atom: &Atom, color_mode| {
+            atom.render()
+                .with(
+                    &presentation(PrintMode::Symbolica)
+                        .color_mode(color_mode)
+                        .color_builtin_symbols(true),
+                )
+                .to_string()
+        };
+        for (expression, expected) in [
+            (counterterm(&a + &b) * &c, "c*(a+b)"),
+            (counterterm(counterterm(&a + &b)) * &c, "c*(a+b)"),
+            (counterterm(function!(dot, &p, &q)).pow(2), "(p·q)^2"),
+            (
+                counterterm(counterterm(function!(dot, &p, &q))).pow(2),
+                "(p·q)^2",
+            ),
+            (counterterm(p.clone()).pow(2), "p^2"),
+            (
+                counterterm(function!(GS.uv_subgraph, Atom::var(symbol!("S_47")), 0)).pow(2),
+                "(S_47⊛0)^2",
+            ),
+        ] {
+            let colored = printed(&expression, ColorMode::Always);
+            let uncolored = printed(&expression, ColorMode::Never);
+            assert_eq!(uncolored, expected);
+            assert_eq!(strip_ansi(&colored), uncolored, "{colored:?}");
+        }
+        // The color starts before the parentheses, which keep their own bracket color.
+        let colored = printed(&(counterterm(&a + &b) * &c), ColorMode::Always);
+        let head = "\u{1b}[0;38;5;5m";
+        assert!(colored.starts_with(&format!("c*{head}")), "{colored:?}");
+        assert!(colored.contains(&format!("{head}a+b")), "{colored:?}");
     }
 }

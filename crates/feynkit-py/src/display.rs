@@ -388,7 +388,7 @@ pub(crate) fn process_html(
 /// Values are escaped text or fragments from Symbolica's native expression printer.
 pub(crate) fn record_html(kind: &str, name: &str, rows: &[(&str, String)]) -> String {
     let mut html = format!(
-        r#"<style>.feynkit-record [data-spenso-math]{{display:inline-block;vertical-align:middle;padding:0;overflow:visible;}}</style><section class="feynkit-record" style="max-width:100%;overflow-x:auto;padding:.6rem 0;color:inherit"><div style="margin-bottom:.55rem"><strong>{}</strong><span style="margin-left:.6rem;opacity:.65">{}</span></div><table style="border-collapse:collapse;width:auto;max-width:100%"><tbody>"#,
+        r#"<style>.feynkit-record [data-spenso-math]{{display:inline-block;vertical-align:middle;padding:0;overflow:visible;}}</style><section class="feynkit-record" style="flex:0 0 auto;max-width:100%;overflow-x:auto;padding:.6rem 0;color:inherit"><div style="margin-bottom:.55rem"><strong>{}</strong><span style="margin-left:.6rem;opacity:.65">{}</span></div><table style="border-collapse:collapse;width:auto;max-width:100%"><tbody>"#,
         escape_html(name),
         escape_html(kind)
     );
@@ -409,7 +409,8 @@ mod tests {
     use std::slice;
 
     use super::{
-        escape_html, particle_mathml, process_html, process_mathml, tex_to_mathml, text_mathml,
+        escape_html, particle_mathml, process_html, process_mathml, record_html, tex_to_mathml,
+        text_mathml,
     };
     use feynkit_model::{Model, ParticleId};
 
@@ -451,6 +452,12 @@ mod tests {
             }
         }
         assert!(stack.is_empty(), "unclosed {stack:?} in {fragment}");
+    }
+
+    #[test]
+    fn record_keeps_intrinsic_width_in_flex_rows() {
+        let html = record_html("parameter", "aS", &[("value", "0.118".to_owned())]);
+        assert!(html.contains("flex:0 0 auto;max-width:100%;overflow-x:auto"));
     }
 
     #[test]

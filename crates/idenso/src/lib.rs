@@ -29,7 +29,7 @@ use spenso::symbol_set;
 use spenso::symbolica_init::in_symbolica_initializer;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::id::{Pattern, Replacement};
-use symbolica::printer::AtomPrinter;
+use symbolica::printer::RenderExt;
 use symbolica::{function, initialize};
 use thiserror::Error;
 
@@ -211,7 +211,8 @@ pub trait IndexTooling {
     fn wrap_indices(&self, header: Symbol) -> Atom;
 
     fn spenso_conj(&self) -> Atom;
-    fn spenso_print<'a>(&'a self, settings: &SpensoPrintSettings) -> AtomPrinter<'a>;
+    /// Format the expression in Symbolica notation with these tensor presentation settings.
+    fn spenso_print(&self, settings: &SpensoPrintSettings) -> String;
     /// Wraps only the dummy (contracted) abstract indices within the expression using a header symbol.
     ///
     /// Identifies indices that appear contracted (e.g., one covariant, one contravariant)
@@ -270,8 +271,8 @@ impl IndexTooling for Atom {
         self.as_view().canonize(new_dummy)
     }
 
-    fn spenso_print<'a>(&'a self, settings: &SpensoPrintSettings) -> AtomPrinter<'a> {
-        self.printer(settings.nice_symbolica())
+    fn spenso_print(&self, settings: &SpensoPrintSettings) -> String {
+        self.as_view().spenso_print(settings)
     }
 
     fn spenso_conj(&self) -> Atom {
@@ -704,8 +705,8 @@ impl SymbolicTensor<PartialStructure> {
 }
 
 impl IndexTooling for AtomView<'_> {
-    fn spenso_print(&self, settings: &SpensoPrintSettings) -> AtomPrinter<'_> {
-        self.printer(settings.nice_symbolica())
+    fn spenso_print(&self, settings: &SpensoPrintSettings) -> String {
+        self.render().with(&settings.nice_symbolica()).to_string()
     }
     fn canonize<Aind: AbsInd + ParseableAind + DummyAind>(
         &self,

@@ -146,7 +146,7 @@ impl NumeratorJetCache {
                         factors.push(factor.to_owned());
                     }
                 }
-                (number, Atom::mul_many(&factors))
+                (number, Atom::product(&factors))
             }
             _ => (Atom::num(1), atom),
         }
@@ -337,7 +337,7 @@ impl NumeratorJetCache {
                             let (selected, spectator): (Vec<_>, Vec<_>) = product
                                 .iter()
                                 .partition(|factor| keys.iter().any(|key| factor.contains(key)));
-                            (Atom::mul_many(spectator), Atom::mul_many(selected))
+                            (Atom::product(spectator), Atom::product(selected))
                         } else {
                             (Atom::one(), value.clone())
                         };
@@ -354,11 +354,9 @@ impl NumeratorJetCache {
                         }
                         if let Some(rows) = rows {
                             let collected = spectator
-                                * Atom::add_many(rows.into_iter().map(
-                                    |(monomial, coefficient)| {
-                                        monomial * coefficient.collect_compact_factors()
-                                    },
-                                ))
+                                * Atom::sum(rows.into_iter().map(|(monomial, coefficient)| {
+                                    monomial * coefficient.collect_compact_factors()
+                                }))
                                 .collect_compact_factors();
                             if ordinal == 0 {
                                 debug_tags!(#uv, #algebra, #trace;
@@ -409,12 +407,12 @@ impl NumeratorJetCache {
                     // Factor only individual bounded scalar factors in a proof
                     // copy. Never collect the oversized product, and retain the
                     // original content key unless the complete copy proves zero.
-                    let proof = Atom::add_many(sum.iter().map(|term| {
+                    let proof = Atom::sum(sum.iter().map(|term| {
                         let factors = match term {
                             AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
                             scalar => vec![scalar],
                         };
-                        Atom::mul_many(factors.into_iter().map(|factor| {
+                        Atom::product(factors.into_iter().map(|factor| {
                             if matches!(factor, AtomView::Add(_) | AtomView::Pow(_))
                                 && ScalarRationalSize::estimate(factor).is_some()
                                 && let Ok(cooked) = cooking.try_cook(factor)
@@ -1099,7 +1097,7 @@ mod tests {
                 AtomView::Add(sum) => sum.iter().map(|term| term.to_owned()).collect::<Vec<_>>(),
                 _ => vec![without_number.clone()],
             };
-            let without_coupling = Atom::add_many(terms.into_iter().map(|term| {
+            let without_coupling = Atom::sum(terms.into_iter().map(|term| {
                 // Cancel an existing literal factor term by term; never clear
                 // denominators across the raw finite-contraction sum.
                 let stripped = &term / &coupling;

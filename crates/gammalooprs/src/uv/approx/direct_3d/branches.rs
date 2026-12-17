@@ -1751,7 +1751,7 @@ mod tests {
                 );
                 // Compare the scalar Laurent weights while the tensor sums
                 // stay in their independently checked shared bodies above.
-                let expected = Atom::add_many(integrands.numerators().iter().map(|entry| {
+                let expected = Atom::sum(integrands.numerators().iter().map(|entry| {
                     let order = [&g * &a * &c, &g * (&a * &d + &b * &c), &g * &b * &d]
                         .iter()
                         .position(|coefficient| *coefficient == *entry.rhs.expression())
@@ -2744,7 +2744,7 @@ mod tests {
             let selectors = case["selectors"].as_array().unwrap();
             assert!(selectors.len() <= 1);
             active += selectors.len();
-            let oracle = Atom::add_many(
+            let oracle = Atom::sum(
                 selectors
                     .iter()
                     .map(|id| &expected[id.as_u64().unwrap() as usize]),
@@ -2760,7 +2760,7 @@ mod tests {
                 .next()
                 .unwrap()
                 .1,
-            &Atom::add_many(expected)
+            &Atom::sum(expected)
         );
         Ok(())
     }

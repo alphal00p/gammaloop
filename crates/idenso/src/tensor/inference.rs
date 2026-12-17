@@ -1983,11 +1983,9 @@ impl SymbolicTensor<PartialStructure> {
             })
         };
         match value {
-            AtomView::Add(sum) => {
-                children(sum.iter().collect()).map(|terms| Atom::add_many(&terms))
-            }
+            AtomView::Add(sum) => children(sum.iter().collect()).map(|terms| Atom::sum(&terms)),
             AtomView::Mul(product) => {
-                children(product.iter().collect()).map(|factors| Atom::mul_many(&factors))
+                children(product.iter().collect()).map(|factors| Atom::product(&factors))
             }
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();
@@ -8827,7 +8825,7 @@ pub(crate) mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        let coefficient = Atom::mul_many(&occupied);
+        let coefficient = Atom::product(&occupied);
         let mu = spenso::mink!(4, 99935);
         let nu = spenso::mink!(4, 99937);
         let p_head = spenso::vector_symbol!("scope_budget_p");
@@ -13422,7 +13420,7 @@ pub(crate) mod tests {
         use std::sync::{Arc, Mutex};
 
         crate::test_support::test_initialize();
-        let scalar = Atom::add_many((0..64).map(|index| {
+        let scalar = Atom::sum((0..64).map(|index| {
             Atom::var(symbolica::symbol!(format!(
                 "trace_interface_callback_scalar_{index}"
             )))
@@ -15311,7 +15309,7 @@ pub(crate) mod tests {
         // 2. Scalar prefactors multiplying a large sum of dot monomials do not
         //    scan the sum's written slots at all when siblings write no slots.
         let coupling = Atom::var(symbol!("expand_dot_g"));
-        let sum = Atom::add_many(
+        let sum = Atom::sum(
             (0..32_i64).map(|i| Atom::num(i + 1) * &dim_d * dot(vector(i), vector(i + 1))),
         );
         let factored = SymbolicTensor::infer(coupling.pow(Atom::num(8)) * &dim_eps * &sum).unwrap();

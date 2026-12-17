@@ -15,6 +15,7 @@ use symbolica::id::{Pattern, Replacement};
 use symbolica::parser::ParseSettings;
 use symbolica::printer::CanonicalOrderingSettings;
 use symbolica::{function, symbol, try_symbol};
+use symbolica_notation::MathMlSubset;
 
 use crate::{
     ComplexValue, EntityKind, EvaluatedValues, EvaluationRequest, ModelError, ModelEvaluator,
@@ -25,8 +26,10 @@ mod builtins;
 mod parameter_print;
 pub(crate) mod quantum_number;
 mod quantum_number_token;
+mod tex_label;
 
 pub use parameter_print::ParameterMathMl;
+use tex_label::TexLabel;
 
 const fn default_true() -> bool {
     true
@@ -379,6 +382,25 @@ impl Particle {
             .unwrap_or_else(|| format!("{:?}", self.name))
     }
 
+    /// MathML label derived from the particle's LaTeX name, such as `e^-` or `\bar{\tilde{g}}`.
+    ///
+    /// Returns `None` for a missing name or one beyond the notation of ordinary UFO
+    /// models, so that a renderer can show the escaped particle name instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// let model = Model::standard_model();
+    /// let electron = model.particle("e-").expect("the model has electrons");
+    /// let label = electron.mathml_label().expect("a supported LaTeX name");
+    /// assert_eq!(label, "<mrow><msup><mi>e</mi><mo>−</mo></msup></mrow>");
+    /// ```
+    #[must_use]
+    pub fn mathml_label(&self) -> Option<String> {
+        TexLabel::parse(&self.texname).map(|label| label.mathml.to_mathml())
+    }
+
     /// Signed physical charge Q e, inferred from the model's photon vertices.
     pub fn electric_charge(&self, model: &Model) -> Result<Atom, ModelError> {
         if self.charge.is_zero() {
@@ -390,11 +412,33 @@ impl Particle {
 
     /// Symbolic UFO mass parameter, without substituting its numerical value.
     pub fn symbolic_mass(&self, model: &Model) -> Atom {
-        if self.is_massless(model) {
+        Self::symbolic_parameter(model, self.mass)
+    }
+
+    /// Symbolic UFO width parameter, without substituting its numerical value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// let model = Model::standard_model();
+    /// let width = |name| model.particle(name).map(|particle| particle.symbolic_width(&model));
+    /// assert_eq!(width("Z").expect("a Z boson").to_string(), "WZ");
+    /// assert!(width("a").expect("a photon").is_zero());
+    /// ```
+    pub fn symbolic_width(&self, model: &Model) -> Atom {
+        Self::symbolic_parameter(model, self.width)
+    }
+
+    /// The parameter's symbol, with the zero parameter represented as zero.
+    fn symbolic_parameter(model: &Model, id: ParameterId) -> Atom {
+        let parameter = model
+            .parameter_by_id(id)
+            .expect("particles refer to parameters of their own model");
+        if parameter.is_zero() {
             Atom::num(0)
         } else {
-            let mass = model.parameter_by_id(self.mass).unwrap();
-            Atom::var(symbol!(&format!("UFO::{}", mass.name)))
+            Atom::var(symbol!(&format!("UFO::{}", parameter.name)))
         }
     }
 
@@ -614,7 +658,7 @@ impl LorentzStructure {
                 rest.push(coefficient * &cofactor * function!(momentum, &index, leg));
             }
         }
-        Atom::add_many(rest)
+        Atom::sum(rest)
     }
 
     /// Split `c R P(μ,i)` into its combination key, zero-based leg and
@@ -690,6 +734,52 @@ pub struct Parameter {
 }
 
 impl Parameter {
+    /// Typst label of the symbol: the model's `typstname`, or one derived from its LaTeX name.
+    ///
+    /// Returns `None` if the model supplies neither, or only a LaTeX name that is beyond the
+    /// notation of ordinary UFO models or repeats the parameter's name. A derived label whose
+    /// parts are joined by operators is parenthesized, so that it reads as one symbol.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    /// let model = Model::standard_model();
+    /// let mut mass = model.parameter("Me").expect("the model has an electron mass").clone();
+    /// mass.texname = Some("m_1".to_owned());
+    /// mass.typstname = None;
+    /// mass.mathmlname = None;
+    /// assert_eq!(mass.typst_label().as_deref(), Some("m_(1)"));
+    /// let mathml = mass.mathml_label().expect("a supported LaTeX name").to_mathml();
+    /// assert_eq!(mathml, "<mrow><msub><mi>m</mi><mn>1</mn></msub></mrow>");
+    /// ```
+    #[must_use]
+    pub fn typst_label(&self) -> Option<String> {
+        if let Some(label) = &self.typstname
+            && !label.trim().is_empty()
+        {
+            return Some(label.clone());
+        }
+        let label = TexLabel::for_parameter(&self.name, self.texname.as_deref())?;
+        Some(if label.mathml.is_compound() {
+            format!("({})", label.typst)
+        } else {
+            label.typst
+        })
+    }
+
+    /// MathML label of the symbol: the model's `mathmlname`, or one derived from its LaTeX name.
+    ///
+    /// Returns `None` in the same cases as [`Self::typst_label`], which also has an example.
+    #[must_use]
+    pub fn mathml_label(&self) -> Option<MathMlSubset> {
+        match &self.mathmlname {
+            Some(label) => Some(label.presentation().clone()),
+            None => TexLabel::for_parameter(&self.name, self.texname.as_deref())
+                .map(|label| label.mathml),
+        }
+    }
+
     /// Whether the model defines this parameter to be exactly zero: the UFO
     /// `ZERO` convention, or an internal parameter whose expression is `0`.
     /// External parameters stay adjustable even when their value is zero.
@@ -887,6 +977,9 @@ impl Model {
                     || !helper.get_aliases().is_empty()
                     || !matches!(helper.get_data(), UserData::None)
                     || !helper.is_exportable()
+                    // Static displays are process-local customisations that
+                    // `is_exportable` deliberately ignores.
+                    || helper.get_display().is_some()
                 {
                     return Ok(expression);
                 }
