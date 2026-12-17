@@ -18507,9 +18507,41 @@
       "possible_values": []
     },
     {
+      "path": "runtime.general.loop_rotation.axes",
+      "value_type": "array<LoopRotationAxis>",
+      "description": "Cyclic factors, at least one; the product of their orders is the orbit size\nbefore deduplication.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.general.loop_rotation.axes[].axis",
+      "value_type": "array<number>",
+      "description": "Finite nonzero rotation axis; normalization uses the active numeric precision.",
+      "required": true,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.general.loop_rotation.axes[].images",
+      "value_type": "integer",
+      "description": "Order `2 <= N <= 256` of the cyclic group.",
+      "required": true,
+      "default": null,
+      "possible_values": []
+    },
+    {
       "path": "runtime.general.loop_rotation.axis",
       "value_type": "array<number>",
       "description": "Finite nonzero rotation axis; normalization uses the active numeric precision.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "runtime.general.loop_rotation.deduplicate",
+      "value_type": "boolean",
+      "description": "Drop images whose rotation repeats an earlier image (binary64, entrywise `1e-12`).",
       "required": false,
       "default": null,
       "possible_values": []

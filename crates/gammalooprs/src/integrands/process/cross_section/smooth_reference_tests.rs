@@ -25,8 +25,8 @@ use crate::observables::EventProcessingRuntime;
 use crate::processes::{CrossSection, ProcessDefinition};
 use crate::settings::global::GenerationSettings;
 use crate::settings::runtime::{
-    LoopRotation, RotationSetting, SmoothPrimaryTerm, SmoothReference, SmoothReferenceSettings,
-    StabilityLevelSetting,
+    LoopRotation, LoopRotationAxis, RotationSetting, SmoothPrimaryTerm, SmoothReference,
+    SmoothReferenceSettings, StabilityLevelSetting,
 };
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::utils::{F, load_generic_model};
@@ -672,8 +672,28 @@ fn loop_rotation_about_the_beam_axis_preserves_every_draw() {
             .collect::<Vec<_>>()
     };
     let unrotated_draws = draws(&unrotated);
-    for (axis, images) in [([0.0, 0.0, 2.0], 4), ([0.0, 0.0, -1.0], 3)] {
-        let rotated = evaluate(&mut fixture, Some(LoopRotation { axis, images }));
+    let beam = |axis: [f64; 3], images| LoopRotationAxis { axis, images };
+    for (rotation, images) in [
+        (LoopRotation::single([0.0, 0.0, 2.0], 4), 4),
+        (LoopRotation::single([0.0, 0.0, -1.0], 3), 3),
+        // The product C_2 x C_3 about the beam is the cyclic group C_6.
+        (
+            LoopRotation {
+                axes: vec![beam([0.0, 0.0, 1.0], 2), beam([0.0, 0.0, -3.0], 3)],
+                deduplicate: false,
+            },
+            6,
+        ),
+        // C_4 contains C_2: deduplication keeps the four quarter turns.
+        (
+            LoopRotation {
+                axes: vec![beam([0.0, 0.0, 1.0], 4), beam([0.0, 0.0, 1.0], 2)],
+                deduplicate: true,
+            },
+            4,
+        ),
+    ] {
+        let rotated = evaluate(&mut fixture, Some(rotation));
         for ((unrotated, rotated), (unrotated_values, rotated_values)) in unrotated
             .iter()
             .zip(&rotated)
@@ -689,30 +709,65 @@ fn loop_rotation_about_the_beam_axis_preserves_every_draw() {
             );
         }
     }
-    // A rotation about another axis is an exact change of variables but no symmetry of
-    // the draw, so it moves the evaluated points.
-    let tilted = evaluate(
-        &mut fixture,
-        Some(LoopRotation {
-            axis: [1.0, 1.0, 1.0],
-            images: 3,
-        }),
-    );
-    assert!(
-        unrotated_draws
-            .iter()
-            .zip(draws(&tilted))
-            .any(|(unrotated, tilted)| {
-                let scale = magnitude(unrotated);
-                unrotated.iter().zip(&tilted).any(|(unrotated, tilted)| {
-                    unrotated
-                        .iter()
-                        .zip(tilted)
-                        .any(|(unrotated, tilted)| (unrotated - tilted).abs() > 1e-6 * scale)
+    // Rotations moving the beam are exact changes of variables but no symmetry of the
+    // draw, so they move the evaluated points. This includes the multi-axis groups
+    // `D_2 = C_2(x) x C_2(z)` and `C_2(x) x C_3(1, 1, 1)`.
+    let x2 = beam([1.0, 0.0, 0.0], 2);
+    let tilted_rotations = [
+        (LoopRotation::single([1.0, 1.0, 1.0], 3), 3),
+        (
+            LoopRotation {
+                axes: vec![x2, beam([0.0, 0.0, 1.0], 2)],
+                deduplicate: false,
+            },
+            4,
+        ),
+        (
+            LoopRotation {
+                axes: vec![x2, beam([1.0, 1.0, 1.0], 3)],
+                deduplicate: false,
+            },
+            6,
+        ),
+    ];
+    let mut tilted_draws = Vec::new();
+    for (rotation, images) in tilted_rotations {
+        let tilted = evaluate(&mut fixture, Some(rotation));
+        for (unrotated, tilted) in unrotated.iter().zip(&tilted) {
+            assert_eq!(
+                tilted.event_groups.len(),
+                images * unrotated.event_groups.len()
+            );
+        }
+        let tilted = draws(&tilted);
+        assert!(magnitude(&tilted.concat()).is_finite());
+        assert!(
+            unrotated_draws
+                .iter()
+                .zip(&tilted)
+                .any(|(unrotated, tilted)| {
+                    let scale = magnitude(unrotated);
+                    unrotated.iter().zip(tilted).any(|(unrotated, tilted)| {
+                        unrotated
+                            .iter()
+                            .zip(tilted)
+                            .any(|(unrotated, tilted)| (unrotated - tilted).abs() > 1e-6 * scale)
+                    })
                 })
-            })
-    );
-    assert!(magnitude(&draws(&tilted).concat()).is_finite());
+        );
+        tilted_draws.push(tilted);
+    }
+    // The beam half turn of D_2 is a symmetry, so D_2 averages the same draws as C_2(x).
+    let half_turn = draws(&evaluate(
+        &mut fixture,
+        Some(LoopRotation::single([1.0, 0.0, 0.0], 2)),
+    ));
+    for (dihedral, half_turn) in tilted_draws[1].iter().zip(&half_turn) {
+        let scale = magnitude(half_turn);
+        for (dihedral, half_turn) in dihedral.iter().zip(half_turn) {
+            assert_close(*dihedral, *half_turn, scale, 1e-10);
+        }
+    }
 }
 
 /// Every smooth bin is checked under the stability rotations. A primary that is exactly

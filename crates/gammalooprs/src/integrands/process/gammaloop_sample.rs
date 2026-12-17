@@ -23,7 +23,7 @@ use itertools::Itertools;
 use momtrop::vector::Vector;
 use symbolica::numerical_integration::Sample;
 
-use super::loop_rotation::{CyclicLoopRotations, LoopRotationError};
+use super::loop_rotation::{LoopRotationError, LoopRotationOrbit};
 use super::{
     ProcessIntegrandImpl, SamplingChannelId, SamplingChannelRuntimeContexts,
     resolve_discrete_selection_for_sampling, sampling::context::PreparedLUHost,
@@ -380,8 +380,8 @@ impl<T: FloatLike> GammaLoopSample<T> {
     }
 }
 
-/// The images `R_k p` of the common draw `sample` under the cyclic group of
-/// `general.loop_rotation`, starting with the sampled point itself.
+/// The images `R_k p` of the common draw `sample` under the finite set of active rotations
+/// configured by `general.loop_rotation`, starting with the sampled point itself.
 ///
 /// Image `R_k` rotates all loop 3-momenta, keeping external momenta fixed. Every image is an
 /// orthogonal change of loop variables, so the sampling factor is shared equally among the
@@ -400,7 +400,7 @@ fn loop_orbit<T: FloatLike>(
     if sample.sample.dual_loop_moms.is_some() {
         return Err(LoopRotationError::HyperDual.into());
     }
-    let rotations = CyclicLoopRotations::new(rotation, &sample.one())?;
+    let rotations = LoopRotationOrbit::new(rotation, &sample.one())?;
     let image_count = sample.one().from_usize(rotations.len());
     sample.sample.jacobian /= &image_count;
     Ok((0..rotations.len())
@@ -810,11 +810,11 @@ mod tests {
     };
     use crate::integrands::process::loop_rotation::LoopRotationError;
     use crate::momentum::ThreeMomentum;
-    use crate::settings::runtime::LoopRotation;
     use crate::settings::runtime::{
         DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, MultiChannelingSettings,
         ParameterizationSettings, SamplingSettings,
     };
+    use crate::settings::runtime::{LoopRotation, LoopRotationAxis};
 
     #[test]
     fn fixed_source_budget_reserves_all_lanes_and_rejects_invalid_requests() {
@@ -1231,10 +1231,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let rotation = LoopRotation {
-            axis: [0.0, 0.0, 1.0],
-            images: 4,
-        };
+        let rotation = LoopRotation::single([0.0, 0.0, 1.0], 4);
         let images = loop_orbit(sample.clone(), Some(&rotation)).unwrap();
         assert_eq!(images.len(), 4);
         let shift = ThreeMomentum::new(F(5.0), F(0.0), F(-1.0));
@@ -1273,5 +1270,104 @@ mod tests {
             error.downcast_ref::<LoopRotationError>(),
             Some(LoopRotationError::HyperDual)
         ));
+    }
+
+    /// Over a lattice of two-loop points that every exact signed-permutation image maps onto
+    /// itself, the orbit-averaged sum of a non-symmetric integer integrand equals the
+    /// unrotated sum exactly, for the dihedral `D_2 = C_2(x) x C_2(z)` and for
+    /// `C_2(x) x C_3(1, 1, 1)`. The jacobian of each image is the draw's divided by the orbit
+    /// size, and every loop momentum moves by the same rotation.
+    #[test]
+    fn multi_axis_orbits_preserve_lattice_integrals_exactly() {
+        let lattice = (-2..=2)
+            .flat_map(|x| (-2..=2).flat_map(move |y| (-2..=2).map(move |z| [x, y, z])))
+            .map(|[x, y, z]| ThreeMomentum::new(F(f64::from(x)), F(f64::from(y)), F(f64::from(z))))
+            .collect::<Vec<_>>();
+        // No symmetry of the integrand under any of the images.
+        let integrand = |loops: &[ThreeMomentum<F<f64>>]| {
+            let [first, second] = loops else {
+                unreachable!("two loop momenta")
+            };
+            let [ax, ay, az] = [first.px.0, first.py.0, first.pz.0];
+            let [bx, by, bz] = [second.px.0, second.py.0, second.pz.0];
+            ax * ax * by * by + 3.0 * az.powi(4) * bx * bx - 2.0 * ay * ay
+                + bz.powi(4)
+                + 5.0 * ax * ay * bz
+                + 7.0 * ax * by
+                + 11.0 * ax * bz
+        };
+        let unrotated = lattice
+            .iter()
+            .flat_map(|first| {
+                lattice
+                    .iter()
+                    .map(move |second| integrand(&[*first, *second]))
+            })
+            .sum::<f64>();
+        assert_ne!(unrotated, 0.0);
+        let x2 = LoopRotationAxis {
+            axis: [1.0, 0.0, 0.0],
+            images: 2,
+        };
+        for (axes, images) in [
+            (
+                vec![
+                    x2,
+                    LoopRotationAxis {
+                        axis: [0.0, 0.0, 1.0],
+                        images: 2,
+                    },
+                ],
+                4,
+            ),
+            (
+                vec![
+                    x2,
+                    LoopRotationAxis {
+                        axis: [1.0, 1.0, 1.0],
+                        images: 3,
+                    },
+                ],
+                6,
+            ),
+        ] {
+            let rotation = LoopRotation {
+                axes,
+                deduplicate: false,
+            };
+            let mut per_image = vec![0.0; images];
+            let mut moved_any = vec![false; images];
+            for first in &lattice {
+                for second in &lattice {
+                    let sample = MomentumSample::new(
+                        vec![*first, *second].into(),
+                        0,
+                        &Externals::default(),
+                        0,
+                        F(images as f64),
+                        DependentMomentaConstructor::CrossSection,
+                        None,
+                    )
+                    .unwrap();
+                    let orbit = loop_orbit(sample, Some(&rotation)).unwrap();
+                    assert_eq!(orbit.len(), images);
+                    assert_eq!(orbit[0].loop_moms().0, vec![*first, *second]);
+                    for (index, image) in orbit.iter().enumerate() {
+                        assert_eq!(image.jacobian(), F(1.0));
+                        let moved = &image.loop_moms().0;
+                        // One rotation acts on both loops: norms and their angle are kept.
+                        assert_eq!(moved[0].norm_squared(), first.norm_squared());
+                        assert_eq!(moved[1].norm_squared(), second.norm_squared());
+                        assert_eq!(moved[0] * moved[1], *first * *second);
+                        let value = integrand(moved);
+                        moved_any[index] |= value != integrand(&[*first, *second]);
+                        per_image[index] += image.jacobian().0 * value;
+                    }
+                }
+            }
+            // Every image is a bijection of the lattice: its sum is the unrotated one.
+            assert_eq!(per_image, vec![unrotated; images], "{rotation:?}");
+            assert_eq!(moved_any[1..], vec![true; images - 1], "{rotation:?}");
+        }
     }
 }

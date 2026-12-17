@@ -5,7 +5,7 @@ use std::{
 
 use crate::cff::Esurface;
 use bincode_trait_derive::{Decode, Encode};
-use eyre::{Result, ensure};
+use eyre::{Result, ensure, eyre};
 use linnet::half_edge::involution::EdgeVec;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -18,6 +18,7 @@ use crate::{
     graph::LoopMomentumBasis,
     integrands::process::SamplingMapDefinition,
     integrands::process::evaluators::EvaluatorMethod,
+    integrands::process::loop_rotation,
     momentum::{Helicity, RotationMethod, sample::ExternalIndex, signature::SignatureLike},
     observables::ObservableFileFormat,
     settings::runtime::kinematic::{Externals, improvement::generate_default_momenta},
@@ -348,7 +349,7 @@ pub struct GeneralSettings {
     /// Persist every configured additional weight on each generated event.
     #[serde(skip_serializing_if = "is_false")]
     pub store_additional_weights_in_event: bool,
-    /// Average every draw over a cyclic group of loop-momentum rotations; see
+    /// Average every draw over a finite group of loop-momentum rotations; see
     /// [`LoopRotation`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loop_rotation: Option<LoopRotation>,
@@ -383,44 +384,202 @@ impl GeneralSettings {
     }
 }
 
-/// Equal-weight average over the cyclic group `C_N` of active rotations of all loop
-/// momenta about a fixed axis, keeping external momenta fixed.
+/// Equal-weight average over a finite set of active rotations of all loop momenta,
+/// keeping external momenta fixed.
 ///
-/// Image `k = 0, ..., images - 1` rotates every loop 3-momentum by the angle
-/// `2 pi k / images` about `axis` and carries `1 / images` of the sample weight. Each
-/// image is a volume-preserving change of integration variables, so the estimator is
-/// unbiased without assuming any rotational symmetry of the integrand. All images of
-/// one sample are one Monte Carlo draw; each keeps its own observable event group.
-/// The order is at least two: leave the setting unset to evaluate only the sampled
-/// point. Only x-space sampling expands the orbit.
+/// The set is formed as the product of one or more cyclic rotation factors `C_N` about fixed axes
+/// (which forms a finite group when closed, e.g. `C_N`, `D_n`, or `O`). Image
+/// `(k_1, ..., k_m)` rotates every loop 3-momentum by `R_1^(k_1) R_2^(k_2) ... R_m^(k_m)`,
+/// where `R_i` turns by `2 pi / N_i` about the `i`-th axis, and carries an equal share of the
+/// sample weight. Each image is a volume-preserving change of integration variables, so the
+/// estimator is unbiased without assuming any rotational symmetry of the integrand. All images
+/// of one sample are one Monte Carlo draw; each keeps its own observable event group. Image
+/// zero is always the sampled point itself. Only x-space sampling expands the orbit.
+///
+/// One axis keeps the original form:
 ///
 /// ```toml
 /// [general.loop_rotation]
 /// axis = [1.0, 1.0, 1.0]
 /// images = 3
 /// ```
+///
+/// Several axes form the set-wise product of their cyclic factors, e.g. the dihedral group `D_4`:
+///
+/// ```toml
+/// [general.loop_rotation]
+/// axes = [{ axis = [1.0, 0.0, 0.0], images = 2 }, { axis = [0.0, 0.0, 1.0], images = 4 }]
+/// deduplicate = false
+/// ```
+///
+/// With `deduplicate = true`, images whose rotation matches an earlier one (entrywise within
+/// `1e-12` in binary64) are dropped once from the settings, so the surviving images and their
+/// order do not depend on the evaluation precision.
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
+#[derive(Debug, Clone, PartialEq, Encode, Decode, JsonSchema)]
+#[schemars(with = "LoopRotationInput")]
+pub struct LoopRotation {
+    /// Cyclic rotation factors, applied right to left to the loop momenta.
+    pub axes: Vec<LoopRotationAxis>,
+    /// Drop images whose rotation repeats an earlier image.
+    pub deduplicate: bool,
+}
+
+/// One cyclic factor `C_N` of `general.loop_rotation`: the rotations by `2 pi k / N`,
+/// `k = 0, ..., N - 1`, about `axis`.
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Encode, Decode, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct LoopRotation {
+pub struct LoopRotationAxis {
     /// Finite nonzero rotation axis; normalization uses the active numeric precision.
     pub axis: [f64; 3],
-    /// Order `2 <= N <= 256` of the cyclic group, the number of evaluated images.
+    /// Order `2 <= N <= 256` of the cyclic group.
     #[schemars(range(min = 2, max = 256))]
     pub images: usize,
 }
 
+// The single-axis table and the multi-axis table normalize to one runtime type. Export keeps
+// the single-axis form whenever it describes the setting, so existing cards round-trip.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+enum LoopRotationInput {
+    /// A single cyclic group about one axis.
+    Single {
+        /// Finite nonzero rotation axis; normalization uses the active numeric precision.
+        axis: [f64; 3],
+        /// Order `2 <= N <= 256` of the cyclic group, the number of evaluated images.
+        #[schemars(range(min = 2, max = 256))]
+        images: usize,
+    },
+    /// The product of the cyclic groups of several axes.
+    Multi {
+        /// Cyclic factors, at least one; the product of their orders is the orbit size
+        /// before deduplication.
+        #[schemars(length(min = 1))]
+        axes: Vec<LoopRotationAxis>,
+        /// Drop images whose rotation repeats an earlier image (binary64, entrywise `1e-12`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        deduplicate: bool,
+    },
+}
+
+impl Serialize for LoopRotation {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.axes.as_slice() {
+            [single] if !self.deduplicate => LoopRotationInput::Single {
+                axis: single.axis,
+                images: single.images,
+            },
+            _ => LoopRotationInput::Multi {
+                axes: self.axes.clone(),
+                deduplicate: self.deduplicate,
+            },
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for LoopRotation {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match LoopRotationInput::deserialize(deserializer)? {
+            LoopRotationInput::Single { axis, images } => Self::single(axis, images),
+            LoopRotationInput::Multi { axes, deduplicate } => Self { axes, deduplicate },
+        })
+    }
+}
+
 impl LoopRotation {
-    /// Largest supported group order `N`. Every image is a complete evaluation of every
-    /// row of a draw, so the bound keeps a malformed setting from allocating an
+    /// Largest supported number of evaluated images. Every image is a complete evaluation of
+    /// every row of a draw, so the bound keeps a malformed setting from allocating an
     /// unbounded orbit.
     pub const MAX_IMAGES: usize = 256;
 
-    /// Check that the setting defines a nontrivial cyclic group of proper rotations.
+    /// Largest product of the factor orders admitted with `deduplicate = true`, before
+    /// duplicates are removed.
+    pub const MAX_PRODUCT_BEFORE_DEDUPLICATION: usize = 4096;
+
+    /// The cyclic group of `images` rotations about one `axis`.
+    pub fn single(axis: [f64; 3], images: usize) -> Self {
+        Self {
+            axes: vec![LoopRotationAxis { axis, images }],
+            deduplicate: false,
+        }
+    }
+
+    /// Product `N_1 N_2 ... N_m` of the factor orders, or `None` on overflow.
+    pub(crate) fn product_of_orders(&self) -> Option<usize> {
+        self.axes
+            .iter()
+            .try_fold(1usize, |product, axis| product.checked_mul(axis.images))
+    }
+
+    /// Check that the setting defines a bounded orbit of proper rotations.
+    ///
+    /// # Errors
+    /// Returns an error for an empty axis list, a zero or nonfinite axis, a factor order
+    /// outside `2..=MAX_IMAGES`, or an orbit with fewer than two or more than `MAX_IMAGES`
+    /// images (after deduplication when it is enabled).
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_and_surviving_images().map(|_| ())
+    }
+
+    /// Validate the setting and, when `deduplicate` is enabled, return the surviving flat
+    /// mixed-radix indices in one pass.
+    pub(crate) fn validate_and_surviving_images(&self) -> Result<Option<std::rc::Rc<[usize]>>> {
+        ensure!(
+            !self.axes.is_empty(),
+            "loop rotation requires at least one axis in `axes`"
+        );
+        for factor in &self.axes {
+            factor.validate()?;
+        }
+        let product = self.product_of_orders();
+        if self.deduplicate {
+            let product = product
+                .filter(|product| *product <= Self::MAX_PRODUCT_BEFORE_DEDUPLICATION)
+                .ok_or_else(|| {
+                    eyre!(
+                        "loop rotation with deduplication admits at most {} images before deduplication; got the orders {:?}",
+                        Self::MAX_PRODUCT_BEFORE_DEDUPLICATION,
+                        self.axes.iter().map(|axis| axis.images).collect::<Vec<_>>()
+                    )
+                })?;
+            let survivors = loop_rotation::surviving_images(self);
+            let surviving = survivors.len();
+            if surviving > Self::MAX_IMAGES {
+                return Err(eyre!(
+                    "loop rotation requires between 2 and {} distinct images; more than {} of {} images survive deduplication",
+                    Self::MAX_IMAGES,
+                    Self::MAX_IMAGES,
+                    product
+                ));
+            }
+            ensure!(
+                surviving >= 2,
+                "loop rotation requires between 2 and {} distinct images; {} of {} images survive deduplication",
+                Self::MAX_IMAGES,
+                surviving,
+                product
+            );
+            Ok(Some(survivors))
+        } else {
+            ensure!(
+                product.is_some_and(|product| product <= Self::MAX_IMAGES),
+                "loop rotation requires at most {} images; got the orders {:?}. Enable `deduplicate` if the axes overlap",
+                Self::MAX_IMAGES,
+                self.axes.iter().map(|axis| axis.images).collect::<Vec<_>>()
+            );
+            Ok(None)
+        }
+    }
+}
+
+impl LoopRotationAxis {
+    /// Check that the factor defines a nontrivial cyclic group of proper rotations.
     ///
     /// # Errors
     /// Returns an error for a zero or nonfinite axis or for an order outside
-    /// `2..=MAX_IMAGES`.
+    /// `2..=LoopRotation::MAX_IMAGES`.
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             self.axis.iter().all(|component| component.is_finite())
@@ -429,9 +588,9 @@ impl LoopRotation {
             self.axis
         );
         ensure!(
-            (2..=Self::MAX_IMAGES).contains(&self.images),
-            "loop rotation requires between 2 and {} images; got {}. One image is the sampled point alone: leave `loop_rotation` unset instead",
-            Self::MAX_IMAGES,
+            (2..=LoopRotation::MAX_IMAGES).contains(&self.images),
+            "loop rotation requires between 2 and {} images per axis; got {}. One image is the sampled point alone: leave `loop_rotation` unset or drop the axis instead",
+            LoopRotation::MAX_IMAGES,
             self.images
         );
         Ok(())
@@ -851,6 +1010,132 @@ mod tests {
     use crate::utils::serde_utils::ShowDefaultsGuard;
     use spenso::algebra::complex::Complex;
 
+    fn round_trip_loop_rotation(card: &str) -> LoopRotation {
+        let settings: RuntimeSettings = toml::from_str(card).unwrap();
+        let rotation = settings.general.loop_rotation.clone().unwrap();
+        rotation.validate().unwrap();
+        let exported = toml::to_string(&settings).unwrap();
+        assert_eq!(
+            toml::from_str::<RuntimeSettings>(&exported).unwrap(),
+            settings,
+            "{exported}"
+        );
+        let json = serde_json::to_string(&settings).unwrap();
+        assert_eq!(
+            serde_json::from_str::<RuntimeSettings>(&json).unwrap(),
+            settings,
+            "{json}"
+        );
+        rotation
+    }
+
+    #[test]
+    fn single_axis_loop_rotation_cards_round_trip_unchanged() {
+        let rotation =
+            round_trip_loop_rotation("[general.loop_rotation]\naxis = [1.0, 1.0, 1.0]\nimages = 3");
+        assert_eq!(rotation, LoopRotation::single([1.0, 1.0, 1.0], 3));
+        // The legacy table is exported unchanged.
+        assert_eq!(
+            serde_json::to_value(&rotation).unwrap(),
+            serde_json::json!({ "axis": [1.0, 1.0, 1.0], "images": 3 })
+        );
+        let exported = toml::to_string(&rotation).unwrap();
+        assert!(
+            !exported.contains("axes") && !exported.contains("deduplicate"),
+            "{exported}"
+        );
+    }
+
+    #[test]
+    fn multi_axis_loop_rotation_cards_round_trip() {
+        let rotation = round_trip_loop_rotation(
+            "[general.loop_rotation]\naxes = [{ axis = [1.0, 0.0, 0.0], images = 2 }, { axis = [0.0, 0.0, 1.0], images = 4 }]",
+        );
+        assert_eq!(
+            rotation,
+            LoopRotation {
+                axes: vec![
+                    LoopRotationAxis {
+                        axis: [1.0, 0.0, 0.0],
+                        images: 2
+                    },
+                    LoopRotationAxis {
+                        axis: [0.0, 0.0, 1.0],
+                        images: 4
+                    },
+                ],
+                deduplicate: false,
+            }
+        );
+        let deduplicated = round_trip_loop_rotation(
+            "[general.loop_rotation]\naxes = [{ axis = [0.0, 0.0, 1.0], images = 4 }, { axis = [0.0, 0.0, 1.0], images = 2 }]\ndeduplicate = true",
+        );
+        assert!(deduplicated.deduplicate);
+        // One axis with deduplication keeps the multi-axis form; one axis without it is the
+        // legacy table.
+        let single = round_trip_loop_rotation(
+            "[general.loop_rotation]\naxes = [{ axis = [0.0, 0.0, 1.0], images = 4 }]",
+        );
+        assert_eq!(single, LoopRotation::single([0.0, 0.0, 1.0], 4));
+        let mut flagged = single;
+        flagged.deduplicate = true;
+        assert_eq!(
+            serde_json::to_value(&flagged).unwrap(),
+            serde_json::json!({ "axes": [{ "axis": [0.0, 0.0, 1.0], "images": 4 }], "deduplicate": true })
+        );
+        assert_eq!(
+            serde_json::from_value::<LoopRotation>(serde_json::to_value(&flagged).unwrap())
+                .unwrap(),
+            flagged
+        );
+        // ShowDefaultsGuard controls whether `deduplicate = false` is emitted on multi-axis.
+        {
+            let _hide = ShowDefaultsGuard::new(false);
+            let value = serde_json::to_value(&rotation).unwrap();
+            assert!(value.get("deduplicate").is_none(), "{value}");
+        }
+        {
+            let _show = ShowDefaultsGuard::new(true);
+            let value = serde_json::to_value(&rotation).unwrap();
+            assert_eq!(value.get("deduplicate"), Some(&serde_json::json!(false)));
+        }
+        // Native bincode Encode/Decode round-trips both single- and multi-axis independently of serde.
+        for sample in [
+            LoopRotation::single([1.0, 1.0, 1.0], 3),
+            rotation,
+            deduplicated,
+        ] {
+            let bytes = bincode::encode_to_vec(&sample, bincode::config::standard()).unwrap();
+            let (decoded, used): (LoopRotation, usize) =
+                bincode::decode_from_slice(&bytes, bincode::config::standard()).unwrap();
+            assert_eq!(used, bytes.len());
+            assert_eq!(decoded, sample);
+        }
+    }
+
+    #[test]
+    fn malformed_loop_rotation_cards_are_rejected() {
+        for card in [
+            // Mixed forms and unknown fields.
+            "axis = [1.0, 0.0, 0.0]\nimages = 2\naxes = [{ axis = [1.0, 0.0, 0.0], images = 2 }]",
+            "axis = [1.0, 0.0, 0.0]\nimages = 2\ndeduplicate = true",
+            "axes = [{ axis = [1.0, 0.0, 0.0], images = 2, extra = 1 }]",
+            "axes = [{ axis = [1.0, 0.0, 0.0] }]",
+            "axis = [1.0, 0.0, 0.0]",
+            "deduplicate = true",
+        ] {
+            assert!(toml::from_str::<LoopRotation>(card).is_err(), "{card}");
+        }
+        for card in [
+            "axes = []",
+            "axes = [{ axis = [0.0, 0.0, 0.0], images = 2 }]",
+            "axes = [{ axis = [1.0, 0.0, 0.0], images = 1 }]",
+            "axes = [{ axis = [1.0, 0.0, 0.0], images = 16 }, { axis = [0.0, 1.0, 0.0], images = 17 }]",
+        ] {
+            let rotation = toml::from_str::<LoopRotation>(card).unwrap();
+            assert!(rotation.validate().is_err(), "{card}");
+        }
+    }
     #[test]
     fn axis_angle_rotation_settings_roundtrip_and_reject_invalid_parameters() {
         let setting: RotationSetting =

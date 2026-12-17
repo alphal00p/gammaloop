@@ -1072,6 +1072,26 @@ fn merge_runtime_settings_input(
             }
         }
     }
+    // Switching general.loop_rotation between its legacy single-axis table
+    // (`axis`, `images`) and multi-axis table (`axes`, `deduplicate`) would
+    // otherwise merge keys from both forms and fail untagged deserialization.
+    if let (Some(FigmentValue::Dict(_, general)), Some(existing)) = (
+        updates.get("general"),
+        &settings_without_model.general.loop_rotation,
+    ) {
+        if let Some(FigmentValue::Dict(_, loop_rotation)) = general.get("loop_rotation") {
+            let existing_is_single = existing.axes.len() == 1 && !existing.deduplicate;
+            let update_has_single_keys =
+                loop_rotation.contains_key("axis") || loop_rotation.contains_key("images");
+            let update_has_multi_keys =
+                loop_rotation.contains_key("axes") || loop_rotation.contains_key("deduplicate");
+            if (existing_is_single && update_has_multi_keys && !update_has_single_keys)
+                || (!existing_is_single && update_has_single_keys && !update_has_multi_keys)
+            {
+                settings_without_model.general.loop_rotation = None;
+            }
+        }
+    }
     let mut merged_settings: RuntimeSettings = if updates.is_empty() {
         settings.clone()
     } else {
@@ -2889,5 +2909,141 @@ integrate = 10
 
         assert_eq!(cli_settings.global.n_cores.feyngen, 10);
         assert_eq!(cli_settings.global.generation.orientation_pattern, expected);
+    }
+
+    #[test]
+    fn set_runtime_switches_loop_rotation_between_single_and_multi_axis() {
+        use super::merge_runtime_settings_input;
+        use gammalooprs::settings::runtime::{LoopRotation, LoopRotationAxis};
+
+        let mut runtime_settings = RuntimeSettings::default();
+        runtime_settings.general.loop_rotation = Some(LoopRotation::single([1.0, 0.0, 0.0], 2));
+
+        // Partial same-form update preserves the existing single-axis vector.
+        let updated = merge_runtime_settings_input(
+            &runtime_settings,
+            &SetArgs::Kv {
+                pairs: vec![KvPair {
+                    key: "general.loop_rotation.images".to_string(),
+                    value: "4".to_string(),
+                }],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            updated.general.loop_rotation,
+            Some(LoopRotation::single([1.0, 0.0, 0.0], 4))
+        );
+
+        // Switching from single-axis to multi-axis via TOML clears the legacy keys.
+        let switched_multi = merge_runtime_settings_input(
+            &updated,
+            &SetArgs::String {
+                string: "[general.loop_rotation]\naxes = [{ axis = [1.0, 0.0, 0.0], images = 2 }, { axis = [0.0, 0.0, 1.0], images = 4 }]"
+                    .to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            switched_multi.general.loop_rotation,
+            Some(LoopRotation {
+                axes: vec![
+                    LoopRotationAxis {
+                        axis: [1.0, 0.0, 0.0],
+                        images: 2,
+                    },
+                    LoopRotationAxis {
+                        axis: [0.0, 0.0, 1.0],
+                        images: 4,
+                    },
+                ],
+                deduplicate: false,
+            })
+        );
+
+        // Partial same-form multi-axis update preserves existing axes.
+        let dedup_updated = merge_runtime_settings_input(
+            &switched_multi,
+            &SetArgs::Kv {
+                pairs: vec![KvPair {
+                    key: "general.loop_rotation.deduplicate".to_string(),
+                    value: "true".to_string(),
+                }],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            dedup_updated
+                .general
+                .loop_rotation
+                .as_ref()
+                .unwrap()
+                .axes
+                .len(),
+            2
+        );
+        assert!(
+            dedup_updated
+                .general
+                .loop_rotation
+                .as_ref()
+                .unwrap()
+                .deduplicate
+        );
+
+        // Switching from multi-axis back to single-axis via KV clears the multi-axis keys.
+        let switched_single = merge_runtime_settings_input(
+            &dedup_updated,
+            &SetArgs::Kv {
+                pairs: vec![
+                    KvPair {
+                        key: "general.loop_rotation.axis".to_string(),
+                        value: "[1.0, 1.0, 1.0]".to_string(),
+                    },
+                    KvPair {
+                        key: "general.loop_rotation.images".to_string(),
+                        value: "3".to_string(),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            switched_single.general.loop_rotation,
+            Some(LoopRotation::single([1.0, 1.0, 1.0], 3))
+        );
+
+        // Switching from single-axis to multi-axis via KV (JSON/YAML value) also works.
+        let switched_multi_kv = merge_runtime_settings_input(
+            &switched_single,
+            &SetArgs::Kv {
+                pairs: vec![KvPair {
+                    key: "general.loop_rotation.axes".to_string(),
+                    value: "[{ axis: [1.0, 0.0, 0.0], images: 2 }, { axis: [0.0, 0.0, 1.0], images: 2 }]"
+                        .to_string(),
+                }],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            switched_multi_kv
+                .general
+                .loop_rotation
+                .as_ref()
+                .unwrap()
+                .axes
+                .len(),
+            2
+        );
+
+        // Explicitly mixing single- and multi-axis keys in one update is still rejected.
+        let mixed = merge_runtime_settings_input(
+            &switched_single,
+            &SetArgs::String {
+                string: "[general.loop_rotation]\naxis = [1.0, 0.0, 0.0]\naxes = [{ axis = [0.0, 0.0, 1.0], images = 2 }]"
+                    .to_string(),
+            },
+        );
+        assert!(mixed.is_err());
     }
 }

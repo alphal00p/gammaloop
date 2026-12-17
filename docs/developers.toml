@@ -243,7 +243,10 @@ anchor = "pub fn warm_up(&mut self, model"
 # prepare_draw and keep one event group per image; documented in architecture-current.typ 3.5.
 # Reviewed 2026-12-15: warm-up is unchanged; per-bin smooth stability, nonfinite-bin NaN handling, the row
 # prefactor on smooth bins and per-image channel values are documented in architecture-current.typ 3.5.
-digest = "2ef33406e7e3a7304c5d3ca80881c6467ccfda07"
+# Reviewed 2026-12-17: warm-up is unchanged; NaN samples clear their event groups, and warm-up validation of
+# general.loop_rotation covers multi-axis `axes` orbits with optional binary64 deduplication, documented in
+# architecture-current.typ 3.5.
+digest = "dff557b96482ce0c0992f8a1b2ffb1179669fc3f"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"

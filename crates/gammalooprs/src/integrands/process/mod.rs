@@ -63,7 +63,7 @@ pub use discrete_selection::{DiscreteSelectionError, ResolvedDiscreteSelection};
 pub(crate) mod fermi_surface;
 pub mod gammaloop_sample;
 pub mod ir;
-mod loop_rotation;
+pub(crate) mod loop_rotation;
 pub mod sampling;
 use sampling::SamplingCatalogueInputs;
 use std::path::PathBuf;
