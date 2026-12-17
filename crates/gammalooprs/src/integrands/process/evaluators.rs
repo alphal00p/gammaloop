@@ -403,7 +403,7 @@ fn collect_monomials_with_domains(
     fn collapse(map: PolyMap) -> std::collections::BTreeMap<Vec<u32>, Atom> {
         let mut out = std::collections::BTreeMap::new();
         for (exp, terms) in map {
-            let sum = Atom::add_many(terms);
+            let sum = Atom::sum(terms);
             if !sum.is_zero() {
                 out.insert(exp, sum);
             }
@@ -502,7 +502,7 @@ fn collect_monomials_with_domains(
                 let const_prod = if const_factors.is_empty() {
                     Atom::num(1)
                 } else {
-                    Atom::mul_many(const_factors)
+                    Atom::product(const_factors)
                 };
                 if const_prod.is_zero() {
                     return Ok(acc);
@@ -598,7 +598,7 @@ fn compute_cached_monomial_decomp(
         if factors.is_empty() {
             Atom::num(1)
         } else {
-            Atom::mul_many(factors)
+            Atom::product(factors)
         }
     };
 
@@ -843,7 +843,16 @@ impl<'a> FamilyCallSurvey<'a> {
         }
         match view {
             AtomView::Fun(call) => {
-                let mut called = self.visit_all(call.iter());
+                let mut called = HashSet::new();
+                for arg in call.iter() {
+                    for family in self.visit(arg) {
+                        // Structural functions such as `trace`/`chain` multiply
+                        // their arguments, so calls in two arguments share bridges.
+                        if !called.insert(family) {
+                            self.blocked_from_bridge_split.insert(family);
+                        }
+                    }
+                }
                 let tag_count = self.tag_counts.get(&call.get_symbol()).copied();
                 if tag_count.is_some() || !is_structural_function(view) {
                     // The tensor network never contracts a bridge inside a scalar
@@ -1172,7 +1181,7 @@ impl FormalSupportFactors<'_> {
         let mut tensors = Vec::with_capacity(members.len());
         let mut bridge_dims = HashMap::<SlotKey, usize>::new();
         for class in members {
-            let expr = Atom::mul_many(class.iter().map(|&i| self.factors[i].to_owned()));
+            let expr = Atom::product(class.iter().map(|&i| self.factors[i].to_owned()));
             if expr.validate_chain_like_nesting().is_err() {
                 return Err("invalid_chain_nesting");
             }
@@ -1642,14 +1651,14 @@ impl ComponentSubexpressionInterner<'_> {
                 for term in sum.iter() {
                     terms.push(self.reduce(term));
                 }
-                Atom::add_many(terms)
+                Atom::sum(terms)
             }
             AtomView::Mul(product) => {
                 let mut factors = Vec::with_capacity(product.get_nargs());
                 for factor in product.iter() {
                     factors.push(self.reduce(factor));
                 }
-                Atom::mul_many(factors)
+                Atom::product(factors)
             }
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();
@@ -3090,12 +3099,17 @@ impl EvaluatorStack {
                                     ))
                                 }
                             }
-                            (None, Some(scalar)) => scalar.clone(),
+                            (None, Some(scalar)) => freshen_private_indices(
+                                scalar,
+                                &[],
+                                color_index_prefix,
+                                &mut next_private_index,
+                            ),
                             (None, None) => Atom::one(),
                         };
                         sum_terms.push(color_freshened * rem);
                     }
-                    **out = Atom::add_many(sum_terms);
+                    **out = Atom::sum(sum_terms);
                 })
             })
             .collect::<Vec<_>>();
@@ -3243,21 +3257,21 @@ impl EvaluatorStack {
                             let rest_atom = if rest.is_empty() {
                                 Atom::one()
                             } else {
-                                Atom::mul_many(rest)
+                                Atom::product(rest)
                             };
                             groups.entry(color).or_default().push(rest_atom);
                         }
                     }
                     for (color, rest_terms) in groups {
-                        let rest_sum = Atom::add_many(rest_terms);
+                        let rest_sum = Atom::sum(rest_terms);
                         if !rest_sum.is_zero() {
-                            let color_atom = simplify_color(Atom::mul_many(color));
+                            let color_atom = simplify_color(Atom::product(color));
                             if !color_atom.is_zero() {
                                 passthrough.push(color_atom * rest_sum);
                             }
                         }
                     }
-                    Atom::add_many(passthrough)
+                    Atom::sum(passthrough)
                 }
                 AtomView::Mul(prod) => {
                     let lowered = prod
@@ -3272,7 +3286,7 @@ impl EvaluatorStack {
                         rest.extend(r);
                     }
                     if color.is_empty() {
-                        return Atom::mul_many(rest);
+                        return Atom::product(rest);
                     }
                     // If a small additive color-basis sum (from m >= 2 basis
                     // structures) sits alongside a pure color factor, distribute
@@ -3288,7 +3302,7 @@ impl EvaluatorStack {
                                 .all(|term| !split_mul_color(term, is_pure_color).0.is_empty())
                     }) {
                         let add_factor = rest.remove(add_pos);
-                        let color_atom = Atom::mul_many(color);
+                        let color_atom = Atom::product(color);
                         let AtomView::Add(sum) = add_factor.as_view() else {
                             unreachable!()
                         };
@@ -3304,15 +3318,15 @@ impl EvaluatorStack {
                                 )
                             })
                             .collect::<Vec<_>>();
-                        let collapsed = Atom::add_many(distributed);
+                        let collapsed = Atom::sum(distributed);
                         if collapsed.is_zero() {
                             return Atom::Zero;
                         }
                         rest.push(collapsed);
-                        return Atom::mul_many(rest);
+                        return Atom::product(rest);
                     }
                     color.sort();
-                    let simplified_color = simplify_color(Atom::mul_many(color));
+                    let simplified_color = simplify_color(Atom::product(color));
                     if simplified_color.is_zero() {
                         return Atom::Zero;
                     }
@@ -3322,7 +3336,7 @@ impl EvaluatorStack {
                     if rest.is_empty() {
                         Atom::one()
                     } else {
-                        Atom::mul_many(rest)
+                        Atom::product(rest)
                     }
                 }
                 AtomView::Fun(call) if call.get_symbol() == Symbol::IF => {
@@ -3417,11 +3431,17 @@ impl EvaluatorStack {
             out
         };
 
-        // A Tier 3 bridge becomes a port of its class families and so appears in
-        // the caller. It must not occur in any other referenced family, whose
-        // internal indices could otherwise meet it in the same product.
+        // A Tier 2 or Tier 3 bridge becomes a port of its split families and so
+        // appears in the caller. It must not occur in any other referenced
+        // family, whose internal indices could otherwise meet it in the same
+        // product.
+        let needs_definition_slot_counts = formal_support
+            || referenced.iter().any(|&family_index| {
+                open_interface_component_count(&definitions[family_index].rhs)
+                    .is_some_and(|dim| dim > MAX_SPLIT_FAMILY_INTERFACE_COMPONENTS)
+            });
         let mut definition_slot_counts = HashMap::<SlotKey, usize>::new();
-        if formal_support {
+        if needs_definition_slot_counts {
             for &family_index in &referenced {
                 let slots =
                     collect_factor_slots(definitions[family_index].rhs.expression().as_view())
@@ -3549,7 +3569,7 @@ impl EvaluatorStack {
                 let mut valid = true;
                 let mut total_ext_slots = 0usize;
                 for idxs in groups_map.values() {
-                    let expr = Atom::mul_many(idxs.iter().map(|&i| factors[i].to_owned()));
+                    let expr = Atom::product(idxs.iter().map(|&i| factors[i].to_owned()));
                     if expr.validate_chain_like_nesting().is_err() {
                         valid = false;
                         break;
@@ -3684,7 +3704,7 @@ impl EvaluatorStack {
                             let mut seen_orig_ext = 0usize;
                             for idxs in lgroups.values() {
                                 let expr =
-                                    Atom::mul_many(idxs.iter().map(|&i| factors[i].to_owned()));
+                                    Atom::product(idxs.iter().map(|&i| factors[i].to_owned()));
                                 if expr.validate_chain_like_nesting().is_err() {
                                     valid = false;
                                     tier2_debug_reason = Some("invalid_chain_nesting");
@@ -3711,6 +3731,9 @@ impl EvaluatorStack {
                                         seen_orig_ext += 1;
                                     } else if is_lorentz_rep(slot.rep_name())
                                         && !all_atom_and_external_slots.contains(&key)
+                                        && definition_slot_counts
+                                            .get(&key)
+                                            .is_none_or(|&count| count <= 1)
                                     {
                                         *bridge_counts.entry(key).or_default() += 1;
                                     } else {
@@ -3737,6 +3760,9 @@ impl EvaluatorStack {
                                             seen_orig_ext += 1;
                                         } else if is_lor
                                             && !all_atom_and_external_slots.contains(&key)
+                                            && definition_slot_counts
+                                                .get(&key)
+                                                .is_none_or(|&count| count <= 1)
                                         {
                                             *bridge_counts.entry(key).or_default() += 1;
                                         } else {
@@ -3844,7 +3870,7 @@ impl EvaluatorStack {
             let outer_prefix = if prefix_factors.is_empty() {
                 Atom::one()
             } else {
-                Atom::mul_many(prefix_factors)
+                Atom::product(prefix_factors)
             };
 
             let mut comp_entries = Vec::with_capacity(comp_tensors.len());
@@ -3941,7 +3967,7 @@ impl EvaluatorStack {
                         };
                         prod_factors.push(comp_call);
                     }
-                    **out = Atom::mul_many(prod_factors);
+                    **out = Atom::product(prod_factors);
                 })
             })
             .collect::<Vec<_>>();
@@ -5322,7 +5348,7 @@ impl EvaluatorStack {
                                             open_interface = !dimensions.is_empty(),
                                             "Decomposed repeated polynomial numerator family into zero-argument monomial slices"
                                         );
-                                        emitted_monomial_shadow = Some(Atom::add_many(slice_terms));
+                                        emitted_monomial_shadow = Some(Atom::sum(slice_terms));
                                     } else {
                                         crate::debug_tags!(#generation, #profile, #compile, #summary;
                                             stage = "evaluator_family_monomial_basis_skipped",
@@ -5710,7 +5736,7 @@ impl EvaluatorStack {
                 let coeff = if scalars.is_empty() {
                     Atom::num(1)
                 } else {
-                    Atom::mul_many(scalars)
+                    Atom::product(scalars)
                 };
                 Some((coeff, basis))
             };
@@ -5786,7 +5812,7 @@ impl EvaluatorStack {
                                 let scalar_weight = if scalars.is_empty() {
                                     Atom::num(1)
                                 } else {
-                                    Atom::mul_many(scalars)
+                                    Atom::product(scalars)
                                 };
                                 for (coeff, basis) in pairs {
                                     grouped
@@ -5799,16 +5825,16 @@ impl EvaluatorStack {
                             }
                         }
                         for ((basis, other_tensors), weight_terms) in grouped {
-                            let weight = Atom::add_many(weight_terms);
+                            let weight = Atom::sum(weight_terms);
                             if !weight.is_zero() {
                                 let mut prod = Vec::with_capacity(2 + other_tensors.len());
                                 prod.push(weight);
                                 prod.push(basis);
                                 prod.extend(other_tensors);
-                                passthrough.push(Atom::mul_many(prod));
+                                passthrough.push(Atom::product(prod));
                             }
                         }
-                        Atom::add_many(passthrough)
+                        Atom::sum(passthrough)
                     }
                     AtomView::Mul(product) => {
                         let factors = product
@@ -5823,7 +5849,7 @@ impl EvaluatorStack {
                                 )
                             })
                             .collect::<Vec<_>>();
-                        Atom::mul_many(factors)
+                        Atom::product(factors)
                     }
                     AtomView::Fun(call) if call.get_symbol() == Symbol::IF => {
                         let args = call
@@ -7352,7 +7378,10 @@ mod hyperbolic_tests;
 #[cfg(test)]
 mod tests {
     use crate::numerator::symbolica_ext::NumeratorAtomExt;
+    use std::env;
+    use std::fs;
     use std::io::Cursor;
+    use std::process;
     use std::sync::Arc;
     use typed_index_collections::TiVec;
 
@@ -7361,6 +7390,7 @@ mod tests {
     use idenso::tensor::{AlgebraSettings, ReductionStatus};
     use idenso::{dirac::AGS, representations::Bispinor};
     use linnet::half_edge::involution::EdgeIndex;
+    use spenso::network::library::symbolic::ETS;
     use spenso::network::tags::SPENSO_TAG;
     use spenso::structure::representation::RepName;
     use spenso::{tensor_symbol, trace};
@@ -7419,7 +7449,7 @@ mod tests {
         let y = Atom::var(symbol!("evaluator_test::shared_subexpression_y"));
         let z = Atom::var(symbol!("evaluator_test::shared_subexpression_z"));
         let opaque = symbol!("evaluator_test::shared_subexpression_opaque");
-        let base = Atom::add_many((1..20).map(|i| (&x + i) * (&y + 2 * i)));
+        let base = Atom::sum((1..20).map(|i| (&x + i) * (&y + 2 * i)));
         assert!(base.as_view().get_byte_size() >= SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES);
         // Each level stores its predecessor twice, as tensor contraction does
         // for a component used by several products.
@@ -7427,7 +7457,7 @@ mod tests {
         for depth in 0..10 {
             nested = &nested * (&x + depth) + &nested * (&y - depth);
         }
-        let key = Atom::add_many((1..40).map(|i| (&z + i).pow(3)));
+        let key = Atom::sum((1..40).map(|i| (&z + i).pow(3)));
         let guarded = function!(GS.theta, &x) * &base;
         let in_argument = function!(opaque, &base);
         let components = [
@@ -7522,7 +7552,7 @@ mod tests {
         let index = parse_lit!(spenso::mink(4, 1));
         // Small store scalars stay inline in the network. Their common factor,
         // which depends on the formal q, is copied into every component term.
-        let common = Atom::add_many((1..16).map(|i| (&x + i) * (&q + 2 * i)));
+        let common = Atom::sum((1..16).map(|i| (&x + i) * (&q + 2 * i)));
         assert!(common.as_view().get_byte_size() >= SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES);
         assert!(common.as_view().get_byte_size() < NETWORK_SCALAR_ALIAS_MIN_BYTES);
         let rhs =
@@ -9788,7 +9818,7 @@ mod tests {
             (1, 1, 0, 5),
             (1, 1, 1, 6),
         ];
-        let sum0 = Atom::add_many(
+        let sum0 = Atom::sum(
             sign_tuples
                 .iter()
                 .map(|&(a, b, c, k)| (&w + Atom::num(k)) * function!(family, 0, a, b, c)),
@@ -13753,7 +13783,7 @@ mod tests {
                     p_terms.push(Atom::num(coeff) * xs[0].pow(k) * xs[1].pow(b) * xs[2].pow(c));
                 }
             }
-            let pk = Atom::add_many(p_terms);
+            let pk = Atom::sum(p_terms);
             let chunk_raw: Atom =
                 &s1 * &pk + &s2 * (&pk + xs[3].pow(k + 1)) + &s3 * (&pk + 2 * xs[3].pow(k + 1));
             let chunk = chunk_raw.expand();
@@ -13773,7 +13803,7 @@ mod tests {
             "contracted scalar bytes = {}",
             expected_scalar_poly.as_view().get_byte_size()
         );
-        let rhs = Atom::add_many(rhs_terms);
+        let rhs = Atom::sum(rhs_terms);
         let def = Arc::new(
             NumeratorDefinition::try_from(FnMapEntry {
                 inlining: InliningPolicy::Always,
@@ -13858,6 +13888,243 @@ mod tests {
             "actual={}, expected={}",
             actual.re.0,
             expected
+        );
+    }
+
+    #[test]
+    fn formal_support_split_is_blocked_by_duplicate_calls_in_trace_arguments() {
+        test_initialise().unwrap();
+        let fixture = FormalSupportFixture::new();
+        let head = symbol!("evaluator_test::formal_support_trace_dup_classes");
+        let rows = [-1, 1, 2];
+        let accepted = fixture.root(&rows, &rows);
+        // `trace(...)` is a structural function whose arguments multiply, so two
+        // calls of the same family in different arguments would collide on bridges.
+        let dup_in_trace = trace!(fixture.call(1, 1), fixture.call(-1, 1));
+        let root = &accepted + &dup_in_trace;
+        let (atoms, definitions) = fixture.split(&root, NumeratorFamilySplit::FormalSupport, head);
+        assert_eq!(definitions.len(), 1);
+        assert_eq!(atoms, vec![root]);
+    }
+
+    #[test]
+    fn tier2_bridge_split_declines_colliding_private_lorentz_index_across_families() {
+        test_initialise().unwrap();
+        let s = Atom::var(symbol!("evaluator_test::tier2_collision_s"));
+        let x = Atom::var(symbol!("evaluator_test::tier2_collision_x"));
+        let mink = |id: i64| function!(symbol!("spenso::mink"), 4, id);
+        let bis = |id: i64| function!(symbol!("spenso::bis"), 4, id);
+        let [b1, b2, b3, b4, b5, b6, b7, b8] = [501, 502, 503, 504, 505, 506, 507, 508].map(bis);
+        let shared_mu = mink(510);
+        let fam_sym = symbol!("evaluator_test::tier2_collision_fam");
+        let make_def = |tag: i64, a1: Atom, a2: Atom, a3: Atom, a4: Atom, scale: i64| {
+            let rhs = gamma_tensor(a1, a2, shared_mu.clone())
+                * gamma_tensor(a3, a4, shared_mu.clone())
+                * (&s + scale * &x);
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Never,
+                    is_alias: false,
+                    lhs: function!(fam_sym, tag, s.clone()),
+                    rhs,
+                    tags: vec![Atom::num(tag)],
+                    args: vec![Indeterminate::try_from(s.clone()).unwrap()],
+                })
+                .unwrap(),
+            )
+        };
+        // Both families have 4^4 = 256 > 64 open bispinor components and share
+        // internal Lorentz index `shared_mu`.
+        let defs = vec![
+            make_def(0, b1.clone(), b2.clone(), b3.clone(), b4.clone(), 2),
+            make_def(1, b5.clone(), b6.clone(), b7.clone(), b8.clone(), 3),
+        ];
+        // Close each family into `Tr(gamma^mu gamma_mu) = 16` so the scalar is non-zero.
+        let bmetric = |a: &Atom, b: &Atom| function!(ETS.metric, a, b);
+        let root = function!(fam_sym, 0, 1)
+            * function!(fam_sym, 1, -1)
+            * bmetric(&b2, &b3)
+            * bmetric(&b4, &b1)
+            * bmetric(&b6, &b7)
+            * bmetric(&b8, &b5);
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [x.clone()].into_iter().collect();
+        builder.pairs.update_ranges();
+
+        let mut families = HashMap::from([
+            ((fam_sym, vec![Atom::num(0)]), 0),
+            ((fam_sym, vec![Atom::num(1)]), 1),
+        ]);
+        let mut tag_counts = HashMap::from([(fam_sym, 1)]);
+        let (_, split_defs) = EvaluatorStack::factor_disconnected_tensor_families(
+            vec![root.clone()],
+            &defs,
+            &builder,
+            &mut families,
+            &mut tag_counts,
+            symbol!("evaluator_test::tier2_collision_split"),
+            NumeratorFamilySplit::InterfaceSize,
+            symbol!("evaluator_test::tier2_collision_fs"),
+        )
+        .unwrap();
+        // Neither family should promote `shared_mu` into the caller product.
+        assert_eq!(split_defs.len(), defs.len());
+
+        let settings = EvaluatorSettings::default();
+        let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+            std::slice::from_ref(&root),
+            &builder,
+            &defs,
+            &settings,
+            symbol!("evaluator_test::tier2_collision_scalar"),
+            InliningPolicy::Never,
+        )
+        .unwrap();
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            atoms,
+            &prepared,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+        // Each family contracts to `Tr(gamma^mu gamma_mu) = 16`, so expected is
+        // `16 * (1 + 2 * 1.25) * 16 * (-1 + 3 * 1.25) = 256 * 3.5 * 2.75 = 2464`.
+        let val = <f64 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&[
+            Complex::new_re(F(1.25)),
+        ]);
+        let expected = 16.0 * (1.0 + 2.0 * 1.25) * 16.0 * (-1.0 + 3.0 * 1.25);
+        assert!(
+            (val.re.0 - expected).abs() < 1e-10 && val.im.0.abs() < 1e-10,
+            "val={val}, expected={expected}"
+        );
+    }
+
+    #[test]
+    fn color_factoring_freshens_private_contractions_in_scalar_remainders() {
+        test_initialise().unwrap();
+        let c1 = parse_lit!(spenso::coad(8, 601));
+        let c2 = parse_lit!(spenso::coad(8, 602));
+        let c3 = parse_lit!(spenso::coad(8, 603));
+        let m1 = parse_lit!(spenso::mink(4, 604));
+        let m2 = parse_lit!(spenso::mink(4, 605));
+        let m3 = parse_lit!(spenso::mink(4, 606));
+        let color_id = function!(ETS.metric, &c1, &c2);
+        let lorentz_loop = function!(ETS.metric, &m1, &m2)
+            * function!(ETS.metric, &m2, &m3)
+            * function!(ETS.metric, &m3, &m1);
+        let fam_sym = symbol!("evaluator_test::color_scalar_rem_fam");
+        let s = Atom::var(symbol!("evaluator_test::color_scalar_rem_s"));
+        let def = Arc::new(
+            NumeratorDefinition::try_from(FnMapEntry {
+                inlining: InliningPolicy::Always,
+                is_alias: false,
+                lhs: function!(fam_sym, 0, s.clone()),
+                // Formal-free scalar remainder `g_{m1 m2} g^{m2 m3} g_{m3}^{m1} = 4`
+                // owns private Lorentz indices `m1, m2, m3`.
+                rhs: &color_id * &lorentz_loop,
+                tags: vec![Atom::num(0)],
+                args: vec![Indeterminate::try_from(s).unwrap()],
+            })
+            .unwrap(),
+        );
+        // Caller reuses `m1, m2, m3` in its own loop (`= 4`) and closes adjoint color
+        // (`delta_{c1 c2} delta^{c2 c3} delta_{c3 c1} = 8`), so expected = 8 * 4 * 4 = 128.
+        let root = function!(ETS.metric, &c2, &c3)
+            * function!(ETS.metric, &c3, &c1)
+            * &lorentz_loop
+            * function!(fam_sym, 0, 1);
+        let builder = ParamBuilder::new_empty();
+        let settings = EvaluatorSettings::default();
+        let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+            std::slice::from_ref(&root),
+            &builder,
+            std::slice::from_ref(&def),
+            &settings,
+            symbol!("evaluator_test::color_scalar_rem_scalar"),
+            InliningPolicy::Always,
+        )
+        .unwrap();
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            atoms,
+            &prepared,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+        let val = <f64 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&[]);
+        assert!(
+            (val.re.0 - 128.0).abs() < 1e-12 && val.im.0.abs() < 1e-12,
+            "val={val}"
+        );
+    }
+
+    #[test]
+    fn real_param_export_preserves_complex_abs_and_real_sqrt() {
+        test_initialise().unwrap();
+        let r = Atom::var(symbol!("evaluator_test::real_abs_r"));
+        let z = Atom::var(symbol!("evaluator_test::real_abs_z"));
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.external_energies = [r.clone()].into_iter().collect();
+        builder.pairs.polarizations = [z.clone()].into_iter().collect();
+        let count = builder.pairs.update_ranges();
+        builder.values = vec![vec![Complex::new_re(F(0.0)); count]];
+        let r_idx = builder.pairs.external_energies.value_range.start;
+        let z_idx = builder.pairs.polarizations.value_range.start;
+
+        let expr = function!(Symbol::ABS, &z) + function!(Symbol::SQRT, &r);
+        let settings = EvaluatorSettings::default();
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            [expr],
+            &builder,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+
+        // Export C++ with inline ASM enabled and confirm `std::abs` does not strip
+        // the imaginary part of the complex parameter `z`.
+        let cpp_path = env::temp_dir().join(format!(
+            "gammaloop_complex_abs_real_sqrt_{}.cpp",
+            process::id()
+        ));
+        let export_settings =
+            FrozenCompilationMode::Assembly(CompilationOptionsSnapshot::default())
+                .export_settings();
+        evaluator
+            .f64_eager
+            .export_cpp::<Complex<f64>>(&cpp_path, "complex_abs_real_sqrt", export_settings)
+            .unwrap();
+        let cpp = fs::read_to_string(&cpp_path).unwrap();
+        let _ = fs::remove_file(&cpp_path);
+        assert!(
+            cpp.contains("std::abs("),
+            "expected std::abs in exported C++:\n{cpp}"
+        );
+        assert!(
+            !cpp.lines()
+                .any(|line| line.contains("std::abs(") && line.contains(".real()")),
+            "exported C++ stripped imaginary part of complex abs:\n{cpp}"
+        );
+
+        let mut inputs = vec![Complex::new_re(F(0.0)); count];
+        inputs[r_idx] = Complex::new_re(F(9.0));
+        inputs[z_idx] = Complex::new(F(3.0), F(4.0));
+        let eager = <f64 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&inputs);
+        assert!(
+            (eager.re.0 - 8.0).abs() < 1e-12 && eager.im.0.abs() < 1e-12,
+            "eager={eager}"
+        );
+
+        evaluator
+            .activate_symjit(&CompilationOptionsSnapshot::default())
+            .unwrap();
+        let jit = <f64 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&inputs);
+        assert!(
+            (jit.re.0 - 8.0).abs() < 1e-12 && jit.im.0.abs() < 1e-12,
+            "jit={jit}"
         );
     }
 

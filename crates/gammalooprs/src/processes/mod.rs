@@ -85,10 +85,11 @@ pub enum NumeratorFamilySplit {
     /// Additionally split any family, closed ones included, into classes of tensor
     /// factors that share sign formals, joined by internal Lorentz bridges. A split
     /// is kept only when the distinct calls projected on the classes sum to fewer
-    /// than the distinct calls of the whole family. Class components are inlined
-    /// so that one call of a class shares its intermediates across components.
-    /// Joint preparation fuses a product of class calls into one body only when
-    /// every class body in that product is smaller than 512 bytes.
+    /// than the distinct calls of the whole family. Class components are always
+    /// inlined (regardless of `inline_numerator_functions`) so that one call of a
+    /// class shares its intermediates across components. Joint preparation fuses a
+    /// product of class calls into one body only when every class body in that
+    /// product is smaller than 512 bytes.
     FormalSupport,
 }
 
