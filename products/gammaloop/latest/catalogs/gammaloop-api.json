@@ -213,7 +213,7 @@
             "source": {
               "identifier": "gammaloop_api::StateLoadOption",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 592,
+              "line": 593,
               "column": 1
             }
           },
@@ -312,7 +312,7 @@
             "source": {
               "identifier": "gammaloop_api::LoadedState",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 628,
+              "line": 629,
               "column": 1
             }
           },
@@ -355,7 +355,7 @@
             "source": {
               "identifier": "gammaloop_api::StateLoadOption::load",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 738,
+              "line": 739,
               "column": 1
             }
           },
@@ -398,7 +398,7 @@
             "source": {
               "identifier": "gammaloop_api::LoadedState::cli_session",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 649,
+              "line": 650,
               "column": 1
             }
           },
@@ -535,7 +535,7 @@
             "source": {
               "identifier": "gammaloop_api::state::CommandHistory",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1221,
+              "line": 1222,
               "column": 1
             }
           },
@@ -578,7 +578,7 @@
             "source": {
               "identifier": "gammaloop_api::state::CommandHistory::from_raw_string",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1378,
+              "line": 1379,
               "column": 1
             }
           },
@@ -655,7 +655,7 @@
             "source": {
               "identifier": "gammaloop_api::state::RunHistory",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1411,
+              "line": 1412,
               "column": 1
             }
           },
@@ -698,7 +698,7 @@
             "source": {
               "identifier": "gammaloop_api::state::RunHistory::load",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1687,
+              "line": 1688,
               "column": 1
             }
           },
@@ -775,7 +775,7 @@
             "source": {
               "identifier": "gammaloop_api::state::State",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1782,
+              "line": 1783,
               "column": 1
             }
           },
@@ -832,7 +832,7 @@
             "source": {
               "identifier": "gammaloop_api::state::State::get_integrand_info",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 2624,
+              "line": 2550,
               "column": 1
             }
           },
@@ -1578,7 +1578,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::integrate::Integrate::run",
               "file": "crates/gammaloop-api/src/commands/integrate.rs",
-              "line": 1647,
+              "line": 1665,
               "column": 1
             }
           },
@@ -1657,7 +1657,7 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "Evaluate one or more integrand inputs through the ordinary `f64` result boundary.\n\nEach row of [`Self::points`] has one of two layouts:\n\n- with [`Self::momentum_space`] set to `false`, the row contains integration-space\ncoordinates and must have the dimension selected by the integrand and\n[`Self::discrete_dims`];\n- with [`Self::momentum_space`] set to `true`, the row contains exactly one\n`(px, py, pz)` triplet per independent loop momentum. The flattened order is\n`[k1x, k1y, k1z, k2x, k2y, k2z, ...]`. Energies and external momenta are not\ninputs to this interface.\n\nA momentum-space row whose length is not a multiple of three is rejected before\nevaluation. The selected integrand, graph, or graph group determines the required\nnumber of loop momenta and rejects the wrong number of complete triplets.\n\n[`Self::use_arb_prec`] forces arbitrary-precision internal evaluation, using the\nconfigured Arb stability level when one exists and a default Arb level otherwise.\nIt does not change this type's `f64` output contract. Use [`EvaluateSamplesPrecise`]\nwhen the caller must retain an `f64`, `f128`, or arbitrary-precision result.\n\nThe [GammaLoop sample-evaluation contract](https://alphal00p.github.io/gammaloop/products/gammaloop/latest/reference/interfaces/#sample-evaluation-contract)\nconnects this request to the CLI and Python interfaces and to the maintained\nchecked example.\n\n# Example\n\n```rust\nuse gammaloop_api::commands::evaluate_samples::EvaluateSamples;\nuse ndarray::arr2;\n\nlet loop_momenta = arr2(&[[\n0.11, -0.07, 0.19, // k1 = (px, py, pz)\n-0.13, 0.05, 0.29, // k2 = (px, py, pz)\n]]);\nlet request = EvaluateSamples {\nprocess_id: Some(0),\nintegrand_name: None,\nuse_arb_prec: true,\nminimal_output: true,\nreturn_generated_events: None,\nmomentum_space: true,\npoints: loop_momenta.view(),\nintegrator_weights: None,\ndiscrete_dims: None,\ngraph_names: None,\norientations: None,\n};\n\nassert_eq!(request.points.ncols(), 2 * 3);\nassert!(request.momentum_space);\n```"
+              "body": "Evaluate one or more integrand inputs through the ordinary `f64` result boundary.\n\nEach row of [`Self::points`] has one of two layouts:\n\n- with [`Self::momentum_space`] set to `false`, the row contains integration-space\ncoordinates and must have the dimension selected by the integrand and\n[`Self::discrete_dims`];\n- with [`Self::momentum_space`] set to `true`, the row contains exactly one\n`(px, py, pz)` triplet per independent loop momentum. The flattened order is\n`[k1x, k1y, k1z, k2x, k2y, k2z, ...]`. Energies and external momenta are not\ninputs to this interface.\n\nA momentum-space row whose length is not a multiple of three is rejected before\nevaluation. The selected integrand, graph, or graph group determines the required\nnumber of loop momenta and rejects the wrong number of complete triplets.\nMomentum-space components must be finite; NaN and infinity are rejected before\npoint-dependent preparation or evaluation.\nIntegration-space rows containing NaN, infinity, or invalid discrete selections are errors.\nOtherwise, any finite coordinate outside the open interval `(0, 1)` returns zero with\nan explicit zero absolute contribution and empty event groups, skipping mapping\nand numerical evaluation. Batch order and sample weights are preserved; explicit\naccumulation still counts these samples.\n\n[`Self::use_arb_prec`] forces arbitrary-precision internal evaluation, using the\nconfigured Arb stability level when one exists and a default Arb level otherwise.\nIt does not change this type's `f64` output contract. Use [`EvaluateSamplesPrecise`]\nwhen the caller must retain an `f64`, `f128`, or arbitrary-precision result.\n\nThe [GammaLoop sample-evaluation contract](https://alphal00p.github.io/gammaloop/products/gammaloop/latest/reference/interfaces/#sample-evaluation-contract)\nconnects this request to the CLI and Python interfaces and to the maintained\nchecked example.\n\n# Example\n\n```rust\nuse gammaloop_api::commands::evaluate_samples::EvaluateSamples;\nuse ndarray::arr2;\n\nlet loop_momenta = arr2(&[[\n0.11, -0.07, 0.19, // k1 = (px, py, pz)\n-0.13, 0.05, 0.29, // k2 = (px, py, pz)\n]]);\nlet request = EvaluateSamples {\nprocess_id: Some(0),\nintegrand_name: None,\nuse_arb_prec: true,\nminimal_output: true,\nreturn_generated_events: None,\nmomentum_space: true,\npoints: loop_momenta.view(),\nintegrator_weights: None,\ndiscrete_dims: None,\ngraph_names: None,\norientations: None,\n};\n\nassert_eq!(request.points.ncols(), 2 * 3);\nassert!(request.momentum_space);\n```"
             },
             "summary": "Selects an integrand, coordinates, weights, discrete dimensions, and optional momentum-space channels for a batch.",
             "signature": "pub struct EvaluateSamples < 'a > {}",
@@ -1803,7 +1803,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::evaluate_samples::EvaluateSamples",
               "file": "crates/gammaloop-api/src/commands/evaluate_samples.rs",
-              "line": 76,
+              "line": 90,
               "column": 1
             }
           },
@@ -1853,7 +1853,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::evaluate_samples::evaluate_sample",
               "file": "crates/gammaloop-api/src/commands/evaluate_samples.rs",
-              "line": 360,
+              "line": 493,
               "column": 1
             }
           },
@@ -1903,7 +1903,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::evaluate_samples::evaluate_samples",
               "file": "crates/gammaloop-api/src/commands/evaluate_samples.rs",
-              "line": 349,
+              "line": 482,
               "column": 1
             }
           },
@@ -2057,7 +2057,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::evaluate_samples::EvaluateSamplesPrecise",
               "file": "crates/gammaloop-api/src/commands/evaluate_samples.rs",
-              "line": 199,
+              "line": 332,
               "column": 1
             }
           },
@@ -2107,7 +2107,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::evaluate_samples::evaluate_sample_precise",
               "file": "crates/gammaloop-api/src/commands/evaluate_samples.rs",
-              "line": 330,
+              "line": 463,
               "column": 1
             }
           },
@@ -2157,7 +2157,7 @@
             "source": {
               "identifier": "gammaloop_api::commands::evaluate_samples::evaluate_samples_precise",
               "file": "crates/gammaloop-api/src/commands/evaluate_samples.rs",
-              "line": 319,
+              "line": 452,
               "column": 1
             }
           },
@@ -2254,7 +2254,7 @@
             "source": {
               "identifier": "gammaloop_api::state::StateFolderKind",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1931,
+              "line": 1932,
               "column": 1
             }
           },
@@ -2297,7 +2297,7 @@
             "source": {
               "identifier": "gammaloop_api::state::classify_state_folder",
               "file": "crates/gammaloop-api/src/state.rs",
-              "line": 1949,
+              "line": 1950,
               "column": 1
             }
           },
@@ -2385,7 +2385,7 @@
             "source": {
               "identifier": "gammaloop_api::CLISettings",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 349,
+              "line": 350,
               "column": 1
             }
           },
@@ -2473,7 +2473,7 @@
             "source": {
               "identifier": "gammaloop_api::CLISettings",
               "file": "crates/gammaloop-api/src/lib.rs",
-              "line": 349,
+              "line": 350,
               "column": 1
             }
           }

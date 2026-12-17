@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"mod":["context","evaluator","joint","maps","partition","reference","selection"]};
+window.SIDEBAR_ITEMS = {"mod":["context","evaluator","joint","maps","partition","reference","selection"],"struct":["SamplingCatalogueInputs"]};

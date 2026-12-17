@@ -4,8 +4,8 @@
   "title": "Idenso",
   "channel": "latest",
   "snapshot_tag": null,
-  "git_commit": "0ddd29ffaed64c67a780cac67a3ee38387592dbf",
-  "git_timestamp": 1797435654,
+  "git_commit": "a217b18fb413d88f1acbcaa1efbee19090118294",
+  "git_timestamp": 1797515917,
   "route": "/products/idenso/latest/",
   "components": [
     {
@@ -169,6 +169,7 @@
         "graph",
         "kinematics",
         "model",
+        "observables",
         "tensor",
         "ufo"
       ]
@@ -199,6 +200,17 @@
       "product": "feynkit",
       "id": "feynkit-kinematics",
       "package": "feynkit-kinematics",
+      "kind": "library",
+      "module": null,
+      "version": "0.1.0",
+      "features": [
+        "native"
+      ]
+    },
+    {
+      "product": "feynkit",
+      "id": "feynkit-observables",
+      "package": "feynkit-observables",
       "kind": "library",
       "module": null,
       "version": "0.1.0",

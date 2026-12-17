@@ -1,0 +1,86 @@
+{
+  "schema_version": 3,
+  "product": {
+    "id": "feynkit",
+    "title": "FeynKit"
+  },
+  "component": {
+    "id": "feynkit-observables",
+    "package": "feynkit-observables",
+    "title": "FeynKit feynkit-observables",
+    "version": "0.1.0",
+    "language": "rust",
+    "features": [
+      "native"
+    ]
+  },
+  "root": {
+    "id": "feynkit-observables",
+    "title": "feynkit-observables supported API",
+    "docs": {
+      "format": "typst-markup",
+      "body": "Compiles event analysis into sparse workers and independent statistical accumulators.\nSee #link(\"reference/rust/\")[full Rustdoc] for this component."
+    },
+    "summary": "Compiles event analysis into sparse workers and independent statistical accumulators.",
+    "since": null,
+    "keywords": [],
+    "source": {
+      "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit-observables",
+      "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
+      "line": 121,
+      "column": 5
+    },
+    "items": {},
+    "scopes": {
+      "supported": {
+        "id": "supported",
+        "title": "Supported entry points",
+        "docs": null,
+        "summary": null,
+        "since": null,
+        "keywords": [],
+        "source": null,
+        "items": {
+          "ObservableBundleDefinition": {
+            "id": "ObservableBundleDefinition",
+            "name": "ObservableBundleDefinition",
+            "title": "Observable bundle definition",
+            "kind": "type",
+            "supported": true,
+            "required_features": [],
+            "docs": {
+              "format": "rust-markdown",
+              "body": "A serializable definition, without bin statistics or covariance allocations.\nClones share the immutable compiled program. Serialization carries the source\ndefinitions and resolved application context; deserialization recompiles it.\nEquality compares compiled-program identities, not unused source settings or context.\n\n```\nuse feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};\nlet definition = ObservableBundleDefinition::new(&EventProcessingSettings::default())?;\nlet mut worker = definition.worker();\nlet mut accumulator = definition.accumulator();\nworker.accumulate_sample(&Vec::new(), &1.0_f64)?;\naccumulator.merge_delta(&worker.take_delta())?;\n# Ok::<(), Box<dyn std::error::Error>>(())\n```"
+            },
+            "summary": "Compiles observable definitions into sparse workers and independent receiving accumulators.",
+            "signature": "pub struct ObservableBundleDefinition {}",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [
+              {
+                "title": "Example 1",
+                "language": "rust",
+                "code": "use feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};\nlet definition = ObservableBundleDefinition::new(&EventProcessingSettings::default())?;\nlet mut worker = definition.worker();\nlet mut accumulator = definition.accumulator();\nworker.accumulate_sample(&Vec::new(), &1.0_f64)?;\naccumulator.merge_delta(&worker.take_delta())?;\n# Ok::<(), Box<dyn std::error::Error>>(())"
+              },
+              {
+                "title": "Supported usage",
+                "language": "rust",
+                "code": "use feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};\nlet definition = ObservableBundleDefinition::new(&EventProcessingSettings::default())?;\nlet mut worker = definition.worker();\nlet mut accumulator = definition.accumulator();\nworker.accumulate_sample(&Vec::new(), &1.0_f64)?;\nlet delta = worker.take_delta();\nassert_eq!(delta.sample_count(), 1);\naccumulator.merge_delta(&delta)?;"
+              }
+            ],
+            "members": [],
+            "source": {
+              "identifier": "feynkit_observables::ObservableBundleDefinition",
+              "file": "crates/feynkit-observables/src/definition.rs",
+              "line": 65,
+              "column": 1
+            }
+          }
+        },
+        "scopes": {}
+      }
+    }
+  }
+}

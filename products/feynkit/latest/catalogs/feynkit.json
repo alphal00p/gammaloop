@@ -17,6 +17,7 @@
       "graph",
       "kinematics",
       "model",
+      "observables",
       "tensor",
       "ufo"
     ]

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "https://inspirehep.net",
-  "updated": "2026-12-16",
+  "updated": "2026-12-17",
   "api_url": "https://inspirehep.net/api/literature?sort=mostrecent&q=%28a+V.Hirschi.1+or+a+M.Fraaije.1+or+a+L.Huber.1+or+a+B.Ruijl.1+or+a+Kaapo.Seppanen.1+or+a+Zeno.Capatti.1%29",
   "authors": [
     {
@@ -36,6 +36,57 @@
     }
   ],
   "publications": [
+    {
+      "id": 3243837,
+      "title": "The full four-loop contribution to the pressure of cold and dense QCD",
+      "date": "2026-12-16",
+      "year": 2026,
+      "authors": [
+        "Kärkkäinen, Aapeli",
+        "Navarrete, Pablo",
+        "Nurmela, Mika",
+        "Paatelainen, Risto",
+        "Schröder, York",
+        "Seppänen, Kaapo"
+      ],
+      "people": [
+        "kaapo-seppanen"
+      ],
+      "arxiv": "2612.27160",
+      "citations": 0,
+      "types": [
+        "article"
+      ],
+      "url": "https://inspirehep.net/literature/3243837",
+      "bibtex_url": "https://inspirehep.net/api/literature/3243837?format=bibtex"
+    },
+    {
+      "id": 3243832,
+      "title": "Complete four-loop pressure of cold and dense quark matter",
+      "date": "2026-12-16",
+      "year": 2026,
+      "authors": [
+        "Gorda, Tyler",
+        "Kärkkäinen, Aapeli",
+        "Kurkela, Aleksi",
+        "Navarrete, Pablo",
+        "Nurmela, Mika",
+        "Paatelainen, Risto",
+        "Seppänen, Kaapo",
+        "Säppi, Saga",
+        "Vuorinen, Aleksi"
+      ],
+      "people": [
+        "kaapo-seppanen"
+      ],
+      "arxiv": "2612.27161",
+      "citations": 0,
+      "types": [
+        "article"
+      ],
+      "url": "https://inspirehep.net/literature/3243832",
+      "bibtex_url": "https://inspirehep.net/api/literature/3243832?format=bibtex"
+    },
     {
       "id": 3226961,
       "title": "The KLN theorem meets collinear factorisation: Local Unitarity for hadronic cross-sections",
@@ -96,7 +147,7 @@
         "kaapo-seppanen"
       ],
       "arxiv": "2610.23675",
-      "citations": 2,
+      "citations": 4,
       "types": [
         "article"
       ],
@@ -123,7 +174,7 @@
         "kaapo-seppanen"
       ],
       "arxiv": "2610.13873",
-      "citations": 3,
+      "citations": 6,
       "types": [
         "article"
       ],
@@ -261,7 +312,7 @@
       "venue": "Phys.Rev.D 114 (2026) 054056",
       "doi": "10.1103/wd4z-cqw3",
       "arxiv": "2511.09627",
-      "citations": 9,
+      "citations": 10,
       "types": [
         "article"
       ],
@@ -332,7 +383,7 @@
       "people": [
         "kaapo-seppanen"
       ],
-      "citations": 1,
+      "citations": 3,
       "types": [
         "thesis"
       ],
@@ -356,7 +407,7 @@
       "venue": "JHEP 01 (2026) 113",
       "doi": "10.1007/JHEP01(2026)113",
       "arxiv": "2507.07014",
-      "citations": 34,
+      "citations": 35,
       "types": [
         "article"
       ],
@@ -426,7 +477,7 @@
       "venue": "Phys.Rev.Lett. 135 (2025) 021901",
       "doi": "10.1103/627n-5g6l",
       "arxiv": "2501.17921",
-      "citations": 26,
+      "citations": 29,
       "types": [
         "article"
       ],
@@ -494,7 +545,7 @@
       "venue": "Phys.Rev.D 110 (2024) 094033",
       "doi": "10.1103/PhysRevD.110.094033",
       "arxiv": "2403.02180",
-      "citations": 24,
+      "citations": 27,
       "types": [
         "article"
       ],
@@ -642,7 +693,7 @@
       "venue": "Phys.Rev.Lett. 131 (2023) 181902",
       "doi": "10.1103/PhysRevLett.131.181902",
       "arxiv": "2307.08734",
-      "citations": 91,
+      "citations": 94,
       "types": [
         "article"
       ],
@@ -705,7 +756,7 @@
       "venue": "JHEP 08 (2023) 021",
       "doi": "10.1007/JHEP08(2023)021",
       "arxiv": "2304.09187",
-      "citations": 19,
+      "citations": 20,
       "types": [
         "article"
       ],
@@ -745,7 +796,7 @@
       "venue": "Phys.Rev.D 107 (2023) L051902",
       "doi": "10.1103/PhysRevD.107.L051902",
       "arxiv": "2211.09653",
-      "citations": 34,
+      "citations": 36,
       "types": [
         "article"
       ],
@@ -817,7 +868,7 @@
       "venue": "Phys.Lett.B 834 (2022) 137399",
       "doi": "10.1016/j.physletb.2022.137399",
       "arxiv": "2206.10626",
-      "citations": 22,
+      "citations": 23,
       "types": [
         "article"
       ],
@@ -874,7 +925,7 @@
       "venue": "Phys.Rev.D 107 (2023) L031501",
       "doi": "10.1103/PhysRevD.107.L031501",
       "arxiv": "2204.11893",
-      "citations": 15,
+      "citations": 17,
       "types": [
         "article"
       ],
@@ -902,7 +953,7 @@
       "venue": "Phys.Rev.D 107 (2023) 036012",
       "doi": "10.1103/PhysRevD.107.036012",
       "arxiv": "2204.11279",
-      "citations": 27,
+      "citations": 28,
       "types": [
         "article"
       ],
@@ -1159,7 +1210,7 @@
       "venue": "JHEP 10 (2022) 120",
       "doi": "10.1007/JHEP10(2022)120",
       "arxiv": "2203.11038",
-      "citations": 47,
+      "citations": 48,
       "types": [
         "article"
       ],
@@ -1282,7 +1333,7 @@
         "zeno-capatti"
       ],
       "arxiv": "2009.05509",
-      "citations": 73,
+      "citations": 75,
       "types": [
         "article"
       ],
@@ -1400,7 +1451,7 @@
       "venue": "Phys.Rev.D 102 (2020) 016010",
       "doi": "10.1103/PhysRevD.102.016010",
       "arxiv": "1907.04923",
-      "citations": 55,
+      "citations": 56,
       "types": [
         "article"
       ],
@@ -1512,7 +1563,7 @@
       "venue": "Phys.Rev.Lett. 123 (2019) 151602",
       "doi": "10.1103/PhysRevLett.123.151602",
       "arxiv": "1906.06138",
-      "citations": 131,
+      "citations": 133,
       "types": [
         "article"
       ],
@@ -2176,7 +2227,7 @@
       "venue": "CERN Yellow Rep.Monogr. 7 (2019) 221",
       "doi": "10.23731/CYRM-2019-007.221",
       "arxiv": "1902.00134",
-      "citations": 1083,
+      "citations": 1084,
       "types": [
         "book chapter"
       ],
@@ -2670,7 +2721,7 @@
         "ben-ruijl"
       ],
       "arxiv": "1707.06453",
-      "citations": 475,
+      "citations": 478,
       "types": [
         "article"
       ],
@@ -2789,7 +2840,7 @@
       "venue": "JHEP 02 (2017) 090",
       "doi": "10.1007/JHEP02(2017)090",
       "arxiv": "1701.01404",
-      "citations": 522,
+      "citations": 523,
       "types": [
         "article"
       ],
@@ -3211,7 +3262,7 @@
       "venue": "CERN Yellow Rep.Monogr. 2 (2017) 1",
       "doi": "10.23731/CYRM-2017-002",
       "arxiv": "1610.07922",
-      "citations": 3044,
+      "citations": 3043,
       "types": [
         "book"
       ],
@@ -3358,7 +3409,7 @@
       "venue": "CERN Yellow Rep. (2017) 1",
       "doi": "10.23731/CYRM-2017-003.1",
       "arxiv": "1607.01831",
-      "citations": 211,
+      "citations": 212,
       "types": [
         "report"
       ],
@@ -3693,7 +3744,7 @@
       "venue": "JHEP 10 (2015) 146",
       "doi": "10.1007/JHEP10(2015)146",
       "arxiv": "1507.00020",
-      "citations": 220,
+      "citations": 221,
       "types": [
         "article"
       ],
@@ -3741,7 +3792,7 @@
       "venue": "JHEP 06 (2015) 184",
       "doi": "10.1007/JHEP06(2015)184",
       "arxiv": "1504.03446",
-      "citations": 453,
+      "citations": 454,
       "types": [
         "article"
       ],
@@ -3839,7 +3890,7 @@
       "venue": "JHEP 09 (2014) 065",
       "doi": "10.1007/JHEP09(2014)065",
       "arxiv": "1407.0823",
-      "citations": 217,
+      "citations": 218,
       "types": [
         "article"
       ],
@@ -3891,7 +3942,7 @@
       "venue": "JHEP 07 (2014) 079",
       "doi": "10.1007/JHEP07(2014)079",
       "arxiv": "1405.0301",
-      "citations": 11246,
+      "citations": 11252,
       "types": [
         "article"
       ],

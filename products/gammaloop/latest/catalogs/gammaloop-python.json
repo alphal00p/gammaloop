@@ -178,6 +178,17 @@
             "examples": [],
             "members": [
               {
+                "name": "observable_delta",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "One sparse statistical batch for all returned rows, including zero samples."
+                },
+                "signature": "def observable_delta(self) -> Optional[ObservableBatchDelta]:",
+                "default": null,
+                "members": []
+              },
+              {
                 "name": "samples",
                 "kind": "getter",
                 "docs": {
@@ -269,7 +280,7 @@
             "source": {
               "identifier": "gammaloop-python::ComponentDiscreteBreakdown",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 65,
+              "line": 70,
               "column": 1
             }
           },
@@ -388,7 +399,7 @@
             "source": {
               "identifier": "gammaloop-python::CutInfo",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 75,
+              "line": 80,
               "column": 1
             }
           },
@@ -443,7 +454,7 @@
             "source": {
               "identifier": "gammaloop-python::DiscreteBreakdown",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 121,
+              "line": 126,
               "column": 1
             }
           },
@@ -530,7 +541,7 @@
             "source": {
               "identifier": "gammaloop-python::DiscreteBreakdownEntry",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 133,
+              "line": 138,
               "column": 1
             }
           },
@@ -585,7 +596,7 @@
             "source": {
               "identifier": "gammaloop-python::DiscreteCoordinate",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 153,
+              "line": 158,
               "column": 1
             }
           },
@@ -782,7 +793,7 @@
             "source": {
               "identifier": "gammaloop-python::DotExportSettings",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 165,
+              "line": 170,
               "column": 1
             }
           },
@@ -809,6 +820,17 @@
             "returns": null,
             "examples": [],
             "members": [
+              {
+                "name": "observable_delta",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Optional sparse statistics requested with return_observables=True. Merge once."
+                },
+                "signature": "def observable_delta(self) -> Optional[ObservableBatchDelta]:",
+                "default": null,
+                "members": []
+              },
               {
                 "name": "integrand_result",
                 "kind": "getter",
@@ -945,7 +967,7 @@
             "source": {
               "identifier": "gammaloop-python::EvaluationResult",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 227,
+              "line": 232,
               "column": 1
             }
           },
@@ -1064,7 +1086,7 @@
             "source": {
               "identifier": "gammaloop-python::Event",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 292,
+              "line": 302,
               "column": 1
             }
           },
@@ -1128,7 +1150,7 @@
             "source": {
               "identifier": "gammaloop-python::EventGroup",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 336,
+              "line": 346,
               "column": 1
             }
           },
@@ -1203,7 +1225,7 @@
             "source": {
               "identifier": "gammaloop-python::FourMomentum",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 355,
+              "line": 365,
               "column": 1
             }
           },
@@ -1440,13 +1462,69 @@
                 ]
               },
               {
+                "name": "observable_bundle_definition",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Export the resolved standalone bundle definition, including jet defaults and\ncategorical domains. This does not allocate histogram/covariance statistics."
+                },
+                "signature": "def observable_bundle_definition(self, process_id: Optional[int] = None, integrand_name: Optional[str] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "process_id",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "integrand_name",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "observable_bundle",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Instantiate an independent receiving bundle for sparse evaluation batches.\nExample: ``bundle.merge_delta(api.evaluate_samples(points, return_observables=True).observable_delta)``."
+                },
+                "signature": "def observable_bundle(self, process_id: Optional[int] = None, integrand_name: Optional[str] = None) -> ObservableBundle:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "process_id",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "integrand_name",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
                 "name": "evaluate_sample",
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Evaluate one integration or momentum-space sample.\n\nParameters\n----------\npoint : Sequence[float]\n    Coordinates for one sample. In integration space, the length must match\n    the selected integrand and ``discrete_dim``. In momentum space, values\n    are grouped as ``(px, py, pz)`` with one triplet per independent loop\n    momentum. Energy components and external momenta are not accepted.\nprocess_id : int, optional\n    Process containing the integrand. Supply this when selection is ambiguous.\nintegrand_name : str, optional\n    Integrand to evaluate. Supply this when selection is ambiguous.\nuse_arb_prec : bool, default=False\n    Force arbitrary-precision (Arb) internal evaluation instead of following\n    the configured stability ladder.\n    Returned numeric fields remain ``float64``.\nminimal_output : bool, default=False\n    Omit the optional evaluation metadata from the returned sample.\nreturn_events : bool, optional\n    Temporarily override event generation for this call. The integrand setting\n    is restored afterward.\nmomentum_space : bool, default=False\n    Interpret ``point`` as consecutive spatial loop-momentum ``(px, py, pz)``\n    triplets instead of integration-space coordinates.\nintegrator_weight : float, optional\n    Weight associated with this sample. The default is 1.0.\ndiscrete_dim : Sequence[int], optional\n    Discrete integration coordinates used to determine the expected dimension.\ngraph_name : str, optional\n    Graph selected for momentum-space evaluation.\norientation : int, optional\n    Orientation index for ``graph_name`` in momentum-space evaluation.\n\nReturns\n-------\nEvaluationResult\n    One independent sample, with an unweighted contribution for configured observables.\n\nRaises\n------\nException\n    If integrand selection is ambiguous or invalid, dimensions do not match,\n    graph or orientation selection is invalid, or warm-up/evaluation fails.\n\nNotes\n-----\nWith ``use_arb_prec=False``, evaluation follows the configured ``f64``,\n``f128``, and arbitrary-precision stability ladder. ``use_arb_prec=True``\nforces arbitrary-precision (Arb) internal evaluation. Python-visible numeric\nfields use the package's ``float64`` output contract. Evaluation may\nwarm the integrand and update in-memory caches even in a read-only-state\nsession. Observable statistics change only through explicit accumulation.\n\nSee Also\n--------\nGammaLoop's sample-evaluation contract in the interface guide and the\nmaintained events-and-observables example.\n\nExamples\n--------\nEvaluate one point from the repository's differential API regression fixture:\n\n```python\nfrom pathlib import Path\n\nfrom gammaloop import GammaLoopAPI\n\nexample = Path(\"examples/api/python/epem_a_ddxg_xs_LO\")\napi = GammaLoopAPI(\n    state_folder=example / \"state\",\n    boot_commands_path=example / \"run.toml\",\n    clean_state=True,\n)\npoint = [0.17, 0.31, 0.53, 0.23, 0.41, 0.67]\nresult = api.evaluate_sample(point, return_events=True)\nassert result.parameterization_jacobian is not None\nassert result.stability_results\nassert result.event_groups\n```\n\nThis card verifies API and event plumbing. Its powered coupling selector is not an\nindependently reviewed perturbative-order definition or normalization benchmark."
+                  "body": "Evaluate one integration or momentum-space sample.\n\nParameters\n----------\npoint : Sequence[float]\n    Coordinates for one sample. In integration space, the length must match\n    the selected integrand and ``discrete_dim``. In momentum space, values\n    are grouped as ``(px, py, pz)`` with one triplet per independent loop\n    momentum. Energy components and external momenta are not accepted.\nprocess_id : int, optional\n    Process containing the integrand. Supply this when selection is ambiguous.\nintegrand_name : str, optional\n    Integrand to evaluate. Supply this when selection is ambiguous.\nuse_arb_prec : bool, default=False\n    Force arbitrary-precision (Arb) internal evaluation instead of following\n    the configured stability ladder.\n    Returned numeric fields remain ``float64``.\nminimal_output : bool, default=False\n    Omit the optional evaluation metadata from the returned sample.\nreturn_events : bool, optional\n    Temporarily override event generation for this call. The integrand setting\n    is restored afterward.\nmomentum_space : bool, default=False\n    Interpret ``point`` as consecutive spatial loop-momentum ``(px, py, pz)``\n    triplets instead of integration-space coordinates.\nintegrator_weight : float, optional\n    Weight associated with this sample. The default is 1.0.\ndiscrete_dim : Sequence[int], optional\n    Discrete integration coordinates used to determine the expected dimension.\ngraph_name : str, optional\n    Graph selected for momentum-space evaluation.\norientation : int, optional\n    Orientation index for ``graph_name`` in momentum-space evaluation.\nreturn_observables : bool, default=False\n    Return a sparse observable_delta with the complete sampling weight.\n    Raw events are omitted unless return_events=True is also supplied.\n\nReturns\n-------\nEvaluationResult\n    One independent sample, with an unweighted contribution for configured observables.\n\nRaises\n------\nException\n    If integrand selection is ambiguous or invalid, dimensions do not match,\n    graph or orientation selection is invalid, or warm-up/evaluation fails.\n\nNotes\n-----\nWith ``use_arb_prec=False``, evaluation follows the configured ``f64``,\n``f128``, and arbitrary-precision stability ladder. ``use_arb_prec=True``\nforces arbitrary-precision (Arb) internal evaluation. Python-visible numeric\nfields use the package's ``float64`` output contract. Evaluation may\nwarm the integrand and update in-memory caches even in a read-only-state\nsession. Observable statistics change only through explicit accumulation.\n\nSee Also\n--------\nGammaLoop's sample-evaluation contract in the interface guide and the\nmaintained events-and-observables example.\n\nExamples\n--------\nEvaluate one point from the repository's differential API regression fixture:\n\n```python\nfrom pathlib import Path\n\nfrom gammaloop import GammaLoopAPI\n\nexample = Path(\"examples/api/python/epem_a_ddxg_xs_LO\")\napi = GammaLoopAPI(\n    state_folder=example / \"state\",\n    boot_commands_path=example / \"run.toml\",\n    clean_state=True,\n)\npoint = [0.17, 0.31, 0.53, 0.23, 0.41, 0.67]\nresult = api.evaluate_sample(point, return_events=True)\nassert result.parameterization_jacobian is not None\nassert result.stability_results\nassert result.event_groups\n```\n\nThis card verifies API and event plumbing. Its powered coupling selector is not an\nindependently reviewed perturbative-order definition or normalization benchmark."
                 },
-                "signature": "def evaluate_sample(self, point: Sequence[float], process_id: Optional[int] = None, integrand_name: Optional[str] = None, use_arb_prec: bool = False, minimal_output: bool = False, return_events: Optional[bool] = None, momentum_space: bool = False, integrator_weight: Optional[float] = None, discrete_dim: Optional[Sequence[int]] = None, graph_name: Optional[str] = None, orientation: Optional[int] = None) -> EvaluationResult:",
+                "signature": "def evaluate_sample(self, point: Sequence[float], process_id: Optional[int] = None, integrand_name: Optional[str] = None, use_arb_prec: bool = False, minimal_output: bool = False, return_events: Optional[bool] = None, momentum_space: bool = False, integrator_weight: Optional[float] = None, discrete_dim: Optional[Sequence[int]] = None, graph_name: Optional[str] = None, orientation: Optional[int] = None, return_observables: bool = False) -> EvaluationResult:",
                 "default": null,
                 "members": [
                   {
@@ -1569,6 +1647,17 @@
                     "signature": "Optional[int]",
                     "default": "None",
                     "members": []
+                  },
+                  {
+                    "name": "return_observables",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Return a sparse observable_delta with the complete sampling weight. Raw events are omitted unless return_events=True is also supplied."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
                   }
                 ]
               },
@@ -1577,9 +1666,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Evaluate a batch of integration or momentum-space samples.\n\nParameters\n----------\npoints : numpy.ndarray[numpy.float64]\n    Two-dimensional array with one sample per row. Integration-space columns\n    must match the selected integrand; momentum-space columns are flattened\n    ``(px, py, pz)`` groups with one triplet per independent loop momentum.\n    Energy components and external momenta are not accepted.\nprocess_id : int, optional\n    Process containing the integrand. Supply this when selection is ambiguous.\nintegrand_name : str, optional\n    Integrand to evaluate. Supply this when selection is ambiguous.\nuse_arb_prec : bool, default=False\n    Force arbitrary-precision (Arb) internal evaluation instead of following\n    the configured stability ladder.\n    Returned numeric fields remain ``float64``.\nminimal_output : bool, default=False\n    Omit the optional evaluation metadata from every returned sample.\nreturn_events : bool, optional\n    Temporarily override event generation for this call. The integrand setting\n    is restored afterward.\nmomentum_space : bool, default=False\n    Interpret each row as consecutive spatial loop-momentum ``(px, py, pz)``\n    triplets instead of integration-space coordinates.\nintegrator_weights : numpy.ndarray[numpy.float64], optional\n    One weight per row. Defaults to 1.0 for every sample.\ndiscrete_dims : numpy.ndarray[numpy.unsignedinteger], optional\n    Two-dimensional array with one row of discrete coordinates per sample.\ngraph_names : Sequence[str | None], optional\n    Momentum-space graph selection for each sample.\norientations : Sequence[int | None], optional\n    Momentum-space orientation selection for each sample.\n\nReturns\n-------\nBatchEvaluationResult\n    One evaluation per input sample and optional numerical-stability diagnostics.\n\nRaises\n------\nException\n    If integrand selection is ambiguous or invalid, array or option lengths do\n    not match, dimensions are invalid, or warm-up/evaluation fails.\n\nNotes\n-----\nWith ``use_arb_prec=False``, evaluation follows the configured ``f64``,\n``f128``, and arbitrary-precision stability ladder. ``use_arb_prec=True``\nforces arbitrary-precision (Arb) internal evaluation. Python-visible numeric\nfields use the package's ``float64`` output contract. Evaluation may\nupdate numerical caches; observable statistics change only through explicit accumulation.\n\nSee Also\n--------\nGammaLoop's sample-evaluation contract in the interface guide and the\nmaintained events-and-observables example.\n\nExamples\n--------\nEvaluate two rows and explicitly accumulate their correlated observable contributions:\n\n```python\nfrom pathlib import Path\n\nimport numpy as np\nfrom gammaloop import GammaLoopAPI\n\nexample = Path(\"examples/api/python/epem_a_ddxg_xs_LO\")\napi = GammaLoopAPI(\n    state_folder=example / \"state\",\n    boot_commands_path=example / \"run.toml\",\n    clean_state=True,\n)\npoints = np.array([\n    [0.17, 0.31, 0.53, 0.23, 0.41, 0.67],\n    [0.11, 0.29, 0.47, 0.19, 0.37, 0.59],\n], dtype=float)\nresult = api.evaluate_samples(points, return_events=True)\nassert len(result.samples) == 2\nassert all(sample.event_groups for sample in result.samples)\naccumulator = api.observable_accumulator()\nfor sample in result.samples:\n    accumulator.add_sample(sample, sample.integrator_weight)\nhistograms = accumulator.snapshot()\nassert histograms[\"leading_jet_pt_hist\"].sample_count == 2\nassert len(histograms[\"leading_jet_pt_hist\"].bins) == 8\n```\n\nThe fixture exercises the API surface; its powered coupling selector is not a validated\nperturbative-order or normalization benchmark."
+                  "body": "Evaluate a batch of integration or momentum-space samples.\n\nParameters\n----------\npoints : numpy.ndarray[numpy.float64]\n    Two-dimensional array with one sample per row. Integration-space columns\n    must match the selected integrand; momentum-space columns are flattened\n    ``(px, py, pz)`` groups with one triplet per independent loop momentum.\n    Energy components and external momenta are not accepted.\nprocess_id : int, optional\n    Process containing the integrand. Supply this when selection is ambiguous.\nintegrand_name : str, optional\n    Integrand to evaluate. Supply this when selection is ambiguous.\nuse_arb_prec : bool, default=False\n    Force arbitrary-precision (Arb) internal evaluation instead of following\n    the configured stability ladder.\n    Returned numeric fields remain ``float64``.\nminimal_output : bool, default=False\n    Omit the optional evaluation metadata from every returned sample.\nreturn_events : bool, optional\n    Temporarily override event generation for this call. The integrand setting\n    is restored afterward.\nmomentum_space : bool, default=False\n    Interpret each row as consecutive spatial loop-momentum ``(px, py, pz)``\n    triplets instead of integration-space coordinates.\nintegrator_weights : numpy.ndarray[numpy.float64], optional\n    One weight per row. Defaults to 1.0 for every sample.\ndiscrete_dims : numpy.ndarray[numpy.unsignedinteger], optional\n    Two-dimensional array with one row of discrete coordinates per sample.\ngraph_names : Sequence[str | None], optional\n    Momentum-space graph selection for each sample.\norientations : Sequence[int | None], optional\n    Momentum-space orientation selection for each sample.\nreturn_observables : bool, default=False\n    Return one sparse observable_delta for all rows, including zero samples.\n    Raw events are omitted unless return_events=True is also supplied.\n\nReturns\n-------\nBatchEvaluationResult\n    One evaluation per input sample and optional numerical-stability diagnostics.\n\nRaises\n------\nException\n    If integrand selection is ambiguous or invalid, array or option lengths do\n    not match, dimensions are invalid, or warm-up/evaluation fails.\n\nNotes\n-----\nWith ``use_arb_prec=False``, evaluation follows the configured ``f64``,\n``f128``, and arbitrary-precision stability ladder. ``use_arb_prec=True``\nforces arbitrary-precision (Arb) internal evaluation. Python-visible numeric\nfields use the package's ``float64`` output contract. Evaluation may\nupdate numerical caches; observable statistics change only through explicit accumulation.\n\nSee Also\n--------\nGammaLoop's sample-evaluation contract in the interface guide and the\nmaintained events-and-observables example.\n\nExamples\n--------\nEvaluate two rows and explicitly accumulate their correlated observable contributions:\n\n```python\nfrom pathlib import Path\n\nimport numpy as np\nfrom gammaloop import GammaLoopAPI\n\nexample = Path(\"examples/api/python/epem_a_ddxg_xs_LO\")\napi = GammaLoopAPI(\n    state_folder=example / \"state\",\n    boot_commands_path=example / \"run.toml\",\n    clean_state=True,\n)\npoints = np.array([\n    [0.17, 0.31, 0.53, 0.23, 0.41, 0.67],\n    [0.11, 0.29, 0.47, 0.19, 0.37, 0.59],\n], dtype=float)\nresult = api.evaluate_samples(points, return_events=True)\nassert len(result.samples) == 2\nassert all(sample.event_groups for sample in result.samples)\naccumulator = api.observable_accumulator()\nfor sample in result.samples:\n    accumulator.add_sample(sample, sample.integrator_weight)\nhistograms = accumulator.snapshot()\nassert histograms[\"leading_jet_pt_hist\"].sample_count == 2\nassert len(histograms[\"leading_jet_pt_hist\"].bins) == 8\n```\n\nThe fixture exercises the API surface; its powered coupling selector is not a validated\nperturbative-order or normalization benchmark."
                 },
-                "signature": "def evaluate_samples(self, points: numpy.NDArray[numpy.float64], process_id: Optional[int] = None, integrand_name: Optional[str] = None, use_arb_prec: bool = False, minimal_output: bool = False, return_events: Optional[bool] = None, momentum_space: bool = False, integrator_weights: Optional[numpy.NDArray[numpy.float64]] = None, discrete_dims: numpy.NDArray[numpy.unsignedinteger] | None = None, graph_names: Optional[Sequence[Optional[str]]] = None, orientations: Optional[Sequence[Optional[int]]] = None) -> BatchEvaluationResult:",
+                "signature": "def evaluate_samples(self, points: numpy.NDArray[numpy.float64], process_id: Optional[int] = None, integrand_name: Optional[str] = None, use_arb_prec: bool = False, minimal_output: bool = False, return_events: Optional[bool] = None, momentum_space: bool = False, integrator_weights: Optional[numpy.NDArray[numpy.float64]] = None, discrete_dims: numpy.NDArray[numpy.unsignedinteger] | None = None, graph_names: Optional[Sequence[Optional[str]]] = None, orientations: Optional[Sequence[Optional[int]]] = None, return_observables: bool = False) -> BatchEvaluationResult:",
                 "default": null,
                 "members": [
                   {
@@ -1698,6 +1787,128 @@
                     "docs": {
                       "format": "python-docstring",
                       "body": "Momentum-space orientation selection for each sample."
+                    },
+                    "signature": "Optional[Sequence[Optional[int]]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "return_observables",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Return one sparse observable_delta for all rows, including zero samples. Raw events are omitted unless return_events=True is also supplied."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "evaluate_observables",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Evaluate samples and return only a sparse observable delta.\n\nParameters\n----------\npoints : numpy.ndarray[numpy.float64]\n    Two-dimensional input, with the same row layout as evaluate_samples.\n    For a single sample, pass a one-row array.\nprocess_id, integrand_name : optional\n    Select the integrand, as in evaluate_samples.\nuse_arb_prec : bool, default=False\n    Force Arb internal evaluation; observable statistics remain float64.\nmomentum_space : bool, default=False\n    Interpret rows as flattened spatial loop-momentum triplets.\nintegrator_weights, discrete_dims, graph_names, orientations : optional\n    Per-row sampling weights and selections, as in evaluate_samples.\n\nReturns\n-------\nObservableBatchDelta\n    Fully weighted sufficient statistics, ready for merge_delta or to_json.\n    Includes zero-weight and finite out-of-domain attempts in sample_count.\n\nRaises\n------\nException\n    On invalid inputs, evaluation failure, or invalid observable contributions.\n\nNotes\n-----\nNo full histogram bundle, sample-result list, or batch diagnostics are built.\nEvents needed for quantities and stability checks are transient: each sample\nis accumulated and released before evaluating the next. Integrand-owned\nobservable statistics and event-generation settings are not modified.\nUse evaluate_samples(return_observables=True) if numerical results are also needed.\n\nExamples\n--------\n```python\nbundle = api.observable_bundle()\ndelta = api.evaluate_observables(points)\nbundle.merge_delta(delta)\n```"
+                },
+                "signature": "def evaluate_observables(self, points: numpy.NDArray[numpy.float64], process_id: Optional[int] = None, integrand_name: Optional[str] = None, use_arb_prec: bool = False, momentum_space: bool = False, integrator_weights: Optional[numpy.NDArray[numpy.float64]] = None, discrete_dims: numpy.NDArray[numpy.unsignedinteger] | None = None, graph_names: Optional[Sequence[Optional[str]]] = None, orientations: Optional[Sequence[Optional[int]]] = None) -> ObservableBatchDelta:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "points",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Two-dimensional input, with the same row layout as evaluate_samples. For a single sample, pass a one-row array."
+                    },
+                    "signature": "numpy.NDArray[numpy.float64]",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "process_id",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Select the integrand, as in evaluate_samples."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "integrand_name",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Select the integrand, as in evaluate_samples."
+                    },
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "use_arb_prec",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Force Arb internal evaluation; observable statistics remain float64."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "momentum_space",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Interpret rows as flattened spatial loop-momentum triplets."
+                    },
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "integrator_weights",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Per-row sampling weights and selections, as in evaluate_samples."
+                    },
+                    "signature": "Optional[numpy.NDArray[numpy.float64]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "discrete_dims",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Per-row sampling weights and selections, as in evaluate_samples."
+                    },
+                    "signature": "numpy.NDArray[numpy.unsignedinteger] | None",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "graph_names",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Per-row sampling weights and selections, as in evaluate_samples."
+                    },
+                    "signature": "Optional[Sequence[Optional[str]]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "orientations",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Per-row sampling weights and selections, as in evaluate_samples."
                     },
                     "signature": "Optional[Sequence[Optional[int]]]",
                     "default": "None",
@@ -2303,7 +2514,7 @@
             "source": {
               "identifier": "gammaloop-python::GammaLoopAPI",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 381,
+              "line": 391,
               "column": 1
             }
           },
@@ -2320,7 +2531,7 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "Mutable continuous or discrete histogram accumulator with sample-level statistics.\n\nNotes\n-----\nEach fill call represents one independent sample. Repeated entries in a bin\nare summed before their squared contribution is recorded, matching the native\nobservable pipeline. Empty fills still increment the sample count.\n\nExamples\n--------\nMerge two pending, statistically independent samples before committing them:\n\n```python\nfrom gammaloop import HistogramAccumulator\n\nleft = HistogramAccumulator.continuous(\"energy\", 0.0, 4.0, 4)\nright = HistogramAccumulator.continuous(\"energy\", 0.0, 4.0, 4)\nleft.fill_continuous_sample([(0.5, 2.0)])\nright.fill_continuous_sample([(2.5, 3.0)])\nleft.merge_in_place(right)\nleft.update_results()\n\nsnapshot = left.snapshot()\nassert snapshot.sample_count == 2\nassert snapshot.bins[0].sum_weights == 2.0\nassert snapshot.bins[0].sum_weights_squared == 4.0\nassert snapshot.bins[0].sum_weights / snapshot.sample_count == 1.0\nassert snapshot.bins[2].sum_weights == 3.0\nassert snapshot.bins[2].sum_weights_squared == 9.0\nassert right.snapshot().sample_count == 0\nassert len(left.rebin(2).snapshot().bins) == 2\n```"
+              "body": "Mutable continuous or discrete histogram accumulator with sample-level statistics.\n\nNotes\n-----\nEach fill call represents one independent sample. Repeated entries in a bin\nare summed before their squared contribution is recorded, matching the native\nobservable pipeline. Empty fills still increment the sample count.\n\nExamples\n--------\nMerge two pending, statistically independent samples before committing them:\n\n```python\nfrom gammaloop import HistogramAccumulator\n\nleft = HistogramAccumulator.continuous(\"energy\", 0.0, 4.0, 4)\nright = HistogramAccumulator.continuous(\"energy\", 0.0, 4.0, 4)\nleft.fill_continuous_sample([(0.5, 2.0)])\nright.fill_continuous_sample([(2.5, 3.0)])\nleft.merge_in_place(right)\nleft.update_results()\n\nsnapshot = left.snapshot()\nassert snapshot.sample_count == 2\nassert snapshot.bins[0].sum_weights == 2.0\nassert snapshot.bins[0].sum_weights_squared == 4.0\nassert snapshot.bins[0].sum_weights / snapshot.sample_count == 1.0\nassert snapshot.bins[2].sum_weights == 3.0\nassert snapshot.bins[2].sum_weights_squared == 9.0\nassert right.snapshot().sample_count == 0\nassert len(left.rebin(4).bins) == 1\n```"
             },
             "summary": "Mutable continuous or discrete histogram accumulator with sample-level statistics.",
             "signature": "class HistogramAccumulator:",
@@ -2335,9 +2546,9 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create an evenly binned continuous histogram accumulator.\n\nParameters\n----------\ntitle : str\n    Human-readable title used by snapshots and exported output.\nx_min : float\n    Lower edge of the histogram range.\nx_max : float\n    Upper edge of the histogram range.\nn_bins : int\n    Number of equal-width in-range bins.\ntype_description : str, default=\"AL\"\n    HwU ``TYPE@`` metadata.\nphase : {\"real\", \"imag\"}, default=\"real\"\n    Component of each complex event weight to accumulate.\nvalue_transform : {\"identity\", \"log10\"}, default=\"identity\"\n    Transformation applied to coordinates before binning.\nlog_x_axis : bool, default=False\n    Request logarithmic horizontal-axis rendering.\nlog_y_axis : bool, default=True\n    Request logarithmic vertical-axis rendering."
+                  "body": "Create an evenly binned continuous histogram accumulator.\n\nParameters\n----------\ntitle : str\n    Human-readable title used by snapshots and exported output.\nx_min : float\n    Lower edge of the histogram range.\nx_max : float\n    Upper edge of the histogram range.\nn_bins : int\n    Number of equal-width in-range bins.\ntype_description : str, default=\"AL\"\n    HwU ``TYPE@`` metadata.\nphase : {\"real\", \"imag\"}, default=\"real\"\n    Component of each complex event weight to accumulate.\nvalue_transform : {\"identity\", \"log10\"}, default=\"identity\"\n    Transformation applied to coordinates before binning.\nlog_x_axis : bool, default=False\n    Request logarithmic horizontal-axis rendering.\nlog_y_axis : bool, default=True\n    Request logarithmic vertical-axis rendering.\ninclude_upper_edge : bool, default=False\n    Assign a coordinate equal to ``x_max`` to the last bin instead of the overflow.\n\nRaises\n------\nValueError\n    If bounds are nonfinite or unordered, the bin count is zero, or allocation fails."
                 },
-                "signature": "def continuous(title: str, x_min: float, x_max: float, n_bins: int, type_description: str = 'AL', phase: str = 'real', value_transform: str = 'identity', log_x_axis: bool = False, log_y_axis: bool = True) -> HistogramAccumulator:",
+                "signature": "def continuous(title: str, x_min: float, x_max: float, n_bins: int, type_description: str = 'AL', phase: str = 'real', value_transform: str = 'identity', log_x_axis: bool = False, log_y_axis: bool = True, include_upper_edge: bool = False) -> HistogramAccumulator:",
                 "default": null,
                 "members": [
                   {
@@ -2437,6 +2648,17 @@
                     },
                     "signature": "bool",
                     "default": "True",
+                    "members": []
+                  },
+                  {
+                    "name": "include_upper_edge",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Assign a coordinate equal to ``x_max`` to the last bin instead of the overflow."
+                    },
+                    "signature": "bool",
+                    "default": "False",
                     "members": []
                   }
                 ]
@@ -2557,7 +2779,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Move pending samples from another compatible accumulator into this one.\n\nParameters\n----------\nother : HistogramAccumulator\n    Compatible accumulator whose pending samples are consumed.\n\nRaises\n------\nValueError\n    If histogram definitions differ."
+                  "body": "Move all committed and pending samples from another compatible accumulator.\nThe source is cleared on success. This Python compatibility method retains\ndraining behavior; Rust's same-named method instead borrows its source.\n\nParameters\n----------\nother : HistogramAccumulator\n    Compatible accumulator whose entire sample population is consumed.\n\nRaises\n------\nValueError\n    If histogram definitions differ."
                 },
                 "signature": "def merge_in_place(self, other: HistogramAccumulator) -> None:",
                 "default": null,
@@ -2567,7 +2789,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Compatible accumulator whose pending samples are consumed."
+                      "body": "Compatible accumulator whose entire sample population is consumed."
                     },
                     "signature": "HistogramAccumulator",
                     "default": null,
@@ -2580,9 +2802,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Return a copy with each run of adjacent continuous bins combined.\n\nDiscrete histograms are copied unchanged.\n\nParameters\n----------\ncontiguous_bins : int\n    Positive number of old bins per new bin; it must divide the bin count."
+                  "body": "Return a copy with each run of adjacent continuous bins combined.\n\nReturns an analysis snapshot, not a resumable accumulator. Missing\ncovariance and discrete histograms are rejected.\n\nParameters\n----------\ncontiguous_bins : int\n    Positive number of old bins per new bin; it must divide the bin count."
                 },
-                "signature": "def rebin(self, contiguous_bins: int) -> HistogramAccumulator:",
+                "signature": "def rebin(self, contiguous_bins: int) -> HistogramSnapshot:",
                 "default": null,
                 "members": [
                   {
@@ -2603,7 +2825,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Multiply all accumulated weights by a constant in place.\n\nParameters\n----------\nfactor : float\n    Scale applied to weight sums; squared-weight sums use its square."
+                  "body": "Multiply all accumulated weights by a constant in place.\n\nParameters\n----------\nfactor : float\n    Scale applied to weight sums; squared-weight sums use its square.\n\nRaises\n------\nValueError\n    If the factor is nonfinite or scaled moments overflow. The accumulator is unchanged."
                 },
                 "signature": "def rescale(self, factor: float) -> None:",
                 "default": null,
@@ -2705,7 +2927,7 @@
             "source": {
               "identifier": "gammaloop-python::HistogramAccumulator",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1036,
+              "line": 1107,
               "column": 1
             }
           },
@@ -2814,7 +3036,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Number of fills produced by paired boundary-misbinning mitigation."
+                  "body": "Number of original entries participating in non-singleton mitigation clusters."
                 },
                 "signature": "def mitigated_fill_count(self) -> int:",
                 "default": null,
@@ -2848,7 +3070,7 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Compute the standard error of this bin's Monte Carlo mean.\n\nParameters\n----------\nsample_count : int\n    Number of statistically independent samples represented by the histogram.\n\nReturns\n-------\nfloat\n    Sample-mean standard error, or zero when it cannot be estimated reliably."
+                  "body": "Compute the standard error using validated centered sampling moments.\n\nParameters\n----------\nsample_count : int\n    Histogram sample count, or a larger count that explicitly includes additional\n    zero-contribution draws. Smaller counts cannot describe the stored population.\n\nReturns\n-------\nfloat\n    Sample-mean standard error, or zero when it cannot be estimated reliably."
                 },
                 "signature": "def error(self, sample_count: int) -> float:",
                 "default": null,
@@ -2858,7 +3080,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Number of statistically independent samples represented by the histogram."
+                      "body": "Histogram sample count, or a larger count that explicitly includes additional zero-contribution draws. Smaller counts cannot describe the stored population."
                     },
                     "signature": "int",
                     "default": null,
@@ -2870,7 +3092,7 @@
             "source": {
               "identifier": "gammaloop-python::HistogramBin",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1212,
+              "line": 1298,
               "column": 1
             }
           },
@@ -2887,9 +3109,9 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "Immutable, mergeable histogram snapshot containing raw per-bin statistics."
+              "body": "Immutable raw histogram, retaining covariance and provenance for further analysis.\nExample: histogram.rebinning_descriptor().uniform_factors()."
             },
-            "summary": "Immutable, mergeable histogram snapshot containing raw per-bin statistics.",
+            "summary": "Immutable raw histogram, retaining covariance and provenance for further analysis.",
             "signature": "class HistogramSnapshot:",
             "since": null,
             "keywords": [],
@@ -2902,7 +3124,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "``\"continuous\"`` or ``\"discrete\"``."
+                  "body": "Continuous or discrete coordinates."
                 },
                 "signature": "def kind(self) -> str:",
                 "default": null,
@@ -2924,7 +3146,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "HwU ``TYPE@`` description retained with the histogram."
+                  "body": "HwU TYPE description."
                 },
                 "signature": "def type_description(self) -> str:",
                 "default": null,
@@ -2935,7 +3157,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Complex-weight component accumulated: ``\"real\"`` or ``\"imag\"``."
+                  "body": "Accumulated complex-weight component."
                 },
                 "signature": "def phase(self) -> str:",
                 "default": null,
@@ -2946,7 +3168,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Coordinate transform: ``\"identity\"`` or ``\"log10\"``."
+                  "body": "Coordinate transformation applied before binning."
                 },
                 "signature": "def value_transform(self) -> str:",
                 "default": null,
@@ -2957,7 +3179,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Whether paired fills can mitigate bin-boundary instability."
+                  "body": "Whether this histogram supports group-local boundary mitigation."
                 },
                 "signature": "def supports_misbinning_mitigation(self) -> bool:",
                 "default": null,
@@ -2968,7 +3190,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Lower bound of a continuous histogram, otherwise ``None``."
+                  "body": "Lower continuous bound, absent for discrete bins."
                 },
                 "signature": "def x_min(self) -> Optional[float]:",
                 "default": null,
@@ -2979,9 +3201,20 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Upper bound of a continuous histogram, otherwise ``None``."
+                  "body": "Upper continuous bound, absent for discrete bins."
                 },
                 "signature": "def x_max(self) -> Optional[float]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "include_upper_edge",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Whether a coordinate equal to the upper bound belongs to the last bin."
+                },
+                "signature": "def include_upper_edge(self) -> bool:",
                 "default": null,
                 "members": []
               },
@@ -2990,7 +3223,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Number of statistically independent Monte Carlo samples represented."
+                  "body": "Independent Monte Carlo attempt count."
                 },
                 "signature": "def sample_count(self) -> int:",
                 "default": null,
@@ -3001,7 +3234,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Whether compatible renderers should use a logarithmic horizontal axis."
+                  "body": "Logarithmic horizontal display."
                 },
                 "signature": "def log_x_axis(self) -> bool:",
                 "default": null,
@@ -3012,7 +3245,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Whether compatible renderers should use a logarithmic vertical axis."
+                  "body": "Logarithmic vertical display."
                 },
                 "signature": "def log_y_axis(self) -> bool:",
                 "default": null,
@@ -3023,7 +3256,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Smallest discrete bin identifier, otherwise ``None``."
+                  "body": "Smallest discrete identifier, absent for continuous bins."
                 },
                 "signature": "def discrete_min_bin_id(self) -> Optional[int]:",
                 "default": null,
@@ -3034,7 +3267,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Discrete display ordering, otherwise ``None``."
+                  "body": "Discrete display ordering."
                 },
                 "signature": "def discrete_ordering(self) -> Optional[str]:",
                 "default": null,
@@ -3045,7 +3278,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Raw statistics for every in-range bin, in display order."
+                  "body": "In-range bin statistics in display order."
                 },
                 "signature": "def bins(self) -> list[HistogramBin]:",
                 "default": null,
@@ -3056,7 +3289,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Raw statistics for entries below a continuous histogram's range."
+                  "body": "Statistics below the histogram range."
                 },
                 "signature": "def underflow_bin(self) -> HistogramBin:",
                 "default": null,
@@ -3067,7 +3300,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Raw statistics for entries above a continuous histogram's range."
+                  "body": "Statistics above the histogram range."
                 },
                 "signature": "def overflow_bin(self) -> HistogramBin:",
                 "default": null,
@@ -3078,9 +3311,158 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Histogram-wide entry and mitigation counters."
+                  "body": "Entry and mitigation counters."
                 },
                 "signature": "def statistics(self) -> HistogramStats:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "rebinning_descriptor",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Describe supported merges without constructing new histogram statistics."
+                },
+                "signature": "def rebinning_descriptor(self) -> RebinningDescriptor:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "rebin",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a fresh histogram merging equal-size consecutive groups."
+                },
+                "signature": "def rebin(self, factor: int) -> HistogramSnapshot:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "factor",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "rebin_at",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a fresh histogram merging at current bin-boundary indices."
+                },
+                "signature": "def rebin_at(self, boundaries: Sequence[int]) -> HistogramSnapshot:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "boundaries",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "rebin_to_edges",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return a fresh histogram merging at existing physical edges."
+                },
+                "signature": "def rebin_to_edges(self, edges: Sequence[float]) -> HistogramSnapshot:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "edges",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[float]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "covariance",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Covariance of estimated means; missing statistics raise ValueError."
+                },
+                "signature": "def covariance(self, left: int, right: int) -> float:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "left",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "right",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "integral",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Integral (mean, standard error) over in-range bins. Insufficient samples yield None."
+                },
+                "signature": "def integral(self, start: int = 0, end: Optional[int] = None) -> tuple[Optional[float], Optional[float]]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "start",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "int",
+                    "default": "0",
+                    "members": []
+                  },
+                  {
+                    "name": "end",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "statistical_status_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Describe uncertainty availability and estimator provenance as JSON."
+                },
+                "signature": "def statistical_status_json(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Serialize complete raw statistics, including retained covariance."
+                },
+                "signature": "def to_json(self) -> str:",
                 "default": null,
                 "members": []
               }
@@ -3088,7 +3470,7 @@
             "source": {
               "identifier": "gammaloop-python::HistogramSnapshot",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1286,
+              "line": 1373,
               "column": 1
             }
           },
@@ -3138,13 +3520,13 @@
                 "members": []
               },
               {
-                "name": "mitigated_pair_count",
+                "name": "mitigated_cluster_count",
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Number of entry pairs processed by boundary-misbinning mitigation."
+                  "body": "Number of non-singleton clusters averaged across all complete event groups."
                 },
-                "signature": "def mitigated_pair_count(self) -> int:",
+                "signature": "def mitigated_cluster_count(self) -> int:",
                 "default": null,
                 "members": []
               }
@@ -3152,7 +3534,7 @@
             "source": {
               "identifier": "gammaloop-python::HistogramStats",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1377,
+              "line": 1502,
               "column": 1
             }
           },
@@ -3239,7 +3621,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegralEstimate",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1398,
+              "line": 1523,
               "column": 1
             }
           },
@@ -3292,7 +3674,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandActiveThresholdCut",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1418,
+              "line": 1543,
               "column": 1
             }
           },
@@ -3378,7 +3760,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandCut",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1434,
+              "line": 1559,
               "column": 1
             }
           },
@@ -3464,7 +3846,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandCutThreshold",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1465,
+              "line": 1590,
               "column": 1
             }
           },
@@ -3561,7 +3943,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandGraph",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1496,
+              "line": 1621,
               "column": 1
             }
           },
@@ -3691,7 +4073,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandGraphGroup",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1532,
+              "line": 1657,
               "column": 1
             }
           },
@@ -3854,7 +4236,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandInfo",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1583,
+              "line": 1708,
               "column": 1
             }
           },
@@ -3929,7 +4311,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandLoopMomentumBasis",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1649,
+              "line": 1774,
               "column": 1
             }
           },
@@ -3982,7 +4364,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandOrientation",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1675,
+              "line": 1800,
               "column": 1
             }
           },
@@ -4068,7 +4450,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrandThresholdEsurface",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1691,
+              "line": 1816,
               "column": 1
             }
           },
@@ -4131,7 +4513,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrationOutput",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1722,
+              "line": 1847,
               "column": 1
             }
           },
@@ -4195,7 +4577,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrationResult",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1735,
+              "line": 1860,
               "column": 1
             }
           },
@@ -4346,7 +4728,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrationStatisticsSnapshot",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1745,
+              "line": 1870,
               "column": 1
             }
           },
@@ -4441,7 +4823,7 @@
             "source": {
               "identifier": "gammaloop-python::IntegrationTableComponentResult",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1781,
+              "line": 1906,
               "column": 1
             }
           },
@@ -4552,7 +4934,7 @@
             "source": {
               "identifier": "gammaloop-python::LinearEnergyExpression",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1803,
+              "line": 1928,
               "column": 1
             }
           },
@@ -4615,7 +4997,7 @@
             "source": {
               "identifier": "gammaloop-python::MaxWeightInfoEntry",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1836,
+              "line": 1961,
               "column": 1
             }
           },
@@ -4665,6 +5047,105 @@
                     "kind": "parameter",
                     "docs": null,
                     "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "prepare_sample",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Prepare raw retained events without forming statistical moments. The coefficient\nis the complete outer weight. Elided event buffers cannot be replayed.\nExample: part = accumulator.prepare_sample(result, result.integrator_weight)."
+                },
+                "signature": "def prepare_sample(self, sample: EvaluationResult, coefficient: float) -> ObservableSample:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "sample",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "EvaluationResult",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "coefficient",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "float",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "combine_same_draw",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Assemble disjoint parts of one draw, each containing complete mitigation\ngroups. Weights and group-local mitigation have already been applied.\nExample: complete = accumulator.combine_same_draw([left, right])."
+                },
+                "signature": "def combine_same_draw(self, parts: Sequence[ObservableSample]) -> ObservableSample:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "parts",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[ObservableSample]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "accumulate_contribution",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Accumulate exactly one assembled draw. See combine_same_draw for usage."
+                },
+                "signature": "def accumulate_contribution(self, sample: ObservableSample) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "sample",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "ObservableSample",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "take_delta",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Drain only the pending sparse batch, leaving committed checkpoints untouched."
+                },
+                "signature": "def take_delta(self) -> ObservableBatchDelta:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "merge_delta",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Merge a compatible independent worker batch without reevaluating observables."
+                },
+                "signature": "def merge_delta(self, delta: ObservableBatchDelta) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "delta",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "ObservableBatchDelta",
                     "default": null,
                     "members": []
                   }
@@ -4725,7 +5206,434 @@
             "source": {
               "identifier": "gammaloop-python::ObservableAccumulator",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1850,
+              "line": 1975,
+              "column": 1
+            }
+          },
+          "ObservableBatchDelta": {
+            "id": "ObservableBatchDelta",
+            "name": "ObservableBatchDelta",
+            "title": "ObservableBatchDelta",
+            "kind": "python-class",
+            "supported": false,
+            "required_features": [
+              "python",
+              "abi3",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Sparse, independently mergeable observable statistics from an evaluation batch.\nUse ``bundle.merge_delta(result.observable_delta)`` exactly once per batch."
+            },
+            "summary": "Sparse, independently mergeable observable statistics from an evaluation batch.",
+            "signature": "class ObservableBatchDelta:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "sample_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Attempt count, including zero and selection-rejected samples."
+                },
+                "signature": "def sample_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "to_bytes",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Encode the same versioned binary format as FeynKit's ObservableBatchDelta.\nExample: payload = result.observable_delta.to_bytes()."
+                },
+                "signature": "def to_bytes(self) -> bytes:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_bytes",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Decode exactly one delta; unsupported, truncated, or trailing data raises ValueError.\nExample: delta = ObservableBatchDelta.from_bytes(payload)."
+                },
+                "signature": "def from_bytes(source: bytes) -> ObservableBatchDelta:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bytes",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Serialize the compact payload, not a full histogram snapshot."
+                },
+                "signature": "def to_json(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_json",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Deserialize a payload; definition and structural validation occur at merge."
+                },
+                "signature": "def from_json(source: str) -> ObservableBatchDelta:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "gammaloop-python::ObservableBatchDelta",
+              "file": "docs/api/python/gammaloop-python.pyi",
+              "line": 2037,
+              "column": 1
+            }
+          },
+          "ObservableBundle": {
+            "id": "ObservableBundle",
+            "name": "ObservableBundle",
+            "title": "ObservableBundle",
+            "kind": "python-class",
+            "supported": false,
+            "required_features": [
+              "python",
+              "abi3",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Receiving observable statistics instantiated with ``api.observable_bundle()``.\nWorkers return deltas; this object owns the full requested covariance storage.\n\nExamples\n--------\n```python\nbundle = api.observable_bundle()\nbatch = api.evaluate_samples(points, return_observables=True)\nbundle.merge_delta(batch.observable_delta)\nhistograms = bundle.snapshot()\n```"
+            },
+            "summary": "Receiving observable statistics instantiated with ``api.observable_bundle()``.",
+            "signature": "class ObservableBundle:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "from_definition_json",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Instantiate from an exported definition without loading a GammaLoop process."
+                },
+                "signature": "def from_definition_json(source: str) -> ObservableBundle:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "merge_delta",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Merge a compatible independent batch. Callers own retry deduplication."
+                },
+                "signature": "def merge_delta(self, delta: ObservableBatchDelta) -> None:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "delta",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "ObservableBatchDelta",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "snapshot",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return current histogram records without mutating the receiver."
+                },
+                "signature": "def snapshot(self) -> dict:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "snapshot_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Export raw snapshot statistics and the definition for standalone resumption."
+                },
+                "signature": "def snapshot_json(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "gammaloop-python::ObservableBundle",
+              "file": "docs/api/python/gammaloop-python.pyi",
+              "line": 2069,
+              "column": 1
+            }
+          },
+          "ObservableSample": {
+            "id": "ObservableSample",
+            "name": "ObservableSample",
+            "title": "ObservableSample",
+            "kind": "python-class",
+            "supported": false,
+            "required_features": [
+              "python",
+              "abi3",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Sparse contribution before moments are formed. Obtain it with\naccumulator.prepare_sample(result, coefficient), combine disjoint parts of\none draw, then call accumulator.accumulate_contribution(complete)."
+            },
+            "summary": "Sparse contribution before moments are formed.",
+            "signature": "class ObservableSample:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "to_bytes",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Serialize the contribution without forming second moments. See the class example."
+                },
+                "signature": "def to_bytes(self) -> bytes:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_bytes",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Decode the shared FeynKit/GammaLoop contribution format; validate its structure on use."
+                },
+                "signature": "def from_bytes(source: bytes) -> ObservableSample:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bytes",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "JSON counterpart of to_bytes, for inspection or text transport."
+                },
+                "signature": "def to_json(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "from_json",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Restore a JSON contribution; compatibility and structure are checked on use."
+                },
+                "signature": "def from_json(source: str) -> ObservableSample:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "source",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "gammaloop-python::ObservableSample",
+              "file": "docs/api/python/gammaloop-python.pyi",
+              "line": 2102,
+              "column": 1
+            }
+          },
+          "RebinningDescriptor": {
+            "id": "RebinningDescriptor",
+            "name": "RebinningDescriptor",
+            "title": "RebinningDescriptor",
+            "kind": "python-class",
+            "supported": false,
+            "required_features": [
+              "python",
+              "abi3",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Compact merge capabilities of the current histogram, independent of sample values.\nExample: options = histogram.rebinning_descriptor(); options.uniform_factors()."
+            },
+            "summary": "Compact merge capabilities of the current histogram, independent of sample values.",
+            "signature": "class RebinningDescriptor:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "bin_count",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Number of current in-range bins. See the class example."
+                },
+                "signature": "def bin_count(self) -> int:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "supported",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Whether this histogram kind supports contiguous rebinning."
+                },
+                "signature": "def supported(self) -> bool:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "contiguous_end_limits",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "For each start, every exclusive end up to this limit is supported."
+                },
+                "signature": "def contiguous_end_limits(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "aggregate_ranges",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Additional supported (start, exclusive end) ranges, sorted and unique."
+                },
+                "signature": "def aggregate_ranges(self) -> list[tuple[int, int]]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "uniform_factors",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Supported equal-size merge factors, in ascending order."
+                },
+                "signature": "def uniform_factors(self) -> list[int]:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "allows",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Test a full partition without constructing statistics or raising for unsupported merges."
+                },
+                "signature": "def allows(self, boundaries: Sequence[int]) -> bool:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "boundaries",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "rejection_reason",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Explain an unsupported partition; None means structurally supported."
+                },
+                "signature": "def rejection_reason(self, boundaries: Sequence[int]) -> Optional[str]:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "boundaries",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Sequence[int]",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "to_json",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Serialize canonical index-based coverage, not histogram moments."
+                },
+                "signature": "def to_json(self) -> str:",
+                "default": null,
+                "members": []
+              }
+            ],
+            "source": {
+              "identifier": "gammaloop-python::RebinningDescriptor",
+              "file": "docs/api/python/gammaloop-python.pyi",
+              "line": 2128,
               "column": 1
             }
           },
@@ -4791,7 +5699,7 @@
             "source": {
               "identifier": "gammaloop-python::Residue",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1888,
+              "line": 2171,
               "column": 1
             }
           },
@@ -4901,7 +5809,7 @@
             "source": {
               "identifier": "gammaloop-python::ResidueMap",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1905,
+              "line": 2188,
               "column": 1
             }
           },
@@ -5001,7 +5909,7 @@
             "source": {
               "identifier": "gammaloop-python::ResidueMapKey",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1946,
+              "line": 2229,
               "column": 1
             }
           },
@@ -5139,7 +6047,7 @@
             "source": {
               "identifier": "gammaloop-python::ResidueVariant",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 1974,
+              "line": 2257,
               "column": 1
             }
           },
@@ -5360,7 +6268,7 @@
             "source": {
               "identifier": "gammaloop-python::SettingsValue",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2027,
+              "line": 2310,
               "column": 1
             }
           },
@@ -5474,7 +6382,7 @@
             "source": {
               "identifier": "gammaloop-python::SlotIntegrationResult",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2119,
+              "line": 2402,
               "column": 1
             }
           },
@@ -5579,7 +6487,198 @@
             "source": {
               "identifier": "gammaloop-python::StabilityResult",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2148,
+              "line": 2431,
+              "column": 1
+            }
+          },
+          "StateMetadataReader": {
+            "id": "StateMetadataReader",
+            "name": "StateMetadataReader",
+            "title": "StateMetadataReader",
+            "kind": "python-class",
+            "supported": false,
+            "required_features": [
+              "python",
+              "abi3",
+              "python-stubs"
+            ],
+            "docs": {
+              "format": "python-docstring",
+              "body": "Read saved-state metadata without constructing GammaLoopAPI or loading evaluators.\n\nExample: reader = StateMetadataReader(\"state\"); description = reader.describe_integrand().\nMetadata failures raise ValueError(code, message); codes include missing,\nincomplete_save, revision_mismatch, requires_preparation, and invalid_selection."
+            },
+            "summary": "Read saved-state metadata without constructing GammaLoopAPI or loading evaluators.",
+            "signature": "class StateMetadataReader:",
+            "since": null,
+            "keywords": [],
+            "params": [],
+            "returns": null,
+            "examples": [],
+            "members": [
+              {
+                "name": "revision",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Portable identity of the saved metadata and recorded artifact contents."
+                },
+                "signature": "def revision(self) -> str:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "metadata",
+                "kind": "getter",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Detached catalogue, model references, artifact inventory, and saved definitions."
+                },
+                "signature": "def metadata(self) -> Any:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "__new__",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Open a committed metadata revision, without repairing or upgrading the state.\nExample: reader = StateMetadataReader(\"state\", expected_revision=revision)."
+                },
+                "signature": "def __new__(cls, state_folder: str | os.PathLike | pathlib.Path, expected_revision: Optional[str] = None) -> StateMetadataReader:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "state_folder",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "str | os.PathLike | pathlib.Path",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "expected_revision",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "describe_integrand",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Resolve selection and supported runtime overrides using data only.\n`graph_groups` indexes the catalogue after sampling.graph_names filtering.\n`overrides_json` is a runtime-settings object; arrays replace, objects merge.\nArbitrary preprocessing commands explicitly require full preparation.\nExample: reader.describe_integrand(process_id=0, overrides_json='{\"sampling\":{\"graphs\":\"monte_carlo\"}}')."
+                },
+                "signature": "def describe_integrand(self, *, process_id: Optional[int] = None, process_name: Optional[str] = None, integrand_name: Optional[str] = None, graph_groups: Optional[Sequence[int]] = None, momentum_space: bool = False, overrides_json: str = '{}', preprocessing_commands: Optional[Sequence[str]] = None) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "process_id",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "process_name",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "integrand_name",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[str]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "graph_groups",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Sequence[int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "momentum_space",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "bool",
+                    "default": "False",
+                    "members": []
+                  },
+                  {
+                    "name": "overrides_json",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "str",
+                    "default": "'{}'",
+                    "members": []
+                  },
+                  {
+                    "name": "preprocessing_commands",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "Optional[Sequence[str]]",
+                    "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "ensure_current",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Check for a managed revision change without hashing large artifacts.\nExample: reader.ensure_current()."
+                },
+                "signature": "def ensure_current(self) -> None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "verify_integrity",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Explicitly hash saved artifacts to detect unmanaged edits or incomplete copies.\nExample: reader.verify_integrity()."
+                },
+                "signature": "def verify_integrity(self) -> None:",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "read_json_artifact",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Read and verify one referenced JSON artifact, without constructing a Model.\nExample: model = reader.read_json_artifact(reader.metadata[\"model\"][\"definition\"])."
+                },
+                "signature": "def read_json_artifact(self, path: str) -> Any:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "path",
+                    "kind": "parameter",
+                    "docs": null,
+                    "signature": "str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              }
+            ],
+            "source": {
+              "identifier": "gammaloop-python::StateMetadataReader",
+              "file": "docs/api/python/gammaloop-python.pyi",
+              "line": 2469,
               "column": 1
             }
           },
@@ -5637,7 +6736,7 @@
             "source": {
               "identifier": "gammaloop-python::ThermalDistributionFactor",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2186,
+              "line": 2517,
               "column": 1
             }
           },
@@ -5684,7 +6783,7 @@
             "source": {
               "identifier": "gammaloop-python::ThermalNumerator",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2201,
+              "line": 2532,
               "column": 1
             }
           },
@@ -5739,7 +6838,7 @@
             "source": {
               "identifier": "gammaloop-python::ThermalWeight",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2211,
+              "line": 2542,
               "column": 1
             }
           },
@@ -5818,7 +6917,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermAssociationMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2223,
+              "line": 2554,
               "column": 1
             }
           },
@@ -5897,7 +6996,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermComponentMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2241,
+              "line": 2572,
               "column": 1
             }
           },
@@ -5976,7 +7075,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermComponentOccurrence",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2259,
+              "line": 2590,
               "column": 1
             }
           },
@@ -6063,7 +7162,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermComponentWeight",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2277,
+              "line": 2608,
               "column": 1
             }
           },
@@ -6158,7 +7257,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermDirective",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2297,
+              "line": 2628,
               "column": 1
             }
           },
@@ -6229,7 +7328,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermEvaluatorMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2319,
+              "line": 2650,
               "column": 1
             }
           },
@@ -6276,7 +7375,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermEventInfo",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2335,
+              "line": 2666,
               "column": 1
             }
           },
@@ -6339,7 +7438,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermMetadataRegistry",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2345,
+              "line": 2676,
               "column": 1
             }
           },
@@ -6402,7 +7501,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermMultiplierMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2359,
+              "line": 2690,
               "column": 1
             }
           },
@@ -6553,7 +7652,7 @@
             "source": {
               "identifier": "gammaloop-python::ThresholdCountertermVariantMetadata",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2373,
+              "line": 2704,
               "column": 1
             }
           },
@@ -6650,7 +7749,7 @@
             "source": {
               "identifier": "gammaloop-python::LogLevel",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2409,
+              "line": 2740,
               "column": 1
             }
           },
@@ -6680,7 +7779,7 @@
             "source": {
               "identifier": "gammaloop-python::atom_to_canonical_string",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2435,
+              "line": 2766,
               "column": 1
             }
           },
@@ -6710,7 +7809,7 @@
             "source": {
               "identifier": "gammaloop-python::contract",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2463,
+              "line": 2794,
               "column": 1
             }
           },
@@ -6740,7 +7839,7 @@
             "source": {
               "identifier": "gammaloop-python::evaluate_graph_overall_factor",
               "file": "docs/api/python/gammaloop-python.pyi",
-              "line": 2491,
+              "line": 2822,
               "column": 1
             }
           }

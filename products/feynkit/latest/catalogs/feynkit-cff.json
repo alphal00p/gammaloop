@@ -27,7 +27,7 @@
     "source": {
       "identifier": "alphal00p_docs_catalogs::annotated_scopes::feynkit-cff",
       "file": "crates/alphal00p-docs-catalogs/src/lib.rs",
-      "line": 148,
+      "line": 157,
       "column": 5
     },
     "items": {},

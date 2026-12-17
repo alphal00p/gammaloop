@@ -276,7 +276,7 @@
             "source": {
               "identifier": "gammalooprs::integrands::HasIntegrand",
               "file": "crates/gammalooprs/src/integrands/mod.rs",
-              "line": 24,
+              "line": 28,
               "column": 1
             }
           },
@@ -329,7 +329,7 @@
             "source": {
               "identifier": "gammalooprs::integrands::Integrand",
               "file": "crates/gammalooprs/src/integrands/mod.rs",
-              "line": 64,
+              "line": 68,
               "column": 1
             }
           },
@@ -615,7 +615,7 @@
             "source": {
               "identifier": "gammalooprs::integrands::evaluation::SingleSampleEvaluationResult",
               "file": "crates/gammalooprs/src/integrands/evaluation.rs",
-              "line": 579,
+              "line": 578,
               "column": 1
             }
           },
@@ -670,7 +670,7 @@
             "source": {
               "identifier": "gammalooprs::integrands::evaluation::BatchSampleEvaluationResult",
               "file": "crates/gammalooprs/src/integrands/evaluation.rs",
-              "line": 801,
+              "line": 877,
               "column": 1
             }
           },
@@ -714,7 +714,7 @@
             "source": {
               "identifier": "gammalooprs::integrands::evaluation::PreciseSingleSampleEvaluationResult",
               "file": "crates/gammalooprs/src/integrands/evaluation.rs",
-              "line": 815,
+              "line": 891,
               "column": 1
             }
           },
@@ -758,7 +758,7 @@
             "source": {
               "identifier": "gammalooprs::integrands::evaluation::PreciseBatchSampleEvaluationResult",
               "file": "crates/gammalooprs/src/integrands/evaluation.rs",
-              "line": 821,
+              "line": 897,
               "column": 1
             }
           },
@@ -771,7 +771,7 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "Stores raw per-bin statistics, underflow, overflow, and metadata in a serializable snapshot."
+              "body": "Owned analysis/transport snapshot, including covariance availability.\nSee [`HistogramAccumulatorState::snapshot`] for an example."
             },
             "summary": "Stores raw per-bin statistics, underflow, overflow, and metadata in a serializable snapshot.",
             "signature": "pub struct HistogramSnapshot {}",
@@ -847,7 +847,7 @@
                 "kind": "field",
                 "docs": {
                   "format": "rust-markdown",
-                  "body": "Whether the observable supports paired fills that mitigate boundary misbinning."
+                  "body": "Whether the observable supports group-local misbinning mitigation."
                 },
                 "signature": "bool",
                 "default": null,
@@ -872,6 +872,17 @@
                   "body": "Upper bound of a continuous histogram, or `None` for a discrete histogram."
                 },
                 "signature": "Option < f64 >",
+                "default": null,
+                "members": []
+              },
+              {
+                "name": "include_upper_edge",
+                "kind": "field",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Whether a coordinate equal to `x_max` was assigned to the last bin; always\n`false` for a discrete histogram."
+                },
+                "signature": "bool",
                 "default": null,
                 "members": []
               },
@@ -977,8 +988,8 @@
             ],
             "source": {
               "identifier": "gammalooprs::observables::HistogramSnapshot",
-              "file": "crates/gammalooprs/src/observables/mod.rs",
-              "line": 2004,
+              "file": "crates/feynkit-observables/src/statistics.rs",
+              "line": 299,
               "column": 1
             }
           },
@@ -991,9 +1002,9 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "Combines compatible raw-stat snapshots without losing reconstructible accumulator state."
+              "body": "Pool independent draw populations without modifying either source.\nSee [`Self::merge_in_place`].\n\n# Errors\nRejects incompatible layouts, invalid moments and overflow."
             },
-            "summary": "Combines compatible raw-stat snapshots without losing reconstructible accumulator state.",
+            "summary": "Pools compatible raw statistics from independent draws of the same population.",
             "signature": "fn merge(& self, other : & HistogramSnapshot) -> Result < Self >",
             "since": null,
             "keywords": [],
@@ -1021,14 +1032,14 @@
               {
                 "title": "Supported usage",
                 "language": "rust",
-                "code": "let left = gammalooprs::observables::HistogramAccumulatorState::default().snapshot(); let right = gammalooprs::observables::HistogramAccumulatorState::default().snapshot(); let merged = left.merge(&right)?;"
+                "code": "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState}; let left = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?.snapshot(); let right = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?.snapshot(); let merged = left.merge(&right)?;"
               }
             ],
             "members": [],
             "source": {
               "identifier": "gammalooprs::observables::HistogramSnapshot::merge",
-              "file": "crates/gammalooprs/src/observables/mod.rs",
-              "line": 2100,
+              "file": "crates/feynkit-observables/src/statistics.rs",
+              "line": 582,
               "column": 1
             }
           },
@@ -1041,9 +1052,9 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "Combines contiguous continuous bins while preserving raw statistics and rejecting invalid factors."
+              "body": "Return a fresh histogram by merging equal-sized consecutive groups.\nThe source is unchanged; errors include all required cross moments.\nSee [`Self::statistical_status`] for an example.\n\n# Errors\nRejects discrete histograms, zero/non-dividing factors and missing covariance."
             },
-            "summary": "Combines contiguous continuous bins while preserving raw statistics and rejecting invalid factors.",
+            "summary": "Combines contiguous bins when recorded covariance covers the required moments.",
             "signature": "fn rebin(& self, contiguous_bins : usize) -> Result < Self >",
             "since": null,
             "keywords": [],
@@ -1071,14 +1082,14 @@
               {
                 "title": "Supported usage",
                 "language": "rust",
-                "code": "let accumulator = gammalooprs::observables::HistogramAccumulatorState::continuous(\"energy\".into(), \"weighted events\".into(), gammalooprs::observables::ObservablePhase::Real, gammalooprs::observables::ObservableValueTransform::Identity, 0.0, 4.0, false, false, 4); let coarser = accumulator.snapshot().rebin(2)?; assert_eq!(coarser.bins.len(), 2);"
+                "code": "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState, CovarianceMode}; let mut accumulator = HistogramAccumulatorState::continuous(ContinuousHistogramConfig { title: \"energy\".into(), type_description: \"weighted events\".into(), x_max: 4.0, n_bins: 4, ..ContinuousHistogramConfig::default() })?; accumulator.configure_statistics(CovarianceMode::Full)?; let coarser = accumulator.snapshot().rebin(2)?; assert_eq!(coarser.bins.len(), 2);"
               }
             ],
             "members": [],
             "source": {
               "identifier": "gammalooprs::observables::HistogramSnapshot::rebin",
-              "file": "crates/gammalooprs/src/observables/mod.rs",
-              "line": 2255,
+              "file": "crates/feynkit-observables/src/rebinning.rs",
+              "line": 284,
               "column": 1
             }
           },
@@ -1091,7 +1102,7 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "Accumulates statistically independent samples before producing mergeable histogram snapshots."
+              "body": "Validated mutable histogram state. Geometry can only change through checked APIs.\nSee [`ContinuousHistogramConfig`] for construction and [`Self::snapshot`] for export."
             },
             "summary": "Accumulates statistically independent samples before producing mergeable histogram snapshots.",
             "signature": "pub struct HistogramAccumulatorState {}",
@@ -1103,213 +1114,14 @@
               {
                 "title": "Supported usage",
                 "language": "rust",
-                "code": "let accumulator = gammalooprs::observables::HistogramAccumulatorState::default();"
+                "code": "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState}; let accumulator = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?;"
               }
             ],
-            "members": [
-              {
-                "name": "kind",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Determines whether bins represent continuous ranges or discrete identifiers."
-                },
-                "signature": "HistogramSnapshotKind",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "title",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Human-readable histogram title used by snapshots and exported output."
-                },
-                "signature": "String",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "type_description",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "HwU `TYPE@` description retained in generated snapshots."
-                },
-                "signature": "String",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "phase",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Real or imaginary component of the complex event weight accumulated in this histogram."
-                },
-                "signature": "ObservablePhase",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "value_transform",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Transformation applied to observable coordinates before continuous binning."
-                },
-                "signature": "ObservableValueTransform",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "supports_misbinning_mitigation",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Whether the observable supports paired fills that mitigate boundary misbinning."
-                },
-                "signature": "bool",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "x_min",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Lower continuous bound, or the smallest discrete bin identifier as an `f64`."
-                },
-                "signature": "f64",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "x_max",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Upper continuous bound, or one past the largest discrete bin identifier as an `f64`."
-                },
-                "signature": "f64",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "sample_count",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Number of committed statistically independent Monte Carlo samples."
-                },
-                "signature": "usize",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "log_x_axis",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Whether compatible renderers should display the horizontal axis logarithmically."
-                },
-                "signature": "bool",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "log_y_axis",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Whether compatible renderers should display the vertical axis logarithmically."
-                },
-                "signature": "bool",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "discrete_min_bin_id",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Smallest discrete bin identifier, or `None` for a continuous histogram."
-                },
-                "signature": "Option < isize >",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "discrete_ordering",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Display ordering for discrete bins, or `None` for a continuous histogram."
-                },
-                "signature": "Option < DiscreteBinOrdering >",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "bin_labels",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Optional labels indexed by bin offset, primarily used by discrete histograms."
-                },
-                "signature": "Vec < Option < String > >",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "bins",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Per-bin raw-stat accumulators in continuous or ascending discrete-bin order."
-                },
-                "signature": "Vec < ObservableBinAccumulator >",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "underflow_bin",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Raw-stat accumulator for entries below the configured histogram range."
-                },
-                "signature": "ObservableBinAccumulator",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "overflow_bin",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Raw-stat accumulator for entries above the configured histogram range."
-                },
-                "signature": "ObservableBinAccumulator",
-                "default": null,
-                "members": []
-              },
-              {
-                "name": "statistics",
-                "kind": "field",
-                "docs": {
-                  "format": "rust-markdown",
-                  "body": "Histogram-wide entry, non-finite-value, and mitigation counters."
-                },
-                "signature": "ObservableHistogramStatistics",
-                "default": null,
-                "members": []
-              }
-            ],
+            "members": [],
             "source": {
               "identifier": "gammalooprs::observables::HistogramAccumulatorState",
-              "file": "crates/gammalooprs/src/observables/mod.rs",
-              "line": 2315,
+              "file": "crates/feynkit-observables/src/statistics.rs",
+              "line": 849,
               "column": 1
             }
           },
@@ -1322,7 +1134,7 @@
             "required_features": [],
             "docs": {
               "format": "rust-markdown",
-              "body": "Captures the accumulator's current raw statistics in a serializable histogram snapshot."
+              "body": "Materialize committed and pending statistics without draining either.\nScalar centered moments include all implicit zero draws in the population;\ncross-bin centered moments retain their jointly observed draw counts.\n\n```\nuse feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState};\nlet mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?;\nhistogram.fill_continuous_sample(&[(0.5, 2.0)])?;\nhistogram.fill_continuous_sample(&[])?;\nlet snapshot = histogram.snapshot();\nassert_eq!(snapshot.bins[0].average(snapshot.sample_count), 1.0);\nassert_eq!(snapshot.variance(0)?, 1.0);\n# Ok::<(), Box<dyn std::error::Error>>(())\n```"
             },
             "summary": "Captures the accumulator's current raw statistics in a serializable histogram snapshot.",
             "signature": "fn snapshot(& self) -> HistogramSnapshot",
@@ -1343,16 +1155,21 @@
             },
             "examples": [
               {
+                "title": "Example 1",
+                "language": "rust",
+                "code": "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState};\nlet mut histogram = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?;\nhistogram.fill_continuous_sample(&[(0.5, 2.0)])?;\nhistogram.fill_continuous_sample(&[])?;\nlet snapshot = histogram.snapshot();\nassert_eq!(snapshot.bins[0].average(snapshot.sample_count), 1.0);\nassert_eq!(snapshot.variance(0)?, 1.0);\n# Ok::<(), Box<dyn std::error::Error>>(())"
+              },
+              {
                 "title": "Supported usage",
                 "language": "rust",
-                "code": "let accumulator = gammalooprs::observables::HistogramAccumulatorState::default(); let snapshot = accumulator.snapshot();"
+                "code": "use feynkit_observables::{ContinuousHistogramConfig, HistogramAccumulatorState}; let accumulator = HistogramAccumulatorState::continuous(ContinuousHistogramConfig::default())?; let snapshot = accumulator.snapshot();"
               }
             ],
             "members": [],
             "source": {
               "identifier": "gammalooprs::observables::HistogramAccumulatorState::snapshot",
-              "file": "crates/gammalooprs/src/observables/mod.rs",
-              "line": 2553,
+              "file": "crates/feynkit-observables/src/statistics.rs",
+              "line": 1421,
               "column": 1
             }
           },
