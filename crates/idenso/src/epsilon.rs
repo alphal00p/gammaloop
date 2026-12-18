@@ -500,8 +500,9 @@ impl EpsilonSimplifierPass {
             return None;
         }
         // Only abstract index labels are summed over the space. Concrete
-        // component markers (`cind`/`find`) and compact vectors are fixed
-        // arguments and stay in the determinant.
+        // component markers (`cind`/`find`), occurrence-local open ports
+        // (including scoped forms), and compact vectors stay in the
+        // determinant.
         let mut matcher = SlotMatcher::default();
         let mut abstract_index = |argument: &Atom| {
             matches!(
@@ -511,6 +512,7 @@ impl EpsilonSimplifierPass {
             .then(|| Slot::<LibraryRep, AbstractIndex>::try_from(argument.as_view()).ok())
             .flatten()
             .map(|slot| slot.aind)
+            .filter(|&index| !Self::is_open_index(index))
         };
         let left_indices: Vec<Option<AbstractIndex>> =
             left.iter().map(&mut abstract_index).collect();
@@ -523,23 +525,21 @@ impl EpsilonSimplifierPass {
             let Some(index) = *index else {
                 continue;
             };
-            let right_matches: Vec<usize> = right_indices
+            let mut right_matches = right_indices
                 .iter()
                 .enumerate()
-                .filter_map(|(j, other)| (*other == Some(index)).then_some(j))
-                .collect();
-            if right_matches.is_empty() {
+                .filter_map(|(j, other)| (*other == Some(index)).then_some(j));
+            let Some(j) = right_matches.next() else {
                 continue;
-            }
+            };
             // A shared slot must be a dummy of exactly this pair.
             let left_count = left_indices
                 .iter()
                 .filter(|other| **other == Some(index))
                 .count();
-            if left_count != 1 || right_matches.len() != 1 {
+            if left_count != 1 || right_matches.next().is_some() {
                 return None;
             }
-            let j = right_matches[0];
             let left_view = left[i].as_view();
             let right_view = right[j].as_view();
             if others.iter().any(|other| {
@@ -588,9 +588,19 @@ impl EpsilonSimplifierPass {
         if left_rest_pos.is_empty() {
             return Some(factor);
         }
-        let left_rest: Vec<Atom> = left_rest_pos.iter().map(|&i| left[i].clone()).collect();
-        let right_rest: Vec<Atom> = right_rest_pos.iter().map(|&j| right[j].clone()).collect();
-        Some(factor * Self::metric_determinant(&left_rest, &right_rest))
+        Some(
+            factor
+                * Self::determinant(left_rest_pos.len(), |i, j| {
+                    ETS.metric_literal(&left[left_rest_pos[i]], &right[right_rest_pos[j]])
+                }),
+        )
+    }
+
+    fn is_open_index(mut label: AbstractIndex) -> bool {
+        while let AbstractIndex::Scoped(scope) = label {
+            label = scope.index();
+        }
+        matches!(label, AbstractIndex::Open { .. })
     }
 
     /// Sign of the permutation `order`, as `(-1)^inversions`.
@@ -1578,6 +1588,20 @@ mod test {
         let left = with("mink(4,cind(0))", &rest);
         let right = with("mink(4,cind(0))", &other);
         assert!(EpsilonSimplifierPass::reduced_pair(&left, &right, &rep4, &[]).is_none());
+
+        // Occurrence-local open ports (bare and scoped) are not summed dummies.
+        let open_index = super::AbstractIndex::Open { owner: 0, axis: 0 };
+        let open_bare = rep4.slot::<super::AbstractIndex, _>(open_index).into_atom();
+        let open_scoped = rep4
+            .slot::<super::AbstractIndex, _>(open_index.scoped(symbol!("eps_open_scope::copy")))
+            .into_atom();
+        for open in [open_bare, open_scoped] {
+            let mut left = vec![open.clone()];
+            left.extend(parse_slots(&rest));
+            let mut right = vec![open];
+            right.extend(parse_slots(&other));
+            assert!(EpsilonSimplifierPass::reduced_pair(&left, &right, &rep4, &[]).is_none());
+        }
 
         // Compact vectors shared by both epsilons are not summed.
         let left = with("p(mink(4))", &rest);

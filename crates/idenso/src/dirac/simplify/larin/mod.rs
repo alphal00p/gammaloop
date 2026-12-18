@@ -19,6 +19,15 @@ use spenso::{symbolica_init_lazy_static, tensor_symbol};
 use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomView, Symbol};
 
+/// Lorentz-dimension contribution of a non-chiral spectator factor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpectatorDimension {
+    /// Dimension-neutral identity matrix (`g(in, out)`).
+    Neutral,
+    /// Matrix carrying a unique Lorentz dimension.
+    Dimension(Dimension),
+}
+
 struct LarinInsertion<'a> {
     position: usize,
     projector_sign: Option<i64>,
@@ -177,30 +186,30 @@ impl Larin {
 
     /// Extract the unique Lorentz dimension of a non-chiral spectator factor
     /// (including weighted sums of slashes) without distributing it.
-    /// Returns `Ok(None)` for a dimension-neutral identity metric `g(in, out)`
-    /// or `Ok(Some(dim))` for a uniform-dimension gamma/sum of gammas.
-    fn spectator_dimension(factor: AtomView<'_>) -> Option<Option<Dimension>> {
+    fn spectator_dimension(factor: AtomView<'_>) -> Option<SpectatorDimension> {
         if let AtomView::Fun(fun) = factor
             && fun.get_symbol() == ETS.metric
             && fun.get_nargs() == 2
             && simplify::has_forward_chain_endpoints(fun.get(0), fun.get(1))
         {
-            return Some(None);
+            return Some(SpectatorDimension::Neutral);
         }
         if let DiracFactor::Gamma { dimension, .. } = DiracFactor::parse(factor) {
-            return Some(Some(Dimension::try_from(dimension?).ok()?));
+            return Some(SpectatorDimension::Dimension(
+                Dimension::try_from(dimension?).ok()?,
+            ));
         }
         match factor {
             AtomView::Add(sum) => {
                 let mut dim = None;
                 for term in sum.iter() {
-                    if let Some(next) = Self::spectator_dimension(term)?
+                    if let SpectatorDimension::Dimension(next) = Self::spectator_dimension(term)?
                         && !Self::merge_dimension(&mut dim, next)
                     {
                         return None;
                     }
                 }
-                Some(dim)
+                Some(dim.map_or(SpectatorDimension::Neutral, SpectatorDimension::Dimension))
             }
             AtomView::Mul(product) => {
                 let mut matrices = product
@@ -321,7 +330,7 @@ impl Larin {
                 }
                 _ => {
                     let next = Self::spectator_dimension(factor)?;
-                    if let Some(next) = next
+                    if let SpectatorDimension::Dimension(next) = next
                         && !Self::merge_dimension(&mut dimension, next)
                     {
                         return None;

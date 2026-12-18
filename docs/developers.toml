@@ -1802,9 +1802,10 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # documented in idenso-architecture.typ.
 # Reviewed 2026-12-18: simplify_trace_node threads DiracWord through intermediate trace
 # helpers so non-cyclic ordered traces preserve their reading cut, handles 4D Gamma0 in
-# single-gamma5 traces, zeroes short single-gamma5 D-dim NDR words, and wraps cyclic
-# chiral pairs before projector expansion; architectural contracts are unchanged.
-digest = "b3421d4c975f6b691382ac0d7e289535a3d418d1"
+# single-gamma5 traces, zeroes short single-gamma5 D-dim NDR words, wraps cyclic
+# chiral pairs before projector expansion, and preserves residual ordered wrappers;
+# architectural contracts are unchanged.
+digest = "462beaa1ed2348b94a154d25b8183dbfca08556c"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"

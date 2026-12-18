@@ -14,7 +14,7 @@ use spenso::{
     rep_,
     shadowing::{self, IntoAtom, TensorCollectFilter},
     structure::{
-        abstract_index::AbstractIndex,
+        abstract_index::{AIND_SYMBOLS, AbstractIndex},
         dimension::Dimension,
         partial::{PartialIndex, PartialStructure, PartialStructureExt},
         representation::{LibraryRep, Minkowski, RepName},
@@ -2869,7 +2869,7 @@ impl DiracSimplifier<'_> {
                 .unwrap_or(four.as_view());
             let temporal = function!(
                 ETS.delta,
-                function!(spenso::structure::abstract_index::AIND_SYMBOLS.cind, 0),
+                function!(AIND_SYMBOLS.cind, 0),
                 function!(*MINKOWSKI_SYMBOL, physical)
             );
             let indices = factors
@@ -2899,14 +2899,18 @@ impl DiracSimplifier<'_> {
             return Some(Atom::Zero);
         }
 
-        // Cyclicity lets the preferred repeated pair cross the stored boundary.
+        // Cyclicity lets the preferred repeated pair cross the stored boundary;
+        // ordered traces keep their reading cut fixed.
         // Prefer a one-word Chisholm reduction before a branching contraction.
-        let rotated = Self::rotate_trace_to_repeated_pair(&factors);
-        let word = DiracWord::Trace(rep);
+        let rotated = if matches!(trace_word, DiracWord::OrderedTrace(_)) {
+            factors.clone()
+        } else {
+            Self::rotate_trace_to_repeated_pair(&factors)
+        };
         if let Some(reduced) = self
-            .contract_gamma_pair(word, &rotated)
-            .or_else(|| Self::four_dim_chisholm_contraction(word, &rotated))
-            .or_else(|| Self::bubble_repeated_gamma_towards_contraction(word, &rotated))
+            .contract_gamma_pair(trace_word, &rotated)
+            .or_else(|| Self::four_dim_chisholm_contraction(trace_word, &rotated))
+            .or_else(|| Self::bubble_repeated_gamma_towards_contraction(trace_word, &rotated))
         {
             return Some(reduced);
         }
@@ -2952,7 +2956,7 @@ impl DiracSimplifier<'_> {
                 let terminal_trace = trace!(rep; std::iter::empty::<Atom>());
                 Self::simplify_trace_terminal(terminal_trace.as_view())?
             } else {
-                trace!(rep; rest)
+                trace_word.build(rest)
             };
 
             let term = ETS.metric_literal(first, mu_i) * rest_trace;
@@ -3095,11 +3099,6 @@ impl DiracSimplifier<'_> {
                 self.simplify_single_gamma5_trace(word, rep, factors, gamma5_positions[0], dummies)
             }
             _ => {
-                // Ordered traces already paired non-wrapping arcs above; do not
-                // rotate across their reading cut.
-                if matches!(word, DiracWord::OrderedTrace(_)) {
-                    return None;
-                }
                 let crossing = match self.settings.scheme {
                     GammaScheme::Ndr | GammaScheme::Kks => DiracRuleDimension::AnyDimension,
                     GammaScheme::AnticommutingGamma5Pairs if gamma5_positions.len() % 2 == 0 => {
@@ -3110,11 +3109,11 @@ impl DiracSimplifier<'_> {
                     | GammaScheme::Bmhv(_)
                     | GammaScheme::Larin => FOUR_DIM_GAMMA5_ANTICOMMUTATION,
                 };
-                // Each gamma5 starts one arc of the cyclic word. Try them in
-                // order, so the result does not depend on the rotation in
-                // which the trace was written.
+                // Each gamma5 starts one arc. Cyclic traces scan across the
+                // stored boundary; ordered traces scan only interior arcs so
+                // their reading cut at index 0 is never crossed.
                 gamma5_positions.iter().find_map(|&position| {
-                    Self::reduce_gamma5_trace_pair(rep, factors, position, crossing)
+                    Self::reduce_gamma5_trace_pair(word, factors, position, crossing)
                 })
             }
         }
@@ -3152,7 +3151,7 @@ impl DiracSimplifier<'_> {
                 physical,
                 function!(
                     ETS.delta,
-                    function!(spenso::structure::abstract_index::AIND_SYMBOLS.cind, 0),
+                    function!(AIND_SYMBOLS.cind, 0),
                     function!(*MINKOWSKI_SYMBOL, physical)
                 ),
             ))
@@ -3201,38 +3200,56 @@ impl DiracSimplifier<'_> {
     }
 
     fn reduce_gamma5_trace_pair(
-        rep: AtomView<'_>,
+        word: DiracWord<'_>,
         factors: &[DiracFactor<'_>],
         first_gamma5_position: usize,
         crossing: DiracRuleDimension,
     ) -> Option<Atom> {
-        // Rotate one gamma5 to the front. If every intervening factor
-        // anticommutes with gamma5, move the second gamma5 next to it:
-        // Tr(gamma5 A_1...A_m gamma5 B) -> (-1)^m Tr(A_1...A_m B).
-        // `crossing` selects the gammas that anticommute with gamma5; an arc
-        // holding any other factor is left alone.
-        let factors = Self::cyclic_from_position(factors, first_gamma5_position);
-        let second_gamma5_position = factors
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find_map(|(i, factor)| factor.is_gamma5().then_some(i))?;
+        // If every factor between two consecutive gamma5 matrices anticommutes
+        // with gamma5 under `crossing`, move the second gamma5 next to the
+        // first: Tr(... gamma5 A_1...A_m gamma5 ...) -> (-1)^m Tr(... A_1...A_m ...).
+        // Cyclic traces may rotate across index 0; ordered traces only pair
+        // strictly interior arcs so the reading cut stays intact.
+        let (crossing_count, rest) = if matches!(word, DiracWord::OrderedTrace(_)) {
+            let second_gamma5_position = factors
+                .iter()
+                .enumerate()
+                .skip(first_gamma5_position + 1)
+                .find_map(|(i, factor)| factor.is_gamma5().then_some(i))?;
+            let arc = &factors[first_gamma5_position + 1..second_gamma5_position];
+            if !arc
+                .iter()
+                .all(|factor| factor.anticommutes_with_gamma5(crossing))
+            {
+                return None;
+            }
+            let mut rest = Vec::with_capacity(factors.len() - 2);
+            Self::extend_factors(&mut rest, &factors[..first_gamma5_position]);
+            Self::extend_factors(&mut rest, arc);
+            Self::extend_factors(&mut rest, &factors[second_gamma5_position + 1..]);
+            (arc.len(), rest)
+        } else {
+            let rotated = Self::cyclic_from_position(factors, first_gamma5_position);
+            let second_gamma5_position = rotated
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find_map(|(i, factor)| factor.is_gamma5().then_some(i))?;
+            let arc = &rotated[1..second_gamma5_position];
+            if !arc
+                .iter()
+                .all(|factor| factor.anticommutes_with_gamma5(crossing))
+            {
+                return None;
+            }
+            let mut rest = Vec::with_capacity(rotated.len() - 2);
+            Self::extend_factors(&mut rest, arc);
+            Self::extend_factors(&mut rest, &rotated[second_gamma5_position + 1..]);
+            (arc.len(), rest)
+        };
 
-        let arc = &factors[1..second_gamma5_position];
-        if !arc
-            .iter()
-            .all(|factor| factor.anticommutes_with_gamma5(crossing))
-        {
-            return None;
-        }
-        let crossing_count = arc.len();
-
-        let mut rest = Vec::with_capacity(factors.len() - 2);
-        Self::extend_factors(&mut rest, &factors[1..second_gamma5_position]);
-        Self::extend_factors(&mut rest, &factors[second_gamma5_position + 1..]);
-
-        let reduced = Self::trace_or_terminal(rep, rest);
-        Some(if crossing_count % 2 == 0 {
+        let reduced = word.build(rest);
+        Some(if crossing_count.is_multiple_of(2) {
             reduced
         } else {
             Atom::num(-1) * reduced
@@ -3256,10 +3273,6 @@ impl DiracSimplifier<'_> {
     fn empty_trace_terminal(rep: AtomView<'_>) -> Atom {
         let terminal_trace = trace!(rep; std::iter::empty::<Atom>());
         Self::simplify_trace_terminal(terminal_trace.as_view()).unwrap_or(terminal_trace)
-    }
-
-    fn trace_or_terminal(rep: AtomView<'_>, factors: Vec<Atom>) -> Atom {
-        DiracWord::Trace(rep).build(factors)
     }
 
     fn simplify_trace_terminal(trace: AtomView) -> Option<Atom> {

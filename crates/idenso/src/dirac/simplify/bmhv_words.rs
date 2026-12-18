@@ -177,7 +177,12 @@ impl BmhvSpaces {
                 return None;
             }
             let (rep, factors) = shadowing::trace_parts(function)?;
-            (DiracWord::Trace(rep), factors)
+            let word = if shadowing::is_ordered_trace(function) {
+                DiracWord::OrderedTrace(rep)
+            } else {
+                DiracWord::Trace(rep)
+            };
+            (word, factors)
         } else {
             return None;
         };
@@ -1012,14 +1017,22 @@ mod tests {
     fn infeasible_axial_traces_are_dropped_before_the_split() {
         test_initialize();
         let spaces = spaces();
-        use Kind::*;
-        let g5 = Chiral(Chirality::Gamma5);
+        let g5 = Kind::Chiral(Chirality::Gamma5);
         for (kinds, expected) in [
-            (vec![g5, FullSlot, FullSlot, Hat, Hat], false),
-            (vec![g5, FullSlot, FullSlot, FullSlot], false),
-            (vec![g5, Bar, Bar, FullSlot, FullSlash], true),
-            (vec![FullSlot, Hat], true),
-            (vec![FullSlot, Hat, Hat], false),
+            (
+                vec![g5, Kind::FullSlot, Kind::FullSlot, Kind::Hat, Kind::Hat],
+                false,
+            ),
+            (
+                vec![g5, Kind::FullSlot, Kind::FullSlot, Kind::FullSlot],
+                false,
+            ),
+            (
+                vec![g5, Kind::Bar, Kind::Bar, Kind::FullSlot, Kind::FullSlash],
+                true,
+            ),
+            (vec![Kind::FullSlot, Kind::Hat], true),
+            (vec![Kind::FullSlot, Kind::Hat, Kind::Hat], false),
         ] {
             let letters = letters(&spaces, &kinds, false);
             let axial = BmhvSpaces::is_axial(&letters);
@@ -1030,11 +1043,65 @@ mod tests {
             );
         }
         // A contracted full pair moves into one subspace together.
-        let paired = letters(&spaces, &[g5, Bar, Bar, FullSlot, FullSlot], true);
+        let paired = letters(
+            &spaces,
+            &[g5, Kind::Bar, Kind::Bar, Kind::FullSlot, Kind::FullSlot],
+            true,
+        );
         assert!(TraceCounts::of(&paired).feasible(true));
-        let paired = letters(&spaces, &[g5, Bar, FullSlot, FullSlot, FullSlash], true);
+        let paired = letters(
+            &spaces,
+            &[
+                g5,
+                Kind::Bar,
+                Kind::FullSlot,
+                Kind::FullSlot,
+                Kind::FullSlash,
+            ],
+            true,
+        );
         assert!(TraceCounts::of(&paired).feasible(true));
-        let paired = letters(&spaces, &[g5, Hat, FullSlot, FullSlot, FullSlash], true);
+        let paired = letters(
+            &spaces,
+            &[
+                g5,
+                Kind::Hat,
+                Kind::FullSlot,
+                Kind::FullSlot,
+                Kind::FullSlash,
+            ],
+            true,
+        );
         assert!(!TraceCounts::of(&paired).feasible(true));
+    }
+
+    #[test]
+    fn split_full_word_preserves_ordered_trace_wrapper() {
+        test_initialize();
+        let spaces = spaces();
+        let rep = Bispinor {}.new_rep(4).to_symbolic([]);
+        let full_mu = spaces.slot(LorentzSpace::Full, Atom::var(symbol!("bmhv_ord::mu")));
+        let bar_nu = spaces.slot(LorentzSpace::Bar, Atom::var(symbol!("bmhv_ord::nu")));
+        let ordered = shadowing::trace_ordered(rep, [gamma_factor(full_mu), gamma_factor(bar_nu)]);
+        let dummies = ParseState::<AbstractIndex>::default();
+        let labels = SplitLabels::private(&dummies);
+        let split = spaces
+            .split_full_word(ordered.as_view(), &labels, true)
+            .expect("mixed full/bar ordered trace must split");
+        let mut saw_ordered = false;
+        let mut saw_cyclic = false;
+        split.as_view().visitor(&mut |node| {
+            if let AtomView::Fun(fun) = node
+                && fun.get_symbol() == SPENSO_TAG.trace
+            {
+                if shadowing::is_ordered_trace(fun) {
+                    saw_ordered = true;
+                } else {
+                    saw_cyclic = true;
+                }
+            }
+            true
+        });
+        assert!(saw_ordered && !saw_cyclic, "split={split}");
     }
 }

@@ -36,10 +36,7 @@ impl Chirality {
         }
         let all_non_two_dim_vectors = factors.iter().all(|factor| {
             factor.is_anticommuting_vector()
-                && !matches!(
-                    factor.gamma_dimension().and_then(|dim| Dimension::try_from(dim).ok()),
-                    Some(dim) if factors.len() == 2 && dim.size() == Dimension::Concrete(2)
-                )
+                && !(factors.len() == 2 && factor.contains_two_dim_gamma())
         });
         all_non_two_dim_vectors.then_some(Atom::Zero)
     }
@@ -159,6 +156,24 @@ impl DiracFactor<'_> {
                     && matrices.next().is_none()
             }
             _ => self.anticommutes_with_gamma5(DiracRuleDimension::AnyDimension),
+        }
+    }
+
+    /// Whether any gamma leaf inside a scalar-weighted linear combination of
+    /// vectors lives in a two-dimensional space.
+    fn contains_two_dim_gamma(self) -> bool {
+        match self {
+            Self::Other(AtomView::Add(sum)) => sum
+                .iter()
+                .any(|term| Self::parse(term).contains_two_dim_gamma()),
+            Self::Other(AtomView::Mul(product)) => product
+                .iter()
+                .filter(|term| !DiracSimplifier::exact_scalar_expression(*term))
+                .any(|term| Self::parse(term).contains_two_dim_gamma()),
+            _ => self
+                .gamma_dimension()
+                .and_then(|dim| Dimension::try_from(dim).ok())
+                .is_some_and(|dim| dim.size() == Dimension::Concrete(2)),
         }
     }
 

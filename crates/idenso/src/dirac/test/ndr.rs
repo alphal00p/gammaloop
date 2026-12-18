@@ -4,7 +4,7 @@ use crate::test_support;
 use crate::{epsilon, gamma, gamma0, gamma5};
 use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
-use spenso::shadowing;
+use spenso::shadowing::{self, IntoAtom};
 use spenso::structure::abstract_index::AIND_SYMBOLS;
 use spenso::structure::representation::{Minkowski, RepName};
 use spenso::{chain, p, q, slot, trace};
@@ -219,4 +219,49 @@ fn ndr_preserves_ordered_traces_and_wraps_cyclic_chiral_pairs() {
     // Moving the rightmost P+ across `a` wraps to the leftmost P+: P+ * a * P+ = a * P- * P+ = 0.
     let wrapped_zero = trace!(&spin, &plus, &cc, &plus, &a);
     assert_eq!(reduce(wrapped_zero, GammaScheme::Ndr), Atom::Zero);
+}
+
+#[test]
+fn ndr_preserves_two_dimensional_slash_sums_and_ordered_pair_cancellations() {
+    let reps = test_support::test_initialize();
+    let spin = reps.bis4.to_symbolic([]);
+
+    // Sums of two-dimensional slashes must not be prematurely zeroed by the
+    // short-axial-word shortcut before sum distribution.
+    let mink2 = Minkowski {}.new_rep(2).to_symbolic([]);
+    let p = function!(SPENSO_TAG.rank_one_tensor_symbol("ndr_2d::p"), &mink2);
+    let q = function!(SPENSO_TAG.rank_one_tensor_symbol("ndr_2d::q"), &mink2);
+    let r = function!(SPENSO_TAG.rank_one_tensor_symbol("ndr_2d::r"), &mink2);
+    let s = function!(SPENSO_TAG.rank_one_tensor_symbol("ndr_2d::s"), &mink2);
+    let two_d_sum = trace!(
+        &spin,
+        gamma5!(),
+        gamma!(&p) + gamma!(&q),
+        gamma!(&r) + gamma!(&s)
+    );
+    let reduced_2d = reduce(two_d_sum, GammaScheme::Ndr);
+    assert!(
+        !reduced_2d.is_zero(),
+        "2D sum of slashes must remain unevaluated rather than collapsing to zero"
+    );
+
+    // Ordered traces keep interior (non-wrapping) gamma5 pair cancellations
+    // under FourDimensional and AnticommutingGamma5Pairs.
+    let a4 = slot!(reps.mink4, a).into_atom();
+    let b4 = slot!(reps.mink4, b).into_atom();
+    let ordered_4d =
+        shadowing::trace_ordered(&spin, [gamma5!(), gamma!(&a4), gamma5!(), gamma!(&b4)]);
+    assert_eq!(
+        reduce(ordered_4d, GammaScheme::FourDimensional),
+        Atom::num(-4) * ETS.metric_literal(&a4, &b4)
+    );
+
+    let ad = slot!(reps.mink_d, a).into_atom();
+    let bd = slot!(reps.mink_d, b).into_atom();
+    let ordered_d =
+        shadowing::trace_ordered(&spin, [gamma5!(), gamma!(&ad), gamma5!(), gamma!(&bd)]);
+    assert_eq!(
+        reduce(ordered_d, GammaScheme::AnticommutingGamma5Pairs),
+        Atom::num(-4) * ETS.metric_literal(&ad, &bd)
+    );
 }
