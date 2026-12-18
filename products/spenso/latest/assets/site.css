@@ -209,6 +209,12 @@ html:not(.js) .sidebar-group-title { padding: 0.28rem 0; }
 }
 .sidebar-project .product-select option { background: var(--surface); color: var(--ink); }
 .sidebar-version { flex: none; font-family: var(--font-mono); font-size: 0.72rem; color: var(--ink-muted); }
+a.sidebar-version { text-decoration: none; padding: 2px 5px; border-radius: var(--control-radius); transition: color 120ms ease, background-color 120ms ease; }
+a.sidebar-version:is(:hover, :focus-visible) { color: var(--link); background: var(--accent-soft); text-decoration: underline; text-underline-offset: 2px; }
+.docs-article :is(h2, h3) .heading-anchor { margin-left: 0.42rem; color: var(--ink-muted); font-weight: 400; text-decoration: none; opacity: 0; transition: opacity 120ms ease, color 120ms ease; }
+.docs-article :is(h2, h3):is(:hover, :focus-within) .heading-anchor,
+.docs-article .heading-anchor:focus-visible { opacity: 1; }
+.docs-article .heading-anchor:is(:hover, :focus-visible) { color: var(--link); }
 .sidebar-group-panel {
   display: grid;
   grid-template-rows: 1fr;
@@ -674,13 +680,15 @@ button[data-copy-target] { display: none; }
 .developer-archive { grid-column: 1 / -1; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--surface-soft); }
 .developer-archive > summary { padding: 0.9rem 1.35rem; color: var(--ink-muted); cursor: pointer; font-family: var(--font-mono); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .developer-archive > .developer-card-grid { border-left: 0; }
-.developer-card { min-width: 0; display: flex; flex-direction: column; padding: 1rem 0; border-bottom: 1px solid var(--hairline); background: transparent; }
-.developer-card:hover { background: transparent; }
+.developer-card { position: relative; min-width: 0; display: flex; flex-direction: column; padding: 1rem 0; border-bottom: 1px solid var(--hairline); background: transparent; transition: border-color 140ms ease; }
+.developer-card:is(:hover, :focus-within) { border-bottom-color: var(--link); }
 .developer-card-meta { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 0.5rem; align-items: center; color: var(--ink-muted); font-family: var(--font-mono); font-size: 0.75rem; text-transform: uppercase; }
 .developer-card-meta > :last-child { margin-left: auto; }
 .developer-card h3 { margin: 0.8rem 0 0.65rem; font-family: var(--font-heading); font-size: 1.5rem; font-weight: 660; line-height: 1.3; }
 .developer-card > h3:first-child { margin-top: 0; }
 .developer-card h3 a { color: var(--ink-strong); text-decoration: none; }
+.developer-card h3 a::after { content: ""; position: absolute; inset: 0; }
+.developer-card h3 a:is(:hover, :focus-visible) { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
 .developer-card > p { margin: 0; color: var(--ink-muted); font-size: 0.86rem; }
 .developer-status { display: inline-flex; align-items: center; width: fit-content; padding: 0.18rem 0.5rem; border: 1px solid var(--border); border-radius: 999px; background: var(--accent-soft); color: var(--ink-strong); font-family: var(--font-mono); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.03em; line-height: 1.35; text-transform: uppercase; }
 .developer-status-implemented { background: #d8ebdf; color: #183d2a; }
@@ -955,11 +963,11 @@ html:not(.js) .portal-showcase { display: none; }
 .about-pillars > header, .about-affiliations > header { padding: clamp(3rem, 6vw, 6rem) clamp(1.5rem, 6vw, 6rem) 2.5rem; border-bottom: 1px solid var(--border); }
 .about-pillars > header h2, .about-affiliations > header h2 { max-width: 15ch; }
 .about-affiliations > header > p:last-child { max-width: 44rem; color: var(--ink-muted); }
-.about-pillars > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.about-pillar { min-height: 20rem; padding: clamp(1.5rem, 4vw, 3.5rem); border-right: 1px solid var(--border); }
+.about-pillars > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem 2.25rem; padding: clamp(1.5rem, 3vw, 2.5rem) var(--portal-gutter); }
+.about-pillar { min-height: 0; padding: 0.9rem 0 0; border: 0; border-top: 1px solid var(--hairline); background: transparent; }
 .about-pillar:last-child { border-right: 0; }
-.about-pillar h2 { margin: 3rem 0 1rem; color: var(--ink-strong); font-family: var(--font-heading); font-size: clamp(2rem, 3vw, 3rem); font-weight: 660; line-height: 1; }
-.about-pillar > p:last-child { color: var(--ink-muted); }
+.about-pillar h2 { margin: 0 0 0.55rem; color: var(--ink-strong); font-family: var(--font-heading); font-size: clamp(1.1rem, 1.5vw, 1.3rem); font-weight: 620; line-height: 1.25; letter-spacing: -0.02em; }
+.about-pillar > p:last-child { margin: 0; color: var(--ink-muted); font-size: 0.9rem; line-height: 1.6; }
 .about-affiliations > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .about-affiliation { position: relative; min-height: 18rem; display: grid; align-content: start; padding: clamp(1.5rem, 4vw, 3.5rem); border-right: 1px solid var(--border); color: var(--ink-strong); text-decoration: none; transition: background-color 180ms ease, box-shadow 180ms ease; }
 .about-affiliation:last-child { border-right: 0; }
@@ -997,9 +1005,11 @@ html:not(.js) .portal-showcase { display: none; }
 .people-page-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .people-card { min-height: 24rem; display: grid; grid-template-columns: minmax(10rem, 0.85fr) minmax(14rem, 1.15fr); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--canvas); }
 .people-card:nth-child(2n) { border-right: 0; }
+.people-card-portrait-link { display: block; overflow: hidden; }
 .people-card-portrait, .people-card-initials { width: 100%; height: 100%; min-height: 24rem; border-right: 1px solid var(--border); object-fit: cover; }
-.people-card-portrait { object-position: left center; }
-#ben-ruijl > .people-card-portrait { object-position: center; }
+.people-card-portrait { object-position: left center; transition: transform 180ms ease; }
+.people-card-portrait-link:is(:hover, :focus-visible) .people-card-portrait { transform: scale(1.02); }
+#ben-ruijl .people-card-portrait { object-position: center; }
 .people-card-initials { display: grid; place-items: center; background: var(--accent-soft); color: var(--ink-strong); font-family: var(--font-heading); font-size: 4rem; }
 .people-card-copy { display: flex; flex-direction: column; padding: clamp(1.4rem, 3vw, 2.5rem); }
 .people-card h2 { margin: 0 0 0.65rem; color: var(--ink-strong); font-family: var(--font-heading); font-size: clamp(2rem, 3vw, 3rem); font-weight: 660; line-height: 1; }
@@ -1281,17 +1291,19 @@ html:not(.js) .portal-showcase { display: none; }
   position: relative;
   z-index: 2;
   pointer-events: none;
-  max-width: min(32rem, 45%);
+  max-width: min(37.5rem, 52%);
   padding: 0;
   background: transparent;
 }
 .portal-hero h1 {
-  max-width: 15ch;
+  max-width: 18.5ch;
   margin: 0 0 1.05rem;
-  font: var(--heading-weight) clamp(2.4rem, 4.2vw, 3.85rem)/1.03 var(--font-heading);
+  font: var(--heading-weight) clamp(2.35rem, 3.85vw, 3.55rem)/1.03 var(--font-heading);
   letter-spacing: -0.04em;
-  text-wrap: balance;
-  text-shadow: 0 0 20px var(--canvas), 0 0 8px var(--canvas);
+  text-wrap: normal;
+  text-shadow: none;
+  -webkit-text-stroke: 3.5px var(--canvas);
+  paint-order: stroke fill;
 }
 .portal-hero h1 em { color: var(--link); font-style: normal; }
 .portal-hero-copy > p:not(.portal-kicker), .portal-lede {
@@ -1301,7 +1313,7 @@ html:not(.js) .portal-showcase { display: none; }
   line-height: 1.56;
   letter-spacing: -0.011em;
   text-wrap: pretty;
-  text-shadow: 0 0 18px var(--canvas), 0 0 8px var(--canvas);
+  text-shadow: none;
 }
 .portal-hero-actions { gap: 0.65rem; margin-top: 1.35rem; pointer-events: none; }
 .portal-hero-actions .portal-button {
@@ -1527,6 +1539,8 @@ html:not(.js) .tensor-stage .mu-hit { cursor: default; }
 .plate-card :is(h3 a, .plate-top > a) { color: var(--ink-strong); text-decoration: none; }
 .plate-card :is(h3 a, .plate-top > a):is(:hover, :focus-visible) { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
 .plate-art { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; min-height: 76px; margin: 4px 0 10px; }
+.plate-art-link { display: flex; justify-content: center; width: 100%; text-decoration: none; transition: transform 140ms ease; }
+.plate-art-link:is(:hover, :focus-visible) { transform: translateY(-1px); }
 .plate-sketch { width: 154px; max-width: 100%; height: 66px; overflow: visible; fill: none; stroke: var(--ink-strong); stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
 .plate-sketch rect { fill: var(--canvas); }
 .plate-sketch .node { fill: var(--ink-strong); stroke: var(--canvas); stroke-width: 1.5; }
@@ -1538,9 +1552,10 @@ html:not(.js) .tensor-stage .mu-hit { cursor: default; }
 .plate-sketch text.accent-text { fill: var(--link); }
 .plate-card p { margin: 6px 0 8px; color: var(--ink); font-size: 0.875rem; line-height: 1.58; }
 .plate-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.plate-tag { padding: 1px 6px; border: 1px solid var(--hairline); border-radius: var(--control-radius); background: var(--surface-soft); color: var(--link); font: 500 0.69rem/1.5 var(--font-mono); }
+.plate-tag { padding: 1px 6px; border: 1px solid var(--hairline); border-radius: var(--control-radius); background: var(--surface-soft); color: var(--link); font: 500 0.69rem/1.5 var(--font-mono); text-decoration: none; transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease; }
+a.plate-tag:is(:hover, :focus-visible),
+button.plate-tag:hover, .plate-tag[aria-pressed="true"] { border-color: var(--link); background: var(--accent-soft); color: var(--link-deep); }
 button.plate-tag { cursor: pointer; }
-button.plate-tag:hover, .plate-tag[aria-pressed="true"] { border-color: var(--link); background: var(--accent-soft); }
 .plate-card .plate-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: auto; padding-top: 4px; font: 550 0.8125rem/1.4 var(--font-ui); }
 .plate-links a { color: var(--link); text-decoration: none; }
 .plate-links a:is(:hover, :focus-visible) { color: var(--link-deep); text-decoration: underline; text-underline-offset: 3px; }
@@ -1580,7 +1595,15 @@ button.plate-tag:hover, .plate-tag[aria-pressed="true"] { border-color: var(--li
 .portal-research-compact .about-origin-copy nav { margin-top: 1.1rem; }
 .portal-research .about-origin-copy { padding: 0; }
 .portal-research .about-origin-copy > p:first-child { margin-top: 0; }
-.portal-research .about-equation { min-width: 0; min-height: 0; grid-template-rows: auto; gap: 0.75rem; padding: 1.15rem 1.25rem; border: 1px solid var(--hairline); background: var(--surface); }
+.portal-research .about-equation { min-width: 0; min-height: 0; grid-template-rows: auto; gap: 0.75rem; padding: 1.15rem 1.25rem; border: 1px solid var(--hairline); background: var(--surface); transition: border-color 140ms ease; }
+.portal-research .about-equation:has(> .research-equation-link):is(:hover, :focus-within) { border-color: var(--link); }
+.research-equation-link { display: block; text-decoration: none; }
+a.portal-package { text-decoration: none; transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease; }
+a.portal-package:is(:hover, :focus-visible) { border-color: var(--link); background: var(--accent-soft); color: var(--link-deep); }
+.talk-card h3 a, .talk-card-event { color: var(--ink-strong); text-decoration: none; }
+.talk-card h3 a:is(:hover, :focus-visible), .talk-card-event:is(:hover, :focus-visible) { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
+.publication-authors a { color: var(--ink-strong); text-decoration: underline; text-decoration-color: var(--hairline); text-underline-offset: 2px; }
+.publication-authors a:is(:hover, :focus-visible) { color: var(--link); text-decoration-color: var(--link); }
 .portal-research .research-equation .about-equation-formula { border-top: 0; padding-top: 0; }
 .portal-research .about-equation-illustration { min-height: 0; }
 .portal-research .about-equation-graph { max-height: 15rem; }
@@ -1614,7 +1637,7 @@ button.plate-tag:hover, .plate-tag[aria-pressed="true"] { border-color: var(--li
   .site-brand-logo { width: 6.5rem; max-height: 2.5rem; }
   .portal-hero { display: block; min-height: 0; padding: 1.15rem var(--portal-gutter) 0.5rem; }
   .portal-hero-copy { max-width: 100%; padding: 0; }
-  .portal-hero h1 { max-width: 18ch; font-size: clamp(1.9rem, 7vw, 2.75rem); margin: 0 0 0.65rem; }
+  .portal-hero h1 { max-width: 18ch; font-size: clamp(1.9rem, 7vw, 2.75rem); margin: 0 0 0.65rem; -webkit-text-stroke: 0; }
   .portal-hero-copy > p:not(.portal-kicker), .portal-lede { max-width: 44ch; }
   .portal-hero-actions { margin-top: 1rem; gap: 0.5rem; }
   .hero-slice-stage { position: relative; height: 22rem; margin: -0.5rem calc(var(--portal-gutter) * -1) 0; }
@@ -2172,9 +2195,11 @@ html.js .lu-fallback { min-height: 34rem; }
   .lu-caption { gap: 1rem; }
 }
 .about-origin h2, .about-pillars > header h2, .about-affiliations > header h2, .about-next h2 { margin: 0 0 1.25rem; max-width: none; font-size: clamp(1.7rem, 3vw, 2.6rem); line-height: 1.2; }
-.about-pillars > header, .about-affiliations > header { padding: 1.5rem var(--portal-page-inset) 1rem; }
-.about-pillar { min-height: 0; padding: 1.4rem var(--portal-page-inset); }
-.about-pillar h2 { margin: 0 0 0.75rem; font-size: 1.6rem; line-height: 1.2; }
+.about-pillars > header, .about-affiliations > header { padding: 1.5rem var(--portal-page-inset) 1rem; border-bottom: 0; }
+.about-pillars > div { padding: 0.25rem var(--portal-page-inset) 1.75rem; gap: 1.25rem 2.25rem; }
+.about-pillar { min-height: 0; padding: 0.9rem 0 0; border: 0; border-top: 1px solid var(--hairline); background: transparent; }
+.about-pillar h2 { margin: 0 0 0.5rem; font-size: 1.15rem; font-weight: 620; line-height: 1.3; letter-spacing: -0.02em; }
+.about-pillar > p:last-child { margin: 0; color: var(--ink-muted); font-size: 0.9rem; line-height: 1.6; }
 .about-affiliation { min-height: 0; padding: 1.4rem var(--portal-page-inset); }
 .about-affiliation strong { margin-top: 1rem; font-size: 1.8rem; }
 .talk-timeline, .publication-list { display: block; padding-inline: var(--portal-page-inset); }
@@ -2237,9 +2262,11 @@ html.js .lu-fallback { min-height: 34rem; }
   .record-filters input, .record-filters select { height: 40px; padding: 0.4rem 0.6rem; }
   .talk-year > h2, .talk-card-date, .publication-card, .people-card, .portal-project-card { padding-block: 1rem; }
   .talk-card-copy { padding-block: 1rem; }
-  .about-intro, .about-pillars > header, .about-pillar, .about-affiliations > header, .about-affiliation, .about-next { padding: 1.15rem var(--portal-page-inset); }
+  .about-intro, .about-pillars > header, .about-affiliations > header, .about-affiliation, .about-next { padding: 1.15rem var(--portal-page-inset); }
+  .about-pillars > div { padding: 0 var(--portal-page-inset) 1.25rem; gap: 0.9rem; }
+  .about-pillar { padding: 0.85rem 0 0; border-bottom: 0; }
   .about-origin h2, .about-pillars > header h2, .about-affiliations > header h2, .about-next h2 { margin: 0 0 0.75rem; font-size: clamp(1.35rem, 5.5vw, 1.85rem); }
-  .about-pillar h2 { font-size: 1.35rem; }
+  .about-pillar h2 { font-size: 1.08rem; }
   .about-affiliation strong { margin-top: 0.5rem; font-size: 1.45rem; }
 }
 @media (max-width: 34rem) {

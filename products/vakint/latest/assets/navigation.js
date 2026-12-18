@@ -18,8 +18,6 @@ export function initializeNavigation() {
     body.append(backdrop);
   }
   if (backdrop) backdrop.tabIndex = -1;
-  const background = document.querySelectorAll('.docs-main, .docs-toc, .skip-link');
-  const globalBackground = document.querySelectorAll('.docs-local-bar, .portal-main, .portal-footer');
   const setGlobal = (requested, restore = false) => {
     const open = requested && narrow.matches;
     if (open) setLocal(false);
@@ -30,8 +28,8 @@ export function initializeNavigation() {
     globalToggle?.setAttribute('aria-expanded', String(open));
     globalToggle?.setAttribute('aria-label', open ? 'Close site navigation' : 'Open site navigation');
     const keepInert = body.classList.contains('sidebar-open');
-    background.forEach(element => element.toggleAttribute('inert', open || keepInert));
-    globalBackground.forEach(element => element.toggleAttribute('inert', open));
+    document.querySelectorAll('.docs-main, .docs-toc, .skip-link').forEach(element => element.toggleAttribute('inert', open || keepInert));
+    document.querySelectorAll('.docs-local-bar, .portal-main, .portal-footer').forEach(element => element.toggleAttribute('inert', open));
     if (!open && restore && focused && narrow.matches) globalToggle?.focus();
   };
   const setLocal = (requested, focus = false) => {
@@ -41,6 +39,7 @@ export function initializeNavigation() {
     sidebar?.toggleAttribute('inert', narrow.matches && !open);
     localToggle?.setAttribute('aria-expanded', String(open));
     localToggle?.setAttribute('aria-label', open ? 'Close documentation contents' : 'Open documentation contents');
+    const background = document.querySelectorAll('.docs-main, .docs-toc, .skip-link');
     background.forEach(element => element.toggleAttribute('inert', open));
     // Reopen the drawer where the reader left it; recentre only when the
     // current page then falls outside the restored pane.
@@ -55,7 +54,7 @@ export function initializeNavigation() {
       }
     }
   };
-  const storageKey = sidebar ? `alphal00p-nav:${sidebar.getAttribute('aria-label') || 'docs'}` : null;
+  let storageKey = null;
   const readSavedState = () => {
     if (!storageKey) return {open: {}, scroll: null};
     try {
@@ -68,10 +67,10 @@ export function initializeNavigation() {
       return {open: {}, scroll: null};
     }
   };
-  const savedState = readSavedState();
+  let savedState = {open: {}, scroll: null};
   // The closed mobile drawer is never scrolled, so its saved position is
   // applied once, on first desktop paint or first drawer open.
-  let sidebarScrollRestored = savedState.scroll === null;
+  let sidebarScrollRestored = true;
   const restoreSidebarScroll = () => {
     if (!sidebar || sidebarScrollRestored) return;
     sidebarScrollRestored = true;
@@ -87,40 +86,91 @@ export function initializeNavigation() {
       // Restricted storage should not affect navigation.
     }
   };
+  const centerCurrentLink = () => {
+    const current = sidebar?.querySelector('[aria-current="page"]');
+    if (!current || narrow.matches) return;
+    const box = current.getBoundingClientRect();
+    const pane = sidebar.getBoundingClientRect();
+    if (box.top < pane.top || box.bottom > pane.bottom) sidebar.scrollTop += box.top - pane.top - pane.height / 2;
+  };
   // Enhance the existing groups only after JS loads: every link remains available without JS.
-  sidebar?.querySelectorAll('.sidebar-group').forEach((group, index) => {
-    const title = group.querySelector(':scope > .sidebar-group-title');
-    if (!title) return;
-    const groupKey = title.textContent.trim();
-    const panel = document.createElement('div');
-    panel.className = 'sidebar-group-panel';
-    panel.id = `contents-group-${index}`;
-    const items = document.createElement('div');
-    items.className = 'sidebar-group-items';
-    while (title.nextSibling) items.append(title.nextSibling);
-    panel.append(items);
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.append(...title.childNodes);
-    button.setAttribute('aria-controls', panel.id);
-    const hasCurrent = !!group.querySelector('[aria-current]') || !!items.querySelector('[aria-current]');
-    const savedOpen = groupKey ? savedState.open[groupKey] : undefined;
-    const expanded = hasCurrent || (typeof savedOpen === 'boolean' ? savedOpen : index === 0);
-    const applyExpanded = (next) => {
-      button.setAttribute('aria-expanded', String(next));
-      panel.dataset.expanded = String(next);
-      panel.toggleAttribute('inert', !next);
-    };
-    applyExpanded(expanded);
-    button.addEventListener('click', () => {
-      const next = button.getAttribute('aria-expanded') !== 'true';
-      applyExpanded(next);
-      if (groupKey) savedState.open[groupKey] = next;
-      persistSidebar();
+  const enhanceSidebar = () => {
+    storageKey = sidebar ? `alphal00p-nav:${sidebar.getAttribute('aria-label') || 'docs'}` : null;
+    savedState = readSavedState();
+    sidebarScrollRestored = savedState.scroll === null;
+    sidebar?.querySelectorAll('.sidebar-group').forEach((group, index) => {
+      const title = group.querySelector(':scope > .sidebar-group-title');
+      if (!title || group.querySelector(':scope > .sidebar-group-panel')) return;
+      const groupKey = title.textContent.trim();
+      const panel = document.createElement('div');
+      panel.className = 'sidebar-group-panel';
+      panel.id = `contents-group-${index}`;
+      const items = document.createElement('div');
+      items.className = 'sidebar-group-items';
+      while (title.nextSibling) items.append(title.nextSibling);
+      panel.append(items);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.append(...title.childNodes);
+      button.setAttribute('aria-controls', panel.id);
+      const hasCurrent = !!group.querySelector('[aria-current]') || !!items.querySelector('[aria-current]');
+      const savedOpen = groupKey ? savedState.open[groupKey] : undefined;
+      const expanded = hasCurrent || (typeof savedOpen === 'boolean' ? savedOpen : index === 0);
+      const applyExpanded = (next) => {
+        button.setAttribute('aria-expanded', String(next));
+        panel.dataset.expanded = String(next);
+        panel.toggleAttribute('inert', !next);
+      };
+      applyExpanded(expanded);
+      button.addEventListener('click', () => {
+        const next = button.getAttribute('aria-expanded') !== 'true';
+        applyExpanded(next);
+        if (groupKey) savedState.open[groupKey] = next;
+        persistSidebar();
+      });
+      title.append(button);
+      group.append(panel);
     });
-    title.append(button);
-    group.append(panel);
-  });
+  };
+  const syncCurrent = (pathname) => {
+    if (!sidebar) return;
+    const normalized = pathname.replace(/index\.html$/, '');
+    let active = null;
+    sidebar.querySelectorAll('a.sidebar-link[href]').forEach((link) => {
+      let match = false;
+      try {
+        match = new URL(link.href, location.href).pathname.replace(/index\.html$/, '') === normalized;
+      } catch {}
+      if (match) {
+        link.setAttribute('aria-current', 'page');
+        active = link;
+      } else if (link.getAttribute('aria-current') === 'page') {
+        link.removeAttribute('aria-current');
+      }
+    });
+    if (active) {
+      const panel = active.closest('.sidebar-group-panel');
+      const group = active.closest('.sidebar-group');
+      const button = group?.querySelector(':scope > .sidebar-group-title > button');
+      if (panel && button && button.getAttribute('aria-expanded') !== 'true') {
+        button.setAttribute('aria-expanded', 'true');
+        panel.dataset.expanded = 'true';
+        panel.removeAttribute('inert');
+        const groupKey = button.textContent.trim();
+        if (groupKey) savedState.open[groupKey] = true;
+        persistSidebar();
+      }
+      requestAnimationFrame(centerCurrentLink);
+    }
+  };
+  const refreshSidebar = () => {
+    enhanceSidebar();
+    requestAnimationFrame(() => {
+      if (!narrow.matches) restoreSidebarScroll();
+      centerCurrentLink();
+    });
+  };
+  enhanceSidebar();
   if (sidebar) {
     let scrollTimer = 0;
     sidebar.addEventListener('scroll', () => {
@@ -186,5 +236,5 @@ export function initializeNavigation() {
     if (body.classList.contains('sidebar-open')) { setLocal(false); localToggle?.focus(); event.preventDefault(); }
     else if (globalToggle?.getAttribute('aria-expanded') === 'true') { setGlobal(false); globalToggle.focus(); event.preventDefault(); }
   });
-  return {close};
+  return {close, syncCurrent, refreshSidebar};
 }

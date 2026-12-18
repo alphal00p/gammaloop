@@ -2,9 +2,9 @@
   const root = document.documentElement;
   const body = document.body;
   root.classList.add("js");
-  const docsRoot = body.dataset.docsRoot || "";
-  const searchIndex = body.dataset.searchIndex || `${docsRoot}search-index.json`;
-  const searchRoot = body.dataset.searchRoot || docsRoot;
+  const getDocsRoot = () => new URL(body.dataset.docsRoot || "", location.href).href;
+  const getSearchIndex = () => new URL(body.dataset.searchIndex || `${body.dataset.docsRoot || ""}search-index.json`, location.href).href;
+  const getSearchRoot = () => new URL(body.dataset.searchRoot || body.dataset.docsRoot || "", location.href).href;
 
   // Marimo copies same-origin sheets into editor shadows but strips @import.
   // Expose the shared source owner directly, and load it before mounting views.
@@ -31,19 +31,19 @@
   if (document.querySelector("[data-showcase]")) {
     const stylesheet = document.createElement("link");
     stylesheet.rel = "stylesheet";
-    stylesheet.href = `${docsRoot}assets/showcase.css`;
+    stylesheet.href = new URL("assets/showcase.css", getDocsRoot()).href;
     document.head.append(stylesheet);
     const script = document.createElement("script");
-    script.src = `${docsRoot}assets/showcase.js`;
+    script.src = new URL("assets/showcase.js", getDocsRoot()).href;
     document.head.append(script);
   }
   if (document.querySelector("[data-lu-workbench]")) {
     const stylesheet = document.createElement("link");
     stylesheet.rel = "stylesheet";
-    stylesheet.href = `${searchRoot}assets/lu-showcase.css`;
+    stylesheet.href = new URL("assets/lu-showcase.css", getSearchRoot()).href;
     stylesheet.onload = () => {
       const script = document.createElement("script");
-      script.src = `${searchRoot}assets/lu-showcase.js`;
+      script.src = new URL("assets/lu-showcase.js", getSearchRoot()).href;
       document.head.append(script);
     };
     document.head.append(stylesheet);
@@ -60,11 +60,11 @@
   }
   const searchButtons = document.querySelectorAll("[data-search-open]");
   const themeButton = document.querySelector("[data-theme-toggle]");
-  const productSelect = document.querySelector("[data-product-select]");
   const themeColor = document.querySelector('meta[name="theme-color"]');
   let navigation;
   const siteScript = [...document.scripts].find(script => new URL(script.src || location.href).pathname.endsWith('/assets/site.js'));
-  import(new URL('navigation.js', siteScript.src)).then(module => {
+  const siteScriptSrc = siteScript?.src || new URL('assets/site.js', location.href).href;
+  import(new URL('navigation.js', siteScriptSrc)).then(module => {
     navigation = module.initializeNavigation();
   });
 
@@ -191,14 +191,19 @@
     catch { /* Keep the chosen appearance for this page. */ }
   });
 
-  productSelect?.addEventListener("change", (event) => {
-    if (event.target.value) window.location.assign(event.target.value);
+  document.addEventListener("change", (event) => {
+    const select = event.target.closest?.("[data-product-select]");
+    if (!select || !select.value) return;
+    if (document.querySelector(".docs-shell")) {
+      void softNavigate(new URL(select.value, location.href).href, { push: true });
+    } else {
+      window.location.assign(select.value);
+    }
   });
 
   let documentationConfiguration;
   const loadDocumentationConfiguration = () => documentationConfiguration ||= (async () => {
-    const script = document.querySelector('script[src*="/assets/site.js"]');
-    const url = new URL('documentation-cells-config.json', script.src);
+    const url = new URL('documentation-cells-config.json', siteScriptSrc);
     // This mutable pointer selects immutable runtime assets after publication.
     const response = await fetch(url, {cache: 'no-cache'});
     if (!response.ok) throw Error(`Documentation cell configuration: HTTP ${response.status}`);
@@ -228,7 +233,16 @@
       self.addEventListener("message", hold);
       let phase = "Loading Python environment…";
       const pending = new Map();
+      const cachedUrls = new Set();
       let nextRequest = 0;
+      // Distinguish local CacheStorage hits from genuine network downloads
+      // without delaying fetches when CacheStorage is restricted or unavailable.
+      if (typeof caches !== "undefined") {
+        caches.open("alphal00p-notebook-runtime-v1")
+          .then(cache => cache.keys())
+          .then(keys => { for (const key of keys) cachedUrls.add(key.url); })
+          .catch(() => {});
+      }
       new PerformanceObserver(list => {
         for (const resource of list.getEntries()) {
           for (const [id, request] of pending) {
@@ -238,13 +252,17 @@
       }).observe({entryTypes: ["resource"]});
       const fetchOriginal = self.fetch;
       self.fetch = async (...args) => {
-        const url = String(args[0]?.url || args[0]);
+        const rawUrl = String(args[0]?.url || args[0]);
+        let resolvedUrl = rawUrl;
+        try { resolvedUrl = new URL(rawUrl, url).href; } catch {}
         const id = ++nextRequest;
-        pending.set(id, {url, start: performance.now()});
+        pending.set(id, {url: resolvedUrl, start: performance.now()});
         try {
           const response = await fetchOriginal(...args);
           if (!response.ok) {
-            phase = `Runtime download returned HTTP ${response.status}: ${new URL(url, self.location.href).pathname}`;
+            let pathname = resolvedUrl;
+            try { pathname = new URL(resolvedUrl).pathname; } catch {}
+            phase = `Runtime download returned HTTP ${response.status}: ${pathname}`;
             send({phase});
           }
           if (pending.has(id)) pending.get(id).headers = true;
@@ -276,7 +294,8 @@
         const span = self.t?.getSpans?.().findLast(span => !span.endTime);
         const stages = {loadPyodide: phase, "startSession.runPython": "Starting Python session…",
           "pyodide.loadPackage": "Installing example packages…", "micropip.install": "Installing example packages…"};
-        send({phase: pending.size ? "Downloading Python and example packages…" : stages[span?.name] || phase});
+        const networkPending = [...pending.values()].some(request => !cachedUrls.has(request.url));
+        send({phase: networkPending ? "Downloading Python and example packages…" : pending.size ? "Loading Python and example packages…" : stages[span?.name] || phase});
       }, 1000);
       self.addEventListener("message", (event) => {
         if (event.data?.notebookStartupStop) { event.stopImmediatePropagation(); clearInterval(timer); }
@@ -327,6 +346,7 @@
           if (rpc?.id === "kernelMessage") {
             const message = JSON.parse(rpc.payload.message);
             if (message.op === "cell-op" && ["queued", "running"].includes(message.data.status)) {
+              notebookStartup.ready = true;
               resolveNotebookExecution();
               this.postMessage({notebookStartupStop: true});
               release();
@@ -390,13 +410,14 @@
     console.warn("Notebook editor styling and cell timings unavailable", error);
   });
   let notebookElementId = 0;
-  const loadNotebook = async (container) => {
+  const loadNotebook = async (container, pageSignal) => {
+    if (pageSignal?.aborted) return;
     container.dataset.notebookState = "loading";
     const status = document.createElement("p");
     status.setAttribute("role", "status");
     status.setAttribute("aria-atomic", "true");
     status.dataset.state = "busy";
-    status.textContent = "Downloading notebook…";
+    status.textContent = "Loading notebook…";
     const notebook = document.createElement("div");
     notebook.className = "live-notebook-cells";
     notebook.setAttribute("aria-busy", "true");
@@ -441,10 +462,10 @@
         event.preventDefault();
         closeOptions(true);
       }
-    });
+    }, { signal: pageSignal });
     document.addEventListener("click", (event) => {
       if (!searchDialog?.open && !searchDialog?.contains(event.target) && !more.contains(event.target)) closeOptions();
-    });
+    }, { signal: pageSignal });
     more.addEventListener("focusout", (event) => {
       // Modal search restores this control when it closes.
       if (!searchDialog?.open && event.relatedTarget && !more.contains(event.relatedTarget)) closeOptions();
@@ -466,7 +487,7 @@
     const toolbarResize = new ResizeObserver(scheduleToolbar);
     toolbarResize.observe(container);
     toolbarResize.observe(toolbar);
-    window.addEventListener("resize", scheduleToolbar);
+    window.addEventListener("resize", scheduleToolbar, { signal: pageSignal });
     const runAll = document.createElement("button");
     runAll.type = "button";
     runAll.textContent = "Run all";
@@ -588,7 +609,7 @@
       const setupError = notebook.querySelector('[data-notebook-setup] .text-error');
       if (setupError && !busy) message = `Notebook setup failed: ${setupError.textContent}. Setup cells contain the error details. Restart original to retry.`;
       if (running.some((island) => island.dataset.notebookPhase === "install")) {
-        message = "Downloading and installing Python packages…";
+        message = "Preparing Python packages…";
       } else if (running.some((island) => island.dataset.notebookPhase === "activate")) {
         message = "Activating Symbolica and loading its modules…";
       }
@@ -600,6 +621,12 @@
       subtree: true, childList: true, attributes: true,
       attributeFilter: ["data-status", "data-notebook-edited", "class", "disabled"],
     });
+    pageSignal?.addEventListener("abort", () => {
+      if (toolbarFrame) cancelAnimationFrame(toolbarFrame);
+      toolbarResize.disconnect();
+      executionObserver.disconnect();
+      unsubscribeTimings?.();
+    }, { once: true });
     document.addEventListener("notebook-execution-request", ({detail}) => {
       detail.cellIds.forEach((id, index) => {
         const island = [...notebook.querySelectorAll("marimo-island")]
@@ -608,7 +635,7 @@
         lastRunCode.set(island, detail.codes[index]);
         markEdited(island, currentCode(island));
       });
-    });
+    }, { signal: pageSignal });
     notebook.addEventListener("notebook-source-change", (event) => {
       const island = event.target.closest("marimo-island");
       if (!island || typeof event.detail !== "string") return;
@@ -628,12 +655,13 @@
       }
     }, { capture: true });
     try {
-      const url = new URL(`${docsRoot}assets/notebooks/${container.dataset.notebook}.json`, document.baseURI);
+      const url = new URL(`assets/notebooks/${container.dataset.notebook}.json`, getDocsRoot());
       // Payloads contain authored source and must revalidate across site updates.
       // The runtime worker separately caches only content-addressed binaries.
-      const response = await fetch(url, { cache: "no-cache" });
+      const response = await fetch(url, { cache: "no-cache", signal: pageSignal });
       if (!response.ok) throw new Error("This documentation build does not include the browser notebook assets.");
       const payload = await response.json();
+      if (pageSignal?.aborted) return;
       // Islands run Python in a worker, whose URL can belong to the CDN.
       // Resolve our wheel against the version-local asset URL on this page.
       const wheel = new URL(payload.runtime_wheel || payload.wheel, url).href;
@@ -688,7 +716,7 @@
           if (narrow.matches) options.insertBefore(full, help);
           else toolbar.insertBefore(full, more);
         };
-        narrow.addEventListener("change", placeFullLink);
+        narrow.addEventListener("change", placeFullLink, { signal: pageSignal });
         placeFullLink();
         syncExplicitTheme();
       }
@@ -804,16 +832,22 @@
         });
       };
       prepareCells();
-      status.textContent = "Downloading notebook runtime…";
+      status.textContent = notebookStartup.ready ? "Running notebook…" : "Loading notebook runtime…";
       container.append(notebook);
       if (!notebookRuntime) {
-        if (!(await sourceStylesReady).every(Boolean)) throw new Error("Source stylesheet failed to load");
-        if (payload.cache_worker && "serviceWorker" in navigator) {
+        const workerSetup = (async () => {
+          if (!payload.cache_worker || !("serviceWorker" in navigator)) return;
+          const workerURL = new URL(payload.cache_worker, url);
+          // Warm navigations already have the exact immutable cache worker active;
+          // check for updates in the background instead of blocking runtime boot.
+          if (navigator.serviceWorker.controller?.scriptURL === workerURL.href) {
+            void navigator.serviceWorker.register(workerURL, {updateViaCache: "none"}).catch(() => {});
+            return;
+          }
           let cacheDeadline;
           const cacheEvents = new AbortController();
           try {
             const cacheReady = (async () => {
-              const workerURL = new URL(payload.cache_worker, url);
               const registration = await navigator.serviceWorker.register(workerURL, {updateViaCache: "none"});
               const installing = registration.installing || registration.waiting;
               if (installing && installing.state !== "activated") {
@@ -822,8 +856,6 @@
                   else if (installing.state === "redundant") reject(new Error("Cache worker update failed"));
                 }, {signal: cacheEvents.signal}));
               }
-              // Activation claims this page; controllerchange may already have
-              // fired by the time the activation promise resolves.
             })();
             // Caching is optional. A restricted or stalled worker must not
             // prevent the scientific runtime from starting over the network.
@@ -836,7 +868,10 @@
             clearTimeout(cacheDeadline);
             cacheEvents.abort();
           }
-        }
+        })();
+        const [stylesLoaded] = await Promise.all([sourceStylesReady, workerSetup]);
+        if (pageSignal?.aborted) return;
+        if (!stylesLoaded.every(Boolean)) throw new Error("Source stylesheet failed to load");
         const head = new DOMParser().parseFromString(payload.head, "text/html");
         // Use the documentation fonts instead of downloading Marimo's unused
         // Fira Mono, Lora and PT Sans. Keep the runtime and math stylesheets.
@@ -857,32 +892,39 @@
       }
       container.dataset.notebookRuntime = notebookRuntimeURL;
       const runtime = await notebookRuntime;
+      if (pageSignal?.aborted) return;
       void notebookIntegrationPromise.then((integration) => {
-        if (!integration || container.dataset.notebookState === "error") return;
+        if (pageSignal?.aborted || !integration || container.dataset.notebookState === "error") return;
         unsubscribeTimings = integration.subscribe(() => updateNotebookState());
         updateNotebookState();
       });
       addEventListener("pagehide", (event) => {
         if (!event.persisted) unsubscribeTimings?.();
-      });
+      }, { signal: pageSignal });
       const startupBegan = performance.now();
       const updateStartup = (phase) => {
         container.dataset.notebookStartup = phase;
         const elapsed = Math.floor((performance.now() - startupBegan) / 1000);
         if (!started) status.textContent = phase + (elapsed >= 10 ? ` (${elapsed} s since worker startup; waiting for this step.)` : "");
       };
-      notebookStartup.listeners.add(updateStartup);
-      updateStartup(notebookStartup.phase);
+      if (!notebookStartup.ready) {
+        notebookStartup.listeners.add(updateStartup);
+        updateStartup(notebookStartup.phase);
+      }
+      pageSignal?.addEventListener("abort", () => notebookStartup.listeners.delete(updateStartup), { once: true });
       try {
         await Promise.race([(async () => {
           await runtime.initialized;
-          // A second notebook may have arrived after the module's initial scan.
+          if (pageSignal?.aborted) return;
+          // A second notebook or soft-navigated page attaches to the warm runtime.
           await runtime.initialize();
-          await notebookStartup.executing;
+          if (!notebookStartup.ready) await notebookStartup.executing;
         })(), notebookStartup.failure]);
       } finally { notebookStartup.listeners.delete(updateStartup); }
+      if (pageSignal?.aborted) return;
       container.dataset.notebookState = "active";
     } catch (error) {
+      if (pageSignal?.aborted || error?.name === "AbortError") return;
       unsubscribeTimings?.();
       executionObserver.disconnect();
       notebook.setAttribute("aria-busy", "false");
@@ -892,20 +934,43 @@
       restart.disabled = false;
     }
   };
-  const notebookObserver = new IntersectionObserver((entries, observer) => {
-    for (const { target: container, isIntersecting } of entries) {
-      if (!isIntersecting) continue;
-      observer.unobserve(container);
-      // Independent notebooks fetch together and share the same runtime import.
-      void loadNotebook(container);
-    }
-  }, { rootMargin: "200px" });
-  document.querySelectorAll("[data-notebook]").forEach((container) => notebookObserver.observe(container));
+  const initNotebooks = (pageSignal) => {
+    const containers = [...document.querySelectorAll("[data-notebook]")];
+    containers.forEach((notebook) => {
+      notebookThemeObserver.observe(notebook, { childList: true, subtree: true });
+    });
+    if (!containers.length) return;
+    const notebookObserver = new IntersectionObserver((entries, observer) => {
+      for (const { target: container, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        observer.unobserve(container);
+        // Independent notebooks fetch together and share the same runtime import.
+        void loadNotebook(container, pageSignal);
+      }
+    }, { rootMargin: "600px" });
+    pageSignal?.addEventListener("abort", () => notebookObserver.disconnect(), { once: true });
+    containers.forEach((container) => {
+      // Boot visible/near-top notebooks immediately without waiting for an observer tick.
+      if (container.getBoundingClientRect().top < window.innerHeight + 900) {
+        void loadNotebook(container, pageSignal);
+      } else {
+        notebookObserver.observe(container);
+      }
+    });
+  };
 
-  let indexPromise;
-  const getIndex = () => indexPromise ||= fetch(searchIndex)
-    .then((response) => response.ok ? response.json() : [])
-    .catch(() => []);
+  const indexPromises = new Map();
+  const getIndex = () => {
+    const url = getSearchIndex();
+    let promise = indexPromises.get(url);
+    if (!promise) {
+      promise = fetch(url)
+        .then((response) => response.ok ? response.json() : [])
+        .catch(() => []);
+      indexPromises.set(url, promise);
+    }
+    return promise;
+  };
 
   const normalizeSearch = (value) => String(value || "").normalize("NFKD").toLowerCase();
   const searchScore = (entry, query, terms) => {
@@ -1012,7 +1077,7 @@
       item.className = "search-result";
       item.setAttribute("role", "presentation");
       const link = document.createElement("a");
-      link.href = `${searchRoot}${entry.href}`;
+      link.href = new URL(entry.href, getSearchRoot()).href;
       link.id = `search-result-${generation}-${searchResults.children.length}`;
       link.setAttribute("role", "option");
       link.tabIndex = -1;
@@ -1148,96 +1213,107 @@
       return "";
     }
   };
-  // Developer inline outlines are tracked even when a link lacks `.toc-link`;
-  // a bare anchor there only counts when it points at a heading on this page.
-  const tocHeadingIds = [];
-  const tocHeadingById = new Map();
-  const tocLinks = [...document.querySelectorAll(".toc-link, .developer-inline-toc a")].flatMap((link) => {
-    if (!link.matches(".toc-link") && link.pathname !== location.pathname) return [];
-    const id = fragmentId(link.hash);
-    if (!id) return [];
-    if (!tocHeadingById.has(id)) {
-      const heading = document.getElementById(id);
-      if (!heading) return [];
-      tocHeadingById.set(id, heading);
-      tocHeadingIds.push({ id, heading });
-    }
-    return [{ link, id }];
-  });
-  // A heading reached through a TOC link or fragment navigation stays preferred
-  // until the reader scrolls by hand: near the page end the browser cannot lift
-  // it to the reading line, and the last heading must not overrule the click.
-  let navigatedHeadingId = tocHeadingById.has(fragmentId(location.hash)) ? fragmentId(location.hash) : "";
-  let scrollspyFrame = 0;
-  const updateScrollspy = () => {
-    scrollspyFrame = 0;
-    if (!tocHeadingIds.length) return;
-    const visibleHeadings = tocHeadingIds.filter(({ heading }) => !heading.closest("[hidden]"));
-    if (!visibleHeadings.length) return;
-    const offset = (parseFloat(getComputedStyle(root).scrollPaddingTop) || 80) + 28;
-    const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
-    let activeId = visibleHeadings[0].id;
-    if (nearBottom) {
-      activeId = visibleHeadings[visibleHeadings.length - 1].id;
-      const navigatedBox = visibleHeadings.find((entry) => entry.id === navigatedHeadingId)?.heading.getBoundingClientRect();
-      const readingLimit = Math.max(offset + 120, window.innerHeight * 0.45);
-      if (navigatedBox && navigatedBox.top >= 0 && (navigatedBox.top <= readingLimit || navigatedBox.bottom <= window.innerHeight)) {
-        activeId = navigatedHeadingId;
+  let scheduleScrollspy = () => {};
+  const initScrollspy = (signal) => {
+    // Developer inline outlines are tracked even when a link lacks `.toc-link`;
+    // a bare anchor there only counts when it points at a heading on this page.
+    const tocHeadingIds = [];
+    const tocHeadingById = new Map();
+    const tocLinks = [...document.querySelectorAll(".toc-link, .developer-inline-toc a")].flatMap((link) => {
+      if (!link.matches(".toc-link") && link.pathname !== location.pathname) return [];
+      const id = fragmentId(link.hash);
+      if (!id) return [];
+      if (!tocHeadingById.has(id)) {
+        const heading = document.getElementById(id);
+        if (!heading) return [];
+        tocHeadingById.set(id, heading);
+        tocHeadingIds.push({ id, heading });
       }
-    } else {
-      for (const { id, heading } of visibleHeadings) {
-        if (heading.getBoundingClientRect().top <= offset) activeId = id;
-        else break;
-      }
-    }
-    tocLinks.forEach(({ link, id }) => {
-      const active = id === activeId;
-      link.classList.toggle("active", active);
-      if (active) link.setAttribute("aria-current", "location");
-      else link.removeAttribute("aria-current");
+      return [{ link, id }];
     });
-  };
-  const scheduleScrollspy = () => {
-    if (!scrollspyFrame) scrollspyFrame = requestAnimationFrame(updateScrollspy);
-  };
-  if (tocHeadingIds.length) {
-    const releaseNavigatedHeading = () => {
-      if (!navigatedHeadingId) return;
-      navigatedHeadingId = "";
-      scheduleScrollspy();
+    // A heading reached through a TOC link or fragment navigation stays preferred
+    // until the reader scrolls by hand: near the page end the browser cannot lift
+    // it to the reading line, and the last heading must not overrule the click.
+    let navigatedHeadingId = tocHeadingById.has(fragmentId(location.hash)) ? fragmentId(location.hash) : "";
+    let scrollspyFrame = 0;
+    const updateScrollspy = () => {
+      scrollspyFrame = 0;
+      if (!tocHeadingIds.length) return;
+      const visibleHeadings = tocHeadingIds.filter(({ heading }) => !heading.closest("[hidden]"));
+      if (!visibleHeadings.length) return;
+      const offset = (parseFloat(getComputedStyle(root).scrollPaddingTop) || 80) + 28;
+      const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      let activeId = visibleHeadings[0].id;
+      if (nearBottom) {
+        activeId = visibleHeadings[visibleHeadings.length - 1].id;
+        const navigatedBox = visibleHeadings.find((entry) => entry.id === navigatedHeadingId)?.heading.getBoundingClientRect();
+        const readingLimit = Math.max(offset + 120, window.innerHeight * 0.45);
+        if (navigatedBox && navigatedBox.top >= 0 && (navigatedBox.top <= readingLimit || navigatedBox.bottom <= window.innerHeight)) {
+          activeId = navigatedHeadingId;
+        }
+      } else {
+        for (const { id, heading } of visibleHeadings) {
+          if (heading.getBoundingClientRect().top <= offset) activeId = id;
+          else break;
+        }
+      }
+      tocLinks.forEach(({ link, id }) => {
+        const active = id === activeId;
+        link.classList.toggle("active", active);
+        if (active) link.setAttribute("aria-current", "location");
+        else link.removeAttribute("aria-current");
+      });
     };
-    const scrollKeys = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "]);
-    addEventListener("wheel", releaseNavigatedHeading, { passive: true });
-    addEventListener("touchmove", releaseNavigatedHeading, { passive: true });
-    addEventListener("keydown", (event) => {
-      if (scrollKeys.has(event.key) && !event.composedPath().some((target) =>
-        target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName || ""))) {
-        releaseNavigatedHeading();
+    scheduleScrollspy = () => {
+      if (!scrollspyFrame) scrollspyFrame = requestAnimationFrame(updateScrollspy);
+    };
+    signal?.addEventListener("abort", () => {
+      if (scrollspyFrame) cancelAnimationFrame(scrollspyFrame);
+      scrollspyFrame = 0;
+    }, { once: true });
+    if (tocHeadingIds.length) {
+      const releaseNavigatedHeading = () => {
+        if (!navigatedHeadingId) return;
+        navigatedHeadingId = "";
+        scheduleScrollspy();
+      };
+      const scrollKeys = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "]);
+      addEventListener("wheel", releaseNavigatedHeading, { passive: true, signal });
+      addEventListener("touchmove", releaseNavigatedHeading, { passive: true, signal });
+      addEventListener("keydown", (event) => {
+        if (scrollKeys.has(event.key) && !event.composedPath().some((target) =>
+          target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName || ""))) {
+          releaseNavigatedHeading();
+        }
+      }, { signal });
+      // Dragging the page scrollbar targets the root element.
+      addEventListener("pointerdown", (event) => {
+        if (event.target === root) releaseNavigatedHeading();
+      }, { signal });
+      document.addEventListener("click", (event) => {
+        const entry = tocLinks.find(({ link }) => link === event.target.closest?.("a[href]"));
+        if (!entry) return;
+        navigatedHeadingId = entry.id;
+        scheduleScrollspy();
+      }, { signal });
+      addEventListener("scroll", scheduleScrollspy, { passive: true, signal });
+      addEventListener("resize", scheduleScrollspy, { passive: true, signal });
+      addEventListener("hashchange", () => {
+        const id = fragmentId(location.hash);
+        if (tocHeadingById.has(id)) navigatedHeadingId = id;
+        scheduleScrollspy();
+      }, { signal });
+      // Late layout shifts (framed code, fonts, images) move headings without scrolling.
+      addEventListener("load", scheduleScrollspy, { once: true, signal });
+      const article = document.querySelector(".docs-article");
+      if (article && "ResizeObserver" in window) {
+        const articleObserver = new ResizeObserver(scheduleScrollspy);
+        articleObserver.observe(article);
+        signal?.addEventListener("abort", () => articleObserver.disconnect(), { once: true });
       }
-    });
-    // Dragging the page scrollbar targets the root element.
-    addEventListener("pointerdown", (event) => {
-      if (event.target === root) releaseNavigatedHeading();
-    });
-    document.addEventListener("click", (event) => {
-      const entry = tocLinks.find(({ link }) => link === event.target.closest?.("a[href]"));
-      if (!entry) return;
-      navigatedHeadingId = entry.id;
-      scheduleScrollspy();
-    });
-    addEventListener("scroll", scheduleScrollspy, { passive: true });
-    addEventListener("resize", scheduleScrollspy, { passive: true });
-    addEventListener("hashchange", () => {
-      const id = fragmentId(location.hash);
-      if (tocHeadingById.has(id)) navigatedHeadingId = id;
-      scheduleScrollspy();
-    });
-    // Late layout shifts (framed code, fonts, images) move headings without scrolling.
-    addEventListener("load", scheduleScrollspy, { once: true });
-    const article = document.querySelector(".docs-article");
-    if (article && "ResizeObserver" in window) new ResizeObserver(scheduleScrollspy).observe(article);
-    updateScrollspy();
-  }
+      updateScrollspy();
+    }
+  };
 
   const publicationFilters = document.querySelector("[data-publication-filters]");
   if (publicationFilters) {
@@ -1461,6 +1537,7 @@
       clearance: 0.62,
       scaleBoost: 1.18,
       layerOp: [0.44, 0.68, 0.86, 1.00],
+      desktopLayerOp: [0.34, 0.58, 0.84, 1.00],
     };
 
     const SPECS = {
@@ -1573,6 +1650,13 @@
       { key: "gghhh", scale: 57, layer: 2 },
       { key: "doubleTri", scale: 66, layer: 3, precut: 0 },
     ];
+    const EXTRA_POOL = [
+      { key: "kite", scale: 50, layer: 0 },
+      { key: "doubleBox", scale: 55, layer: 1 },
+      { key: "box1L", scale: 49, layer: 0 },
+      { key: "pentabox", scale: 56, layer: 1 },
+      { key: "hgg", scale: 48, layer: 0 },
+    ];
 
     const mulberry32 = (seed) => {
       let a = seed >>> 0;
@@ -1597,20 +1681,53 @@
       return [mx + 6, my + 6];
     };
 
+    let lastLineRects = [];
     const measureCopyExclusions = (isMobile) => {
       if (isMobile || !heroSection) return [];
       const stageRect = heroSliceStage.getBoundingClientRect();
       const rects = [];
-      heroSection.querySelectorAll(".portal-hero-copy h1, .portal-hero-copy .portal-lede, .portal-hero-copy .portal-hero-actions").forEach((el) => {
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) {
-          rects.push({
-            x0: r.left - stageRect.left,
-            y0: r.top - stageRect.top,
-            x1: r.right - stageRect.left,
-            y1: r.bottom - stageRect.top,
-          });
+      const addRect = (r, kind) => {
+        if (r.width < 2 || r.height < 2) return;
+        rects.push({
+          x0: r.left - stageRect.left,
+          y0: r.top - stageRect.top,
+          x1: r.right - stageRect.left,
+          y1: r.bottom - stageRect.top,
+          kind,
+        });
+      };
+      for (const [sel, kind] of [[".portal-hero-copy h1", "h1"], [".portal-hero-copy .portal-lede", "lede"]]) {
+        const el = heroSection.querySelector(sel);
+        if (!el) continue;
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const lineBoxes = [];
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (!node.data.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const r of range.getClientRects()) {
+            if (r.width < 1 || r.height < 1) continue;
+            const midY = (r.top + r.bottom) * 0.5;
+            const existing = lineBoxes.find(
+              (b) => Math.abs((b.top + b.bottom) * 0.5 - midY) < Math.min(r.height, b.bottom - b.top) * 0.55,
+            );
+            if (existing) {
+              existing.left = Math.min(existing.left, r.left);
+              existing.right = Math.max(existing.right, r.right);
+              existing.top = Math.min(existing.top, r.top);
+              existing.bottom = Math.max(existing.bottom, r.bottom);
+            } else {
+              lineBoxes.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+            }
+          }
         }
+        for (const b of lineBoxes) {
+          addRect({ left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.right - b.left, height: b.bottom - b.top }, kind);
+        }
+      }
+      heroSection.querySelectorAll(".portal-hero-actions .portal-button").forEach((btn) => {
+        addRect(btn.getBoundingClientRect(), "btn");
       });
       return rects;
     };
@@ -1621,27 +1738,37 @@
       return [px - cx, py - cy, Math.hypot(px - cx, py - cy)];
     };
 
-    const inExclusion = (px, py, rects, pad = 26) => rects.some(
-      (r) => px >= r.x0 - pad && px <= r.x1 + pad && py >= r.y0 - pad && py <= r.y1 + pad,
+    const inExclusion = (px, py, rects, padX = 10, padY = 8) => rects.some(
+      (r) => px >= r.x0 - padX && px <= r.x1 + padX && py >= r.y0 - padY && py <= r.y1 + padY,
     );
 
     const generateLayout = (seed, W, H, isMobile) => {
       const rand = mulberry32(seed);
       const excl = measureCopyExclusions(isMobile);
-      const sizeNorm = isMobile ? Math.min(1.0, W / 420) : Math.max(0.86, Math.min(1.12, W / 860));
-      const n = MASTER_LIST.length;
+      lastLineRects = excl;
+      const areaT = isMobile ? 0 : Math.max(0, Math.min(1, (W * H - 900 * 440) / (1312 * 560 - 900 * 440)));
+      const extraCount = isMobile ? 0 : Math.round(areaT * EXTRA_POOL.length);
+      const list = extraCount ? [...EXTRA_POOL.slice(0, extraCount), ...MASTER_LIST] : MASTER_LIST;
+      const sizeNorm = isMobile
+        ? Math.min(1.0, W / 420)
+        : Math.max(0.92, Math.min(1.38, Math.sqrt((W * H) / (860 * 420))));
+      const scaleBoost = isMobile ? PILE_CFG.scaleBoost : PILE_CFG.scaleBoost + areaT * 0.10;
+      const clearance = isMobile ? PILE_CFG.clearance : 0.50 - areaT * 0.04;
+      const lloydPasses = isMobile ? 12 : Math.round(7 - areaT * 2);
+      const edgeBleedR = isMobile ? 0.55 : 0.44 - areaT * 0.08;
+      const layerOp = isMobile ? PILE_CFG.layerOp : PILE_CFG.desktopLayerOp;
+      const n = list.length;
       const heroIdx = n - 1;
       const copyRight = excl.length ? Math.max(...excl.map((r) => r.x1)) : 0;
 
       const samples = [];
-      const GX = isMobile ? 22 : Math.max(24, Math.round(W / 26));
-      const GY = isMobile ? 16 : Math.max(16, Math.round(H / 22));
+      const GX = isMobile ? 22 : Math.max(28, Math.round(W / 24));
+      const GY = isMobile ? 16 : Math.max(18, Math.round(H / 20));
       for (let gy = 0; gy < GY; gy += 1) {
-        const sy = 16 + ((gy + 0.5) / GY) * (H - 42);
+        const sy = 14 + ((gy + 0.5) / GY) * (H - (isMobile ? 42 : 34));
         for (let gx = 0; gx < GX; gx += 1) {
           const sx = 12 + ((gx + 0.5) / GX) * (W - 18);
-          if (inExclusion(sx, sy, excl, 26)) continue;
-          if (!isMobile && sx < copyRight * 0.55 && sy > 50 && sy < H - 55) continue;
+          if (inExclusion(sx, sy, excl, isMobile ? 22 : 10, isMobile ? 16 : 8)) continue;
           samples.push([sx, sy]);
         }
       }
@@ -1650,9 +1777,9 @@
       const pts = new Array(n);
       pts[heroIdx] = isMobile
         ? [W * (0.50 + (rand() - 0.5) * 0.08), H * (0.48 + (rand() - 0.5) * 0.08)]
-        : [copyRight + (W - copyRight) * (0.50 + (rand() - 0.5) * 0.08), H * (0.47 + (rand() - 0.5) * 0.08)];
+        : [copyRight + (W - copyRight) * (0.46 + (rand() - 0.5) * 0.08), H * (0.47 + (rand() - 0.5) * 0.08)];
 
-      const order = MASTER_LIST.map((_, i) => i);
+      const order = list.map((_, i) => i);
       order.pop();
       for (let i = order.length - 1; i > 0; i -= 1) {
         const j = Math.floor(rand() * (i + 1));
@@ -1661,7 +1788,7 @@
       const seeded = [pts[heroIdx]];
       for (const idx of order) {
         let bestPt = samples[0], bestD = -1;
-        for (let k = 0; k < 30; k += 1) {
+        for (let k = 0; k < 28; k += 1) {
           const cand = samples[Math.floor(rand() * samples.length)];
           let md = Infinity;
           for (const sp of seeded) md = Math.min(md, Math.hypot(cand[0] - sp[0], cand[1] - sp[1]));
@@ -1671,44 +1798,44 @@
         seeded.push(pts[idx]);
       }
 
-      for (let pass = 0; pass < 12; pass += 1) {
+      for (let pass = 0; pass < lloydPasses; pass += 1) {
         const sumX = new Float64Array(n), sumY = new Float64Array(n), cnt = new Float64Array(n);
         for (const [sx, sy] of samples) {
           let best = 0, bestD = Infinity;
           for (let i = 0; i < n; i += 1) {
-            const d = Math.hypot(sx - pts[i][0], sy - pts[i][1]) / (MASTER_LIST[i].scale / 50);
+            const d = Math.hypot(sx - pts[i][0], sy - pts[i][1]) / (list[i].scale / 50);
             if (d < bestD) { bestD = d; best = i; }
           }
           sumX[best] += sx; sumY[best] += sy; cnt[best] += 1;
         }
         for (let i = 0; i < n; i += 1) {
           if (cnt[i] > 0) {
-            const alpha = i === heroIdx ? 0.22 : 0.72;
+            const alpha = i === heroIdx ? 0.20 : (isMobile ? 0.72 : 0.65);
             pts[i][0] += (sumX[i] / cnt[i] - pts[i][0]) * alpha;
             pts[i][1] += (sumY[i] / cnt[i] - pts[i][1]) * alpha;
           }
         }
       }
 
-      const items = MASTER_LIST.map((raw, i) => {
+      const items = list.map((raw, i) => {
         const isHero = i === heroIdx;
         const rot = isHero ? (rand() - 0.5) * 24 : (rand() - 0.5) * 62;
-        const scaled = raw.scale * PILE_CFG.scaleBoost * sizeNorm;
+        const scaled = raw.scale * scaleBoost * sizeNorm;
         const [hx, hy] = graphHalfExtents(raw.key, scaled, rot);
         return {
-          ...raw, effScale: scaled, op: PILE_CFG.layerOp[raw.layer],
+          ...raw, effScale: scaled, op: layerOp[raw.layer],
           cx: pts[i][0], cy: pts[i][1], rot, hx, hy, isHero,
         };
       });
 
-      for (let iter = 0; iter < 70; iter += 1) {
+      for (let iter = 0; iter < 65; iter += 1) {
         for (let i = 0; i < n; i += 1) {
           const a = items[i];
           for (let j = i + 1; j < n; j += 1) {
             const b = items[j];
             const dx = b.cx - a.cx, dy = b.cy - a.cy;
-            const sx = (a.hx + b.hx) * PILE_CFG.clearance;
-            const sy = (a.hy + b.hy) * PILE_CFG.clearance;
+            const sx = (a.hx + b.hx) * clearance;
+            const sy = (a.hy + b.hy) * clearance;
             const nx = dx / sx, ny = dy / sy;
             const dist = Math.hypot(nx, ny) || 0.001;
             if (dist < 1.0) {
@@ -1723,10 +1850,15 @@
           }
         }
         for (const a of items) {
+          const isForeground = a.isHero || a.layer >= 2;
+          const factorX = isForeground ? 0.78 : 0.42;
+          const factorY = isForeground ? 0.74 : 0.36;
+          const marginX = isForeground ? 10 : 4;
+          const marginY = isForeground ? 8 : 3;
           for (const r of excl) {
             const [dx, dy] = distToRect(a.cx, a.cy, r);
-            const padX = a.hx * 0.88 + 10;
-            const padY = a.hy * 0.88 + 8;
+            const padX = a.hx * factorX + marginX;
+            const padY = a.hy * factorY + marginY;
             const nx = dx / padX, ny = dy / padY;
             const ed = Math.hypot(nx, ny);
             if (ed < 1.0) {
@@ -1738,11 +1870,11 @@
               }
             }
           }
-          const padL = a.isHero ? a.hx + 14 : a.hx * 0.78;
-          const padR = a.isHero ? a.hx + 16 : a.hx * 0.55;
-          const padT = a.isHero ? a.hy + 14 : a.hy * 0.72;
-          const padB = a.isHero ? a.hy + 34 : a.hy * 0.72 + 18;
-          const minX = isMobile ? padL : (a.isHero ? copyRight + a.hx + 14 : padL);
+          const padL = a.isHero ? a.hx + 14 : a.hx * (isMobile ? 0.78 : 0.65);
+          const padR = a.isHero ? a.hx + 16 : a.hx * edgeBleedR;
+          const padT = a.isHero ? a.hy + 14 : a.hy * (isMobile ? 0.72 : 0.54);
+          const padB = a.isHero ? a.hy + 34 : a.hy * (isMobile ? 0.72 : 0.60) + (isMobile ? 18 : 16);
+          const minX = isMobile ? padL : (a.isHero ? copyRight + a.hx + 10 : padL);
           const maxX = W - padR;
           const minY = padT;
           const maxY = H - padB;
@@ -1850,14 +1982,23 @@
       });
       const anyHovered = hoveredIdx !== -1 && !blade;
       const isDesktop = !mobileQuery.matches;
-      let html = "";
+      let maskDefs = "";
+      if (isDesktop && lastLineRects.length) {
+        const holes = lastLineRects.map((r) => {
+          const px = r.kind === "h1" ? 12 : 10;
+          const py = r.kind === "h1" ? 6 : 5;
+          return `<rect x="${(r.x0 - px).toFixed(1)}" y="${(r.y0 - py).toFixed(1)}" width="${(r.x1 - r.x0 + px * 2).toFixed(1)}" height="${(r.y1 - r.y0 + py * 2).toFixed(1)}" rx="6" fill="#3d3d3d"/>`;
+        }).join("");
+        maskDefs = `<defs><filter id="hero-mask-blur" x="-15%" y="-15%" width="130%" height="130%"><feGaussianBlur stdDeviation="9"/></filter><mask id="hero-text-mask" maskUnits="userSpaceOnUse"><rect x="0" y="0" width="${viewW}" height="${viewH}" fill="#fff"/><g filter="url(#hero-mask-blur)">${holes}</g></mask></defs>`;
+      }
+      let html = maskDefs + (maskDefs ? '<g mask="url(#hero-text-mask)">' : "<g>");
 
       drawOrder.forEach((idx) => {
         const g = graphs[idx];
         const prev = livePreview.get(idx);
         const isTop = idx === hoveredIdx || Boolean(prev) || g.cutEdges.size > 0;
         let op = isTop ? 1 : g.op;
-        if (isDesktop && !isTop && g.cfg.cx < viewW * 0.40) op *= 0.78;
+        if (isDesktop && !isTop && g.cfg.cx < viewW * 0.40) op *= 0.84;
         if (anyHovered && !isTop) op *= 0.62;
         const scFactor = g.cfg.effScale / 58;
 
@@ -1956,6 +2097,7 @@
         }
         html += "</g>";
       });
+      html += "</g>";
 
       if (blade) {
         html += `<line class="cut-line live" x1="${blade.x1.toFixed(1)}" y1="${blade.y1.toFixed(1)}" x2="${blade.x2.toFixed(1)}" y2="${blade.y2.toFixed(1)}"/>`;
@@ -2221,104 +2363,6 @@
 
   const pythonTokens = /(?<comment>#[^\n]*)|(?<string>[rRuUbBfF]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))|(?<keyword>\b(?:False|None|True|and|as|assert|async|await|break|case|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|match|nonlocal|not|or|pass|raise|return|try|while|with|yield)\b)|(?<number>\b(?:0[xX][\dA-Fa-f](?:_?[\dA-Fa-f])*|\d(?:_?\d)*(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?j?)\b)|(?<call>\b[A-Za-z_]\w*(?=\s*\())|(?<operator>->|:=|==|!=|<=|>=|\/\/|\*\*|<<|>>|[-+*/%@&|^~<>:=])/g;
   const syntaxSelector = ".syntax-call, .syntax-comment, .syntax-keyword, .syntax-number, .syntax-operator, .syntax-string";
-  document.querySelectorAll("code[data-lang='python']").forEach((code) => {
-    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT, {
-      acceptNode: (node) => node.parentElement?.closest(syntaxSelector)
-        ? NodeFilter.FILTER_REJECT
-        : NodeFilter.FILTER_ACCEPT,
-    });
-    const textNodes = [];
-    while (walker.nextNode()) textNodes.push(walker.currentNode);
-    textNodes.forEach((node) => {
-      const source = node.data;
-      const highlighted = document.createDocumentFragment();
-      let cursor = 0;
-      let found = false;
-      pythonTokens.lastIndex = 0;
-      for (const match of source.matchAll(pythonTokens)) {
-        found = true;
-        highlighted.append(source.slice(cursor, match.index));
-        const token = document.createElement("span");
-        token.className = `syntax-${Object.keys(match.groups).find((name) => match.groups[name])}`;
-        token.textContent = match[0];
-        highlighted.append(token);
-        cursor = match.index + match[0].length;
-      }
-      if (!found) return;
-      highlighted.append(source.slice(cursor));
-      node.replaceWith(highlighted);
-    });
-  });
-
-  document.querySelectorAll(".reference-table-wrap").forEach((region) => {
-    const hint = document.createElement("p");
-    hint.className = "reference-table-scroll-hint";
-    hint.textContent = "Scroll table horizontally →";
-    region.before(hint);
-    const update = () => {
-      const overflowing = region.scrollWidth > region.clientWidth + 1;
-      hint.hidden = !overflowing;
-      if (overflowing) {
-        region.tabIndex = 0;
-        region.setAttribute("role", "region");
-        region.setAttribute("aria-label", "Reference table; scroll horizontally for more columns");
-      } else {
-        region.removeAttribute("tabindex");
-        region.removeAttribute("role");
-        region.removeAttribute("aria-label");
-      }
-    };
-    const observer = new ResizeObserver(update);
-    observer.observe(region);
-    if (region.firstElementChild) observer.observe(region.firstElementChild);
-    update();
-  });
-
-  const copyButtons = new Map([...document.querySelectorAll("[data-copy-target]")]
-    .map((button) => [button.dataset.copyTarget, button]));
-  let copySerial = 0;
-  document.querySelectorAll(".docs-article pre, .citation-card pre").forEach((pre) => {
-    let button = pre.id ? copyButtons.get(pre.id) : undefined;
-    let row = pre.parentElement?.classList.contains("reference-copy-row")
-      ? pre.parentElement
-      : undefined;
-    if (!button) {
-      if (!pre.id) {
-        let target;
-        do {
-          target = `copy-block-${++copySerial}`;
-        } while (document.getElementById(target));
-        pre.id = target;
-      }
-      button = document.createElement("button");
-      button.type = "button";
-      button.dataset.copyTarget = pre.id;
-      button.textContent = pre.closest(".api-doc-examples")
-        ? "Copy example"
-        : pre.matches(".api-signature, .api-member-signature")
-          ? "Copy signature"
-          : "Copy code";
-      copyButtons.set(pre.id, button);
-    }
-    if (!row) {
-      row = document.createElement("div");
-      row.className = "reference-copy-row api-example-copy-row";
-      pre.before(row);
-      row.append(pre);
-    }
-    if (button.parentElement !== row) row.append(button);
-  });
-  const staticCodeBlocks = [...document.querySelectorAll(".docs-article pre:has(> code)")].filter((pre) =>
-    !pre.matches(".api-signature, .api-member-signature, .live-notebook-code-preview") &&
-    !pre.closest(".live-notebook, .reference-default, .documentation-cell-output, .cm-tooltip, .documentation-type-info")
-  );
-  if (staticCodeBlocks.length && siteScript) {
-    import(new URL("code-blocks.js", siteScript.src)).then(({ frameSource }) => {
-      staticCodeBlocks.forEach((pre) => frameSource(pre));
-      scheduleScrollspy();
-    }).catch((error) => console.error("Code frames:", error));
-  }
-
   const writeClipboard = async (value) => {
     if (navigator.clipboard?.writeText) {
       try {
@@ -2343,134 +2387,6 @@
     }
     if (!copied) throw new Error("clipboard copy unavailable");
   };
-
-  document.querySelectorAll("[data-copy-target]").forEach((button) => {
-    const label = button.textContent.trim() || "Copy code";
-    button.setAttribute("aria-label", label);
-    button.title = label;
-    const status = document.createElement("span");
-    status.className = "copy-status";
-    status.setAttribute("role", "status");
-    button.parentElement?.append(status);
-    let resetTimer;
-    const resetCopyState = () => {
-      delete button.dataset.copyState;
-      delete button.dataset.copyFeedback;
-      button.setAttribute("aria-label", label);
-      button.title = label;
-      status.textContent = "";
-    };
-    button.addEventListener("click", async () => {
-      const target = document.getElementById(button.dataset.copyTarget);
-      if (!target) return;
-      clearTimeout(resetTimer);
-      try {
-        await writeClipboard(target.textContent.trim());
-        button.dataset.copyState = "copied";
-        button.dataset.copyFeedback = "Copied";
-        button.setAttribute("aria-label", "Copied");
-        button.title = "Copied";
-        status.textContent = `${label.replace(/^Copy /, "")} copied.`;
-      } catch {
-        button.dataset.copyState = "error";
-        button.dataset.copyFeedback = "Copy unavailable";
-        button.setAttribute("aria-label", "Copy unavailable");
-        button.title = "Copy unavailable";
-        status.textContent = "Copy unavailable. Select the code and copy it manually.";
-      }
-      button.focus({ preventScroll: true });
-      resetTimer = setTimeout(resetCopyState, 1800);
-    });
-  });
-
-  // Outline links whose heading sits inside a reference filter root follow the
-  // filter: a link is hidden while its heading is hidden, and an outline with no
-  // visible links is hidden with it. Clearing the filter restores both.
-  const outlines = [...document.querySelectorAll(".docs-inline-toc, .docs-toc")];
-  const filteredOutlineLinks = outlines.flatMap((outline) =>
-    [...outline.querySelectorAll(".toc-link")].flatMap((link) => {
-      const id = link.hash ? decodeURIComponent(link.hash.slice(1)) : "";
-      const target = id && document.getElementById(id);
-      return target?.closest("[data-reference-filter-root]") ? [{link, target}] : [];
-    })
-  );
-  const syncFilteredOutlines = () => {
-    if (!filteredOutlineLinks.length) return;
-    filteredOutlineLinks.forEach(({link, target}) => {
-      link.hidden = Boolean(target.closest("[hidden]"));
-    });
-    outlines.forEach((outline) => {
-      outline.hidden = !outline.querySelector(".toc-link:not([hidden])");
-    });
-    scheduleScrollspy();
-  };
-
-  document.querySelectorAll("[data-reference-filter]").forEach((input) => {
-    const root = input.closest("[data-reference-filter-root]");
-    const scope = root?.querySelector("[data-reference-filter-scope]") ||
-      document.querySelector("[data-reference-filter-scope]");
-    if (!scope) return;
-    const entries = [...scope.querySelectorAll("[data-reference-entry]")]
-      .filter((entry) => !entry.closest("[data-reference-jump-target], [data-reference-jump-group]"));
-    const groups = [...scope.querySelectorAll("[data-reference-group]")];
-    // Jump-list links (such as a member overview) mirror their target entry;
-    // they are not entries themselves and do not enter the count.
-    const entryById = new Map(entries.filter((entry) => entry.id).map((entry) => [entry.id, entry]));
-    const jumpLinks = [...(root || document).querySelectorAll("[data-reference-jump-target]")]
-      .flatMap((link) => {
-        const target = entryById.get(link.dataset.referenceJumpTarget);
-        return target ? [{ link, target }] : [];
-      });
-    const jumpGroups = [...(root || document).querySelectorAll("[data-reference-jump-group]")];
-    const count = input.parentElement?.querySelector("[data-reference-filter-count]") ||
-      document.querySelector("[data-reference-filter-count]");
-    // Plural noun for this filter's entries, such as "symbols" or "commands".
-    const noun = input.dataset.referenceFilterNoun || "entries";
-    const counted = (total) => {
-      if (total !== 1) return `${total} ${noun}`;
-      return `1 ${noun.endsWith("ies") ? `${noun.slice(0, -3)}y` : noun.replace(/s$/, "")}`;
-    };
-    const initialQuery = new URLSearchParams(location.search).get("q");
-    if (initialQuery && !input.value) input.value = initialQuery;
-    const updateReference = () => {
-      const terms = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      let visible = 0;
-      entries.forEach((entry) => {
-        const haystack = (entry.dataset.referenceSearch || entry.textContent).toLowerCase();
-        const match = terms.every((term) => haystack.includes(term));
-        entry.hidden = !match;
-        if (match) visible += 1;
-      });
-      groups.forEach((group) => {
-        group.hidden = !group.querySelector("[data-reference-entry]:not([hidden])");
-      });
-      jumpLinks.forEach(({ link, target }) => {
-        link.hidden = target.hidden;
-        if (link.parentElement?.tagName === "LI") link.parentElement.hidden = target.hidden;
-      });
-      jumpGroups.forEach((group) => {
-        group.hidden = !group.querySelector("[data-reference-jump-target]:not([hidden])");
-      });
-      if (jumpGroups.length) {
-        const jumpNav = jumpGroups[0].closest(".reference-jump-nav");
-        if (jumpNav) jumpNav.hidden = jumpGroups.every((group) => group.hidden);
-      }
-      if (count) {
-        count.textContent = terms.length
-          ? `${visible} of ${counted(entries.length)}`
-          : counted(entries.length);
-      }
-      syncFilteredOutlines();
-    };
-    input.addEventListener("input", () => {
-      const params = new URLSearchParams(location.search);
-      if (input.value.trim()) params.set("q", input.value.trim());
-      else params.delete("q");
-      history.replaceState(null, "", `${location.pathname}${params.size ? `?${params}` : ""}${location.hash}`);
-      updateReference();
-    });
-    updateReference();
-  });
 
   // Opens the details and clears any filter hiding a fragment target; false when it redirects away.
   const revealReferenceFragment = (hash = location.hash) => {
@@ -2497,17 +2413,464 @@
     return true;
   };
   addEventListener("hashchange", () => revealReferenceFragment());
-  revealReferenceFragment();
-  if (document.querySelector('.docs-article pre code[data-lang], .live-notebook')) {
-    const script = document.querySelector('script[src*="/assets/site.js"]');
-    if (script) {
+
+  let copySerial = 0;
+  let codeBlocksPromise;
+  let documentationCellsPromise;
+  let docsCacheWorkerRegistered = false;
+  let currentRenderedUrl = `${location.pathname}${location.search}`;
+  const initPageContent = (signal) => {
+    initScrollspy(signal);
+    initNotebooks(signal);
+
+    // Add quiet hover permalink anchors to docs section headings that lack one.
+    document.querySelectorAll(".docs-article h2[id], .docs-article h3[id]").forEach((heading) => {
+      if (heading.closest(".api-member-heading") || heading.querySelector("a[href]")) return;
+      const anchor = document.createElement("a");
+      anchor.className = "heading-anchor";
+      anchor.href = `#${encodeURIComponent(heading.id)}`;
+      anchor.setAttribute("aria-label", `Link to ${heading.textContent.trim()}`);
+      anchor.textContent = "#";
+      heading.append(anchor);
+    });
+
+    document.querySelectorAll("code[data-lang='python']").forEach((code) => {
+      const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT, {
+        acceptNode: (node) => node.parentElement?.closest(syntaxSelector)
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT,
+      });
+      const textNodes = [];
+      while (walker.nextNode()) textNodes.push(walker.currentNode);
+      textNodes.forEach((node) => {
+        const source = node.data;
+        const highlighted = document.createDocumentFragment();
+        let cursor = 0;
+        let found = false;
+        pythonTokens.lastIndex = 0;
+        for (const match of source.matchAll(pythonTokens)) {
+          found = true;
+          highlighted.append(source.slice(cursor, match.index));
+          const token = document.createElement("span");
+          token.className = `syntax-${Object.keys(match.groups).find((name) => match.groups[name])}`;
+          token.textContent = match[0];
+          highlighted.append(token);
+          cursor = match.index + match[0].length;
+        }
+        if (!found) return;
+        highlighted.append(source.slice(cursor));
+        node.replaceWith(highlighted);
+      });
+    });
+
+    document.querySelectorAll(".reference-table-wrap").forEach((region) => {
+      const hint = document.createElement("p");
+      hint.className = "reference-table-scroll-hint";
+      hint.textContent = "Scroll table horizontally →";
+      region.before(hint);
+      const update = () => {
+        const overflowing = region.scrollWidth > region.clientWidth + 1;
+        hint.hidden = !overflowing;
+        if (overflowing) {
+          region.tabIndex = 0;
+          region.setAttribute("role", "region");
+          region.setAttribute("aria-label", "Reference table; scroll horizontally for more columns");
+        } else {
+          region.removeAttribute("tabindex");
+          region.removeAttribute("role");
+          region.removeAttribute("aria-label");
+        }
+      };
+      const observer = new ResizeObserver(update);
+      observer.observe(region);
+      if (region.firstElementChild) observer.observe(region.firstElementChild);
+      signal?.addEventListener("abort", () => observer.disconnect(), { once: true });
+      update();
+    });
+
+    const copyButtons = new Map([...document.querySelectorAll("[data-copy-target]")]
+      .map((button) => [button.dataset.copyTarget, button]));
+    document.querySelectorAll(".docs-article pre, .citation-card pre").forEach((pre) => {
+      let button = pre.id ? copyButtons.get(pre.id) : undefined;
+      let row = pre.parentElement?.classList.contains("reference-copy-row")
+        ? pre.parentElement
+        : undefined;
+      if (!button) {
+        if (!pre.id) {
+          let target;
+          do {
+            target = `copy-block-${++copySerial}`;
+          } while (document.getElementById(target));
+          pre.id = target;
+        }
+        button = document.createElement("button");
+        button.type = "button";
+        button.dataset.copyTarget = pre.id;
+        button.textContent = pre.closest(".api-doc-examples")
+          ? "Copy example"
+          : pre.matches(".api-signature, .api-member-signature")
+            ? "Copy signature"
+            : "Copy code";
+        copyButtons.set(pre.id, button);
+      }
+      if (!row) {
+        row = document.createElement("div");
+        row.className = "reference-copy-row api-example-copy-row";
+        pre.before(row);
+        row.append(pre);
+      }
+      if (button.parentElement !== row) row.append(button);
+    });
+    const staticCodeBlocks = [...document.querySelectorAll(".docs-article pre:has(> code)")].filter((pre) =>
+      !pre.matches(".api-signature, .api-member-signature, .live-notebook-code-preview") &&
+      !pre.closest(".live-notebook, .reference-default, .documentation-cell-output, .cm-tooltip, .documentation-type-info")
+    );
+    if (staticCodeBlocks.length && siteScriptSrc) {
+      (codeBlocksPromise ||= import(new URL("code-blocks.js", siteScriptSrc))).then(({ frameSource }) => {
+        if (signal?.aborted) return;
+        staticCodeBlocks.forEach((pre) => frameSource(pre));
+        scheduleScrollspy();
+      }).catch((error) => console.error("Code frames:", error));
+    }
+
+    document.querySelectorAll("[data-copy-target]").forEach((button) => {
+      if (button.dataset.copyWired) return;
+      button.dataset.copyWired = "true";
+      const label = button.textContent.trim() || "Copy code";
+      button.setAttribute("aria-label", label);
+      button.title = label;
+      const status = document.createElement("span");
+      status.className = "copy-status";
+      status.setAttribute("role", "status");
+      button.parentElement?.append(status);
+      let resetTimer;
+      const resetCopyState = () => {
+        delete button.dataset.copyState;
+        delete button.dataset.copyFeedback;
+        button.setAttribute("aria-label", label);
+        button.title = label;
+        status.textContent = "";
+      };
+      button.addEventListener("click", async () => {
+        const target = document.getElementById(button.dataset.copyTarget);
+        if (!target) return;
+        clearTimeout(resetTimer);
+        try {
+          await writeClipboard(target.textContent.trim());
+          button.dataset.copyState = "copied";
+          button.dataset.copyFeedback = "Copied";
+          button.setAttribute("aria-label", "Copied");
+          button.title = "Copied";
+          status.textContent = `${label.replace(/^Copy /, "")} copied.`;
+        } catch {
+          button.dataset.copyState = "error";
+          button.dataset.copyFeedback = "Copy unavailable";
+          button.setAttribute("aria-label", "Copy unavailable");
+          button.title = "Copy unavailable";
+          status.textContent = "Copy unavailable. Select the code and copy it manually.";
+        }
+        button.focus({ preventScroll: true });
+        resetTimer = setTimeout(resetCopyState, 1800);
+      });
+    });
+
+    // Outline links whose heading sits inside a reference filter root follow the
+    // filter: a link is hidden while its heading is hidden, and an outline with no
+    // visible links is hidden with it. Clearing the filter restores both.
+    const outlines = [...document.querySelectorAll(".docs-inline-toc, .docs-toc")];
+    const filteredOutlineLinks = outlines.flatMap((outline) =>
+      [...outline.querySelectorAll(".toc-link")].flatMap((link) => {
+        const id = link.hash ? decodeURIComponent(link.hash.slice(1)) : "";
+        const target = id && document.getElementById(id);
+        return target?.closest("[data-reference-filter-root]") ? [{link, target}] : [];
+      })
+    );
+    const syncFilteredOutlines = () => {
+      if (!filteredOutlineLinks.length) return;
+      filteredOutlineLinks.forEach(({link, target}) => {
+        link.hidden = Boolean(target.closest("[hidden]"));
+      });
+      outlines.forEach((outline) => {
+        outline.hidden = !outline.querySelector(".toc-link:not([hidden])");
+      });
+      scheduleScrollspy();
+    };
+
+    document.querySelectorAll("[data-reference-filter]").forEach((input) => {
+      const filterRoot = input.closest("[data-reference-filter-root]");
+      const scope = filterRoot?.querySelector("[data-reference-filter-scope]") ||
+        document.querySelector("[data-reference-filter-scope]");
+      if (!scope) return;
+      const entries = [...scope.querySelectorAll("[data-reference-entry]")]
+        .filter((entry) => !entry.closest("[data-reference-jump-target], [data-reference-jump-group]"));
+      const groups = [...scope.querySelectorAll("[data-reference-group]")];
+      // Jump-list links (such as a member overview) mirror their target entry;
+      // they are not entries themselves and do not enter the count.
+      const entryById = new Map(entries.filter((entry) => entry.id).map((entry) => [entry.id, entry]));
+      const jumpLinks = [...(filterRoot || document).querySelectorAll("[data-reference-jump-target]")]
+        .flatMap((link) => {
+          const target = entryById.get(link.dataset.referenceJumpTarget);
+          return target ? [{ link, target }] : [];
+        });
+      const jumpGroups = [...(filterRoot || document).querySelectorAll("[data-reference-jump-group]")];
+      const count = input.parentElement?.querySelector("[data-reference-filter-count]") ||
+        document.querySelector("[data-reference-filter-count]");
+      // Plural noun for this filter's entries, such as "symbols" or "commands".
+      const noun = input.dataset.referenceFilterNoun || "entries";
+      const counted = (total) => {
+        if (total !== 1) return `${total} ${noun}`;
+        return `1 ${noun.endsWith("ies") ? `${noun.slice(0, -3)}y` : noun.replace(/s$/, "")}`;
+      };
+      const initialQuery = new URLSearchParams(location.search).get("q");
+      if (initialQuery && !input.value) input.value = initialQuery;
+      const updateReference = () => {
+        const terms = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        let visible = 0;
+        entries.forEach((entry) => {
+          const haystack = (entry.dataset.referenceSearch || entry.textContent).toLowerCase();
+          const match = terms.every((term) => haystack.includes(term));
+          entry.hidden = !match;
+          if (match) visible += 1;
+        });
+        groups.forEach((group) => {
+          group.hidden = !group.querySelector("[data-reference-entry]:not([hidden])");
+        });
+        jumpLinks.forEach(({ link, target }) => {
+          link.hidden = target.hidden;
+          if (link.parentElement?.tagName === "LI") link.parentElement.hidden = target.hidden;
+        });
+        jumpGroups.forEach((group) => {
+          group.hidden = !group.querySelector("[data-reference-jump-target]:not([hidden])");
+        });
+        if (jumpGroups.length) {
+          const jumpNav = jumpGroups[0].closest(".reference-jump-nav");
+          if (jumpNav) jumpNav.hidden = jumpGroups.every((group) => group.hidden);
+        }
+        if (count) {
+          count.textContent = terms.length
+            ? `${visible} of ${counted(entries.length)}`
+            : counted(entries.length);
+        }
+        syncFilteredOutlines();
+      };
+      input.addEventListener("input", () => {
+        const params = new URLSearchParams(location.search);
+        if (input.value.trim()) params.set("q", input.value.trim());
+        else params.delete("q");
+        const nextUrl = `${location.pathname}${params.size ? `?${params}` : ""}${location.hash}`;
+        history.replaceState(history.state, "", nextUrl);
+        currentRenderedUrl = `${location.pathname}${location.search}`;
+        updateReference();
+      });
+      updateReference();
+    });
+
+    revealReferenceFragment();
+    if (document.querySelector('.docs-article pre code[data-lang], .live-notebook')) {
       loadDocumentationConfiguration().then(async ({url, value}) => {
-        if (value.cacheWorker && 'serviceWorker' in navigator) {
+        if (signal?.aborted) return;
+        if (!docsCacheWorkerRegistered && value.cacheWorker && 'serviceWorker' in navigator) {
+          docsCacheWorkerRegistered = true;
           navigator.serviceWorker.register(new URL(value.cacheWorker, url), {updateViaCache: 'none'}).catch(console.warn);
         }
-        const module = await import(new URL(value.entry, url));
+        const module = await (documentationCellsPromise ||= import(new URL(value.entry, url)));
+        if (signal?.aborted) return;
         await module.initialize(url);
       }).catch(error => console.error('Documentation cells:', error));
     }
+  };
+
+  // Resolve persistent header/sidebar URLs against the page URL they were
+  // authored for so changing directory depth via History API keeps them valid.
+  const normalizeRelativeURLs = (scope, baseHref) => {
+    if (!scope) return;
+    scope.querySelectorAll("a[href]").forEach((el) => {
+      const raw = el.getAttribute("href");
+      if (!raw || raw.startsWith("#") || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(raw)) return;
+      try {
+        const resolved = new URL(raw, baseHref);
+        el.setAttribute("href", resolved.origin === location.origin
+          ? `${resolved.pathname}${resolved.search}${resolved.hash}`
+          : resolved.href);
+      } catch {}
+    });
+    scope.querySelectorAll('img[src], link[rel="icon"][href]').forEach((el) => {
+      const attr = el.hasAttribute("src") ? "src" : "href";
+      const raw = el.getAttribute(attr);
+      if (!raw || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(raw)) return;
+      try {
+        const resolved = new URL(raw, baseHref);
+        el.setAttribute(attr, resolved.origin === location.origin
+          ? `${resolved.pathname}${resolved.search}${resolved.hash}`
+          : resolved.href);
+      } catch {}
+    });
+    scope.querySelectorAll("select[data-product-select] option[value]").forEach((el) => {
+      const raw = el.getAttribute("value");
+      if (!raw || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(raw)) return;
+      try {
+        const resolved = new URL(raw, baseHref);
+        el.setAttribute("value", resolved.origin === location.origin
+          ? `${resolved.pathname}${resolved.search}${resolved.hash}`
+          : resolved.href);
+      } catch {}
+    });
+  };
+
+  let pageAbort = new AbortController();
+  let navGeneration = 0;
+  let navFetchAbort = null;
+  const teardownDocsPage = async () => {
+    const notebooks = [...document.querySelectorAll(".docs-main [data-notebook]")];
+    const hadNotebook = notebooks.length > 0;
+    pageAbort.abort();
+    document.documentElement.style.setProperty("--notebook-bar-height", "0px");
+    if (hadNotebook && notebookRuntime) {
+      try {
+        // Dispose mounted widgets while the session still accepts cleanup messages.
+        notebooks.forEach((el) => el.querySelector(".live-notebook-cells")?.replaceChildren());
+        await new Promise(requestAnimationFrame);
+        const runtime = await notebookRuntime;
+        await runtime?.stopApp?.();
+      } catch {
+        // Keep navigation working even if the previous notebook session failed.
+      }
+    }
+  };
+
+  // Soft SPA navigation across docs-shell pages keeps the live Marimo Pyodide
+  // worker, documentation Python worker, and ty worker warm in RAM.
+  const softNavigate = async (rawUrl, { push = true, scrollY = null } = {}) => {
+    let target;
+    try { target = new URL(rawUrl, location.href); } catch { window.location.assign(rawUrl); return; }
+    if (target.origin !== location.origin) { window.location.assign(target.href); return; }
+    const myGen = ++navGeneration;
+    navFetchAbort?.abort();
+    const fetchAbort = new AbortController();
+    navFetchAbort = fetchAbort;
+    if (searchDialog?.open) { searchFocusMoved = true; searchDialog.close(); }
+    navigation?.close();
+    let html;
+    let finalURL = target;
+    try {
+      const response = await fetch(target.href, {
+        signal: fetchAbort.signal,
+        headers: { "X-Requested-With": "alphal00p-docs-spa" },
+      });
+      const contentType = response.headers.get("content-type") || "";
+      if (!response.ok || !contentType.includes("text/html")) {
+        window.location.assign(target.href);
+        return;
+      }
+      finalURL = new URL(response.url || target.href, location.href);
+      if (target.hash && !finalURL.hash) finalURL.hash = target.hash;
+      html = await response.text();
+    } catch (error) {
+      if (error?.name === "AbortError") return;
+      window.location.assign(target.href);
+      return;
+    }
+    if (myGen !== navGeneration) return;
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const nextMain = doc.querySelector(".docs-shell > .docs-main");
+    const hasSiteScript = [...doc.querySelectorAll("script[src]")].some((s) =>
+      /(?:^|\/)assets\/site\.js(?:$|\?)/.test(s.getAttribute("src") || "")
+    );
+    if (!nextMain || !hasSiteScript) {
+      window.location.assign(finalURL.href);
+      return;
+    }
+    if (push) {
+      try {
+        history.replaceState({ ...(history.state || {}), spa: true, scrollY: window.scrollY }, "", location.href);
+      } catch {}
+    }
+    await teardownDocsPage();
+    if (myGen !== navGeneration) return;
+    if (push) {
+      history.pushState({ spa: true, scrollY: 0 }, "", finalURL.href);
+    }
+    currentRenderedUrl = `${location.pathname}${location.search}`;
+    document.title = doc.title;
+    const nextDesc = doc.querySelector('meta[name="description"]');
+    const curDesc = document.querySelector('meta[name="description"]');
+    if (nextDesc && curDesc) curDesc.setAttribute("content", nextDesc.getAttribute("content") || "");
+    for (const key of ["docsRoot", "searchIndex", "searchRoot", "hasToc", "referenceLanguage"]) {
+      if (key in doc.body.dataset) body.dataset[key] = doc.body.dataset[key];
+      else delete body.dataset[key];
+    }
+    const curNavLinks = [...document.querySelectorAll("#portal-navigation a")];
+    const nextNavLinks = [...doc.querySelectorAll("#portal-navigation a")];
+    if (curNavLinks.length === nextNavLinks.length) {
+      curNavLinks.forEach((link, idx) => {
+        const nextCurrent = nextNavLinks[idx].getAttribute("aria-current");
+        if (nextCurrent) link.setAttribute("aria-current", nextCurrent);
+        else link.removeAttribute("aria-current");
+      });
+    }
+    const curMain = document.querySelector(".docs-shell > .docs-main");
+    const shell = document.querySelector(".docs-shell");
+    if (curMain) {
+      curMain.className = nextMain.className;
+      curMain.replaceChildren(...[...nextMain.childNodes].map((node) => document.importNode(node, true)));
+    }
+    shell?.querySelector(":scope > .docs-toc")?.remove();
+    const nextToc = doc.querySelector(".docs-shell > .docs-toc");
+    if (nextToc && shell) shell.append(document.importNode(nextToc, true));
+    const curLocalLabel = document.querySelector(".docs-local-bar > span");
+    const nextLocalLabel = doc.querySelector(".docs-local-bar > span");
+    if (curLocalLabel && nextLocalLabel) curLocalLabel.textContent = nextLocalLabel.textContent;
+    const curSidebar = document.querySelector(".docs-sidebar");
+    const nextSidebar = doc.querySelector(".docs-sidebar");
+    if (curSidebar && nextSidebar) {
+      const sameManual = curSidebar.getAttribute("aria-label") === nextSidebar.getAttribute("aria-label");
+      if (sameManual) {
+        navigation?.syncCurrent(finalURL.pathname);
+      } else {
+        curSidebar.setAttribute("aria-label", nextSidebar.getAttribute("aria-label") || "");
+        curSidebar.replaceChildren(...[...nextSidebar.childNodes].map((node) => document.importNode(node, true)));
+        normalizeRelativeURLs(curSidebar, finalURL.href);
+        navigation?.refreshSidebar();
+      }
+    }
+    pageAbort = new AbortController();
+    initPageContent(pageAbort.signal);
+    if (finalURL.hash) {
+      const hashTarget = document.getElementById(fragmentId(finalURL.hash));
+      if (hashTarget) hashTarget.scrollIntoView({ block: "start" });
+      else window.scrollTo(0, 0);
+    } else if (typeof scrollY === "number") {
+      window.scrollTo(0, scrollY);
+    } else {
+      window.scrollTo(0, 0);
+    }
+    syncExplicitTheme();
+  };
+
+  if (document.querySelector(".docs-shell")) {
+    normalizeRelativeURLs(document.querySelector(".portal-header"), location.href);
+    normalizeRelativeURLs(document.querySelector(".docs-sidebar"), location.href);
+    normalizeRelativeURLs(document.head, location.href);
+    document.addEventListener("click", (event) => {
+      if (event.defaultPrevented || event.button !== 0 ||
+          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest?.("a[href]");
+      if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+      let target;
+      try { target = new URL(link.href, location.href); } catch { return; }
+      if (target.origin !== location.origin) return;
+      if (target.pathname === location.pathname && target.search === location.search) return;
+      if (/\/reference\/rust(\/|$)/.test(target.pathname) || /\/full\//.test(target.pathname)) return;
+      if (/\.(pdf|svg|png|jpe?g|webp|gif|json|whl|zip|gz|tar|py|rs|dot|wasm|txt|bib|typ)$/i.test(target.pathname)) return;
+      event.preventDefault();
+      void softNavigate(target.href, { push: true });
+    });
+    addEventListener("popstate", (event) => {
+      const nextUrl = `${location.pathname}${location.search}`;
+      if (nextUrl === currentRenderedUrl) return;
+      void softNavigate(location.href, { push: false, scrollY: event.state?.scrollY ?? 0 });
+    });
   }
+
+  initPageContent(pageAbort.signal);
 })();
