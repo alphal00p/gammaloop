@@ -1037,7 +1037,7 @@ dependencies = [
  "smallvec",
  "spenso",
  "symbolica-utils",
- "thiserror 2.0.18",
+ "thiserror",
 ]
 
 [[package]]
@@ -1053,6 +1053,7 @@ dependencies = [
  "feynkit-observables",
  "feynkit-tensor",
  "feynkit-ufo",
+ "feynkit-uv",
  "idenso",
  "linnest",
  "linnet",
@@ -1089,6 +1090,26 @@ dependencies = [
  "pyo3",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "feynkit-uv"
+version = "0.1.0"
+dependencies = [
+ "ahash 0.8.12",
+ "bincode",
+ "bincode-trait-derive",
+ "feynkit-graph",
+ "feynkit-model",
+ "itertools 0.14.0",
+ "linnest",
+ "linnet",
+ "schemars",
+ "serde",
+ "serde_json",
+ "symbolica",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]

@@ -96,6 +96,7 @@
       "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
+      "feynkit-uv",
       "idenso",
       "linnest",
       "linnet",
@@ -118,6 +119,7 @@
     "feynkit-uv": [
       "feynkit-graph",
       "feynkit-model",
+      "linnest",
       "linnet"
     ],
     "gammaloop-api": [
@@ -375,6 +377,9 @@
       "feynkit-observables": [],
       "feynkit-tensor": [],
       "feynkit-ufo": [],
+      "feynkit-uv": [
+        "svg"
+      ],
       "idenso": [],
       "linnest": [
         "svg"
@@ -403,6 +408,9 @@
     "feynkit-uv": {
       "feynkit-graph": [],
       "feynkit-model": [],
+      "linnest": [
+        "svg"
+      ],
       "linnet": [
         "serde"
       ]
@@ -801,6 +809,7 @@
       "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
+      "feynkit-uv",
       "gammaloop-workspace-hack",
       "idenso",
       "kurvst",
@@ -840,6 +849,8 @@
       "feynkit-model",
       "gammaloop-workspace-hack",
       "idenso",
+      "kurvst",
+      "linnest",
       "linnet",
       "spenso",
       "spenso-macros",
@@ -1165,6 +1176,7 @@
       "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
+      "feynkit-uv",
       "gammaloop-workspace-hack",
       "idenso",
       "kurvst",
@@ -1206,6 +1218,8 @@
       "feynkit-model",
       "gammaloop-workspace-hack",
       "idenso",
+      "kurvst",
+      "linnest",
       "linnet",
       "spenso",
       "spenso-hep-lib",
@@ -1561,6 +1575,7 @@
       "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
+      "feynkit-uv",
       "idenso",
       "linnest",
       "linnet",
@@ -1586,6 +1601,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "linnest",
       "linnet"
     ],
     "gammaloop-api": [
@@ -1877,6 +1893,9 @@
       "feynkit-observables": [],
       "feynkit-tensor": [],
       "feynkit-ufo": [],
+      "feynkit-uv": [
+        "svg"
+      ],
       "idenso": [],
       "linnest": [
         "svg"
@@ -1908,6 +1927,9 @@
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "linnest": [
+        "svg"
+      ],
       "linnet": [
         "serde"
       ]
