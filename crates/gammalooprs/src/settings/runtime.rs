@@ -1042,6 +1042,47 @@ mod tests {
     }
 
     #[test]
+    fn stability_integral_relative_tolerance_defaults_off_and_roundtrips() {
+        let _guard = ShowDefaultsGuard::new(false);
+        let defaults: StabilitySettings = toml::from_str("").unwrap();
+        assert_eq!(defaults.integral_relative_tolerance, 0.0);
+        assert!(
+            !toml::to_string(&defaults)
+                .unwrap()
+                .contains("integral_relative_tolerance")
+        );
+        let declared = StabilitySettings {
+            integral_relative_tolerance: 1.0e-6,
+            ..defaults.clone()
+        };
+        let serialized = toml::to_string(&declared).unwrap();
+        assert!(serialized.contains("integral_relative_tolerance"));
+        assert_eq!(
+            toml::from_str::<StabilitySettings>(&serialized).unwrap(),
+            declared
+        );
+        for invalid in ["-1e-6", "nan", "inf"] {
+            assert!(
+                toml::from_str::<StabilitySettings>(&format!(
+                    "integral_relative_tolerance = {invalid}"
+                ))
+                .is_err()
+            );
+        }
+        let schema = serde_json::to_value(schemars::schema_for!(StabilitySettings)).unwrap();
+        assert_eq!(
+            schema["properties"]["integral_relative_tolerance"]["minimum"],
+            0.0
+        );
+        drop(_guard);
+        let _guard = ShowDefaultsGuard::new(true);
+        assert_eq!(
+            serde_json::to_value(&defaults).unwrap()["integral_relative_tolerance"],
+            0.0
+        );
+    }
+
+    #[test]
     fn stability_ecm_relative_tolerances_default_and_roundtrip() {
         let _guard = ShowDefaultsGuard::new(false);
         for settings in [
@@ -1338,6 +1379,22 @@ pub struct StabilitySettings {
     )]
     #[schemars(range(min = 0.0))]
     pub min_abs_wgt_for_escalation: f64,
+    /// Suppress non-final stability escalation for cancellation that is
+    /// negligible on the scale of the integral. When positive, a component
+    /// which fails its relative requirement is accepted at its current
+    /// precision if each weighted rotation discrepancy `|(r_i - <r>) w|` is at
+    /// most this fraction of the absolute-component integral estimate. The
+    /// estimate comes from completed iterations and must have a relative
+    /// standard error of at most ten percent, so the first iteration keeps the
+    /// strict relative check. Norm checks compare the discrepancy of the norm.
+    /// Zero disables this waiver.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nonnegative_finite_f64",
+        skip_serializing_if = "is_float::<0>"
+    )]
+    #[schemars(range(min = 0.0))]
+    pub integral_relative_tolerance: f64,
     /// Escalate when the loop-momentum norm exceeds this factor; a negative value disables it.
     #[serde(skip_serializing_if = "is_float::<-1>")]
     pub loop_momenta_norm_escalation_factor: f64,
@@ -1355,6 +1412,7 @@ impl Default for StabilitySettings {
             check_on_norm: true,
             escalate_if_exact_zero: false,
             min_abs_wgt_for_escalation: 0.0,
+            integral_relative_tolerance: 0.0,
             loop_momenta_norm_escalation_factor: -1.0,
             recording: None,
         }

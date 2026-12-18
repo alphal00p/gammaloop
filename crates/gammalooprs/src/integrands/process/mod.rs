@@ -1783,6 +1783,77 @@ type StabilityCheckResult<T> = (
     Option<StabilityFailureReason>,
 );
 
+/// Waivers of non-final escalation which compare a probe with the integral
+/// it contributes to. Both use the integrator's estimate of the absolute
+/// integral of the integrated phase from completed iterations, which is absent
+/// in the first iteration and outside physical integration; without it, every
+/// check is strictly relative.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct IntegralScaleWaivers {
+    /// `(estimate, standard error)` of the absolute integral, in the units of
+    /// a fully weighted probe.
+    integral_estimate: Option<(f64, f64)>,
+    /// See [`StabilitySettings::min_abs_wgt_for_escalation`].
+    min_abs_wgt_for_escalation: f64,
+    /// See [`StabilitySettings::integral_relative_tolerance`].
+    integral_relative_tolerance: f64,
+}
+
+impl IntegralScaleWaivers {
+    fn new(integral_estimate: Option<(f64, f64)>, settings: &StabilitySettings) -> Self {
+        Self {
+            integral_estimate,
+            min_abs_wgt_for_escalation: settings.min_abs_wgt_for_escalation,
+            integral_relative_tolerance: settings.integral_relative_tolerance,
+        }
+    }
+
+    /// The magnitude of the absolute integral, once its estimate is resolved
+    /// well enough to scale a waiver: finite and nonzero, with a standard error
+    /// of at most ten percent.
+    fn resolved_scale(&self) -> Option<f64> {
+        self.integral_estimate.and_then(|(estimate, error)| {
+            (estimate.is_finite()
+                && error.is_finite()
+                && error >= 0.0
+                && estimate != 0.0
+                && error <= 0.10 * estimate.abs())
+            .then_some(estimate.abs())
+        })
+    }
+
+    /// Whether a non-final level keeps a probe whose largest weighted rotation
+    /// magnitude is `max_weight` because it is negligible next to the integral.
+    /// A discrepancy below 1e-2 is insufficient evidence that the order of
+    /// magnitude is reliable, so it does not permit this waiver.
+    fn waives_small_weight<T: FloatLike>(
+        &self,
+        is_final_level: bool,
+        estimated_relative_accuracy: &F<T>,
+        max_weight: &F<T>,
+    ) -> bool {
+        self.min_abs_wgt_for_escalation > 0.0
+            && !is_final_level
+            && self.resolved_scale().is_some_and(|scale| {
+                *estimated_relative_accuracy >= F::<T>::from_f64(1.0e-2)
+                    && max_weight.0.is_finite()
+                    && *max_weight < F::<T>::from_f64(self.min_abs_wgt_for_escalation * scale)
+            })
+    }
+
+    /// The largest weighted rotation discrepancy `|(r_i - <r>) w|` which a
+    /// non-final level accepts regardless of its relative size, if any. Such
+    /// a discrepancy biases the integral by at most this fraction of its
+    /// absolute scale per draw.
+    fn discrepancy_allowance<T: FloatLike>(&self, is_final_level: bool) -> Option<F<T>> {
+        if self.integral_relative_tolerance <= 0.0 || is_final_level {
+            return None;
+        }
+        self.resolved_scale()
+            .map(|scale| F::<T>::from_f64(self.integral_relative_tolerance * scale))
+    }
+}
+
 #[inline]
 #[cfg(test)]
 fn stability_check<T: FloatLike>(
@@ -1802,8 +1873,7 @@ fn stability_check<T: FloatLike>(
         wgt,
         is_final_level,
         escalate_if_exact_zero,
-        None,
-        0.0,
+        IntegralScaleWaivers::default(),
     )
 }
 
@@ -1817,8 +1887,7 @@ fn stability_check_with_estimate<T: FloatLike>(
     wgt: F<T>,
     is_final_level: bool,
     escalate_if_exact_zero: bool,
-    integral_estimate: Option<(f64, f64)>,
-    min_abs_wgt_for_escalation: f64,
+    waivers: IntegralScaleWaivers,
 ) -> StabilityCheckResult<T> {
     stability_check_components_with_estimate(
         ecm_scale,
@@ -1830,8 +1899,7 @@ fn stability_check_with_estimate<T: FloatLike>(
         escalate_if_exact_zero,
         true,
         true,
-        integral_estimate,
-        min_abs_wgt_for_escalation,
+        waivers,
     )
 }
 
@@ -1859,8 +1927,7 @@ fn stability_check_components<T: FloatLike>(
         escalate_if_exact_zero,
         check_real,
         check_imag,
-        None,
-        0.0,
+        IntegralScaleWaivers::default(),
     )
 }
 
@@ -1876,8 +1943,7 @@ fn stability_check_components_with_estimate<T: FloatLike>(
     escalate_if_exact_zero: bool,
     check_real: bool,
     check_imag: bool,
-    integral_estimate: Option<(f64, f64)>,
-    min_abs_wgt_for_escalation: f64,
+    waivers: IntegralScaleWaivers,
 ) -> StabilityCheckResult<T> {
     // Nonfinite probes cannot establish stability, even at the final precision.
     if results.iter().any(|result| {
@@ -1943,26 +2009,7 @@ fn stability_check_components_with_estimate<T: FloatLike>(
     });
 
     // Do not spend higher precision on a point whose complete weighted probe
-    // contribution is negligible compared with a well-resolved integral. The
-    // estimate is supplied by the previous integration iteration and is
-    // accepted only when its standard error is at most ten percent. The
-    // integrator supplies the corresponding absolute-component estimate.
-    // A discrepancy below 1e-2 is treated as insufficient evidence that the
-    // order of magnitude is reliable, so it must not permit this waiver.
-    let small_weight_waiver = |max_weight: F<T>| {
-        min_abs_wgt_for_escalation > 0.0
-            && !is_final_level
-            && integral_estimate.is_some_and(|(estimate, error)| {
-                estimate.is_finite()
-                    && error.is_finite()
-                    && error >= 0.0
-                    && estimate != 0.0
-                    && error <= 0.10 * estimate.abs()
-                    && estimated_relative_accuracy >= F::<T>::from_f64(1.0e-2)
-                    && max_weight.0.is_finite()
-                    && max_weight < F::<T>::from_f64(min_abs_wgt_for_escalation * estimate.abs())
-            })
-    };
+    // contribution is negligible compared with a well-resolved integral.
     let current_max_weight = results
         .iter()
         .fold(wgt.abs() * average.re.zero(), |max, result| {
@@ -1977,7 +2024,17 @@ fn stability_check_components_with_estimate<T: FloatLike>(
             } * wgt.abs();
             max.max(magnitude)
         });
-    let small_weight_waiver = small_weight_waiver(current_max_weight);
+    let small_weight_waiver = waivers.waives_small_weight(
+        is_final_level,
+        &estimated_relative_accuracy,
+        &current_max_weight,
+    );
+    // The integral estimate describes the integrated phase, the only checked
+    // component of a physical component check. Neither of two checked
+    // components may borrow its scale.
+    let discrepancy_allowance = (check_real != check_imag)
+        .then(|| waivers.discrepancy_allowance::<T>(is_final_level))
+        .flatten();
 
     let mut unstable_reason = None;
     let mut unstable_sample = None;
@@ -2020,15 +2077,25 @@ fn stability_check_components_with_estimate<T: FloatLike>(
                     && &absolute_error.im / scale
                         <= F::<T>::from_f64(stability_settings.ecm_relative_tolerance_for_im)
             });
+        let within_allowance = |absolute_error: &F<T>| {
+            absolute_error.0.is_finite()
+                && discrepancy_allowance
+                    .as_ref()
+                    .is_some_and(|allowance| absolute_error <= allowance)
+        };
+        let real_integral = check_real && within_allowance(&absolute_error.re);
+        let imag_integral = check_imag && within_allowance(&absolute_error.im);
         if (check_real
             && error.re > F::<T>::from_f64(stability_settings.required_precision_for_re)
             && !real_underflow
             && !real_absolute
+            && !real_integral
             && !small_weight_waiver)
             || (check_imag
                 && error.im > F::<T>::from_f64(stability_settings.required_precision_for_im)
                 && !imag_underflow
                 && !imag_absolute
+                && !imag_integral
                 && !small_weight_waiver)
         {
             unstable_reason = Some(StabilityFailureReason::ErrorThreshold);
@@ -2112,8 +2179,7 @@ fn stability_check_on_norm<T: FloatLike>(
         escalate_if_exact_zero,
         true,
         true,
-        None,
-        0.0,
+        IntegralScaleWaivers::default(),
     )
 }
 
@@ -2129,8 +2195,7 @@ fn stability_check_on_norm_components_with_estimate<T: FloatLike>(
     escalate_if_exact_zero: bool,
     check_real: bool,
     check_imag: bool,
-    integral_estimate: Option<(f64, f64)>,
-    min_abs_wgt_for_escalation: f64,
+    waivers: IntegralScaleWaivers,
 ) -> StabilityCheckResult<T> {
     // Nonfinite probes cannot establish stability, even at the final precision.
     if results.iter().any(|result| {
@@ -2227,25 +2292,25 @@ fn stability_check_on_norm_components_with_estimate<T: FloatLike>(
         .iter()
         .fold(average.zero(), |max, (error, _)| max.max(error.clone()));
 
-    // Low probe discrepancy cannot establish the order of magnitude.
-    let small_weight_waiver = |max_weight: F<T>| {
-        min_abs_wgt_for_escalation > 0.0
-            && !is_final_level
-            && integral_estimate.is_some_and(|(estimate, error)| {
-                estimate.is_finite()
-                    && error.is_finite()
-                    && error >= 0.0
-                    && estimate != 0.0
-                    && error <= 0.10 * estimate.abs()
-                    && estimated_relative_accuracy >= F::<T>::from_f64(1.0e-2)
-                    && max_weight.0.is_finite()
-                    && max_weight < F::<T>::from_f64(min_abs_wgt_for_escalation * estimate.abs())
-            })
-    };
     let current_max_weight = results.iter().fold(average.zero(), |max, result| {
         max.max(weighted_magnitude(result).abs())
     });
-    let small_weight_waiver = small_weight_waiver(current_max_weight);
+    let small_weight_waiver = waivers.waives_small_weight(
+        is_final_level,
+        &estimated_relative_accuracy,
+        &current_max_weight,
+    );
+    // Weighted discrepancies of the checked norm. The absolute integral of the
+    // integrated phase is at most that of the norm, so its allowance is the
+    // stricter one.
+    let integral_agreement = waivers
+        .discrepancy_allowance::<T>(is_final_level)
+        .is_some_and(|allowance| {
+            magnitudes.iter().all(|magnitude| {
+                let discrepancy = ((magnitude - &average) * &wgt).abs();
+                discrepancy.0.is_finite() && discrepancy <= allowance
+            })
+        });
 
     let mut unstable_reason = None;
     let mut unstable_sample = None;
@@ -2264,6 +2329,7 @@ fn stability_check_on_norm_components_with_estimate<T: FloatLike>(
         if error > F::<T>::from_f64(stability_settings.required_precision_for_re)
             && !underflow
             && !absolute_agreement
+            && !integral_agreement
             && !small_weight_waiver
         {
             unstable_reason = Some(StabilityFailureReason::ErrorThreshold);
@@ -4412,8 +4478,7 @@ struct StabilityEvaluationContext<'a, 'm> {
     escalate_if_exact_zero: bool,
     check_real: bool,
     check_imag: bool,
-    integral_estimate: Option<(f64, f64)>,
-    min_abs_wgt_for_escalation: f64,
+    waivers: IntegralScaleWaivers,
 }
 
 impl StabilityEvaluationContext<'_, '_> {
@@ -4587,8 +4652,7 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
                 context.escalate_if_exact_zero,
                 context.check_real,
                 context.check_imag,
-                context.integral_estimate,
-                context.min_abs_wgt_for_escalation,
+                context.waivers,
             )
         } else {
             stability_check_components_with_estimate(
@@ -4601,8 +4665,7 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
                 context.escalate_if_exact_zero,
                 context.check_real,
                 context.check_imag,
-                context.integral_estimate,
-                context.min_abs_wgt_for_escalation,
+                context.waivers,
             )
         };
 
@@ -4658,8 +4721,7 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
             context.escalate_if_exact_zero,
             absolute_check_real,
             absolute_check_imag,
-            context.integral_estimate,
-            context.min_abs_wgt_for_escalation,
+            context.waivers,
         );
         if !check_channel_norm {
             graph_result.absolute_integrand_result = Some(absolute);
@@ -4716,8 +4778,7 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
             wgt.clone(),
             context.is_final_level,
             context.escalate_if_exact_zero,
-            context.integral_estimate,
-            context.min_abs_wgt_for_escalation,
+            context.waivers,
         );
         graph_result
             .reference_moments
@@ -5812,13 +5873,12 @@ fn evaluate_from_source_precise_with_estimate<I: ProcessIntegrandImpl>(
                     integrand.get_settings().integrator.integrated_phase,
                     IntegratedPhase::Real
                 ),
-            integral_estimate: matches!(target, EvaluationTarget::Physical(_))
-                .then_some(integral_estimate)
-                .flatten(),
-            min_abs_wgt_for_escalation: integrand
-                .get_settings()
-                .stability
-                .min_abs_wgt_for_escalation,
+            waivers: IntegralScaleWaivers::new(
+                matches!(target, EvaluationTarget::Physical(_))
+                    .then_some(integral_estimate)
+                    .flatten(),
+                &integrand.get_settings().stability,
+            ),
         };
         let level_start = Instant::now();
         let mut is_stable = false;
@@ -6256,10 +6316,12 @@ pub(crate) mod dispatch_probe {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        GraphTerm, LmbMultiChannelingSetup, RuntimeCache, SamplingChannelCompileContext,
-        SamplingChannelId, SamplingSelectionError, create_stability_iterator,
-        filtered_orientation_count, resolve_sampling_channel_selection,
-        resolve_visible_orientation_id, validate_orientation_catalog_group,
+        GraphTerm, IntegralScaleWaivers, LmbMultiChannelingSetup, RuntimeCache,
+        SamplingChannelCompileContext, SamplingChannelId, SamplingSelectionError,
+        StabilityFailureReason, create_stability_iterator, filtered_orientation_count,
+        resolve_sampling_channel_selection, resolve_visible_orientation_id,
+        stability_check_components, stability_check_components_with_estimate,
+        stability_check_on_norm_components_with_estimate, validate_orientation_catalog_group,
         validate_process_runtime_settings,
     };
     use crate::cff::OrientationID;
@@ -6277,13 +6339,15 @@ pub(crate) mod tests {
     use crate::settings::runtime::{
         DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, HFunctionSettings,
         MultiChannelingSettings, ParameterizationSettings, Precision, SamplingChannelDefinition,
-        SamplingChannelSelection, SamplingChannelWeight, SamplingSettings, StabilitySettings,
+        SamplingChannelSelection, SamplingChannelWeight, SamplingSettings, StabilityLevelSetting,
+        StabilitySettings,
     };
     use crate::utils;
     use crate::utils::{F, GS};
     use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
     use linnet::half_edge::subgraph::subset::SubSet;
     use linnet::half_edge::subgraph::{ModifySubSet, SubSetLike};
+    use spenso::algebra::complex::Complex;
     use std::collections::BTreeSet;
     use std::sync::OnceLock;
     use symbolica::atom::AtomCore;
@@ -6507,8 +6571,7 @@ pub(crate) mod tests {
                             escalate_if_exact_zero: false,
                             check_real: true,
                             check_imag: true,
-                            integral_estimate: None,
-                            min_abs_wgt_for_escalation: 0.0,
+                            waivers: IntegralScaleWaivers::default(),
                         };
                         integrand.settings.stability.integrated_energy_dimension = None;
                         assert_eq!(
@@ -7960,8 +8023,11 @@ pub(crate) mod tests {
             false,
             true,
             false,
-            Some((10.0, 0.5)),
-            0.2,
+            super::IntegralScaleWaivers {
+                integral_estimate: Some((10.0, 0.5)),
+                min_abs_wgt_for_escalation: 0.2,
+                integral_relative_tolerance: 0.0,
+            },
         );
         assert!(waived);
         assert_eq!(reason, None);
@@ -7976,8 +8042,11 @@ pub(crate) mod tests {
             false,
             true,
             false,
-            Some((10.0, 1.1)),
-            0.2,
+            super::IntegralScaleWaivers {
+                integral_estimate: Some((10.0, 1.1)),
+                min_abs_wgt_for_escalation: 0.2,
+                integral_relative_tolerance: 0.0,
+            },
         );
         assert!(!unstable);
         assert_eq!(reason, Some(StabilityFailureReason::ErrorThreshold));
@@ -7992,10 +8061,125 @@ pub(crate) mod tests {
             false,
             true,
             false,
-            Some((10.0, 0.5)),
-            0.2,
+            super::IntegralScaleWaivers {
+                integral_estimate: Some((10.0, 0.5)),
+                min_abs_wgt_for_escalation: 0.2,
+                integral_relative_tolerance: 0.0,
+            },
         );
         assert!(!unstable);
+        assert_eq!(reason, Some(StabilityFailureReason::ErrorThreshold));
+    }
+
+    fn integral_scale_waivers(
+        integral_estimate: Option<(f64, f64)>,
+        integral_relative_tolerance: f64,
+    ) -> IntegralScaleWaivers {
+        IntegralScaleWaivers {
+            integral_estimate,
+            min_abs_wgt_for_escalation: 0.0,
+            integral_relative_tolerance,
+        }
+    }
+
+    /// A cancelling draw whose probes disagree by half their average, but by
+    /// only 1e-8 in absolute weighted terms, next to a large unstable draw.
+    #[test]
+    fn integral_relative_tolerance_waives_only_negligible_cancellation() {
+        let level = StabilityLevelSetting::default_double();
+        let negligible = [Complex::new_re(F(1.0e-8)), Complex::new_re(F(3.0e-8))];
+        let large = [Complex::new_re(F(1.0)), Complex::new_re(F(3.0))];
+        // Allowance 1e-8 * 10 = 1e-7 against a weighted discrepancy of 1e-8.
+        let resolved = integral_scale_waivers(Some((10.0, 0.5)), 1.0e-8);
+        let check = |results: &[Complex<F<f64>>], waivers, is_final_level, check_imag| {
+            stability_check_components_with_estimate(
+                None,
+                results,
+                &level,
+                Complex::new_zero(),
+                F(1.0),
+                is_final_level,
+                false,
+                true,
+                check_imag,
+                waivers,
+            )
+        };
+
+        let (_, accuracy, stable, reason) = check(&negligible, resolved, false, false);
+        assert!(stable);
+        assert_eq!(reason, None);
+        // The waiver keeps the measured relative discrepancy.
+        assert!(accuracy.is_some_and(|accuracy| accuracy > F(0.4)));
+
+        let (_, _, stable, reason) = check(&large, resolved, false, false);
+        assert!(!stable);
+        assert_eq!(reason, Some(StabilityFailureReason::ErrorThreshold));
+
+        let strict = stability_check_components(
+            None,
+            &negligible,
+            &level,
+            Complex::new_zero(),
+            F(1.0),
+            false,
+            false,
+            true,
+            false,
+        );
+        assert!(!strict.2);
+        for waivers in [
+            // First iteration, or no estimate outside physical integration.
+            integral_scale_waivers(None, 1.0e-8),
+            // Disabled setting.
+            integral_scale_waivers(Some((10.0, 0.5)), 0.0),
+            // Standard error above ten percent.
+            integral_scale_waivers(Some((10.0, 1.5)), 1.0e-8),
+            // Too small an allowance: 1e-10 * 10 < 1e-8.
+            integral_scale_waivers(Some((10.0, 0.5)), 1.0e-10),
+        ] {
+            assert_eq!(check(&negligible, waivers, false, false), strict);
+        }
+        // Neither of two checked components borrows the integrated phase's
+        // scale, and the final level always reports a failure.
+        let (_, _, stable, _) = check(&negligible, resolved, false, true);
+        assert!(!stable);
+        let (_, _, stable, _) = check(&negligible, resolved, true, false);
+        assert!(!stable);
+    }
+
+    /// The norm check compares the weighted discrepancy of the norm.
+    #[test]
+    fn integral_relative_tolerance_waives_negligible_norm_cancellation() {
+        let level = StabilityLevelSetting::default_double();
+        let check = |results: &[Complex<F<f64>>], waivers| {
+            stability_check_on_norm_components_with_estimate(
+                None,
+                results,
+                &level,
+                Complex::new_zero(),
+                F(1.0),
+                false,
+                false,
+                true,
+                true,
+                waivers,
+            )
+        };
+        let resolved = integral_scale_waivers(Some((10.0, 0.5)), 1.0e-8);
+        // Norms 1e-8 and 3e-8, at different phases.
+        let negligible = [
+            Complex::new(F(0.6e-8), F(0.8e-8)),
+            Complex::new(F(0.0), F(3.0e-8)),
+        ];
+        let (_, _, stable, reason) = check(&negligible, resolved);
+        assert!(stable);
+        assert_eq!(reason, None);
+        let (_, _, stable, _) = check(&negligible, integral_scale_waivers(None, 1.0e-8));
+        assert!(!stable);
+        let large = [Complex::new(F(0.6), F(0.8)), Complex::new(F(0.0), F(3.0))];
+        let (_, _, stable, reason) = check(&large, resolved);
+        assert!(!stable);
         assert_eq!(reason, Some(StabilityFailureReason::ErrorThreshold));
     }
 
