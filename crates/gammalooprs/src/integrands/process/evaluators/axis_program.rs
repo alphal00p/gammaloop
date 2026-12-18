@@ -13,7 +13,8 @@
 //! the instructions which use the value. Roots, logarithms and non-integer
 //! powers stay on the real axis when their argument is provably non-negative,
 //! as sums of squares are. The [`x64`] generator then assigns SSE registers, and
-//! the [`avx2`] generator evaluates the same program at four points at once.
+//! the [`avx2`] generator evaluates the same program at four points at once. Both
+//! write [`assembly`] for the GNU assembler, next to a small C++ wrapper.
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,9 +28,11 @@ use symbolica::prelude::{Atom, AtomView, Symbol};
 
 use crate::utils::F;
 
+mod assembly;
 mod avx2;
 mod x64;
 
+pub(super) use assembly::{CPP_PRELUDE, ExportError};
 pub(crate) use avx2::LANES;
 
 /// Axis of the complex plane to which an evaluator input is confined.
@@ -699,7 +702,7 @@ impl<'a> Lowering<'a> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::{env, fs, process};
+    use std::{env, fs, io, process};
 
     use symbolica::evaluate::{FunctionMap, OptimizationSettings};
     use symbolica::parse;
@@ -713,6 +716,7 @@ mod tests {
     use crate::settings::global::{FrozenCompilationMode, GammaloopCompileOptions};
     use crate::utils::hyperdual_utils::{DualOrNot, simple_n_deriv_shape};
 
+    use super::assembly::Base;
     use super::*;
 
     /// Kinematics `x`, `y`, a selector `s`, couplings `g` on the imaginary and
@@ -1126,13 +1130,25 @@ mod tests {
         }
     }
 
-    /// Displacements from the base register `%{base}` in the generated assembly.
-    fn displacements(source: &str, base: usize) -> Vec<isize> {
-        let suffix = format!("(%{base})");
-        source
-            .split([' ', ',', '"'])
+    /// Displacements from the register of `base` in the generated assembly.
+    fn displacements(assembly: &str, base: Base) -> Vec<isize> {
+        let suffix = format!("({})", base.register());
+        assembly
+            .split([' ', ',', '\t', '\n'])
             .filter_map(|token| token.strip_suffix(&suffix)?.parse().ok())
             .collect()
+    }
+
+    /// The C++ entry point and the assembly of `name`, which evaluates `program`
+    /// at four points if `batch`, else at one.
+    fn export(program: &AxisProgram, name: &str, batch: bool) -> (String, String) {
+        let mut assembly = Vec::new();
+        let entry = if batch {
+            program.export_avx2(name, 0, &mut assembly)
+        } else {
+            program.export_x64(name, &mut assembly)
+        };
+        (entry.unwrap().cpp, String::from_utf8(assembly).unwrap())
     }
 
     /// Values which stay live across a library call, more than there are
@@ -1199,21 +1215,25 @@ mod tests {
         let outputs = outputs.chain(["g*exp(x)".to_owned()]).collect_vec();
         let evaluator = evaluator(&outputs);
         let program = evaluator.axis_program().unwrap();
-        let source = program.export_x64("calls").unwrap();
+        // Each function is called through a trampoline of the C++ wrapper, and
+        // by the four-point code once per point.
+        let exports = [("calls", false), ("calls_batch4", true)].map(|(name, batch)| {
+            let (cpp, assembly) = export(&program, name, batch);
+            let offsets = displacements(&assembly, Base::Scratch);
+            assert!(offsets.iter().any(|&offset| offset > 127), "{name}");
+            (name, cpp, assembly)
+        });
         for function in ["exp", "log", "sin", "cos", "pow"] {
-            assert!(source.contains(&format!("std::{function}(")), "{function}");
+            let [scalar, batch] = exports.each_ref().map(|(name, cpp, assembly)| {
+                assert!(cpp.contains(&format!("std::{function}(")), "{function}");
+                assert!(cpp.contains(&format!("{name}_{function}(")), "{function}");
+                assembly
+                    .matches(&format!("call {name}_{function}@PLT"))
+                    .count()
+            });
+            assert!(scalar > 0, "{function}");
+            assert_eq!(batch, LANES * scalar, "{function}");
         }
-        assert!(displacements(&source, 0).iter().any(|&offset| offset > 127));
-        // The four-point code calls each function once per point.
-        let batch = program.export_avx2("calls_batch4", 0).unwrap();
-        for function in ["exp", "log", "sin", "cos", "pow"] {
-            assert!(batch.contains(&format!("std::{function}(")), "{function}");
-            assert!(
-                batch.contains(&format!("calls_batch4_{function}(")),
-                "{function}"
-            );
-        }
-        assert!(displacements(&batch, 0).iter().any(|&offset| offset > 127));
         assert_compiled_agreement(evaluator, "axis_program_calls");
     }
 
@@ -1256,18 +1276,20 @@ mod tests {
             .collect_vec();
         let evaluator = build_evaluator(&outputs, &parameters, &phases, None);
         let program = evaluator.axis_program().unwrap();
-        let source = program.export_x64("distant").unwrap();
-        for base in 0..3 {
-            let offsets = displacements(&source, base);
-            assert!(offsets.iter().any(|&offset| offset < 128), "%{base}");
-            assert!(offsets.iter().any(|&offset| offset > 127), "%{base}");
-        }
         // Four points take four times the memory, which four-byte displacements reach.
-        let batch = program.export_avx2("distant_batch4", 0).unwrap();
-        for base in 0..3 {
-            let offsets = displacements(&batch, base);
-            assert!(offsets.iter().any(|&offset| offset < 128), "%{base}");
-            assert!(offsets.iter().any(|&offset| offset > 127), "%{base}");
+        for (name, batch) in [("distant", false), ("distant_batch4", true)] {
+            let (_, assembly) = export(&program, name, batch);
+            for base in [Base::Scratch, Base::Constants, Base::Inputs] {
+                let offsets = displacements(&assembly, base);
+                assert!(
+                    offsets.iter().any(|&offset| offset < 128),
+                    "{name}: {base:?}"
+                );
+                assert!(
+                    offsets.iter().any(|&offset| offset > 127),
+                    "{name}: {base:?}"
+                );
+            }
         }
         assert_compiled_agreement_at(evaluator, &points, "axis_program_distant");
     }
@@ -1316,15 +1338,19 @@ mod tests {
             operations: Vec::new(),
             outputs: Vec::new(),
         };
-        let error = program.export_x64("distant").unwrap_err();
-        assert!(error.to_string().contains("32-bit"), "{error}");
-        let error = program.export_avx2("distant", 0).unwrap_err();
-        assert!(error.to_string().contains("32-bit"), "{error}");
+        for error in [
+            program.export_x64("distant", &mut io::sink()).err(),
+            program.export_avx2("distant", 0, &mut io::sink()).err(),
+        ] {
+            let error = error.expect("the program is rejected");
+            assert!(matches!(error, ExportError::Unsuitable(_)), "{error}");
+            assert!(error.to_string().contains("32-bit"), "{error}");
+        }
     }
 
-    /// Both entry points compile without warnings, with library calls, spilled
-    /// values and outputs which no operation computes. The generated assembly
-    /// is that of x86-64.
+    /// Both entry points compile, assemble and link without warnings, with
+    /// library calls, spilled values and outputs which no operation computes.
+    /// The generated assembly is that of x86-64.
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn generated_code_compiles_without_warnings() {
@@ -1333,17 +1359,19 @@ mod tests {
         outputs.extend(calls.into_iter().take(9));
         outputs.extend(["x", "g", "-g", "c", "1+2*𝑖"].map(str::to_owned));
         let program = evaluator(&outputs).axis_program().unwrap();
-        let source = format!(
-            "{}\n{}",
-            program.export_x64("warnings_complexf64").unwrap(),
-            program
-                .export_avx2("warnings_batch4_complexf64", 0)
-                .unwrap()
-        );
+        let mut assembly = Vec::new();
+        let scalar = program
+            .export_x64("warnings_complexf64", &mut assembly)
+            .unwrap();
+        let batch = program
+            .export_avx2("warnings_batch4_complexf64", 0, &mut assembly)
+            .unwrap();
         let scratch = Scratch::new("warnings");
         let directory = &scratch.0;
-        let path = directory.join("program.cpp");
-        fs::write(&path, source).unwrap();
+        let cpp = directory.join("program.cpp");
+        fs::write(&cpp, format!("{CPP_PRELUDE}{}{}", scalar.cpp, batch.cpp)).unwrap();
+        let assembly_path = directory.join("program.s");
+        fs::write(&assembly_path, assembly).unwrap();
         let compiler = GammaloopCompileOptions::default().compiler;
         let warnings = [
             "-Wall",
@@ -1351,6 +1379,8 @@ mod tests {
             "-Wstrict-aliasing=1",
             "-Warray-bounds",
             "-Werror",
+            "-Wa,--fatal-warnings",
+            "-Wl,--fatal-warnings",
         ];
         for flags in [
             &["-O2"][..],
@@ -1362,12 +1392,15 @@ mod tests {
                 "-march=native",
             ],
         ] {
+            // A library of both entry points, as an evaluator is compiled.
             let output = process::Command::new(&compiler)
                 .args(flags)
                 .args(warnings)
-                .args(["-fPIC", "-c", "-o"])
-                .arg(directory.join("program.o"))
-                .arg(&path)
+                .args(["-shared", "-fPIC", "-x", "assembler"])
+                .arg(&assembly_path)
+                .args(["-x", "none", "-o"])
+                .arg(directory.join("program.so"))
+                .arg(&cpp)
                 .output()
                 .unwrap();
             assert!(

@@ -16,14 +16,12 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
-use std::fmt::Write;
+use std::io::Write;
 use std::mem;
 
-use color_eyre::Result;
-use eyre::bail;
 use itertools::Itertools;
 
-use super::x64::check_displacements;
+use super::assembly::{Address, Assembly, Base, EntryPoint, ExportError, check_displacements};
 use super::{AxisProgram, Function, Operand, Operation, Rotated};
 
 /// Points evaluated by one call.
@@ -31,9 +29,6 @@ pub(crate) const LANES: usize = 4;
 const REGISTERS: usize = 16;
 /// Bytes of one component at all points.
 const UNIT: usize = 8 * LANES;
-/// Offset of each base address, which centres the range of one-byte
-/// displacements. The biased addresses stay integers in C++.
-const BIAS: isize = 128;
 
 /// Constants in front of those of the program, in units of four `f64`.
 const NEGATE: usize = 0;
@@ -43,16 +38,19 @@ const SIGN: u64 = 1 << 63;
 const LEADING_CONSTANTS: [u64; 3] = [SIGN, !SIGN, 1.0_f64.to_bits()];
 
 impl AxisProgram {
-    /// C++ source of `function_name`, which evaluates this program at four
-    /// points with the interface of a complex Symbolica evaluator. Programs
-    /// whose memory lies beyond 32-bit displacements are rejected, and so are
-    /// programs of fewer than `minimum_instructions` instructions.
+    /// Write the assembly of the body of `function_name`, which evaluates this
+    /// program at four points, to `assembly`. Returns the C++ entry
+    /// point, which has the interface of a complex Symbolica evaluator
+    /// and calls the body. Programs whose memory lies beyond 32-bit
+    /// displacements are rejected, and so are programs of fewer than
+    /// `minimum_instructions` instructions.
     pub(in crate::integrands::process::evaluators) fn export_avx2(
         &self,
         function_name: &str,
         minimum_instructions: usize,
-    ) -> Result<String> {
-        Generator::new(self, function_name).run(minimum_instructions)
+        assembly: &mut dyn Write,
+    ) -> Result<EntryPoint, ExportError> {
+        Generator::new(self, function_name, assembly).run(minimum_instructions)
     }
 }
 
@@ -100,13 +98,12 @@ struct Location {
 struct Generator<'a> {
     program: &'a AxisProgram,
     function_name: &'a str,
+    assembly: Assembly<'a>,
     /// Bits of the constants, each repeated for every point.
     constants: Vec<u64>,
     /// Unit of each program constant in `constants`.
     scalar_constants: Vec<usize>,
     pair_constants: usize,
-    /// Library functions which the program calls.
-    functions: BTreeSet<Function>,
 
     /// Remaining uses of each value, the next one last.
     uses: Vec<Vec<usize>>,
@@ -118,15 +115,10 @@ struct Generator<'a> {
     /// Free scratch memory in units of one component.
     free_memory: BTreeSet<usize>,
     memory: usize,
-
-    code: String,
-    in_assembly: bool,
-    /// Instructions emitted in assembly blocks.
-    instructions: usize,
 }
 
 impl<'a> Generator<'a> {
-    fn new(program: &'a AxisProgram, function_name: &'a str) -> Self {
+    fn new(program: &'a AxisProgram, function_name: &'a str, out: &'a mut dyn Write) -> Self {
         let count = program.operations.len();
         let mut is_live = vec![false; count];
         let outputs = program.outputs.iter().flatten();
@@ -161,23 +153,20 @@ impl<'a> Generator<'a> {
         Self {
             program,
             function_name,
+            assembly: Assembly::begin(out, function_name),
             constants: units.into_iter().flat_map(|bits| [bits; LANES]).collect(),
             scalar_constants,
             pair_constants,
-            functions: BTreeSet::new(),
             uses,
             locations: vec![[Location::default(); 2]; count],
             registers: [None; REGISTERS],
             pinned: [false; REGISTERS],
             free_memory: BTreeSet::new(),
             memory: 0,
-            code: String::new(),
-            in_assembly: false,
-            instructions: 0,
         }
     }
 
-    fn run(mut self, minimum_instructions: usize) -> Result<String> {
+    fn run(mut self, minimum_instructions: usize) -> Result<EntryPoint, ExportError> {
         let program = self.program;
         let function_name = self.function_name;
         let mut outputs: HashMap<_, Vec<_>> = HashMap::new();
@@ -204,21 +193,23 @@ impl<'a> Generator<'a> {
         }
         // The remaining outputs are inputs or constants.
         self.store_outputs(&outputs.remove(&None).unwrap_or_default());
-        self.leave_assembly();
-        if self.instructions < minimum_instructions {
-            bail!(
-                "the program needs {} instructions, fewer than the {minimum_instructions} which pay for evaluating four points per call",
-                self.instructions
-            );
+        // Clean upper halves keep the SSE code of the caller free of transition
+        // penalties.
+        self.line("vzeroupper");
+        let instructions = self.assembly.instructions();
+        if instructions < minimum_instructions {
+            return Err(ExportError::Unsuitable(format!(
+                "the program needs {instructions} instructions, fewer than the {minimum_instructions} which pay for evaluating four points per call"
+            )));
         }
 
         let input_count = program.input_count;
         let output_count = program.outputs.len();
-        let constant_count = self.constants.len();
         check_displacements(input_count, 2 * UNIT, "input memory")?;
         check_displacements(output_count, 2 * UNIT, "output memory")?;
-        check_displacements(constant_count, 8, "constant memory")?;
+        check_displacements(self.constants.len(), 8, "constant memory")?;
         check_displacements(self.memory, UNIT, "scratch memory")?;
+        let declarations = self.assembly.finish(&self.constants, UNIT)?;
 
         let lane_inputs = LANES * input_count;
         let lane_outputs = LANES * output_count;
@@ -226,25 +217,6 @@ impl<'a> Generator<'a> {
         let output_doubles = 2 * LANES * output_count;
         // In complex numbers, with room to align the memory to 32 bytes.
         let buffer_len = (input_doubles + output_doubles + LANES * self.memory) / 2 + 2;
-        let constants = self.constants.iter().map(|bits| format!("{bits:#x}"));
-        let constants = constants.format(",");
-        let helpers = self
-            .functions
-            .iter()
-            .map(|function| {
-                let name = function.name();
-                let (parameters, arguments) = if *function == Function::Pow {
-                    ("double x, double y", "x, y")
-                } else {
-                    ("double x", "x")
-                };
-                // A call per point leaves the library function as precise as in the
-                // scalar program: a vectorised loop could call a vector variant.
-                format!(
-                    "__attribute__((noinline)) static double {function_name}_{name}({parameters}) {{ return std::{name}({arguments}); }}\n"
-                )
-            })
-            .join("");
         let transpose = if input_count == 0 {
             String::new()
         } else {
@@ -274,49 +246,25 @@ impl<'a> Generator<'a> {
                 doubles = 2 * LANES,
             )
         };
-        let header = format!(
-            r#"#include <cmath>
-#include <complex>
-#include <cstddef>
-#include <cstdint>
-#include <cstring>
-
+        let cpp = format!(
+            r#"
+{declarations}
 extern "C" unsigned long {function_name}_get_buffer_len() {{ return {buffer_len}; }}
 extern "C" std::size_t {function_name}_get_input_len() {{ return {lane_inputs}; }}
 extern "C" std::size_t {function_name}_get_output_len() {{ return {lane_outputs}; }}
 
-alignas(32) static const std::uint64_t {function_name}_CONSTANTS[{constant_count}] = {{{constants}}};
-
-// The constant in `unit`, whose bits are not accessed as a double.
-static inline double {function_name}_constant(std::size_t unit)
-{{
-	double value;
-	std::memcpy(&value, &{function_name}_CONSTANTS[{LANES} * unit], sizeof value);
-	return value;
-}}
-
-{helpers}
 // Point `l` reads `params[l * {input_count} + i]` and writes `out[l * {output_count} + j]`.
 extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::complex<double> *params __attribute__((unused)), std::complex<double> *Z, std::complex<double> *out __attribute__((unused)))
 {{
 	// Each component holds {LANES} consecutive values, one per point, aligned to 32 bytes.
 	double *const inputs = reinterpret_cast<double *>((reinterpret_cast<std::uintptr_t>(Z) + 31) / 32 * 32);
 	double *const outputs = inputs + {input_doubles};
-	double *const scratch __attribute__((unused)) = outputs + {output_doubles};
-{transpose}{clear}	// Base addresses for the assembly, offset by {BIAS} bytes.
-	const std::uintptr_t scratch_base __attribute__((unused)) = reinterpret_cast<std::uintptr_t>(scratch) + {BIAS};
-	const std::uintptr_t constants_base __attribute__((unused)) = reinterpret_cast<std::uintptr_t>({function_name}_CONSTANTS) + {BIAS};
-	const std::uintptr_t inputs_base __attribute__((unused)) = reinterpret_cast<std::uintptr_t>(inputs) + {BIAS};
-	const std::uintptr_t outputs_base __attribute__((unused)) = reinterpret_cast<std::uintptr_t>(outputs) + {BIAS};
+	double *const scratch = outputs + {output_doubles};
+{transpose}{clear}	{function_name}_body(scratch, inputs, outputs);
+{scatter}}}
 "#
         );
-        // The body is most of the source, so it grows in place rather than
-        // being copied into a second string.
-        let mut source = mem::take(&mut self.code);
-        source.insert_str(0, &header);
-        source.push_str(&scatter);
-        source.push_str("}\n");
-        Ok(source)
+        Ok(EntryPoint { cpp, instructions })
     }
 
     fn operation(&mut self, position: usize, operation: &Operation) {
@@ -331,7 +279,7 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
             Operation::Product(factors) => [Some(self.product(factors)), None],
             Operation::Inverse(value) => {
                 let inverse = self.allocate();
-                self.emit("vmovapd", &Self::constant(ONE), None, inverse);
+                self.emit("vmovapd", &Self::leading_constant(ONE), None, inverse);
                 let source = self.source(Part::real(*value));
                 self.emit("vdivpd", &source, Some(inverse), inverse);
                 [Some(inverse), None]
@@ -512,47 +460,54 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
         for register in 0..REGISTERS {
             self.spill(register);
         }
-        self.leave_assembly();
-        self.functions.insert(function);
-        // C++ reads every value through its declared type and within its array.
-        let function_name = self.function_name;
-        let values = arguments
+        // The library function runs with clean upper halves.
+        self.line("vzeroupper");
+        let arguments_in_memory = arguments
             .iter()
-            .map(|argument| match argument {
-                Operand::Input { index, imaginary } => {
-                    format!(
-                        "inputs[{} + l]",
-                        LANES * (2 * index + usize::from(*imaginary))
-                    )
-                }
-                Operand::Constant(index) => {
-                    format!(
-                        "{function_name}_constant({})",
-                        self.scalar_constants[*index]
-                    )
-                }
-                Operand::Scalar(index) => {
-                    let memory = self.locations[*index][0].memory;
-                    let memory = memory.expect("every live value has been spilled");
-                    format!("scratch[{} + l]", LANES * memory)
-                }
-                Operand::InputPair(_) | Operand::ConstantPair(_) | Operand::Pair(_) => {
-                    unreachable!("library functions take scalars")
-                }
-            })
-            .join(", ");
+            .map(|&argument| self.lane_zero(argument))
+            .collect_vec();
         for &argument in arguments {
             self.consume(argument);
         }
         let memory = self.allocate_memory();
         self.locations[position][0].memory = Some(memory);
-        writeln!(
-            self.code,
-            "\tfor (std::size_t l = 0; l < {LANES}; l++) scratch[{} + l] = {function_name}_{}({values});",
-            LANES * memory,
-            function.name(),
-        )
-        .expect("writing to a string cannot fail");
+        let result = Self::scratch(memory);
+        // One call per point leaves the function as precise as in the scalar
+        // program: a vectorised loop could call a vector variant.
+        for lane in 0..LANES {
+            for (register, (address, per_lane)) in arguments_in_memory.iter().enumerate() {
+                let address = if *per_lane {
+                    address.after(8 * lane)
+                } else {
+                    *address
+                };
+                self.line(&format!("vmovsd {address}, %xmm{register}"));
+            }
+            self.assembly.call(function);
+            self.line(&format!("vmovsd %xmm0, {}", result.after(8 * lane)));
+        }
+    }
+
+    /// Address of the value of a scalar `argument` at the first point, and
+    /// whether the values at the other points follow it.
+    fn lane_zero(&self, argument: Operand) -> (Address, bool) {
+        match argument {
+            Operand::Input { index, imaginary } => (
+                Address::new(Base::Inputs, UNIT * (2 * index + usize::from(imaginary))),
+                true,
+            ),
+            Operand::Constant(index) => (Self::constant(self.scalar_constants[index]), false),
+            Operand::Scalar(index) => {
+                let memory = self.locations[index][0].memory;
+                (
+                    Self::scratch(memory.expect("every live value has been spilled")),
+                    true,
+                )
+            }
+            Operand::InputPair(_) | Operand::ConstantPair(_) | Operand::Pair(_) => {
+                unreachable!("library functions take scalars")
+            }
+        }
     }
 
     fn store_outputs(&mut self, outputs: &[(usize, Rotated)]) {
@@ -576,9 +531,9 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
                     Some(register) if !negative => register,
                     _ => self.signed_copy(part, negative),
                 };
-                let address = Self::displacement(2 * index + component);
+                let address = Address::new(Base::Outputs, UNIT * (2 * index + component));
                 self.line(&format!(
-                    "vmovapd {}, {address}(%3)",
+                    "vmovapd {}, {address}",
                     Self::register_name(register)
                 ));
                 self.pinned = [false; REGISTERS];
@@ -611,7 +566,12 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
                 result
             }
         };
-        self.emit(instruction, &Self::constant(mask), Some(value), result);
+        self.emit(
+            instruction,
+            &Self::leading_constant(mask),
+            Some(value),
+            result,
+        );
         result
     }
 
@@ -619,7 +579,12 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
         let source = self.source(part);
         self.emit("vmovapd", &source, None, register);
         if negative {
-            self.emit("vxorpd", &Self::constant(NEGATE), Some(register), register);
+            self.emit(
+                "vxorpd",
+                &Self::leading_constant(NEGATE),
+                Some(register),
+                register,
+            );
         }
     }
 
@@ -698,9 +663,9 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
             let memory = self.allocate_memory();
             self.locations[index][usize::from(imaginary)].memory = Some(memory);
             self.line(&format!(
-                "vmovapd {}, {}(%0)",
+                "vmovapd {}, {}",
                 Self::register_name(register),
-                Self::displacement(memory)
+                Self::scratch(memory)
             ));
         }
     }
@@ -713,15 +678,20 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
     }
 
     fn register_name(register: usize) -> String {
-        format!("%%ymm{register}")
+        format!("%ymm{register}")
     }
 
-    fn constant(unit: usize) -> String {
-        format!("{}(%1)", Self::displacement(unit))
+    fn constant(unit: usize) -> Address {
+        Address::new(Base::Constants, UNIT * unit)
     }
 
-    fn displacement(unit: usize) -> isize {
-        (UNIT * unit) as isize - BIAS
+    /// One of the constants in front of those of the program, such as a mask.
+    fn leading_constant(unit: usize) -> String {
+        Self::constant(unit).to_string()
+    }
+
+    fn scratch(unit: usize) -> Address {
+        Address::new(Base::Scratch, UNIT * unit)
     }
 
     /// Current place of `part`. A register is pinned for the current operation.
@@ -731,17 +701,21 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
             return Self::register_name(register);
         }
         let component = usize::from(part.imaginary);
-        let (unit, base) = match part.operand {
-            Operand::Input { index, imaginary } => (2 * index + usize::from(imaginary), 2),
-            Operand::InputPair(index) => (2 * index + component, 2),
-            Operand::Constant(index) => (self.scalar_constants[index], 1),
-            Operand::ConstantPair(index) => (self.pair_constants + 2 * index + component, 1),
+        let address = match part.operand {
+            Operand::Input { index, imaginary } => {
+                Address::new(Base::Inputs, UNIT * (2 * index + usize::from(imaginary)))
+            }
+            Operand::InputPair(index) => Address::new(Base::Inputs, UNIT * (2 * index + component)),
+            Operand::Constant(index) => Self::constant(self.scalar_constants[index]),
+            Operand::ConstantPair(index) => {
+                Self::constant(self.pair_constants + 2 * index + component)
+            }
             Operand::Scalar(index) | Operand::Pair(index) => {
                 let memory = self.locations[index][component].memory;
-                (memory.expect("a live value has a place"), 0)
+                Self::scratch(memory.expect("a live value has a place"))
             }
         };
-        format!("{}(%{base})", Self::displacement(unit))
+        address.to_string()
     }
 
     /// `instruction source, [first,] destination`, in the operand order of AT&T.
@@ -756,27 +730,6 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
     }
 
     fn line(&mut self, instruction: &str) {
-        if !self.in_assembly {
-            self.code.push_str("\t__asm__ volatile(\n");
-            self.in_assembly = true;
-        }
-        writeln!(self.code, "\t\t\"{instruction}\\n\\t\"")
-            .expect("writing to a string cannot fail");
-        self.instructions += 1;
-    }
-
-    fn leave_assembly(&mut self) {
-        if self.in_assembly {
-            // Clean upper halves keep later SSE code free of transition penalties.
-            self.line("vzeroupper");
-            let clobbers = (0..REGISTERS).map(|register| format!("\"ymm{register}\""));
-            let clobbers = clobbers.format(", ");
-            writeln!(
-                self.code,
-                "\t\t:\n\t\t: \"r\"(scratch_base), \"r\"(constants_base), \"r\"(inputs_base), \"r\"(outputs_base)\n\t\t: \"memory\", {clobbers});"
-            )
-            .expect("writing to a string cannot fail");
-            self.in_assembly = false;
-        }
+        self.assembly.instruction(instruction);
     }
 }

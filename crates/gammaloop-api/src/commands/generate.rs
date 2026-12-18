@@ -5,7 +5,6 @@ use color_eyre::owo_colors::OwoColorize;
 use tracing::{info, warn};
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::fs;
 use std::num::ParseIntError;
 use std::path::Path;
@@ -570,7 +569,9 @@ fn log_generation_summary_table(
     }
 }
 
-fn remove_compiled_cpp_sources(root: &Path) -> Result<usize> {
+/// Remove the generated sources of the compiled libraries under `root`: the C++
+/// source of each library and, for assembly, the assembly of its body.
+fn remove_compiled_sources(root: &Path) -> Result<usize> {
     let mut removed_count = 0usize;
     for entry in WalkDir::new(root) {
         let entry = entry?;
@@ -579,7 +580,10 @@ fn remove_compiled_cpp_sources(root: &Path) -> Result<usize> {
         }
 
         let source_path = entry.path();
-        if source_path.extension() != Some(OsStr::new("cpp")) {
+        if !source_path
+            .extension()
+            .is_some_and(|extension| extension == "cpp" || extension == "s")
+        {
             continue;
         }
 
@@ -590,7 +594,7 @@ fn remove_compiled_cpp_sources(root: &Path) -> Result<usize> {
 
         fs::remove_file(source_path).with_context(|| {
             format!(
-                "Trying to remove generated C++ source {} after compiling {}",
+                "Trying to remove generated source {} after compiling {}",
                 source_path.display(),
                 library_path.display()
             )
@@ -619,10 +623,10 @@ fn compile_integrands_for_generation(
     )?;
 
     if !keep_sources {
-        let removed_count = remove_compiled_cpp_sources(compile_folder)?;
+        let removed_count = remove_compiled_sources(compile_folder)?;
         if removed_count > 0 {
             info!(
-                "Removed {} generated C++ source file(s). Use '{}' to keep them.",
+                "Removed {} generated source file(s). Use '{}' to keep them.",
                 removed_count,
                 "--keep-sources".green()
             );
@@ -1544,19 +1548,22 @@ mod tests {
     }
 
     #[test]
-    fn remove_compiled_cpp_sources_only_removes_sources_with_matching_libraries() -> Result<()> {
+    fn remove_compiled_sources_only_removes_sources_with_matching_libraries() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let compiled_source = temp.path().join("integrand.cpp");
+        let compiled_assembly = temp.path().join("integrand.s");
         let compiled_library = temp.path().join("integrand.so");
         let uncompiled_source = temp.path().join("orphan.cpp");
         std::fs::write(&compiled_source, "compiled source")?;
+        std::fs::write(&compiled_assembly, "compiled assembly")?;
         std::fs::write(&compiled_library, "compiled library")?;
         std::fs::write(&uncompiled_source, "orphan source")?;
 
-        let removed_count = remove_compiled_cpp_sources(temp.path())?;
+        let removed_count = remove_compiled_sources(temp.path())?;
 
-        assert_eq!(removed_count, 1);
+        assert_eq!(removed_count, 2);
         assert!(!compiled_source.exists());
+        assert!(!compiled_assembly.exists());
         assert!(compiled_library.is_file());
         assert!(uncompiled_source.is_file());
         Ok(())

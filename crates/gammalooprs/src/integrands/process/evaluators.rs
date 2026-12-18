@@ -57,12 +57,13 @@ use std::borrow::Cow;
 #[cfg(test)]
 use std::cell::Cell;
 use std::cmp::Reverse;
+use std::fs;
 use std::fs::File;
-use std::io::Write;
+use std::io::{BufWriter, IntoInnerError, Seek, Write};
 use std::iter;
 use std::mem;
 use std::ops::Neg;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -87,7 +88,7 @@ use symbolica::{
 use tracing::{debug, info, instrument};
 use typed_index_collections::TiSlice;
 
-use self::axis_program::{AxisProgram, InputPhase};
+use self::axis_program::{AxisProgram, CPP_PRELUDE, ExportError, InputPhase};
 use self::lane_batch::{BATCH_SUFFIX, BatchKernel, LANES, MIN_INSTRUCTIONS};
 use crate::{
     GammaLoopContext,
@@ -215,6 +216,36 @@ enum CachedMonomialEntry {
     OverBudget,
     TooManyMonomials(usize),
     Ready(CachedMonomialDecomp),
+    /// A decomposition which costs more than the calls it would replace, for
+    /// the usage which computed it. Only its footprint stays in the cache.
+    Rejected(MonomialFootprint),
+}
+
+/// The size of a monomial decomposition, which decides whether a usage takes it.
+#[derive(Clone, Copy)]
+struct MonomialFootprint {
+    monomials: usize,
+    raw_unique_bytes: usize,
+    total_coeff_bytes: usize,
+}
+
+impl MonomialFootprint {
+    /// Whether the decomposition costs no more than the bodies of the calls
+    /// of `usage` which it replaces.
+    fn suits(self, usage: &FamilyUse) -> bool {
+        self.monomials <= usage.max_monomials()
+            && self.total_coeff_bytes <= self.raw_unique_bytes.saturating_mul(usage.unique_calls)
+    }
+}
+
+impl CachedMonomialDecomp {
+    fn footprint(&self) -> MonomialFootprint {
+        MonomialFootprint {
+            monomials: self.slices.len(),
+            raw_unique_bytes: self.raw_unique_bytes,
+            total_coeff_bytes: self.total_coeff_bytes,
+        }
+    }
 }
 
 type CollectedEntriesCache = (Vec<(Atom, Atom)>, usize, usize);
@@ -276,13 +307,7 @@ impl CachedFamilyBody {
             return None;
         }
         match monomial_decomps.get(&usage.arg_domains)? {
-            CachedMonomialEntry::Ready(decomp)
-                if decomp.slices.len() <= usage.max_monomials()
-                    && decomp.total_coeff_bytes
-                        <= decomp.raw_unique_bytes.saturating_mul(usage.unique_calls) =>
-            {
-                Some(decomp)
-            }
+            CachedMonomialEntry::Ready(decomp) if decomp.footprint().suits(usage) => Some(decomp),
             _ => None,
         }
     }
@@ -310,12 +335,21 @@ impl CachedFamilyBody {
             let current = match monomial_decomps.get(&usage.arg_domains) {
                 None => false,
                 Some(CachedMonomialEntry::TooManyMonomials(n)) => *n > usage.max_monomials(),
+                // A usage which takes the decomposition computes it again.
+                Some(CachedMonomialEntry::Rejected(footprint)) => !footprint.suits(usage),
                 Some(_) => true,
             };
             if !current {
                 let outcome = match inline_formal_dependent_aliases(raw_entries, aliases, budget) {
                     Some(entries) => compute_cached_monomial_decomp(&entries, usage),
                     None => CachedMonomialEntry::OverBudget,
+                };
+                // A rejected decomposition can be as large as the body itself.
+                let outcome = match outcome {
+                    CachedMonomialEntry::Ready(decomp) if !decomp.footprint().suits(usage) => {
+                        CachedMonomialEntry::Rejected(decomp.footprint())
+                    }
+                    outcome => outcome,
                 };
                 monomial_decomps.insert(usage.arg_domains.clone(), outcome);
             }
@@ -5646,6 +5680,9 @@ impl EvaluatorStack {
                                 Some(CachedMonomialEntry::Ready(decomp)) => {
                                     ("footprint_or_count", decomp.slices.len())
                                 }
+                                Some(CachedMonomialEntry::Rejected(footprint)) => {
+                                    ("footprint_or_count", footprint.monomials)
+                                }
                                 None if usage.unique_calls < MONOMIAL_BASIS_MIN_UNIQUE_CALLS => {
                                     ("too_few_calls", 0)
                                 }
@@ -6854,22 +6891,37 @@ impl GenericEvaluator {
         let has_x64_assembly = matches!(frozen_mode, FrozenCompilationMode::Assembly(_))
             && InlineASM::default() == InlineASM::X64;
         let axis_program = has_x64_assembly.then(|| self.axis_program()).flatten();
-        let axis_exported = match axis_program {
+        let assembly_path = match axis_program {
             Some(program) => {
                 Self::write_axis_source(&program, cpp_path.as_ref(), function_name.as_ref())?
             }
-            None => false,
+            None => None,
         };
-        let exported = if axis_exported {
-            ExportedCode::new(cpp_path.as_ref(), function_name.as_ref().to_owned())
-        } else {
-            self.f64_eager
-                .export_cpp::<Complex<f64>>(
-                    cpp_path.as_ref(),
-                    function_name.as_ref(),
-                    frozen_mode.export_settings(),
+        let (exported, compile_options) = match &assembly_path {
+            Some(assembly_path) => {
+                let assembly_path = assembly_path.to_str().ok_or_else(|| {
+                    eyre!("Assembly path {} is not UTF-8", assembly_path.display())
+                })?;
+                // The body is assembled as such, whichever language the custom
+                // arguments select, and linked with its C++ wrapper.
+                let compile_options = ["-x", "assembler", assembly_path, "-x", "none"]
+                    .into_iter()
+                    .fold(compile_options, |options, argument| options.arg(argument));
+                (
+                    ExportedCode::new(cpp_path.as_ref(), function_name.as_ref().to_owned()),
+                    compile_options,
                 )
-                .map_err(|err| eyre!(err))?
+            }
+            None => (
+                self.f64_eager
+                    .export_cpp::<Complex<f64>>(
+                        cpp_path.as_ref(),
+                        function_name.as_ref(),
+                        frozen_mode.export_settings(),
+                    )
+                    .map_err(|err| eyre!(err))?,
+                compile_options,
+            ),
         };
         let compiled = exported
             .compile(lib_path.as_ref(), compile_options)
@@ -6885,48 +6937,70 @@ impl GenericEvaluator {
         Ok(())
     }
 
-    /// Write the native source of `program` to `cpp_path`, with the entry point
-    /// `function_name` and, for a large program, a four-point entry point.
-    /// Returns whether the program has native source. Each entry point is
-    /// written before the next one is generated, so that the source of only one
-    /// of them is held in memory at a time.
+    /// Write the native code of `program`: the assembly of its body next to
+    /// `cpp_path`, with the extension `s`, and to `cpp_path` the C++ entry point
+    /// `function_name`, which calls it. A large program also gets a four-point
+    /// entry point. Returns the path of the assembly, unless the program has no
+    /// native code. The assembly is written as it is generated, so that little
+    /// of it is held in memory.
     fn write_axis_source(
         program: &AxisProgram,
         cpp_path: &Path,
         function_name: &str,
-    ) -> Result<bool> {
+    ) -> Result<Option<PathBuf>> {
         let name = Complex::<f64>::construct_function_name(function_name);
-        let source = match program.export_x64(&name) {
-            Ok(source) => source,
-            Err(reason) => {
+        let assembly_path = cpp_path.with_extension("s");
+        let mut assembly = BufWriter::new(File::create(&assembly_path)?);
+        let scalar = match program.export_x64(&name, &mut assembly) {
+            Ok(entry) => entry,
+            Err(ExportError::Unsuitable(reason)) => {
+                drop(assembly);
+                fs::remove_file(&assembly_path)?;
                 crate::debug_tags!(#generation, #compile, #summary;
                     reason = %reason,
                     "Evaluator stays in complex arithmetic"
                 );
-                return Ok(false);
+                return Ok(None);
             }
+            Err(error) => return Err(error.into()),
         };
-        let mut file = File::create(cpp_path)?;
-        file.write_all(source.as_bytes())?;
-        drop(source);
         // The library of a large program also evaluates four points per call
         // where the processor allows it. The entry point above stays unchanged.
+        let batch_start = assembly.stream_position()?;
         let batch_name =
             Complex::<f64>::construct_function_name(&format!("{function_name}{BATCH_SUFFIX}"));
-        match program.export_avx2(&batch_name, MIN_INSTRUCTIONS) {
-            Ok(batch) => {
-                file.write_all(b"\n")?;
-                file.write_all(batch.as_bytes())?;
-            }
-            Err(reason) => {
+        let batch = program.export_avx2(&batch_name, MIN_INSTRUCTIONS, &mut assembly);
+        let assembly = assembly.into_inner().map_err(IntoInnerError::into_error)?;
+        let batch = match batch {
+            Ok(entry) => Some(entry),
+            Err(ExportError::Unsuitable(reason)) => {
+                // The library keeps the scalar body alone.
+                assembly.set_len(batch_start)?;
                 crate::debug_tags!(#generation, #compile, #summary;
                     reason = %reason,
                     "Evaluator evaluates one point per call"
                 );
+                None
             }
+            Err(error) => return Err(error.into()),
+        };
+        let assembly_bytes = assembly.metadata()?.len();
+        drop(assembly);
+        crate::debug_tags!(#generation, #profile, #compile, #summary;
+            stage = "evaluator_assembly_written",
+            function = %name,
+            scalar_instructions = scalar.instructions,
+            batch_instructions = batch.as_ref().map_or(0, |entry| entry.instructions),
+            assembly_bytes,
+            "Evaluator assembly written"
+        );
+        let mut wrapper = File::create(cpp_path)?;
+        wrapper.write_all(CPP_PRELUDE.as_bytes())?;
+        wrapper.write_all(scalar.cpp.as_bytes())?;
+        if let Some(batch) = batch {
+            wrapper.write_all(batch.cpp.as_bytes())?;
         }
-        file.flush()?;
-        Ok(true)
+        Ok(Some(assembly_path))
     }
 
     /// Bind the four-point entry point of an assembly library, if it has one.
@@ -7467,6 +7541,9 @@ impl GenericEvaluator {
             let outputs = composer
                 .add(&vectorized, &inputs)
                 .map_err(|error| eyre!("Failed to recompose dual evaluator: {error}"))?;
+            // The composer holds its own copy of the program, so the unrolled
+            // one is released before the optimisation passes.
+            drop(vectorized);
             tree = composer
                 .finish(&outputs, optimization_settings)
                 .map_err(|error| eyre!("Failed to optimize dual evaluator: {error}"))?;
