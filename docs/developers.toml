@@ -2546,7 +2546,7 @@ review_ref = "ac2c553c36309e02529574812e70d4bdaa37eba8"
 evidence_revision = "ac2c553c36309e02529574812e70d4bdaa37eba8"
 products = ["gammaloop"]
 topics = ["cff", "uv", "factorization", "performance"]
-review_triggers = ["crates/gammalooprs/src/numerator/**", "crates/gammalooprs/src/uv/**", "crates/gammalooprs/src/integrands/process/evaluators.rs", "crates/spenso/src/network/**"]
+review_triggers = ["crates/gammalooprs/src/numerator/**", "crates/gammalooprs/src/uv/**", "crates/gammalooprs/src/integrands/process/evaluators/**", "crates/spenso/src/network/**"]
 
 [[section]]
 id = "build-system"
