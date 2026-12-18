@@ -391,7 +391,8 @@ struct PortalPerson {
     name: String,
     initials: String,
     role: String,
-    url: String,
+    #[serde(default)]
+    url: Option<String>,
     github: String,
     portrait: Option<String>,
     portrait_source: Option<String>,
@@ -402,6 +403,8 @@ struct PortalPerson {
     publications: bool,
     #[serde(default)]
     featured: bool,
+    #[serde(default)]
+    past: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1381,7 +1384,10 @@ impl SiteBuilder {
                 person.id
             );
             ensure!(
-                person.url.starts_with("https://")
+                person
+                    .url
+                    .as_deref()
+                    .is_none_or(|url| url.starts_with("https://"))
                     && person.github.starts_with("https://github.com/"),
                 "person {} must have HTTPS profile and GitHub URLs",
                 person.id
@@ -1481,7 +1487,7 @@ impl SiteBuilder {
             .portal
             .people
             .iter()
-            .map(|person| person.url.as_str())
+            .filter_map(|person| person.url.as_deref())
             .chain(
                 self.portal
                     .affiliation
@@ -14163,8 +14169,19 @@ mod tests {
             }
         }
         let people = fs::read_to_string(output.path().join("people/index.html")).unwrap();
+        let (active_section, past_section) = people
+            .split_once("class=\"past-collaborators\"")
+            .expect("past collaborators section should render when past people exist");
+        assert!(people.contains("id=\"past-collaborators\""));
+        assert!(!past_section.contains("itp.unibe.ch"));
         for person in &builder.portal.people {
             assert!(people.contains(&format!("id=\"{}\"", person.id)));
+            if person.past {
+                assert!(past_section.contains(&format!("id=\"{}\"", person.id)));
+                assert!(!active_section.contains(&format!("id=\"{}\"", person.id)));
+            } else {
+                assert!(active_section.contains(&format!("id=\"{}\"", person.id)));
+            }
             if let Some(portrait) = &person.portrait {
                 assert!(output.path().join("assets/people").join(portrait).is_file());
             }

@@ -863,6 +863,14 @@
   ]
 }
 #let people-grid(body) = region(class: "people-page-grid", body)
+#let past-collaborators(body) = region(
+  class: "past-collaborators",
+  labelled-by: "past-collaborators",
+)[
+  #anchored-heading(2, "past-collaborators")[Past collaborators]
+  #el("ul", class: "past-collaborators-list", body)
+]
+#let past-collaborator-row(person, body) = el("li", class: "past-collaborator", attrs: (id: person.id), body)
 
 #let talks-hero(body) = page-hero(class: "talks-page-hero portal-page-hero-compact", body)
 #let talk-byline(body) = styled-paragraph("talk-byline", body)
