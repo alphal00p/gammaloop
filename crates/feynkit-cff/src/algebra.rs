@@ -184,6 +184,16 @@ pub struct SurfacePole {
 impl SurfacePole {
     /// Laurent coefficient of `coefficient / surface^order` about `variable=root`.
     /// Only negative Laurent powers down to the pole order are supported.
+    ///
+    /// With `delta = variable - root`, the simple zero factors the surface as
+    /// `surface = delta Q(delta)`, where `Q(delta) = sum_k c_k delta^(k-1)`,
+    /// `c_k = surface^(k)(root)/k!` and `Q(0) = c_1 != 0`. The coefficient of
+    /// `delta^laurent_power` is the Taylor coefficient of order
+    /// `m = order + laurent_power` of `coefficient(root + delta) Q(delta)^(-order)`,
+    /// the Cauchy product of the Taylor coefficients of both factors at the root.
+    /// Cancelling `delta^order` before differentiating leaves no removable
+    /// singularity: the result needs no expansion variable, and `coefficient`
+    /// is differentiated without being expanded.
     pub fn laurent_coefficient(
         &self,
         coefficient: &Atom,
@@ -204,48 +214,77 @@ impl SurfacePole {
         }
         let order = i64::try_from(self.order)
             .map_err(|_| CffError::Invariant("pole order exceeds i64".into()))?;
-        let root_value = self.surface.replace(variable).with(root.to_pattern());
-        if matches!(root_value.as_view(), AtomView::Num(_)) && root_value != Atom::Zero {
+        // The bounds above give `0 <= order + laurent_power < order`.
+        let taylor_order = (order + laurent_power) as usize;
+        let surface = Self::taylor_coefficients(&self.surface, variable, root, taylor_order + 1);
+        let (root_value, quotient) = surface
+            .split_first()
+            .expect("a Taylor expansion to order one has two coefficients");
+        if matches!(root_value.as_view(), AtomView::Num(_)) && *root_value != Atom::Zero {
             return Err(CffError::Invariant(
                 "the supplied residue root is not a zero of the surface".into(),
             ));
         }
-        if self
-            .surface
-            .derivative(variable)
-            .replace(variable)
-            .with(root.to_pattern())
-            .expand()
-            == Atom::Zero
-        {
+        if quotient[0].expand() == Atom::Zero {
             return Err(CffError::Invariant(
                 "the supplied residue root must be simple".into(),
             ));
         }
-        let expansion = self
-            .surface
-            .series(variable, root.clone(), (order, 1))
-            .map_err(|error| CffError::Invariant(format!("cannot expand pole surface: {error}")))?
-            .to_atom()
-            - root_value;
-        let delta = symbol!("feynkit_cff::residue_delta");
-        let mut regular =
-            coefficient * expansion.pow(-order) * (Atom::var(variable) - root).pow(order);
-        let derivative_order = (order + laurent_power) as usize;
-        for _ in 0..derivative_order {
-            regular = regular.derivative(variable);
+        let inverse_power = Self::inverse_power_coefficients(quotient, order);
+        Ok(
+            Self::taylor_coefficients(coefficient, variable, root, taylor_order)
+                .iter()
+                .rev()
+                .zip(&inverse_power)
+                .fold(Atom::Zero, |sum, (coefficient, inverse)| {
+                    sum + coefficient * inverse
+                }),
+        )
+    }
+
+    /// Taylor coefficients `atom^(k)(root)/k!` for `k = 0..=max_order`.
+    ///
+    /// Each exact derivative is evaluated by direct substitution, so a factored
+    /// `atom` keeps its factorization.
+    fn taylor_coefficients(
+        atom: &Atom,
+        variable: Symbol,
+        root: &Atom,
+        max_order: usize,
+    ) -> Vec<Atom> {
+        let mut derivative = atom.clone();
+        let mut factorial = Atom::num(1);
+        let mut coefficients = Vec::with_capacity(max_order + 1);
+        for k in 0..=max_order {
+            if k > 0 {
+                derivative = derivative.derivative(variable);
+                factorial *= Atom::num(k as i64);
+            }
+            coefficients.push(derivative.replace(variable).with(root.to_pattern()) / &factorial);
         }
-        // Taking the constant term after differentiation evaluates removable
-        // singularities without an undefined direct substitution at the root.
-        regular = regular.replace(Atom::var(variable) - root).with(delta);
-        let mut result = regular
-            .series(delta, Atom::Zero, (0, 1))
-            .map_err(|error| CffError::Invariant(format!("cannot evaluate pole residue: {error}")))?
-            .to_atom();
-        for factor in 2..=derivative_order {
-            result /= Atom::num(factor as i64);
+        coefficients
+    }
+
+    /// Taylor coefficients `g_0..g_n` of `Q^(-power)` from the coefficients
+    /// `q_0..q_n` of `Q = sum_i q_i delta^i`, where `q_0 != 0`.
+    ///
+    /// `Q g' + power Q' g = 0` gives J. C. P. Miller's recurrence
+    /// `j q_0 g_j = -sum_{i=1}^{j} (j - i + power i) q_i g_{j-i}` with
+    /// `g_0 = q_0^(-power)`, which never divides by anything but `q_0`.
+    fn inverse_power_coefficients(quotient: &[Atom], power: i64) -> Vec<Atom> {
+        let leading = &quotient[0];
+        let mut inverse = Vec::with_capacity(quotient.len());
+        inverse.push(leading.pow(-power));
+        for j in 1..quotient.len() {
+            let j = j as i64;
+            let sum = (1..=j).fold(Atom::Zero, |sum, i| {
+                sum + Atom::num(j - i + power * i)
+                    * &quotient[i as usize]
+                    * &inverse[(j - i) as usize]
+            });
+            inverse.push(-sum / (Atom::num(j) * leading));
         }
-        Ok(result.replace(variable).with(root.to_pattern()))
+        inverse
     }
 
     pub fn residue(
@@ -444,7 +483,7 @@ mod tests {
         let x = symbol!("cut_test::x");
         let energy = parse!("sqrt(cut_test::k^2+cut_test::m^2)");
         let coefficient = (Atom::var(x) + 3).pow(4);
-        for power in 1..=3 {
+        for power in 1..=6 {
             for orientation in [-1, 1] {
                 let cut = CutPropagator {
                     energy: Atom::var(x),
@@ -467,8 +506,36 @@ mod tests {
                         .expand(),
                     Atom::Zero
                 );
+
+                // x^2 - E^2 = (x - root)(x + root): the reference expands the
+                // regular quotient directly.
+                let order = power as i64;
+                let regular = &coefficient * (Atom::var(x) + &root).pow(-order);
+                let reference = SurfacePole::taylor_coefficients(&regular, x, &root, power - 1);
+                for laurent_power in -order..=-1 {
+                    let laurent = pole
+                        .laurent_coefficient(&coefficient, x, &root, laurent_power)
+                        .unwrap();
+                    assert!(
+                        !laurent.contains_symbol(residue_delta()),
+                        "order {power}, power {laurent_power}: {laurent}"
+                    );
+                    assert_eq!(
+                        (laurent - &reference[(order + laurent_power) as usize])
+                            .together()
+                            .expand(),
+                        Atom::Zero,
+                        "order {power}, power {laurent_power}, orientation {orientation}"
+                    );
+                }
             }
         }
+    }
+
+    /// The expansion variable of the former removable-singularity evaluation,
+    /// which must never survive in a Laurent coefficient.
+    fn residue_delta() -> Symbol {
+        symbol!("feynkit_cff::residue_delta")
     }
 
     #[test]
@@ -497,7 +564,8 @@ mod tests {
     #[test]
     fn implicit_surface_laurent_coefficients_keep_surface_derivatives() {
         let x = symbol!("cut_test::t");
-        let root = Atom::var(symbol!("cut_test::root"));
+        let root_symbol = symbol!("cut_test::root");
+        let root = Atom::var(root_symbol);
         let surface = function!(symbol!("cut_test::eta"), x);
         let coefficient = function!(symbol!("cut_test::f"), x);
         let pole = SurfacePole {
@@ -520,5 +588,107 @@ mod tests {
                 .expand(),
             Atom::Zero
         );
+
+        // Substituting the derivatives of a concrete surface with the simple
+        // root 1, eta = (t - 1) Q(t), must give the Laurent coefficients of
+        // the explicit expansion of f Q^(-order) about t = 1.
+        let t = Atom::var(x);
+        let quotient = (&t + 2) * (t.pow(2) + 3);
+        let concrete_surface = (&t - 1) * &quotient;
+        let concrete_coefficient = (Atom::num(2) * &t + 1).pow(5) + t.pow(7);
+        let one = Atom::num(1);
+        let max_derivative = 7;
+        let substitutions = |implicit: &Atom, concrete: &Atom| {
+            let implicit = SurfacePole::taylor_coefficients(implicit, x, &root, max_derivative);
+            let concrete = SurfacePole::taylor_coefficients(concrete, x, &one, max_derivative);
+            // Higher derivatives contain the lower ones as arguments, so they
+            // are replaced first.
+            implicit
+                .into_iter()
+                .zip(concrete)
+                .enumerate()
+                .rev()
+                .map(|(k, (implicit, concrete))| {
+                    let factorial = (1..=k as i64)
+                        .fold(Atom::num(1), |product, factor| product * Atom::num(factor));
+                    (implicit * &factorial, concrete * factorial)
+                })
+                .collect::<Vec<_>>()
+        };
+        let substitutions: Vec<_> = substitutions(&surface, &concrete_surface)
+            .into_iter()
+            .chain(substitutions(&coefficient, &concrete_coefficient))
+            .collect();
+        for order in 1..=6 {
+            let pole = SurfacePole {
+                surface: surface.clone(),
+                order,
+            };
+            let regular = &concrete_coefficient * quotient.pow(-(order as i64));
+            let reference = SurfacePole::taylor_coefficients(&regular, x, &one, order - 1);
+            for laurent_power in -(order as i64)..=-1 {
+                let mut laurent = pole
+                    .laurent_coefficient(&coefficient, x, &root, laurent_power)
+                    .unwrap();
+                assert!(
+                    !laurent.contains_symbol(residue_delta()),
+                    "order {order}, power {laurent_power}: {laurent}"
+                );
+                for (implicit, concrete) in &substitutions {
+                    laurent = laurent
+                        .replace(implicit.to_pattern())
+                        .with(concrete.to_pattern());
+                }
+                assert!(
+                    !laurent.contains_symbol(root_symbol),
+                    "order {order}, power {laurent_power}: {laurent}"
+                );
+                assert_eq!(
+                    (laurent - &reference[(order as i64 + laurent_power) as usize])
+                        .together()
+                        .expand(),
+                    Atom::Zero,
+                    "order {order}, power {laurent_power}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn laurent_coefficients_keep_a_factored_coefficient_unexpanded() {
+        let x = symbol!("cut_test::factored_x");
+        let a = symbol!("cut_test::factored_a");
+        let b = symbol!("cut_test::factored_b");
+        let root = Atom::var(symbol!("cut_test::factored_root"));
+        let prefactor = (Atom::var(a) + Atom::var(b)).pow(20);
+        let bare = function!(symbol!("cut_test::factored_f"), x);
+        let coefficient = &prefactor * &bare;
+        let pole = SurfacePole {
+            surface: function!(symbol!("cut_test::factored_eta"), x),
+            order: 4,
+        };
+        let placeholder = Atom::var(symbol!("cut_test::factored_placeholder"));
+        for laurent_power in -4..=-1 {
+            let laurent = pole
+                .laurent_coefficient(&coefficient, x, &root, laurent_power)
+                .unwrap();
+            assert!(!laurent.contains_symbol(residue_delta()));
+            // Every occurrence of a and b lies inside the unexpanded prefactor.
+            let collected = laurent
+                .replace(prefactor.to_pattern())
+                .with(placeholder.to_pattern());
+            assert!(
+                !collected.contains_symbol(a) && !collected.contains_symbol(b),
+                "power {laurent_power}: {laurent}"
+            );
+            let unscaled = pole
+                .laurent_coefficient(&bare, x, &root, laurent_power)
+                .unwrap();
+            assert_eq!(
+                (collected - &placeholder * unscaled).expand(),
+                Atom::Zero,
+                "power {laurent_power}"
+            );
+        }
     }
 }

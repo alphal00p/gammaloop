@@ -2,25 +2,19 @@ use color_eyre::Result;
 use linnet::half_edge::involution::EdgeIndex;
 use spenso::algebra::complex::Complex;
 use symbolica::{
-    atom::AtomCore,
     domains::dual::{DualNumberStructure, HyperDual},
-    prelude::{FunctionMap, Real},
+    prelude::Real,
 };
 use three_dimensional_reps::ThermalDistributionFactor;
 
 use super::{FermiSurfaceProduct, routing::test_graph};
 use crate::{
-    integrands::{
-        evaluation::EvaluationMetaData,
-        process::{GenericEvaluator, evaluators::evaluate_evaluator_single},
-    },
+    integrands::{evaluation::EvaluationMetaData, process::evaluators::evaluate_evaluator_single},
     momentum::{
         ThreeMomentum,
         sample::{LoopIndex, LoopMomenta},
     },
-    processes::cross_section::{
-        build_derivative_structure, build_derivative_structure_atom, params_for_derivative_order,
-    },
+    processes::cross_section::build_derivative_structure,
     settings::GlobalSettings,
     utils::{
         F,
@@ -65,25 +59,7 @@ fn fermi_localization_matches_raised_cut_residues_on_nonlinear_shells() -> Resul
                 derivative_order: order,
             }],
         )?;
-        let mut residue = if order <= 3 {
-            build_derivative_structure(order as u8, -1, &settings)
-        } else {
-            // The shared symbolic builder leaves cancelling negative delta_t
-            // powers unexpanded at these orders. Normalize the exact expression
-            // for this reference; dropping or substituting those terms would
-            // conceal a genuine residue error.
-            let expression = build_derivative_structure_atom(order as u8, -1).expand();
-            GenericEvaluator::new_from_raw_params(
-                [expression],
-                &params_for_derivative_order(order as u8),
-                &FunctionMap::default(),
-                vec![],
-                settings.optimization_settings(),
-                None,
-                &settings,
-            )?
-            .into_eager_only()
-        };
+        let mut residue = build_derivative_structure(order as u8, -1, &settings);
         for (mass, nu, shell) in [
             (1.25_f64, 2.5_f64, [0.4_f64, -0.8_f64, 1.3_f64]),
             (0.6_f64, 1.7_f64, [-1.1_f64, 0.6_f64, 0.5_f64]),
