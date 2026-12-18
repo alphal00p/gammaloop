@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["GammaChainOrdering","GammaOutput"],"fn":["gamma_tensor","id_atom","spinor_matrix_structure"],"static":["AGS","PS"],"struct":["GammaLibrary","GammaSimplifySettings","PolSymbols"]};
+window.SIDEBAR_ITEMS = {"enum":["BmhvError","GammaChainOrdering","GammaOutput","GammaScheme","KksTraceError","LorentzSpace"],"fn":["gamma_tensor","id_atom","spinor_matrix_structure"],"static":["AGS","PS"],"struct":["BmhvSpaces","GammaLibrary","GammaSimplifySettings","KksTrace","Larin","PolSymbols"]};

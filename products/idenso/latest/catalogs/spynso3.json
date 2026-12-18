@@ -1812,7 +1812,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "The dimension of this index space as a Symbolica expression.\n\nReturns\n-------\nExpression\n    An integer-valued expression or a dimension symbol.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> Representation.euc(3).dimension == 3\nTrue"
+                  "body": "The dimension of this index space as a Symbolica expression.\n\nReturns\n-------\nExpression\n    An integer-valued expression, a dimension symbol, a composite\n    dimension, or a slice ``spenso::slice(root, offset, length)``.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> Representation.euc(3).dimension == 3\nTrue"
                 },
                 "signature": "def dimension(self) -> Expression:",
                 "default": null,
@@ -1922,7 +1922,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create or reuse a named index space.\n\nParameters\n----------\nname : str\n    Registered name distinguishing this space from other representations.\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression must be a single symbol, not a sum or product.\nis_self_dual : bool, default True\n    Whether indices pair with the same space. False creates a space with\n    a distinct dual; use ``dual()`` to obtain it.\n\nReturns\n-------\nRepresentation\n    The requested space, ready to use as an unresolved tensor axis.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation(\"Flavor\", 5, is_self_dual=False)\n>>> space.dual().dual() == space\nTrue"
+                  "body": "Create or reuse a named index space.\n\nParameters\n----------\nname : str\n    Registered name distinguishing this space from other representations.\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression may also be a composite dimension, such as ``nc**2 - 1``,\n    or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.\nis_self_dual : bool, default True\n    Whether indices pair with the same space. False creates a space with\n    a distinct dual; use ``dual()`` to obtain it.\n\nReturns\n-------\nRepresentation\n    The requested space, ready to use as an unresolved tensor axis.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation(\"Flavor\", 5, is_self_dual=False)\n>>> space.dual().dual() == space\nTrue"
                 },
                 "signature": "def __new__(cls, name: str, dimension: int | Expression | str, is_self_dual: bool = True) -> Representation:",
                 "default": null,
@@ -1943,7 +1943,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Number of components in this index space, or a symbol naming that number. An Expression must be a single symbol, not a sum or product."
+                      "body": "Number of components in this index space, or a symbol naming that number. An Expression may also be a composite dimension, such as ``nc**2 - 1``, or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``."
                     },
                     "signature": "int | Expression | str",
                     "default": null,
@@ -1972,6 +1972,40 @@
                 "signature": "def dual(self) -> Representation:",
                 "default": null,
                 "members": []
+              },
+              {
+                "name": "slice",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The same space restricted to ``length`` coordinates starting at ``offset``.\n\nParameters\n----------\noffset : int, Expression, or str\n    The first selected coordinate, counted from zero in this space.\nlength : int, Expression, or str\n    The number of selected coordinates.\n\nReturns\n-------\nRepresentation\n    The orthogonal coordinate subspace ``spenso::slice(root, offset, length)``\n    of this space's root. Selecting every coordinate returns this space.\n\nRaises\n------\nValueError\n    If concrete bounds exceed this space, or a bound is itself a slice.\n\nNotes\n-----\nA slice keeps its provenance: ``Representation.mink(d).slice(0, 4)`` has\nfour coordinates but differs from ``Representation.mink(4)``. Slicing a\nslice composes offsets onto the root, and concrete bounds are checked\nagainst the slice's own length. Symbolic bounds stay algebraic: no\nrelation such as ``4 + dh = d`` is assumed. Slots of slices of one space\nare related by the projection ``TensorExpression.proj``. Metric signs\nfollow the root coordinates, so ``Representation.mink(4).slice(1, 3)``\nis the negative-definite spatial subspace.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community.tensor import Representation\n>>> d, dh = S(\"slice_docs::d\", \"slice_docs::dh\")\n>>> full = Representation.mink(d)\n>>> bar, hat = full.slice(0, 4), full.slice(4, dh)\n>>> bar == Representation.mink(4)\nFalse\n>>> bar.slice(1, 3) == full.slice(1, 3)\nTrue\n>>> full.slice(0, d) == full\nTrue"
+                },
+                "signature": "def slice(self, offset: int | Expression | str, length: int | Expression | str) -> Representation:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "offset",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The first selected coordinate, counted from zero in this space."
+                    },
+                    "signature": "int | Expression | str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "length",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The number of selected coordinates."
+                    },
+                    "signature": "int | Expression | str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
               },
               {
                 "name": "casimir",
@@ -2156,6 +2190,51 @@
                 ]
               },
               {
+                "name": "proj",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Create the projection or inclusion from this space onto a subspace of\nthe same root space, with two explicit index labels.\n\nParameters\n----------\ni : int, str, or Expression\n    Index label of the port in ``self.dual()``.\ntarget : Representation\n    The other space: a slice of the same root, or the root itself.\nj : int, str, or Expression\n    Index label of the port in ``target``.\n\nReturns\n-------\nTensorExpression\n    ``spenso::Π``, the identity on the coordinates shared by both spaces;\n    the metric for equal spaces and zero for disjoint ones.\n\nRaises\n------\nValueError\n    If ``target`` is not a subspace of this space's root, or if it has\n    the opposite variance of this dualizable space.\n\nNotes\n-----\nLike ``id``, the first port is in ``self.dual()``, so ``target`` has\nthe variance of ``self``. Use\n``TensorExpression.proj`` to choose both ports or leave them unresolved.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> spacetime = Representation.mink(4)\n>>> time, space = spacetime.slice(0, 1), spacetime.slice(1, 3)\n>>> time.proj(\"i\", space, \"j\").to_expression() == 0\nTrue\n>>> space.proj(\"i\", space, \"j\") == space.g(\"i\", \"j\")\nTrue"
+                },
+                "signature": "def proj(self, i: int | Expression | str, target: Representation, j: int | Expression | str) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "i",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Index label of the port in ``self.dual()``."
+                    },
+                    "signature": "int | Expression | str",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "target",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The other space: a slice of the same root, or the root itself."
+                    },
+                    "signature": "Representation",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "j",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Index label of the port in ``target``."
+                    },
+                    "signature": "int | Expression | str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
                 "name": "__repr__",
                 "kind": "method",
                 "docs": {
@@ -2193,7 +2272,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create the Dirac bispinor space.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression must be a single symbol, not a sum or product.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nThis is the self-dual spinor index space used by the Dirac-matrix helpers.\nIts dimension counts spinor components, not space-time coordinates.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.bis(4)\n>>> space.dimension == 4\nTrue"
+                  "body": "Create the Dirac bispinor space.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression may also be a composite dimension, such as ``nc**2 - 1``,\n    or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nThis is the self-dual spinor index space used by the Dirac-matrix helpers.\nIts dimension counts spinor components, not space-time coordinates.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.bis(4)\n>>> space.dimension == 4\nTrue"
                 },
                 "signature": "def bis(dimension: int | Expression | str) -> Representation:",
                 "default": null,
@@ -2203,7 +2282,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Number of components in this index space, or a symbol naming that number. An Expression must be a single symbol, not a sum or product."
+                      "body": "Number of components in this index space, or a symbol naming that number. An Expression may also be a composite dimension, such as ``nc**2 - 1``, or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``."
                     },
                     "signature": "int | Expression | str",
                     "default": null,
@@ -2216,7 +2295,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create the Euclidean vector space.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression must be a single symbol, not a sum or product.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nThe space is self-dual, with positive metric signs on every component.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.euc(3)\n>>> space.dimension == 3\nTrue"
+                  "body": "Create the Euclidean vector space.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression may also be a composite dimension, such as ``nc**2 - 1``,\n    or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nThe space is self-dual, with positive metric signs on every component.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.euc(3)\n>>> space.dimension == 3\nTrue"
                 },
                 "signature": "def euc(dimension: int | Expression | str) -> Representation:",
                 "default": null,
@@ -2226,7 +2305,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Number of components in this index space, or a symbol naming that number. An Expression must be a single symbol, not a sum or product."
+                      "body": "Number of components in this index space, or a symbol naming that number. An Expression may also be a composite dimension, such as ``nc**2 - 1``, or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``."
                     },
                     "signature": "int | Expression | str",
                     "default": null,
@@ -2239,7 +2318,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create the Minkowski vector space.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression must be a single symbol, not a sum or product.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nThe space is self-dual, with metric signature (+, -, ..., -).\nComponent zero is the time coordinate.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.mink(4)\n>>> space.dimension == 4\nTrue"
+                  "body": "Create the Minkowski vector space.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression may also be a composite dimension, such as ``nc**2 - 1``,\n    or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nThe space is self-dual, with metric signature (+, -, ..., -).\nComponent zero is the time coordinate.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.mink(4)\n>>> space.dimension == 4\nTrue"
                 },
                 "signature": "def mink(dimension: int | Expression | str) -> Representation:",
                 "default": null,
@@ -2249,7 +2328,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Number of components in this index space, or a symbol naming that number. An Expression must be a single symbol, not a sum or product."
+                      "body": "Number of components in this index space, or a symbol naming that number. An Expression may also be a composite dimension, such as ``nc**2 - 1``, or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``."
                     },
                     "signature": "int | Expression | str",
                     "default": null,
@@ -2262,7 +2341,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create the fundamental color representation.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression must be a single symbol, not a sum or product.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nFor SU(N), the dimension is N. This space pairs with its distinct dual,\nthe antifundamental representation.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.cof(3)\n>>> space.dimension == 3\nTrue"
+                  "body": "Create the fundamental color representation.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression may also be a composite dimension, such as ``nc**2 - 1``,\n    or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nFor SU(N), the dimension is N. This space pairs with its distinct dual,\nthe antifundamental representation.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.cof(3)\n>>> space.dimension == 3\nTrue"
                 },
                 "signature": "def cof(dimension: int | Expression | str) -> Representation:",
                 "default": null,
@@ -2272,7 +2351,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Number of components in this index space, or a symbol naming that number. An Expression must be a single symbol, not a sum or product."
+                      "body": "Number of components in this index space, or a symbol naming that number. An Expression may also be a composite dimension, such as ``nc**2 - 1``, or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``."
                     },
                     "signature": "int | Expression | str",
                     "default": null,
@@ -2285,7 +2364,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create the adjoint color representation.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression must be a single symbol, not a sum or product.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nFor SU(N), pass N**2 - 1 (for example 8 for SU(3)). This space is self-dual.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.coad(8)\n>>> space.dimension == 8\nTrue"
+                  "body": "Create the adjoint color representation.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression may also be a composite dimension, such as ``nc**2 - 1``,\n    or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nFor SU(N), pass N**2 - 1 (for example 8 for SU(3)). This space is self-dual.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.coad(8)\n>>> space.dimension == 8\nTrue"
                 },
                 "signature": "def coad(dimension: int | Expression | str) -> Representation:",
                 "default": null,
@@ -2295,7 +2374,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Number of components in this index space, or a symbol naming that number. An Expression must be a single symbol, not a sum or product."
+                      "body": "Number of components in this index space, or a symbol naming that number. An Expression may also be a composite dimension, such as ``nc**2 - 1``, or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``."
                     },
                     "signature": "int | Expression | str",
                     "default": null,
@@ -2308,7 +2387,7 @@
                 "kind": "associated-function",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Create the sextet color representation.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression must be a single symbol, not a sum or product.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nThe SU(3) sextet has dimension 6 and a distinct dual representation.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.cos(6)\n>>> space.dimension == 6\nTrue"
+                  "body": "Create the sextet color representation.\n\nParameters\n----------\ndimension : int, Expression, or str\n    Number of components in this index space, or a symbol naming that number.\n    An Expression may also be a composite dimension, such as ``nc**2 - 1``,\n    or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``.\n\nReturns\n-------\nRepresentation\n    The built-in index space with the supplied dimension.\n\nNotes\n-----\nThe SU(3) sextet has dimension 6 and a distinct dual representation.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation\n>>> space = Representation.cos(6)\n>>> space.dimension == 6\nTrue"
                 },
                 "signature": "def cos(dimension: int | Expression | str) -> Representation:",
                 "default": null,
@@ -2318,7 +2397,7 @@
                     "kind": "parameter",
                     "docs": {
                       "format": "python-docstring",
-                      "body": "Number of components in this index space, or a symbol naming that number. An Expression must be a single symbol, not a sum or product."
+                      "body": "Number of components in this index space, or a symbol naming that number. An Expression may also be a composite dimension, such as ``nc**2 - 1``, or a slice ``spenso::slice(d, offset, length)``; see ``Representation.slice``."
                     },
                     "signature": "int | Expression | str",
                     "default": null,
@@ -2473,7 +2552,7 @@
             "source": {
               "identifier": "spynso3::RepresentationName",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 1980,
+              "line": 2077,
               "column": 1
             }
           },
@@ -2691,7 +2770,7 @@
             "source": {
               "identifier": "spynso3::Slot",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2104,
+              "line": 2201,
               "column": 1
             }
           },
@@ -2764,7 +2843,7 @@
             "source": {
               "identifier": "spynso3::SymbolicParallelism",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2269,
+              "line": 2366,
               "column": 1
             }
           },
@@ -4178,7 +4257,7 @@
             "source": {
               "identifier": "spynso3::Tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 2301,
+              "line": 2398,
               "column": 1
             }
           },
@@ -4525,7 +4604,7 @@
             "source": {
               "identifier": "spynso3::TensorEvaluator",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 3780,
+              "line": 3877,
               "column": 1
             }
           },
@@ -4577,7 +4656,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Dimensions in logical axis order.\n\nReturns\n-------\ntuple of int or Expression\n    Concrete dimensions are integers; symbolic dimensions remain expressions.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(3)\n>>> A = TensorName(\"A\")(space, space)\n>>> A.shape\n(3, 3)"
+                  "body": "Dimensions in logical axis order.\n\nReturns\n-------\ntuple of int or Expression\n    Concrete dimensions are integers; symbolic dimensions remain expressions.\n    A ``Representation.slice`` contributes its length.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(3)\n>>> A = TensorName(\"A\")(space, space)\n>>> A.shape\n(3, 3)"
                 },
                 "signature": "def shape(self) -> tuple[int | Expression, ...]:",
                 "default": null,
@@ -4724,6 +4803,40 @@
                     },
                     "signature": "Representation | Slot | None",
                     "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "proj",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct the projection or inclusion between two subspaces of one space.\n\nParameters\n----------\nrep : Representation or Slot\n    First axis. A representation leaves it unresolved; a slot supplies\n    both its representation and its index.\nother : Representation or Slot\n    Second axis, in a subspace of the same root space, for example a\n    ``Representation.slice`` of it or the root itself.\n\nReturns\n-------\nTensorExpression\n    The projection ``spenso::Π`` with supplied indices in argument order:\n    the identity on the coordinates the two spaces share. Equal spaces\n    give the metric ``TensorExpression.g`` and disjoint spaces give zero.\n    Matching compatible indices contract, as for the metric.\n\nRaises\n------\nValueError\n    If the two spaces are not slices of one representation space,\n    including a native ``mink(4)`` and ``mink(d).slice(0, 4)``, or if\n    the ports of a dualizable space do not have complementary variance,\n    as for ``cof(n)`` and ``cof(n).slice(0, 2)``.\nTypeError\n    If an argument is not a Representation or Slot.\n\nNotes\n-----\n``spenso::Π`` is symmetric. Contracted with a compact vector of a\ncontaining space it restricts the vector, ``Π(x, mu) k(mu) = k(x)``.\nTwo projections joined in a subspace, ``Π(mu, x) Π(x, nu)``, are the\npart of the root metric on that subspace and stay unevaluated. In the\nBMHV scheme of ``simplify_algebra`` it embeds the barred\n``mink(d).slice(0, 4)`` and hatted ``mink(d).slice(4, dh)`` subspaces into\nthe full ``mink(d)``.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community.tensor import TensorExpression, Representation\n>>> d, dh = S(\"proj_docs::d\", \"proj_docs::dh\")\n>>> full = Representation.mink(d)\n>>> bar, hat = full.slice(0, 4), full.slice(4, dh)\n>>> embedding = TensorExpression.proj(full(\"mu\"), bar(\"x\"))\n>>> embedding.rank\n2\n>>> TensorExpression.proj(bar(\"x\"), hat(\"y\")).to_expression() == 0\nTrue\n>>> TensorExpression.proj(bar(\"x\"), bar(\"y\")) == TensorExpression.g(bar(\"x\"), bar(\"y\"))\nTrue"
+                },
+                "signature": "def proj(rep: Representation | Slot, other: Representation | Slot) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "rep",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "First axis. A representation leaves it unresolved; a slot supplies both its representation and its index."
+                    },
+                    "signature": "Representation | Slot",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "other",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Second axis, in a subspace of the same root space, for example a ``Representation.slice`` of it or the root itself."
+                    },
+                    "signature": "Representation | Slot",
+                    "default": null,
                     "members": []
                   }
                 ]
@@ -4881,6 +4994,52 @@
                     "docs": {
                       "format": "python-docstring",
                       "body": "Number of spinor components."
+                    },
+                    "signature": "int | Expression | str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "larin_axial_current",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a bare Larin axial-current insertion.\n\nParameters\n----------\nminkowski_dimension : int, str or Expression\n    Dimension of the Lorentz index in the continued Clifford algebra.\n\nReturns\n-------\nTensorExpression\n    An axial current with spinor row, spinor column, and Lorentz axes.\n    Use ``gamma_scheme=\"larin\"`` to reduce expressions containing the current;\n    the lowered Levi-Civita weight follows ``epsilon_convention``.\n    Finite axial-current renormalization belongs to the calling calculation.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community.tensor import TensorExpression\n>>> TensorExpression.larin_axial_current(S(\"D\")).rank\n3"
+                },
+                "signature": "def larin_axial_current(minkowski_dimension: int | Expression | str) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "minkowski_dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Dimension of the Lorentz index in the continued Clifford algebra."
+                    },
+                    "signature": "int | Expression | str",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "larin_pseudoscalar",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Construct a bare Larin gamma-five insertion with two spinor axes.\n\nParameters\n----------\nminkowski_dimension : int, str or Expression\n    Dimension of the gamma matrices in the epsilon contraction.\n\nReturns\n-------\nTensorExpression\n    The pseudoscalar insertion, with four components per spinor axis.\n    Under ``gamma_scheme=\"larin\"``, the lowered Levi-Civita weight follows\n    ``epsilon_convention``.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community.tensor import TensorExpression\n>>> TensorExpression.larin_pseudoscalar(S(\"D\")).rank\n2"
+                },
+                "signature": "def larin_pseudoscalar(minkowski_dimension: int | Expression | str) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "minkowski_dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Dimension of the gamma matrices in the epsilon contraction."
                     },
                     "signature": "int | Expression | str",
                     "default": null,
@@ -5753,9 +5912,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Reduce enabled tensor identities and their required index contractions.\n\nGamma and color identities are enabled by default; epsilon identities are\nopt-in. The default also completes supported structural contractions, so\na second contract() call is normally unnecessary. The input is unchanged.\n\nParameters\n----------\ngamma, color : bool, default True\n    Enable Dirac/Clifford and color identities, respectively. Each family\n    authorizes the structural contractions required to apply its identities.\n    Set the other families to False when requesting only one family.\nepsilon : bool, default False\n    Enable supported Levi-Civita pair contractions and their prerequisites.\n    These can generate determinant sums. Epsilon tensors emitted by gamma\n    reduction do not implicitly enable this option. Intrinsic antisymmetry\n    normalization during construction is independent of this setting.\ncontract : {\"fully\", \"dots\", \"minimal\", \"selected\", \"none\"}, default \"fully\"\n    Structural work in addition to enabled identities and their prerequisites:\n\n- \"fully\": contract compatible metrics/identities and vectors, collect\n  matrix chains, and close compatible chains into trace notation.\n- \"dots\": the same work, plus canonical dot notation for scalar products.\n- \"minimal\": perform structural contractions that do not multiply out\n  independent sum alternatives. Boundary substitutions through existing\n  sums and contractions within their branches are allowed. Products of\n  sums stay factored when contracting them would require distribution.\n- \"selected\": the same structural operations, restricted to connections\n  in representations. This does not restrict identity prerequisites.\n- \"none\": no additional structural pass. Enabled identities still get\n  their prerequisite contractions; this does not disable all contraction.\n\nThese modes do not enable identity families. In particular, collecting\na trace does not evaluate it, and contracting a color delta does not\napply a generator or Fierz identity. \"minimal\" restricts additional\nstructural work; enabled algebra identities retain their prerequisites\nand can still introduce sums. It is not a global ban on expansion.\nrepresentations : sequence of Representation or RepresentationName, optional\n    Required with contract=\"selected\" and rejected with the other modes.\n    Select connecting representation families, including their duals, rather\n    than whole tensor factors. For example, Representation.mink(4) selects\n    the Minkowski family, including symbolic-D instances; it does not change\n    dimensions. Each connection must still have compatible dimensions and\n    orientation. [] permits no additional index contractions or trace closure.\n    Identity prerequisites and existing constructor normalization are unaffected.\ncollect_coefficients : bool, default True\n    Collect generated exact coefficients in contracted Dirac traces and\n    their bound vector factors so equal terms combine and cancel. Includes\n    Symbolica's expand_num() distribution of numerical factors over sums\n    inside those generated coefficients. False retains their nested,\n    factored output. Other family kernels retain their\n    existing coefficient normalization. This is not global expansion:\n    unrelated input sums and scalar prefactors remain factorized. It neither\n    expands free Dirac traces nor reverses simplification already performed.\ngamma_output : {\"reduced\", \"chains\"}, optional\n    Defaults to \"reduced\": apply supported Clifford and trace identities.\n    \"chains\" collects Dirac chains/traces without Clifford reduction or\n    trace evaluation, even if gamma_evaluate_traces=True. Explicit gamma0\n    and gamma_conjugate preparation still applies when requested.\ngamma_ordering : {\"repeated_pairs\", \"canonical\"}, optional\n    Ordering for reduced open Dirac chains. The default \"repeated_pairs\"\n    brings repeated indices together without fully sorting unrelated\n    matrices. \"canonical\" orders the chain and can introduce metric-term\n    sums through anticommutation. It is inactive for gamma_output=\"chains\".\ngamma_evaluate_traces : bool, optional\n    Evaluate supported closed Dirac traces with reduced output; defaults to\n    True. False retains trace notation while other enabled identities remain\n    available. Trace normalization follows the spinor representation dimension.\ngamma0 : bool, optional\n    Apply gamma-zero factoring before chain collection; defaults to False.\n    This controls the preparation pass, not every gamma-zero identity already\n    included in reduced Dirac algebra.\ngamma_conjugate : bool, optional\n    Rewrite explicitly complex-conjugated Dirac matrices before collection;\n    defaults to False. This does not conjugate the input tensor.\ngamma_expand_three_gamma_epsilon : bool, optional\n    With reduced output, expand three compatible four-dimensional gammas\n    in a gamma5/epsilon basis; defaults to False. This can introduce sums\n    and epsilon tensors, but does not enable epsilon identities.\ncolor_evaluate_traces : bool, optional\n    Evaluate supported closed color traces; defaults to True. False retains\n    unevaluated traces, but enabled Fierz identities may still join or change\n    them. It does not disable the rest of color algebra.\ncolor_expand_fierz : bool, optional\n    Apply fundamental Fierz identities between different open chains or\n    traces; defaults to True. This may introduce sums. False disables these\n    cross-chain expansions, not every color identity or source of sums.\ncolor_substitute_cof_dimension_invariants : bool, optional\n    Write supported color invariants in terms of the fundamental SU(N)\n    dimension, with T_F=1/2; defaults to False, retaining symbolic invariants.\n    In the supported fundamental/adjoint spaces this gives\n    C_F=(N**2-1)/(2*N) and C_A=N. The dimension comes from the representation:\n    this does not set every color space to SU(3) or reduce arbitrary groups.\nmax_steps_per_domain : int or None, default None\n    Optional nonnegative limit on successful planner transformations in each\n    active expression domain. None imposes no automatic work limit. This is\n    not a bound on time, memory, terms, or work inside one kernel. Zero leaves\n    eligible work untouched and reports Capped; an already completed request\n    can still report Complete. Unfinished results remain exact.\n\nReturns\n-------\nTensorExpression\n    A typed result carrying its checked interface and reduction_status.\n    No alias wrapper or separate materialization step is required.\n\nRaises\n------\nValueError\n    An option value is invalid, representations is missing or used with the\n    wrong mode, a family-specific option is supplied for a disabled family,\n    or a rewrite cannot produce a valid tensor interface.\n\nNotes\n-----\nSelect the families together; the shared planner schedules identities and\ncontractions until no further permitted work is found. Under \"fully\" and\n\"dots\", a closed color delta produces its dimension even with color=False.\nUnder \"none\", an unrelated Lorentz numerator can remain indexed and factored\nafter its color sector is reduced. Use contract() for structural work alone.\n\nThis is not a global arithmetic expansion. Planning starts with a shallow\nview of factor interfaces and opens selected regions when needed. Necessary\nlocal distribution and identity-generated sums are allowed; unrelated sums\nand scalar coefficients stay factored. Request expand() explicitly when the\nfinal output must be a fully expanded polynomial.\n\nDimensions belong to the tensor representations. Set them before reduction,\nfor example with with_lorentz_dimension(D). Ordinary Clifford contractions\nsupport compatible symbolic Lorentz dimensions. Four-dimensional gamma5,\naxial-trace and epsilon-basis rules are not a general D-dimensional gamma5\nprescription; changing D after evaluation cannot recover lost dimension factors.\n\nFamily-specific None values use the defaults documented above. Even an\nexplicitly supplied False option requires its family to be enabled. Reusable\nconfigurations are ordinary dictionaries passed with **options.\n\nInspect reduction_status on the returned reduction result. Complete means\nno eligible work remains under these settings, not under disabled families\nor other output requirements. Deferred retains exact work the current\nimplementation could not finish. Capped means an explicit limit stopped it.\nRerunning a Complete result with the same settings is stable. Capped or\nDeferred results can be passed back for further work, without a guarantee\nthat an unsupported Deferred case will progress. contraction_complete is a\nseparate structural certificate and can be False for a Complete \"none\" result.\n\nSee Also\n--------\ncontract : Structural contractions without enabling identities.\nto_dots : Change surviving scalar-product notation without contracting indices.\nexpand : Explicit arithmetic distribution.\nundo_trace : Unfold an existing trace without evaluating it.\n\nExamples\n--------\nA closed Dirac word evaluates to 4*D even with no additional structural\npass. The spinor dimension remains four while the Lorentz dimension is D.\n\n>>> from symbolica import E, S\n>>> from symbolica.community import tensor as sp\n>>> D = S(\"algebra_docs::D\")\n>>> gamma = sp.TensorExpression.dirac_gamma(4).with_lorentz_dimension(D)\n>>> word = gamma(\"a\", \"b\", \"mu\") * gamma(\"b\", \"a\", \"mu\")\n>>> result = word.simplify_algebra(color=False, contract=\"none\")\n>>> assert result.to_expression() == 4 * D\n>>> assert result.reduction_status == sp.ReductionStatus.Complete\n\nRetain nested identity output when that form is preferable. Both requests\nrepresent the same tensor and leave unrelated scalar prefactors factored.\n\n>>> nested = word.simplify_algebra(color=False, collect_coefficients=False)\n>>> assert (nested - result).expand().to_expression() == 0\n\nColor-only reduction with explicit SU(3) invariants gives T^a T^a = 4/3 I.\nOmit the invariant-substitution option to retain symbolic Casimirs.\n\n>>> fundamental = sp.Representation.cof(3)\n>>> identity = sp.TensorExpression.g(fundamental, fundamental.dual())\n>>> T = sp.TensorExpression.color_t(8, 3)\n>>> pair = T(\"a\", \"i\", \"j\") * T(\"a\", \"j\", \"k\")\n>>> color_only = dict(gamma=False, color=True, contract=\"none\",\n...                   color_substitute_cof_dimension_invariants=True)\n>>> assert pair.simplify_algebra(**color_only) == E(\"4/3\") * identity(\"i\", \"k\")\n\nStructural color-delta contraction is independent of color identities.\nWith both identity families disabled, \"none\" preserves this product;\n\"fully\" and a matching \"selected\" filter produce its dimension.\n\n>>> cycle = identity(\"i\", \"j\") * identity(\"j\", \"i\")\n>>> structural = dict(gamma=False, color=False)\n>>> assert cycle.simplify_algebra(**structural, contract=\"none\") == cycle\n>>> assert cycle.simplify_algebra(**structural).to_expression() == 3\n>>> selected = cycle.simplify_algebra(**structural, contract=\"selected\",\n...                                    representations=[fundamental.name])\n>>> assert selected.to_expression() == 3\n>>> assert cycle.simplify_algebra(**structural, contract=\"selected\",\n...                               representations=[]) == cycle\n\n\"dots\" includes scalar-product notation conversion. Epsilon reduction is\nseparately enabled; here the Euclidean identity epsilon_ijk epsilon_ijk = 6\nis evaluated without gamma or color identities.\n\n>>> lorentz = sp.Representation.mink(4)\n>>> p = sp.TensorName.vector(\"algebra_docs::p\")(lorentz)\n>>> q = sp.TensorName.vector(\"algebra_docs::q\")(lorentz)\n>>> dotted = (p(\"mu\") * q(\"mu\")).simplify_algebra(**structural, contract=\"dots\")\n>>> assert dotted == sp.dot(p, q)\n>>> epsilon = sp.TensorExpression.levi_civita(sp.Representation.euc(3), rank=3)\n>>> product = epsilon(\"i\", \"j\", \"k\") * epsilon(\"i\", \"j\", \"k\")\n>>> assert product.simplify_algebra(**structural, epsilon=True).to_expression() == 6\n\nMinimal contraction leaves a product of tensor sums exact and factorized.\nIt can report Complete even though full contraction would do more work.\nThe equivalent structural-only request is contract(expand=False).\n\n>>> metric = sp.TensorExpression.g(lorentz)\n>>> A = sp.TensorName(\"algebra_docs::A\")(lorentz, lorentz)\n>>> factored = (metric(\"mu\", \"nu\") + A(\"mu\", \"nu\")) * (p(\"mu\") + q(\"mu\"))\n>>> minimal = factored.simplify_algebra(**structural, contract=\"minimal\")\n>>> assert minimal == factored\n>>> assert minimal.reduction_status == sp.ReductionStatus.Complete\n>>> assert minimal == factored.contract(expand=False)\n>>> assert minimal != factored.contract()\n\nAn explicit limit preserves the exact remaining expression. Continue by\ncalling the same operation without a limit; no manual expansion is needed.\n\n>>> pending = cycle.simplify_algebra(**structural, max_steps_per_domain=0)\n>>> assert pending.reduction_status == sp.ReductionStatus.Capped\n>>> assert pending == cycle\n>>> assert pending.simplify_algebra(**structural).to_expression() == 3"
+                  "body": "Reduce enabled tensor identities and their required index contractions.\n\nGamma and color identities are enabled by default; epsilon identities are\nopt-in. The default also completes supported structural contractions, so\na second contract() call is normally unnecessary. The input is unchanged.\n\nParameters\n----------\ngamma, color : bool, default True\n    Enable Dirac/Clifford and color identities, respectively. Each family\n    authorizes the structural contractions required to apply its identities.\n    Set the other families to False when requesting only one family.\nepsilon : bool, default False\n    Enable supported Levi-Civita pair contractions and their prerequisites.\n    These can generate determinant sums. Epsilon tensors emitted by gamma\n    reduction do not implicitly enable this option. Intrinsic antisymmetry\n    normalization during construction is independent of this setting.\ncontract : {\"fully\", \"dots\", \"minimal\", \"selected\", \"none\"}, default \"fully\"\n    Structural work in addition to enabled identities and their prerequisites:\n\n- \"fully\": contract compatible metrics/identities and vectors, collect\n  matrix chains, and close compatible chains into trace notation.\n- \"dots\": the same work, plus canonical dot notation for scalar products.\n- \"minimal\": perform structural contractions that do not multiply out\n  independent sum alternatives. Boundary substitutions through existing\n  sums and contractions within their branches are allowed. Products of\n  sums stay factored when contracting them would require distribution.\n- \"selected\": the same structural operations, restricted to connections\n  in representations. This does not restrict identity prerequisites.\n- \"none\": no additional structural pass. Enabled identities still get\n  their prerequisite contractions; this does not disable all contraction.\n\nThese modes do not enable identity families. In particular, collecting\na trace does not evaluate it, and contracting a color delta does not\napply a generator or Fierz identity. \"minimal\" restricts additional\nstructural work; enabled algebra identities retain their prerequisites\nand can still introduce sums. It is not a global ban on expansion.\nrepresentations : sequence of Representation or RepresentationName, optional\n    Required with contract=\"selected\" and rejected with the other modes.\n    Select connecting representation families, including their duals, rather\n    than whole tensor factors. For example, Representation.mink(4) selects\n    the Minkowski family, including symbolic-D instances; it does not change\n    dimensions. Each connection must still have compatible dimensions and\n    orientation. [] permits no additional index contractions or trace closure.\n    Identity prerequisites and existing constructor normalization are unaffected.\ncollect_coefficients : bool, default True\n    Collect generated exact coefficients in contracted Dirac traces and\n    their bound vector factors so equal terms combine and cancel. Includes\n    Symbolica's expand_num() distribution of numerical factors over sums\n    inside those generated coefficients. False retains their nested,\n    factored output. Other family kernels retain their\n    existing coefficient normalization. This is not global expansion:\n    unrelated input sums and scalar prefactors remain factorized. It neither\n    expands free Dirac traces nor reverses simplification already performed.\ngamma_output : {\"reduced\", \"chains\"}, optional\n    Defaults to \"reduced\": apply supported Clifford and trace identities.\n    \"chains\" collects Dirac chains/traces without Clifford reduction or\n    trace evaluation, even if gamma_evaluate_traces=True. Explicit gamma0\n    and gamma_conjugate preparation still applies when requested.\ngamma_ordering : {\"repeated_pairs\", \"canonical\"}, optional\n    Ordering for reduced open Dirac chains. The default \"repeated_pairs\"\n    brings repeated indices together without fully sorting unrelated\n    matrices. \"canonical\" orders the chain and can introduce metric-term\n    sums through anticommutation. It is inactive for gamma_output=\"chains\".\ngamma_evaluate_traces : bool, optional\n    Evaluate supported closed Dirac traces with reduced output; defaults to\n    True. False retains trace notation while other enabled identities remain\n    available. Trace normalization follows the spinor representation dimension.\ngamma0 : bool, optional\n    Apply gamma-zero factoring before chain collection; defaults to False.\n    This controls the preparation pass, not every gamma-zero identity already\n    included in reduced Dirac algebra.\ngamma_conjugate : bool, optional\n    Rewrite explicitly complex-conjugated Dirac matrices before collection;\n    defaults to False. This does not conjugate the input tensor.\ngamma_expand_three_gamma_epsilon : bool, optional\n    With reduced output, expand three compatible four-dimensional gammas\n    in a gamma5/epsilon basis; defaults to False. This can introduce sums\n    and epsilon tensors, but does not enable epsilon identities.\ngamma_scheme : {\"four_dimensional\", \"anticommuting_gamma5_pairs\", \"bmhv\", \"ndr\", \"larin\", \"kks\"}, optional\n    Dimensional scheme of gamma5 and of words mixing Lorentz dimensions;\n    defaults to \"four_dimensional\", where gamma5 anticommutes only with\n    gamma0 and gammas of dimension 4, so a trace whose two gamma5 are\n    separated on both sides by gammas of another dimension stays\n    unevaluated. \"anticommuting_gamma5_pairs\" lets gamma5 anticommute with\n    gammas of any Lorentz dimension before a pair in a trace cancels:\n    naive dimensional regularization for traces with an even number of\n    gamma5. \"bmhv\" selects the Breitenlohner-Maison-'t Hooft-Veltman\n    scheme with full dimension bmhv_dimension (d) and hatted dimension\n    bmhv_hat_dimension (dh = d - 4): with full = Representation.mink(d),\n    slots of full.slice(0, 4), i.e. mink(slice(d, 0, 4)), are barred, slots\n    of full.slice(4, dh), i.e. mink(slice(d, 4, dh)), hatted and slots of\n    full itself full. A native mink(4) or mink(dh) is not part of the\n    scheme. gamma5 anticommutes with barred and commutes with hatted\n    gammas, traces factorise into a four-dimensional and a hatted trace,\n    the Levi-Civita tensor is barred, and every Dirac matrix in a word\n    lives in 4 + dh dimensions (free full indices are split through the\n    projection spenso::Π of TensorExpression.proj onto the barred and\n    hatted slices; pure-full traces are evaluated directly in 4 + dh\n    dimensions).\n    \"ndr\" uses a fully anticommuting gamma5 in open words and permits\n    pair cancellation in closed words. Ambiguous odd axial traces remain\n    unevaluated. \"larin\" implements the bare epsilon prescription;\n    use larin_axial_current(d) at the axial vertex. A raw gamma(mu)*gamma5\n    or gamma(mu)*P_L retains its written order, including evanescent\n    terms that differ from the symmetrized axial vertex. Use\n    larin_pseudoscalar(d) for a pseudoscalar insertion. If three or more\n    epsilon tensors require a prescribed pairing, keep epsilon=False\n    until that pairing is specified. \"kks\" requires a non-cyclic ordered\n    trace with an explicit reading point for an odd axial trace in D\n    dimensions: build it with\n    trace(spin, *factors, cyclic=False, reading_point=i) or\n    line.trace(cyclic=False, reading_point=i) before calling\n    simplify_algebra(gamma_scheme=\"kks\").\n    Requires gamma=True.\nbmhv_dimension, bmhv_hat_dimension : Expression, optional\n    The single symbols d and dh of gamma_scheme=\"bmhv\"; required with it\n    and rejected without it. Substitutions such as d -> 4 - 2*eps or\n    dh -> -2*eps belong to the caller.\nbmhv_four_dimensional : sequence of Expression, optional\n    Symbols of rank-one vectors declared four-dimensional under\n    gamma_scheme=\"bmhv\" (for example external momenta of physical legs):\n    their hatted parts vanish before the reduction.\ncolor_evaluate_traces : bool, optional\n    Evaluate supported closed color traces; defaults to True. False retains\n    unevaluated traces, but enabled Fierz identities may still join or change\n    them. It does not disable the rest of color algebra.\ncolor_expand_fierz : bool, optional\n    Apply fundamental Fierz identities between different open chains or\n    traces; defaults to True. This may introduce sums. False disables these\n    cross-chain expansions, not every color identity or source of sums.\ncolor_substitute_cof_dimension_invariants : bool, optional\n    Write supported color invariants in terms of the fundamental SU(N)\n    dimension, with T_F=1/2; defaults to False, retaining symbolic invariants.\n    In the supported fundamental/adjoint spaces this gives\n    C_F=(N**2-1)/(2*N) and C_A=N. The dimension comes from the representation:\n    this does not set every color space to SU(3) or reduce arbitrary groups.\nepsilon_convention : {\"imaginary_minus\", \"imaginary_plus\", \"real_plus\", \"real_minus\"}, optional\n    Normalization of the four-dimensional Minkowski Levi-Civita tensor\n    spenso::epsilon in metric signature (+, -, -, -) with\n    gamma5 = i gamma^0 gamma^1 gamma^2 gamma^3; defaults to\n    \"imaginary_minus\" (FORM: eps^{0123} = -i, Tr[gamma5 gamma^mu gamma^nu\n    gamma^rho gamma^sigma] = +4 eps^{mu nu rho sigma}, Minkowski eps*eps = +det g).\n    \"imaginary_plus\" flips the sign (eps^{0123} = +i, Tr = -4 eps, eps*eps = +det g).\n    \"real_plus\" uses the real Peskin-Schroeder / FeynCalc convention\n    (eps^{0123} = +1, Tr = -4i eps, Minkowski eps*eps = -det g).\n    \"real_minus\" uses the real Bjorken-Drell / UFO convention\n    (eps^{0123} = -1, eps_{0123} = +1, Tr = +4i eps, Minkowski eps*eps = -det g).\n    Euclidean and color Levi-Civita tensors always contract with +det g.\n    Requires gamma=True or epsilon=True.\nmax_steps_per_domain : int or None, default None\n    Optional nonnegative limit on successful planner transformations in each\n    active expression domain. None imposes no automatic work limit. This is\n    not a bound on time, memory, terms, or work inside one kernel. Zero leaves\n    eligible work untouched and reports Capped; an already completed request\n    can still report Complete. Unfinished results remain exact.\n\nReturns\n-------\nTensorExpression\n    A typed result carrying its checked interface and reduction_status.\n    No alias wrapper or separate materialization step is required.\n\nRaises\n------\nValueError\n    An option value is invalid, representations is missing or used with the\n    wrong mode, a family-specific option is supplied for a disabled family,\n    or a rewrite cannot produce a valid tensor interface.\n\nNotes\n-----\nSelect the families together; the shared planner schedules identities and\ncontractions until no further permitted work is found. Under \"fully\" and\n\"dots\", a closed color delta produces its dimension even with color=False.\nUnder \"none\", an unrelated Lorentz numerator can remain indexed and factored\nafter its color sector is reduced. Use contract() for structural work alone.\n\nThis is not a global arithmetic expansion. Planning starts with a shallow\nview of factor interfaces and opens selected regions when needed. Necessary\nlocal distribution and identity-generated sums are allowed; unrelated sums\nand scalar coefficients stay factored. Request expand() explicitly when the\nfinal output must be a fully expanded polynomial.\n\nDimensions belong to the tensor representations. Set them before reduction,\nfor example with with_lorentz_dimension(D). Ordinary Clifford contractions\nsupport compatible symbolic Lorentz dimensions. In the default scheme the\nfour-dimensional gamma5, axial-trace and epsilon-basis rules are not a\nD-dimensional gamma5 prescription; changing D after evaluation cannot recover\nlost dimension factors. gamma_scheme=\"bmhv\" is the D-dimensional prescription\nof Breitenlohner, Maison, 't Hooft and Veltman; see bmhv_physical_projection\nfor the four-dimensional limit of its results.\n\nFamily-specific None values use the defaults documented above. Even an\nexplicitly supplied False option requires its family to be enabled. Reusable\nconfigurations are ordinary dictionaries passed with **options.\n\nInspect reduction_status on the returned reduction result. Complete means\nno eligible work remains under these settings, not under disabled families\nor other output requirements. Deferred retains exact work the current\nimplementation could not finish. Capped means an explicit limit stopped it.\nRerunning a Complete result with the same settings is stable. Capped or\nDeferred results can be passed back for further work, without a guarantee\nthat an unsupported Deferred case will progress. contraction_complete is a\nseparate structural certificate and can be False for a Complete \"none\" result.\n\nSee Also\n--------\ncontract : Structural contractions without enabling identities.\nto_dots : Change surviving scalar-product notation without contracting indices.\nexpand : Explicit arithmetic distribution.\nundo_trace : Unfold an existing trace without evaluating it.\n\nExamples\n--------\nA closed Dirac word evaluates to 4*D even with no additional structural\npass. The spinor dimension remains four while the Lorentz dimension is D.\n\n>>> from symbolica import E, S\n>>> from symbolica.community import tensor as sp\n>>> D = S(\"algebra_docs::D\")\n>>> gamma = sp.TensorExpression.dirac_gamma(4).with_lorentz_dimension(D)\n>>> word = gamma(\"a\", \"b\", \"mu\") * gamma(\"b\", \"a\", \"mu\")\n>>> result = word.simplify_algebra(color=False, contract=\"none\")\n>>> assert result.to_expression() == 4 * D\n>>> assert result.reduction_status == sp.ReductionStatus.Complete\n\nRetain nested identity output when that form is preferable. Both requests\nrepresent the same tensor and leave unrelated scalar prefactors factored.\n\n>>> nested = word.simplify_algebra(color=False, collect_coefficients=False)\n>>> assert (nested - result).expand().to_expression() == 0\n\nColor-only reduction with explicit SU(3) invariants gives T^a T^a = 4/3 I.\nOmit the invariant-substitution option to retain symbolic Casimirs.\n\n>>> fundamental = sp.Representation.cof(3)\n>>> identity = sp.TensorExpression.g(fundamental, fundamental.dual())\n>>> T = sp.TensorExpression.color_t(8, 3)\n>>> pair = T(\"a\", \"i\", \"j\") * T(\"a\", \"j\", \"k\")\n>>> color_only = dict(gamma=False, color=True, contract=\"none\",\n...                   color_substitute_cof_dimension_invariants=True)\n>>> assert pair.simplify_algebra(**color_only) == E(\"4/3\") * identity(\"i\", \"k\")\n\nStructural color-delta contraction is independent of color identities.\nWith both identity families disabled, \"none\" preserves this product;\n\"fully\" and a matching \"selected\" filter produce its dimension.\n\n>>> cycle = identity(\"i\", \"j\") * identity(\"j\", \"i\")\n>>> structural = dict(gamma=False, color=False)\n>>> assert cycle.simplify_algebra(**structural, contract=\"none\") == cycle\n>>> assert cycle.simplify_algebra(**structural).to_expression() == 3\n>>> selected = cycle.simplify_algebra(**structural, contract=\"selected\",\n...                                    representations=[fundamental.name])\n>>> assert selected.to_expression() == 3\n>>> assert cycle.simplify_algebra(**structural, contract=\"selected\",\n...                               representations=[]) == cycle\n\n\"dots\" includes scalar-product notation conversion. Epsilon reduction is\nseparately enabled; here the Euclidean identity epsilon_ijk epsilon_ijk = 6\nis evaluated without gamma or color identities.\n\n>>> lorentz = sp.Representation.mink(4)\n>>> p = sp.TensorName.vector(\"algebra_docs::p\")(lorentz)\n>>> q = sp.TensorName.vector(\"algebra_docs::q\")(lorentz)\n>>> dotted = (p(\"mu\") * q(\"mu\")).simplify_algebra(**structural, contract=\"dots\")\n>>> assert dotted == sp.dot(p, q)\n>>> epsilon = sp.TensorExpression.levi_civita(sp.Representation.euc(3), rank=3)\n>>> product = epsilon(\"i\", \"j\", \"k\") * epsilon(\"i\", \"j\", \"k\")\n>>> assert product.simplify_algebra(**structural, epsilon=True).to_expression() == 6\n\nMinimal contraction leaves a product of tensor sums exact and factorized.\nIt can report Complete even though full contraction would do more work.\nThe equivalent structural-only request is contract(expand=False).\n\n>>> metric = sp.TensorExpression.g(lorentz)\n>>> A = sp.TensorName(\"algebra_docs::A\")(lorentz, lorentz)\n>>> factored = (metric(\"mu\", \"nu\") + A(\"mu\", \"nu\")) * (p(\"mu\") + q(\"mu\"))\n>>> minimal = factored.simplify_algebra(**structural, contract=\"minimal\")\n>>> assert minimal == factored\n>>> assert minimal.reduction_status == sp.ReductionStatus.Complete\n>>> assert minimal == factored.contract(expand=False)\n>>> assert minimal != factored.contract()\n\nAn explicit limit preserves the exact remaining expression. Continue by\ncalling the same operation without a limit; no manual expansion is needed.\n\n>>> pending = cycle.simplify_algebra(**structural, max_steps_per_domain=0)\n>>> assert pending.reduction_status == sp.ReductionStatus.Capped\n>>> assert pending == cycle\n>>> assert pending.simplify_algebra(**structural).to_expression() == 3\n\nIn the BMHV scheme the hatted subspace is the slice\nmink(d).slice(4, dh), and gamma5 commutes with hatted gammas, so\ntr(gamma5 ghat^mu gamma5 ghat^nu) = +4 ghat^(mu nu).\n\n>>> d, dh = S(\"algebra_docs::d\"), S(\"algebra_docs::dh\")\n>>> hat = sp.Representation.mink(d).slice(4, dh)\n>>> ghat = sp.TensorExpression.dirac_gamma(hat.dimension)\n>>> g5 = sp.TensorExpression.gamma5(4)\n>>> word = g5(\"a\", \"b\") * ghat(\"b\", \"c\", \"mu\") * g5(\"c\", \"e\") * ghat(\"e\", \"a\", \"nu\")\n>>> bmhv = dict(color=False, gamma_scheme=\"bmhv\", bmhv_dimension=d, bmhv_hat_dimension=dh)\n>>> assert word.simplify_algebra(**bmhv) == 4 * sp.TensorExpression.g(hat)(\"mu\", \"nu\")"
                 },
-                "signature": "def simplify_algebra(self, *, gamma: bool = True, color: bool = True, epsilon: bool = False, contract: Literal['fully', 'minimal', 'dots', 'selected', 'none'] = \"fully\", representations: Optional[Sequence[Representation | RepresentationName]] = None, collect_coefficients: bool = True, gamma_output: Optional[Literal['reduced', 'chains']] = None, gamma_ordering: Optional[Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: Optional[bool] = None, gamma0: Optional[bool] = None, gamma_conjugate: Optional[bool] = None, gamma_expand_three_gamma_epsilon: Optional[bool] = None, color_evaluate_traces: Optional[bool] = None, color_expand_fierz: Optional[bool] = None, color_substitute_cof_dimension_invariants: Optional[bool] = None, max_steps_per_domain: Optional[int] = None) -> TensorExpression:",
+                "signature": "def simplify_algebra(self, *, gamma: bool = True, color: bool = True, epsilon: bool = False, contract: Literal['fully', 'minimal', 'dots', 'selected', 'none'] = \"fully\", representations: Optional[Sequence[Representation | RepresentationName]] = None, collect_coefficients: bool = True, gamma_output: Optional[Literal['reduced', 'chains']] = None, gamma_ordering: Optional[Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: Optional[bool] = None, gamma0: Optional[bool] = None, gamma_conjugate: Optional[bool] = None, gamma_expand_three_gamma_epsilon: Optional[bool] = None, gamma_scheme: Optional[Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']] = None, bmhv_dimension: Optional[Expression] = None, bmhv_hat_dimension: Optional[Expression] = None, bmhv_four_dimensional: Optional[Sequence[Expression]] = None, color_evaluate_traces: Optional[bool] = None, color_expand_fierz: Optional[bool] = None, color_substitute_cof_dimension_invariants: Optional[bool] = None, epsilon_convention: Optional[Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']] = None, max_steps_per_domain: Optional[int] = None) -> TensorExpression:",
                 "default": null,
                 "members": [
                   {
@@ -5891,6 +6050,50 @@
                     "members": []
                   },
                   {
+                    "name": "gamma_scheme",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Dimensional scheme of gamma5 and of words mixing Lorentz dimensions; defaults to \"four_dimensional\", where gamma5 anticommutes only with gamma0 and gammas of dimension 4, so a trace whose two gamma5 are separated on both sides by gammas of another dimension stays unevaluated. \"anticommuting_gamma5_pairs\" lets gamma5 anticommute with gammas of any Lorentz dimension before a pair in a trace cancels: naive dimensional regularization for traces with an even number of gamma5. \"bmhv\" selects the Breitenlohner-Maison-'t Hooft-Veltman scheme with full dimension bmhv_dimension (d) and hatted dimension bmhv_hat_dimension (dh = d - 4): with full = Representation.mink(d), slots of full.slice(0, 4), i.e. mink(slice(d, 0, 4)), are barred, slots of full.slice(4, dh), i.e. mink(slice(d, 4, dh)), hatted and slots of full itself full. A native mink(4) or mink(dh) is not part of the scheme. gamma5 anticommutes with barred and commutes with hatted gammas, traces factorise into a four-dimensional and a hatted trace, the Levi-Civita tensor is barred, and every Dirac matrix in a word lives in 4 + dh dimensions (free full indices are split through the projection spenso::Π of TensorExpression.proj onto the barred and hatted slices; pure-full traces are evaluated directly in 4 + dh dimensions). \"ndr\" uses a fully anticommuting gamma5 in open words and permits pair cancellation in closed words. Ambiguous odd axial traces remain unevaluated. \"larin\" implements the bare epsilon prescription; use larin_axial_current(d) at the axial vertex. A raw gamma(mu)*gamma5 or gamma(mu)*P_L retains its written order, including evanescent terms that differ from the symmetrized axial vertex. Use larin_pseudoscalar(d) for a pseudoscalar insertion. If three or more epsilon tensors require a prescribed pairing, keep epsilon=False until that pairing is specified. \"kks\" requires a non-cyclic ordered trace with an explicit reading point for an odd axial trace in D dimensions: build it with trace(spin, *factors, cyclic=False, reading_point=i) or line.trace(cyclic=False, reading_point=i) before calling simplify_algebra(gamma_scheme=\"kks\"). Requires gamma=True."
+                    },
+                    "signature": "Optional[Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "bmhv_dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The single symbols d and dh of gamma_scheme=\"bmhv\"; required with it and rejected without it. Substitutions such as d -> 4 - 2*eps or dh -> -2*eps belong to the caller."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "bmhv_hat_dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The single symbols d and dh of gamma_scheme=\"bmhv\"; required with it and rejected without it. Substitutions such as d -> 4 - 2*eps or dh -> -2*eps belong to the caller."
+                    },
+                    "signature": "Optional[Expression]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "bmhv_four_dimensional",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Symbols of rank-one vectors declared four-dimensional under gamma_scheme=\"bmhv\" (for example external momenta of physical legs): their hatted parts vanish before the reduction."
+                    },
+                    "signature": "Optional[Sequence[Expression]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
                     "name": "color_evaluate_traces",
                     "kind": "parameter",
                     "docs": {
@@ -5924,6 +6127,17 @@
                     "members": []
                   },
                   {
+                    "name": "epsilon_convention",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Normalization of the four-dimensional Minkowski Levi-Civita tensor spenso::epsilon in metric signature (+, -, -, -) with gamma5 = i gamma^0 gamma^1 gamma^2 gamma^3; defaults to \"imaginary_minus\" (FORM: eps^{0123} = -i, Tr[gamma5 gamma^mu gamma^nu gamma^rho gamma^sigma] = +4 eps^{mu nu rho sigma}, Minkowski eps*eps = +det g). \"imaginary_plus\" flips the sign (eps^{0123} = +i, Tr = -4 eps, eps*eps = +det g). \"real_plus\" uses the real Peskin-Schroeder / FeynCalc convention (eps^{0123} = +1, Tr = -4i eps, Minkowski eps*eps = -det g). \"real_minus\" uses the real Bjorken-Drell / UFO convention (eps^{0123} = -1, eps_{0123} = +1, Tr = +4i eps, Minkowski eps*eps = -det g). Euclidean and color Levi-Civita tensors always contract with +det g. Requires gamma=True or epsilon=True."
+                    },
+                    "signature": "Optional[Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
                     "name": "max_steps_per_domain",
                     "kind": "parameter",
                     "docs": {
@@ -5932,6 +6146,40 @@
                     },
                     "signature": "Optional[int]",
                     "default": "None",
+                    "members": []
+                  }
+                ]
+              },
+              {
+                "name": "bmhv_physical_projection",
+                "kind": "method",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "The physical projection of the BMHV scheme: the four-dimensional limit of\na reduced expression.\n\nEvery hatted object with an external index and every hatted external\nvector is set to zero, the projection spenso::Π onto the barred slice\nmink(d).slice(0, 4) identifies a full index with its barred part, and\nevery remaining full mink(d) or barred mink(d).slice(0, 4) representation\nbecomes the native mink(4): the result no longer refers to the full\nspace. The scalars d and dh are kept: dh from closed hatted cycles (the\nevanescent tag) survives the projection.\n\nParameters\n----------\ndimension, hat_dimension : Expression\n    The single symbols d and dh of the BMHV scheme, as passed to\n    simplify_algebra(gamma_scheme=\"bmhv\", ...).\n\nReturns\n-------\nTensorExpression\n    The projected tensor; its full and barred ports become mink(4).\n\nRaises\n------\nValueError\n    A full or hatted index is still summed: the projection does not commute\n    with contractions, so reduce the expression first. Also raised for\n    dimensions that are not two different single symbols.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community import tensor as sp\n>>> d, dh = S(\"projection_docs::d\"), S(\"projection_docs::dh\")\n>>> full = sp.Representation.mink(d)\n>>> four = sp.TensorExpression.g(sp.Representation.mink(4))(\"mu\", \"nu\")\n>>> for space in (full, full.slice(0, 4)):\n...     metric = sp.TensorExpression.g(space)(\"mu\", \"nu\")\n...     assert (dh * metric).bmhv_physical_projection(d, dh) == dh * four"
+                },
+                "signature": "def bmhv_physical_projection(self, dimension: Expression, hat_dimension: Expression) -> TensorExpression:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The single symbols d and dh of the BMHV scheme, as passed to simplify_algebra(gamma_scheme=\"bmhv\", ...)."
+                    },
+                    "signature": "Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "hat_dimension",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "The single symbols d and dh of the BMHV scheme, as passed to simplify_algebra(gamma_scheme=\"bmhv\", ...)."
+                    },
+                    "signature": "Expression",
+                    "default": null,
                     "members": []
                   }
                 ]
@@ -6541,9 +6789,9 @@
                 "kind": "method",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Close a pair of matrix axes on this tensor.\n\nParameters\n----------\nchannel : tuple of int and int, optional\n    (input_axis, output_axis) to contract. If omitted, the matrix channel\n    must be uniquely determined by the representations. Specify it when\n    more than one pairing is possible.\n\nReturns\n-------\nTensorExpression\n    The traced tensor; spectator axes remain external.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> A.trace(channel=(0, 1)).is_scalar\nTrue"
+                  "body": "Close a pair of matrix axes on this tensor.\n\nParameters\n----------\nchannel : tuple of int and int, optional\n    (input_axis, output_axis) to contract. If omitted, the matrix channel\n    must be uniquely determined by the representations. Specify it when\n    more than one pairing is possible.\ncyclic : bool, optional\n    Whether the trace is canonicalized up to cyclic permutations.\n    Defaults to True unless reading_point is supplied. Pass cyclic=False\n    to emit a non-cyclic ordered trace (`spenso::ordered`) that preserves\n    the reading cut for `gamma_scheme=\"kks\"`.\nreading_point : int, optional\n    Zero-based position of the first factor in a non-cyclic ordered trace.\n    Implies cyclic=False and cannot be combined with cyclic=True.\n\nReturns\n-------\nTensorExpression\n    The traced tensor; spectator axes remain external.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> A.trace(channel=(0, 1)).is_scalar\nTrue"
                 },
-                "signature": "def trace(self, *, channel: Optional[tuple[int, int]] = None) -> TensorExpression:",
+                "signature": "def trace(self, *, channel: Optional[tuple[int, int]] = None, cyclic: Optional[bool] = None, reading_point: Optional[int] = None) -> TensorExpression:",
                 "default": null,
                 "members": [
                   {
@@ -6554,6 +6802,28 @@
                       "body": "(input_axis, output_axis) to contract. If omitted, the matrix channel must be uniquely determined by the representations. Specify it when more than one pairing is possible."
                     },
                     "signature": "Optional[tuple[int, int]]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "cyclic",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the trace is canonicalized up to cyclic permutations. Defaults to True unless reading_point is supplied. Pass cyclic=False to emit a non-cyclic ordered trace (`spenso::ordered`) that preserves the reading cut for `gamma_scheme=\"kks\"`."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "reading_point",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Zero-based position of the first factor in a non-cyclic ordered trace. Implies cyclic=False and cannot be combined with cyclic=True."
+                    },
+                    "signature": "Optional[int]",
                     "default": "None",
                     "members": []
                   }
@@ -7769,7 +8039,7 @@
             "source": {
               "identifier": "spynso3::TensorExpression",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 3848,
+              "line": 3945,
               "column": 1
             }
           },
@@ -7854,7 +8124,7 @@
             "source": {
               "identifier": "spynso3::TensorFunctionLibrary",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7169,
+              "line": 7495,
               "column": 1
             }
           },
@@ -8170,7 +8440,7 @@
             "source": {
               "identifier": "spynso3::TensorLibrary",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7240,
+              "line": 7566,
               "column": 1
             }
           },
@@ -8732,6 +9002,17 @@
                 "members": []
               },
               {
+                "name": "proj",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Return the registered name of the projection between subspaces.\n\nReturns\n-------\nTensorName\n    The existing symbolic function head ``spenso::Π``, including its tags\n    and symmetries.\n\nNotes\n-----\nUse ``TensorExpression.proj`` or ``Representation.proj`` to construct a\ntensor, or ``TensorPattern.proj`` to construct a rewrite pattern. The\nprojection relates slots of slices of one space, see\n``Representation.slice``.\n\nExamples\n--------\n>>> from symbolica.community.tensor import TensorName\n>>> head = TensorName.proj().to_expression()"
+                },
+                "signature": "def proj() -> TensorName:",
+                "default": null,
+                "members": []
+              },
+              {
                 "name": "dirac_gamma",
                 "kind": "associated-function",
                 "docs": {
@@ -8865,7 +9146,7 @@
             "source": {
               "identifier": "spynso3::TensorName",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 7723,
+              "line": 8049,
               "column": 1
             }
           },
@@ -10224,7 +10505,7 @@
             "source": {
               "identifier": "spynso3::TensorNetwork",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 8255,
+              "line": 8604,
               "column": 1
             }
           },
@@ -10831,6 +11112,62 @@
                 ]
               },
               {
+                "name": "proj",
+                "kind": "associated-function",
+                "docs": {
+                  "format": "python-docstring",
+                  "body": "Match the projection between two subspaces of one space.\n\nParameters\n----------\nrep_pattern : Representation or Expression\n    Exact space or a representation-only PortPattern of the first port.\ni : scalar expression\n    Index value, wildcard, or contextual chain endpoint of the first port.\ntarget_pattern : Representation or Expression\n    Exact space or a representation-only PortPattern of the second port,\n    for example a ``Representation.slice`` of the first space.\nj : scalar expression\n    Index value, wildcard, or contextual chain endpoint of the second port.\n\nReturns\n-------\nTensorPattern\n    Registered ``spenso::Π`` syntax with representation-aware port patterns.\n    Wildcards are retained rather than checked as a concrete tensor.\n\nNotes\n-----\n``spenso::Π`` is symmetric, so a pattern also matches its ports in the\nother order. Fully literal ports of equal or disjoint spaces normalize to\nthe metric or zero, as ``TensorExpression.proj`` does.\n\nExamples\n--------\n>>> from symbolica import S\n>>> from symbolica.community.tensor import TensorPattern, Representation\n>>> d, i_, j_ = S(\"proj_pattern_docs::d\", \"i_\", \"j_\")\n>>> full = Representation.mink(d)\n>>> pattern = TensorPattern.proj(full, i_, full.slice(0, 4), j_)"
+                },
+                "signature": "def proj(rep_pattern: Representation | Expression, i: _ScalarInput, target_pattern: Representation | Expression, j: _ScalarInput) -> TensorPattern:",
+                "default": null,
+                "members": [
+                  {
+                    "name": "rep_pattern",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Exact space or a representation-only PortPattern of the first port."
+                    },
+                    "signature": "Representation | Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "i",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Index value, wildcard, or contextual chain endpoint of the first port."
+                    },
+                    "signature": "_ScalarInput",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "target_pattern",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Exact space or a representation-only PortPattern of the second port, for example a ``Representation.slice`` of the first space."
+                    },
+                    "signature": "Representation | Expression",
+                    "default": null,
+                    "members": []
+                  },
+                  {
+                    "name": "j",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Index value, wildcard, or contextual chain endpoint of the second port."
+                    },
+                    "signature": "_ScalarInput",
+                    "default": null,
+                    "members": []
+                  }
+                ]
+              },
+              {
                 "name": "dirac_gamma",
                 "kind": "associated-function",
                 "docs": {
@@ -11215,7 +11552,7 @@
             "source": {
               "identifier": "spynso3::TensorPattern",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 9763,
+              "line": 10112,
               "column": 1
             }
           },
@@ -11311,7 +11648,7 @@
             "source": {
               "identifier": "spynso3::TensorRule",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10365,
+              "line": 10751,
               "column": 1
             }
           },
@@ -11363,7 +11700,7 @@
                 "kind": "getter",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Dimensions in canonical signature order.\n\nReturns\n-------\ntuple of int or Expression\n    Concrete dimensions are integers; symbolic dimensions remain expressions.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(3)\n>>> A = TensorName(\"A\")(space, space)\n>>> A = A.structure\n>>> A.shape\n(3, 3)"
+                  "body": "Dimensions in canonical signature order.\n\nReturns\n-------\ntuple of int or Expression\n    Concrete dimensions are integers; symbolic dimensions remain expressions.\n    A ``Representation.slice`` contributes its length.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(3)\n>>> A = TensorName(\"A\")(space, space)\n>>> A = A.structure\n>>> A.shape\n(3, 3)"
                 },
                 "signature": "def shape(self) -> tuple[int | Expression, ...]:",
                 "default": null,
@@ -11488,7 +11825,7 @@
             "source": {
               "identifier": "spynso3::TensorStructure",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10437,
+              "line": 10823,
               "column": 1
             }
           },
@@ -11516,7 +11853,7 @@
             "source": {
               "identifier": "spynso3::_AutoIndex",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10643,
+              "line": 11030,
               "column": 1
             }
           },
@@ -11544,7 +11881,7 @@
             "source": {
               "identifier": "spynso3::Nc",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10667,
+              "line": 11054,
               "column": 1
             }
           },
@@ -11572,7 +11909,7 @@
             "source": {
               "identifier": "spynso3::as_tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10682,
+              "line": 11069,
               "column": 1
             }
           },
@@ -11793,7 +12130,7 @@
             "source": {
               "identifier": "spynso3::chain",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10710,
+              "line": 11097,
               "column": 1
             }
           },
@@ -11924,7 +12261,7 @@
             "source": {
               "identifier": "spynso3::dot",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10846,
+              "line": 11233,
               "column": 1
             }
           },
@@ -11952,7 +12289,7 @@
             "source": {
               "identifier": "spynso3::format_tensor",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10938,
+              "line": 11325,
               "column": 1
             }
           },
@@ -11980,7 +12317,7 @@
             "source": {
               "identifier": "spynso3::formatted",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 10971,
+              "line": 11358,
               "column": 1
             }
           },
@@ -12008,7 +12345,7 @@
             "source": {
               "identifier": "spynso3::load_math_font",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11012,
+              "line": 11399,
               "column": 1
             }
           },
@@ -12036,7 +12373,7 @@
             "source": {
               "identifier": "spynso3::set_symbolica_rayon_enabled",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11036,
+              "line": 11423,
               "column": 1
             }
           },
@@ -12064,7 +12401,7 @@
             "source": {
               "identifier": "spynso3::to_html",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11062,
+              "line": 11449,
               "column": 1
             }
           },
@@ -12092,7 +12429,7 @@
             "source": {
               "identifier": "spynso3::to_svg",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11104,
+              "line": 11491,
               "column": 1
             }
           },
@@ -12120,7 +12457,7 @@
             "source": {
               "identifier": "spynso3::to_typst",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11146,
+              "line": 11533,
               "column": 1
             }
           },
@@ -12148,7 +12485,7 @@
             "source": {
               "identifier": "spynso3::to_typst_project",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11181,
+              "line": 11568,
               "column": 1
             }
           },
@@ -12163,10 +12500,10 @@
             ],
             "docs": {
               "format": "python-docstring",
-              "body": "Close an ordered product along a representation channel.\n\nParameters\n----------\nrepresentation : Representation\n    Space over which the matrix indices are traced.\n*factors : TensorExpression, scalar expression, Tensor, TensorNetwork, or FactorProjector\n    Ordered factors with compatible matrix channels. Additional axes\n    are retained as spectator axes. Scalar factors multiply the whole trace.\n    In the overloads, factor, first, and second name leading entries in\n    this same sequence of positional factors.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands produce a symbolic trace. Any component-bearing\n    factor produces a lazy TensorNetwork.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import trace\n>>> trace(space, A, A).is_scalar\nTrue"
+              "body": "Close an ordered product along a representation channel.\n\nParameters\n----------\nrepresentation : Representation\n    Space over which the matrix indices are traced.\n*factors : TensorExpression, scalar expression, Tensor, TensorNetwork, or FactorProjector\n    Ordered factors with compatible matrix channels. Additional axes\n    are retained as spectator axes. Scalar factors multiply the whole trace.\n    In the overloads, factor, first, and second name leading entries in\n    this same sequence of positional factors.\ncyclic : bool, optional\n    Whether the trace is canonicalized up to cyclic permutations.\n    Defaults to True unless reading_point is supplied. Pass cyclic=False\n    to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS.\nreading_point : int, optional\n    Zero-based position of the first factor in a non-cyclic ordered trace.\n    Implies cyclic=False and cannot be combined with cyclic=True.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands produce a symbolic trace. Any component-bearing\n    factor produces a lazy TensorNetwork.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import trace\n>>> trace(space, A, A).is_scalar\nTrue"
             },
             "summary": "Close an ordered product along a representation channel.",
-            "signature": "def trace(representation: Representation, *factors: TensorExpression | Expression | FactorProjector[TensorExpression]) -> TensorExpression:",
+            "signature": "def trace(representation: Representation, *factors: TensorExpression | Expression | FactorProjector[TensorExpression], cyclic: Optional[bool] = None, reading_point: Optional[int] = None) -> TensorExpression:",
             "since": null,
             "keywords": [],
             "params": [],
@@ -12178,9 +12515,9 @@
                 "kind": "overload",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Close an ordered product along a representation channel.\n\nParameters\n----------\nrepresentation : Representation\n    Space over which the matrix indices are traced.\n*factors : TensorExpression, scalar expression, Tensor, TensorNetwork, or FactorProjector\n    Ordered factors with compatible matrix channels. Additional axes\n    are retained as spectator axes. Scalar factors multiply the whole trace.\n    In the overloads, factor, first, and second name leading entries in\n    this same sequence of positional factors.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands produce a symbolic trace. Any component-bearing\n    factor produces a lazy TensorNetwork.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import trace\n>>> trace(space, A, A).is_scalar\nTrue"
+                  "body": "Close an ordered product along a representation channel.\n\nParameters\n----------\nrepresentation : Representation\n    Space over which the matrix indices are traced.\n*factors : TensorExpression, scalar expression, Tensor, TensorNetwork, or FactorProjector\n    Ordered factors with compatible matrix channels. Additional axes\n    are retained as spectator axes. Scalar factors multiply the whole trace.\n    In the overloads, factor, first, and second name leading entries in\n    this same sequence of positional factors.\ncyclic : bool, optional\n    Whether the trace is canonicalized up to cyclic permutations.\n    Defaults to True unless reading_point is supplied. Pass cyclic=False\n    to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS.\nreading_point : int, optional\n    Zero-based position of the first factor in a non-cyclic ordered trace.\n    Implies cyclic=False and cannot be combined with cyclic=True.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands produce a symbolic trace. Any component-bearing\n    factor produces a lazy TensorNetwork.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import trace\n>>> trace(space, A, A).is_scalar\nTrue"
                 },
-                "signature": "def trace(representation: Representation, *factors: TensorExpression | Expression | FactorProjector[TensorExpression]) -> TensorExpression:",
+                "signature": "def trace(representation: Representation, *factors: TensorExpression | Expression | FactorProjector[TensorExpression], cyclic: Optional[bool] = None, reading_point: Optional[int] = None) -> TensorExpression:",
                 "default": null,
                 "members": [
                   {
@@ -12201,6 +12538,28 @@
                     "signature": "TensorExpression | Expression | FactorProjector[TensorExpression]",
                     "default": null,
                     "members": []
+                  },
+                  {
+                    "name": "cyclic",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the trace is canonicalized up to cyclic permutations. Defaults to True unless reading_point is supplied. Pass cyclic=False to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "reading_point",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Zero-based position of the first factor in a non-cyclic ordered trace. Implies cyclic=False and cannot be combined with cyclic=True."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
                   }
                 ]
               },
@@ -12209,7 +12568,7 @@
                 "kind": "overload",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Close an ordered product along a representation channel.\n\nParameters\n----------\nrepresentation : Representation\n    Space over which the matrix indices are traced.\n*factors : TensorExpression, scalar expression, Tensor, TensorNetwork, or FactorProjector\n    Ordered factors with compatible matrix channels. Additional axes\n    are retained as spectator axes. Scalar factors multiply the whole trace.\n    In the overloads, factor, first, and second name leading entries in\n    this same sequence of positional factors.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands produce a symbolic trace. Any component-bearing\n    factor produces a lazy TensorNetwork.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import trace\n>>> trace(space, A, A).is_scalar\nTrue"
+                  "body": "Close an ordered product along a representation channel.\n\nParameters\n----------\nrepresentation : Representation\n    Space over which the matrix indices are traced.\n*factors : TensorExpression, scalar expression, Tensor, TensorNetwork, or FactorProjector\n    Ordered factors with compatible matrix channels. Additional axes\n    are retained as spectator axes. Scalar factors multiply the whole trace.\n    In the overloads, factor, first, and second name leading entries in\n    this same sequence of positional factors.\ncyclic : bool, optional\n    Whether the trace is canonicalized up to cyclic permutations.\n    Defaults to True unless reading_point is supplied. Pass cyclic=False\n    to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS.\nreading_point : int, optional\n    Zero-based position of the first factor in a non-cyclic ordered trace.\n    Implies cyclic=False and cannot be combined with cyclic=True.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands produce a symbolic trace. Any component-bearing\n    factor produces a lazy TensorNetwork.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import trace\n>>> trace(space, A, A).is_scalar\nTrue"
                 },
                 "signature": "def trace(representation: Representation, factor: Tensor | TensorNetwork | FactorProjector[TensorNetwork], /, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:",
                 "default": null,
@@ -12248,7 +12607,7 @@
                 "kind": "overload",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Close an ordered product along a representation channel.\n\nParameters\n----------\nrepresentation : Representation\n    Space over which the matrix indices are traced.\n*factors : TensorExpression, scalar expression, Tensor, TensorNetwork, or FactorProjector\n    Ordered factors with compatible matrix channels. Additional axes\n    are retained as spectator axes. Scalar factors multiply the whole trace.\n    In the overloads, factor, first, and second name leading entries in\n    this same sequence of positional factors.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands produce a symbolic trace. Any component-bearing\n    factor produces a lazy TensorNetwork.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import trace\n>>> trace(space, A, A).is_scalar\nTrue"
+                  "body": "Close an ordered product along a representation channel.\n\nParameters\n----------\nrepresentation : Representation\n    Space over which the matrix indices are traced.\n*factors : TensorExpression, scalar expression, Tensor, TensorNetwork, or FactorProjector\n    Ordered factors with compatible matrix channels. Additional axes\n    are retained as spectator axes. Scalar factors multiply the whole trace.\n    In the overloads, factor, first, and second name leading entries in\n    this same sequence of positional factors.\ncyclic : bool, optional\n    Whether the trace is canonicalized up to cyclic permutations.\n    Defaults to True unless reading_point is supplied. Pass cyclic=False\n    to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS.\nreading_point : int, optional\n    Zero-based position of the first factor in a non-cyclic ordered trace.\n    Implies cyclic=False and cannot be combined with cyclic=True.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands produce a symbolic trace. Any component-bearing\n    factor produces a lazy TensorNetwork.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import trace\n>>> trace(space, A, A).is_scalar\nTrue"
                 },
                 "signature": "def trace(representation: Representation, first: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], second: Tensor | TensorNetwork | FactorProjector[TensorNetwork], /, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:",
                 "default": null,
@@ -12295,9 +12654,9 @@
                 "kind": "overload",
                 "docs": {
                   "format": "python-docstring",
-                  "body": "Close an ordered product along a representation channel.\n\nParameters\n----------\nrepresentation : Representation\n    Space over which the matrix indices are traced.\n*factors : TensorExpression, scalar expression, Tensor, TensorNetwork, or FactorProjector\n    Ordered factors with compatible matrix channels. Additional axes\n    are retained as spectator axes. Scalar factors multiply the whole trace.\n    In the overloads, factor, first, and second name leading entries in\n    this same sequence of positional factors.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands produce a symbolic trace. Any component-bearing\n    factor produces a lazy TensorNetwork.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import trace\n>>> trace(space, A, A).is_scalar\nTrue"
+                  "body": "Close an ordered product along a representation channel.\n\nParameters\n----------\nrepresentation : Representation\n    Space over which the matrix indices are traced.\n*factors : TensorExpression, scalar expression, Tensor, TensorNetwork, or FactorProjector\n    Ordered factors with compatible matrix channels. Additional axes\n    are retained as spectator axes. Scalar factors multiply the whole trace.\n    In the overloads, factor, first, and second name leading entries in\n    this same sequence of positional factors.\ncyclic : bool, optional\n    Whether the trace is canonicalized up to cyclic permutations.\n    Defaults to True unless reading_point is supplied. Pass cyclic=False\n    to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS.\nreading_point : int, optional\n    Zero-based position of the first factor in a non-cyclic ordered trace.\n    Implies cyclic=False and cannot be combined with cyclic=True.\n\nReturns\n-------\nTensorExpression or TensorNetwork\n    Symbolic operands produce a symbolic trace. Any component-bearing\n    factor produces a lazy TensorNetwork.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import trace\n>>> trace(space, A, A).is_scalar\nTrue"
                 },
-                "signature": "def trace(representation: Representation, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorExpression | TensorNetwork:",
+                "signature": "def trace(representation: Representation, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], cyclic: Optional[bool] = None, reading_point: Optional[int] = None) -> TensorExpression | TensorNetwork:",
                 "default": null,
                 "members": [
                   {
@@ -12318,6 +12677,28 @@
                     "signature": "TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]",
                     "default": null,
                     "members": []
+                  },
+                  {
+                    "name": "cyclic",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Whether the trace is canonicalized up to cyclic permutations. Defaults to True unless reading_point is supplied. Pass cyclic=False to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS."
+                    },
+                    "signature": "Optional[bool]",
+                    "default": "None",
+                    "members": []
+                  },
+                  {
+                    "name": "reading_point",
+                    "kind": "parameter",
+                    "docs": {
+                      "format": "python-docstring",
+                      "body": "Zero-based position of the first factor in a non-cyclic ordered trace. Implies cyclic=False and cannot be combined with cyclic=True."
+                    },
+                    "signature": "Optional[int]",
+                    "default": "None",
+                    "members": []
                   }
                 ]
               }
@@ -12325,7 +12706,7 @@
             "source": {
               "identifier": "spynso3::trace",
               "file": "docs/api/python/spynso3.pyi",
-              "line": 11222,
+              "line": 11609,
               "column": 1
             }
           }

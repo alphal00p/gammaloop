@@ -453,6 +453,17 @@
                 "members": []
               },
               {
+                "name": "component_label",
+                "kind": "method",
+                "docs": {
+                  "format": "rust-markdown",
+                  "body": "Expands a flat index into the coordinates that label a component of a\nsymbolic tensor named `head`.\n\nAn axis of a slice with a concrete offset is labelled by its root\ncoordinates, so restricting a tensor to a subspace keeps the labels of\nits components: `k(mink(slice(4, 1, 3), x))` has the components `k(1)`,\n`k(2)` and `k(3)` of `k(mink(4, mu))`. A symbolic offset cannot be added\nto a coordinate, which then stays local. The coordinate selector `δ`\nalways counts within its own space.\n\n# Errors\n\nReturns an error if the flat index is out of bounds or a dimension has\nno concrete size.\n\n```\nuse spenso::network::library::symbolic::ExplicitKey;\nuse spenso::structure::TensorStructure;\nuse spenso::structure::abstract_index::AbstractIndex;\nuse spenso::structure::concrete_index::DualConciousIndex;\nuse spenso::structure::representation::{LibraryRep, Minkowski, RepName};\nuse symbolica::symbol;\n\nlet space = LibraryRep::from(Minkowski {}).new_rep(4).slice(1, 3)?;\nlet k = symbol!(\"component_label_doc::k\");\nlet key = ExplicitKey::<AbstractIndex>::from_iter([space], k, None).into_canonical();\nlet label = key.component_label(Some(k), 0.into())?;\nassert_eq!(label[0], DualConciousIndex::SelfDual(1));\n# Ok::<(), eyre::Report>(())\n```"
+                },
+                "signature": "fn component_label(& self, head : Option < Symbol > , flat_index : FlatIndex,)\n-> Result < DualConciousExpandedIndex > { … }",
+                "default": null,
+                "members": []
+              },
+              {
                 "name": "index_iter",
                 "kind": "method",
                 "docs": {
@@ -500,7 +511,7 @@
             "source": {
               "identifier": "spenso::structure::TensorStructure",
               "file": "crates/spenso/src/structure.rs",
-              "line": 406,
+              "line": 409,
               "column": 1
             }
           },
@@ -676,7 +687,7 @@
             "source": {
               "identifier": "spenso::contraction::Contract",
               "file": "crates/spenso/src/contraction.rs",
-              "line": 68,
+              "line": 73,
               "column": 1
             }
           },
@@ -747,7 +758,7 @@
             "source": {
               "identifier": "spenso::network::Network",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 1767,
+              "line": 1768,
               "column": 1
             }
           },
@@ -857,7 +868,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionStrategy",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 3448,
+              "line": 3449,
               "column": 1
             }
           },
@@ -934,7 +945,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionMode",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 4359,
+              "line": 4360,
               "column": 1
             }
           },
@@ -1009,7 +1020,7 @@
             "source": {
               "identifier": "spenso::network::ExecutionResult",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 2942,
+              "line": 2943,
               "column": 1
             }
           },
@@ -1634,7 +1645,7 @@
             "source": {
               "identifier": "spenso::network::TensorNetworkError",
               "file": "crates/spenso/src/network/mod.rs",
-              "line": 2795,
+              "line": 2796,
               "column": 1
             }
           },
@@ -1906,7 +1917,7 @@
             "source": {
               "identifier": "spenso::tensors::parametric::ParamTensor",
               "file": "crates/spenso/src/tensors/parametric.rs",
-              "line": 363,
+              "line": 364,
               "column": 1
             }
           }

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Dimension","DimensionError"],"struct":["CompositeDimension"]};
+window.SIDEBAR_ITEMS = {"enum":["Dimension","DimensionError","SliceRelation"],"static":["DIMENSION_SYMBOLS"],"struct":["CompositeDimension","DimensionSymbols","SliceDimension"]};

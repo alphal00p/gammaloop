@@ -9,11 +9,14 @@
 <a href=#8 id=8 data-nosnippet>8</a>    S: TensorStructure + Clone,
 <a href=#9 id=9 data-nosnippet>9</a>{
 <a href=#10 id=10 data-nosnippet>10</a>    <span class="kw">fn </span>ref_zero(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self </span>{
-<a href=#11 id=11 data-nosnippet>11</a>        <span class="kw">let </span>zero = <span class="self">self</span>.data[<span class="number">0</span>].ref_zero();
-<a href=#12 id=12 data-nosnippet>12</a>        DenseTensor {
-<a href=#13 id=13 data-nosnippet>13</a>            structure: <span class="self">self</span>.structure.clone(),
-<a href=#14 id=14 data-nosnippet>14</a>            data: <span class="macro">vec!</span>[zero; <span class="self">self</span>.data.len()],
-<a href=#15 id=15 data-nosnippet>15</a>        }
-<a href=#16 id=16 data-nosnippet>16</a>    }
-<a href=#17 id=17 data-nosnippet>17</a>}
+<a href=#11 id=11 data-nosnippet>11</a>        <span class="kw">let </span>data = <span class="kw">match </span><span class="self">self</span>.data.first() {
+<a href=#12 id=12 data-nosnippet>12</a>            <span class="prelude-val">Some</span>(component) =&gt; <span class="macro">vec!</span>[component.ref_zero(); <span class="self">self</span>.data.len()],
+<a href=#13 id=13 data-nosnippet>13</a>            <span class="prelude-val">None </span>=&gt; Vec::new(),
+<a href=#14 id=14 data-nosnippet>14</a>        };
+<a href=#15 id=15 data-nosnippet>15</a>        DenseTensor {
+<a href=#16 id=16 data-nosnippet>16</a>            structure: <span class="self">self</span>.structure.clone(),
+<a href=#17 id=17 data-nosnippet>17</a>            data,
+<a href=#18 id=18 data-nosnippet>18</a>        }
+<a href=#19 id=19 data-nosnippet>19</a>    }
+<a href=#20 id=20 data-nosnippet>20</a>}
 </code></pre></div></section></main><script type="module" data-source-frames>import(new URL("../../assets/code-blocks.js", new URL(document.querySelector('meta[name="rustdoc-vars"]').dataset.rootPath, location.href))).then(module => module.initializeRustdoc());</script></body></html>

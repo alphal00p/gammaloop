@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["contract_epsilon4","epsilon","epsilon4"],"static":["EPSILON_SYMBOL"]};
+window.SIDEBAR_ITEMS = {"enum":["EpsilonConvention"],"fn":["contract_epsilon4","contract_epsilon4_with_convention","epsilon","epsilon4"],"static":["EPSILON_SYMBOL"]};
