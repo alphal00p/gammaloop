@@ -1333,16 +1333,20 @@ fn two_body_focal_midpoint(
     Some(center)
 }
 
-/// `center` moved off the massless foci it lies on. The step has length `δ` and goes along one
-/// active loop momentum, in the direction `±d` of a momentum of the surfaces at `center`: first
-/// their energies' momenta, then their external momenta. The first step that
-/// [`check_global_center`] accepts off every focus is used. `None` if no step qualifies.
+/// `center` moved off the massless foci it lies on. The steps go in the directions `±d` of the
+/// momenta of the surfaces at `center`: first their energies' momenta, then their external
+/// momenta. A step of length `δ` along one active loop momentum comes first. Foci of independent
+/// loop momenta that coincide at `center`, as `k_1 = k_2 = 0` of `|k_1| + |k_2| + |k_1 + k_2| < E`,
+/// need every active loop momentum to move at once: the `i`-th then moves by `2^-(i+1) δ d`, so
+/// every signed sum of them, and so every energy momentum on a focus, moves by a nonzero multiple
+/// of `δ d` shorter than `δ`. The first step that [`check_global_center`] accepts off every focus
+/// is used. `None` if no step qualifies, or if the kinematics have no direction.
 ///
-/// The directions are momenta of the kinematics, so the moved center rotates with the stability
-/// rotations, as the SOCP center does. A step of length `δ` changes each energy, and so each
-/// surface value by at most `δ` times its number of energies. `δ` is half the smallest interior
-/// margin `-η` of the surfaces at `center`, divided by their largest number of energies, so every
-/// surface keeps more than half its margin.
+/// The directions are momenta of the kinematics and the steps take them in a fixed order, so the
+/// moved center rotates with the stability rotations, as the SOCP center does. A step of length at
+/// most `δ` changes each energy, and so each surface value, by at most `δ` times its number of
+/// energies. `δ` is half the smallest interior margin `-η` of the surfaces at `center`, divided by
+/// their largest number of energies, so every surface keeps more than half its margin.
 fn center_off_massless_focus(
     overlap_input: &OverlapInput,
     existing_esurfaces: &ExistingThresholds,
@@ -1398,30 +1402,44 @@ fn center_off_massless_focus(
             (norm.0.is_finite() && norm > resolution).then(|| momentum * (step / norm))
         })
         .collect_vec();
-    directions
+    let loop_indices = overlap_input.subspace.iter_lmb_indices().collect_vec();
+    let single_steps = directions
         .iter()
-        .cartesian_product(overlap_input.subspace.iter_lmb_indices().collect_vec())
+        .cartesian_product(loop_indices.clone())
         .cartesian_product([F(1.0), F(-1.0)])
         .map(|((direction, loop_index), sign)| {
             let mut moved = center.clone();
             moved[loop_index] += *direction * sign;
             moved
-        })
-        .find(|moved| {
-            check_global_center(
-                overlap_input,
-                existing_esurfaces,
-                moved,
-                loop_moms,
-                external_momenta,
-            ) && !center_is_on_massless_focus(
-                overlap_input,
-                existing_esurfaces,
-                moved,
-                loop_moms,
-                external_momenta,
-            )
-        })
+        });
+    let simultaneous_steps =
+        directions
+            .iter()
+            .cartesian_product([F(1.0), F(-1.0)])
+            .map(|(direction, sign)| {
+                let mut moved = center.clone();
+                let mut weight = F(0.5);
+                for &loop_index in &loop_indices {
+                    moved[loop_index] += *direction * (sign * weight);
+                    weight *= F(0.5);
+                }
+                moved
+            });
+    single_steps.chain(simultaneous_steps).find(|moved| {
+        check_global_center(
+            overlap_input,
+            existing_esurfaces,
+            moved,
+            loop_moms,
+            external_momenta,
+        ) && !center_is_on_massless_focus(
+            overlap_input,
+            existing_esurfaces,
+            moved,
+            loop_moms,
+            external_momenta,
+        )
+    })
 }
 
 /// Runtime overlap failures are returned to the stability machinery. An unresolved
@@ -4446,6 +4464,132 @@ mod tests {
                 (rotated_center[LoopIndex(0)] - expected).norm().0 < 1.0e-8,
                 "{rotation_method}: {rotated_center} != {expected}"
             );
+        }
+    }
+
+    /// The two-loop sunrise `a -> b` with the beams `p_1 = (1, 0, 0, 0.6)` and
+    /// `p_2 = (1, 0, 0, -0.6)` entering at `a`. Cutting its three massless edges gives
+    /// `|k_1| + |k_2| + |k_1 + k_2| < 2`, whose foci `k_1 = 0`, `k_2 = 0` and `k_1 + k_2 = 0` of
+    /// independent loop momenta all meet at its deepest point, the origin. No step of a single
+    /// loop momentum leaves them all: the center must move both, still rotating with the
+    /// kinematics.
+    #[test]
+    fn coincident_foci_of_independent_loop_momenta_move_together() {
+        test_initialise().unwrap();
+        let graph: Graph = dot!(digraph sunrise_beams {
+            graph [projector=1]
+            ext [style=invis]
+            edge [num=1 mass=0]
+            node [num=1]
+            ext->a:0 [particle=H id=0]
+            ext->a:1 [particle=H id=1]
+            ext->b:2 [particle=H id=2]
+            a->b [particle=H id=3 lmb_id=0]
+            a->b [particle=H id=4 lmb_id=1]
+            a->b [particle=H id=5]
+        })
+        .unwrap();
+        let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
+        let subspace = SubspaceData::new_from_parent_basis_edges(
+            &[LoopIndex(0), LoopIndex(1)].map(|index| graph.loop_momentum_basis.loop_edges[index]),
+            &graph.full_filter(),
+            LmbIndex::from(0),
+            &graph,
+            &lmbs,
+        )
+        .unwrap();
+        assert_eq!(subspace.loopcount(), 2);
+        let thresholds: EsurfaceCollection = vec![Esurface {
+            energies: [3, 4, 5].map(EdgeIndex::from).to_vec(),
+            external_shift: vec![(EdgeIndex::from(0), -1), (EdgeIndex::from(1), -1)],
+            vertex_set: VertexSet::dummy(),
+        }]
+        .into();
+        let settings = RuntimeSettings::default();
+        let input = OverlapInput {
+            graph: &graph,
+            settings: &settings,
+            subspace: &subspace,
+            threshold_subspaces: None,
+            lmbs: &lmbs,
+            thresholds: &thresholds,
+            edge_masses: graph.underlying.new_edgevec(|_, _, _| F(0.0)),
+            surface_kinematics: None,
+        };
+        let existing = thresholds.keys().collect::<ExistingThresholds>();
+        let zero = || ThreeMomentum::new(F(0.0), F(0.0), F(0.0));
+        let origin = LoopMomenta::from_iter([zero(), zero()]);
+        let beams = |rotation: &Rotation| -> ExternalFourMomenta<F<f64>> {
+            graph
+                .loop_momentum_basis
+                .ext_edges
+                .iter()
+                .map(|edge| {
+                    let (energy, beam) = match edge.0 {
+                        0 => (1.0, 0.6),
+                        1 => (1.0, -0.6),
+                        2 => (-2.0, 0.0),
+                        _ => unreachable!("the sunrise has three external legs"),
+                    };
+                    let beam = ThreeMomentum::new(F(0.0), F(0.0), F(beam)).rotate(rotation);
+                    FourMomentum::from_args(F(energy), beam.px, beam.py, beam.pz)
+                })
+                .collect()
+        };
+        let externals = beams(&Rotation::new(RotationMethod::Identity));
+        assert!(check_global_center(
+            &input, &existing, &origin, &origin, &externals
+        ));
+        assert!(center_is_on_massless_focus(
+            &input, &existing, &origin, &origin, &externals
+        ));
+
+        let moved = |externals: &ExternalFourMomenta<F<f64>>| {
+            let moved = center_off_massless_focus(&input, &existing, &origin, &origin, externals)
+                .expect("the beams give the steps a direction");
+            assert!(check_global_center(
+                &input, &existing, &moved, &origin, externals
+            ));
+            assert!(
+                !center_is_on_massless_focus(&input, &existing, &moved, &origin, externals),
+                "{moved}"
+            );
+            moved
+        };
+        let center = moved(&externals);
+        // Half the margin 2 over the three energies, split as 1/2 and 1/4 along the first beam.
+        let step = 1.0 / 3.0;
+        for (momentum, length) in [
+            (center[LoopIndex(0)], step / 2.0),
+            (center[LoopIndex(1)], step / 4.0),
+            (
+                center[LoopIndex(0)] + center[LoopIndex(1)],
+                3.0 * step / 4.0,
+            ),
+        ] {
+            assert!(
+                (momentum - ThreeMomentum::new(F(0.0), F(0.0), F(length)))
+                    .norm()
+                    .0
+                    < 1.0e-15,
+                "{center}"
+            );
+        }
+
+        for rotation_method in [
+            RotationMethod::Pi2X,
+            RotationMethod::Pi2Y,
+            RotationMethod::EulerAngles(0.1, 0.2, 0.3),
+        ] {
+            let rotation = Rotation::new(rotation_method);
+            let rotated = moved(&beams(&rotation));
+            let expected = center.rotate(&rotation);
+            for (actual, expected) in rotated.iter().zip(expected.iter()) {
+                assert!(
+                    (*actual - *expected).norm().0 < 1.0e-12,
+                    "{rotation_method}: {rotated} != {expected}"
+                );
+            }
         }
     }
 }
