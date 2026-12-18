@@ -549,7 +549,7 @@ fn shared_fragment_replacement_preserves_sibling_and_revalidates_product() {
 }
 
 #[test]
-fn map_data_invalidates_warm_derived_numerator_on_hidden_history_replacement() {
+fn map_data_invalidates_warm_derived_numerator_on_replacement() {
     let port = Minkowski {}
         .new_rep(4)
         .to_symbolic([function!(crate::symbols::edge_index(), 0, 1)]);
@@ -559,7 +559,9 @@ fn map_data_invalidates_warm_derived_numerator_on_hidden_history_replacement() {
         None,
     )
     .unwrap();
-    let hidden_one = Arc::new(carrier.with_checked_expression(Atom::one()).unwrap());
+    // Equal-valued replacement handles still invalidate a warm derived
+    // numerator so any new proofs or owners are recomposed from the fragments.
+    let replacement = Arc::new(carrier.with_algebra_result(Atom::one()).unwrap());
     let cold = one_loop();
     let warm = cold.clone();
     assert_eq!(warm.numerator().unwrap().expression(), &Atom::one());
@@ -570,7 +572,7 @@ fn map_data_invalidates_warm_derived_numerator_on_hidden_history_replacement() {
                 |id, vertex| {
                     let mut next = vertex.clone();
                     if id == target_vertex {
-                        next.numerator = Arc::clone(&hidden_one);
+                        next.numerator = Arc::clone(&replacement);
                     }
                     next
                 },
@@ -588,14 +590,20 @@ fn map_data_invalidates_warm_derived_numerator_on_hidden_history_replacement() {
         warm_mapped
             .numerator()
             .unwrap()
-            .same_collision_history(cold_mapped.numerator().unwrap())
-            .unwrap()
+            .same_value(cold_mapped.numerator().unwrap())
     );
-    assert!(
-        !warm_mapped
+    assert_eq!(
+        warm_mapped
             .numerator()
             .unwrap()
-            .same_collision_history(warm.numerator().unwrap())
+            .explicit_indices()
             .unwrap()
+            .collect::<Vec<_>>(),
+        cold_mapped
+            .numerator()
+            .unwrap()
+            .explicit_indices()
+            .unwrap()
+            .collect::<Vec<_>>()
     );
 }

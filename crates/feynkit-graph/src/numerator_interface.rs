@@ -525,44 +525,49 @@ impl NumeratorInterface {
         tensor: &SymbolicTensor<PartialStructure>,
         restored: &SymbolicTensor<PartialStructure>,
     ) -> Result<(), DiagramError> {
-        if !tensor.same_collision_history(restored)? {
-            // Source notation decodes reversible aliases. Compare in that same
-            // index frame, retaining hidden uses and checking injectivity before
-            // comparing the exact collision bounds.
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
-            let mut renaming = HashMap::new();
-            for index in tensor.explicit_indices()? {
-                let original = index.to_atom();
-                let decoded = cooking.uncook(original.as_view());
-                let source = match decoded.as_fun_view() {
-                    Some(function) => cooking.cook_function(function).map_err(|source| {
-                        DiagramError::TensorCooking {
-                            operation: "normalizing exported tensor index history",
-                            source: Box::new(source),
-                        }
-                    })?,
-                    None => decoded,
-                };
-                let target = AbstractIndex::try_from(source.as_view()).map_err(|source| {
-                    DiagramError::TensorIndex {
+        // Source notation decodes reversible aliases. Check that the live
+        // explicit indices map injectively into the source index frame and
+        // match the reconstructed tensor's live explicit indices.
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let mut renaming = HashMap::new();
+        let mut targets = HashMap::new();
+        for index in tensor.explicit_indices()? {
+            let original = index.to_atom();
+            let decoded = cooking.uncook(original.as_view());
+            let source = match decoded.as_fun_view() {
+                Some(function) => cooking.cook_function(function).map_err(|source| {
+                    DiagramError::TensorCooking {
                         operation: "normalizing exported tensor index history",
                         source: Box::new(source),
                     }
-                })?;
-                if target != index {
-                    renaming.insert(index, target);
+                })?,
+                None => decoded,
+            };
+            let target = AbstractIndex::try_from(source.as_view()).map_err(|source| {
+                DiagramError::TensorIndex {
+                    operation: "normalizing exported tensor index history",
+                    source: Box::new(source),
                 }
-            }
-            if renaming.is_empty() {
+            })?;
+            if let Some(&previous) = targets.get(&target)
+                && previous != index
+            {
                 return Err(DiagramError::LossyTensorSourceHistory);
             }
-            let normalized =
-                tensor.with_renamed_indices(restored.expression().clone(), &renaming)?;
-            if !normalized.same_collision_history(restored)? {
-                return Err(DiagramError::LossyTensorSourceHistory);
+            targets.insert(target, index);
+            if target != index {
+                renaming.insert(index, target);
             }
+        }
+        let target_set = targets.into_keys().collect::<HashSet<_>>();
+        let restored_indices = restored.explicit_indices()?.collect::<HashSet<_>>();
+        if target_set != restored_indices {
+            return Err(DiagramError::LossyTensorSourceHistory);
+        }
+        if !renaming.is_empty() {
+            let _ = tensor.with_renamed_indices(restored.expression().clone(), &renaming)?;
         }
         Ok(())
     }
@@ -923,7 +928,6 @@ mod tests {
     use super::*;
     use crate::symbols;
     use feynkit_kinematics::symbols as kinematics_symbols;
-    use idenso::tensor::composition::TensorCompositionError;
     use spenso::network::tags::SPENSO_TAG;
     use spenso::structure::abstract_index::AIND_SYMBOLS;
     use spenso::structure::representation::{Euclidean, Minkowski, RepName};
@@ -1348,36 +1352,22 @@ mod tests {
             ordered.explicit_indices().unwrap().collect::<HashSet<_>>(),
             history
         );
-        // Probe the retained native identities, not a separately encoded
-        // source label. The rewrite and permutation must keep the bound pair.
-        let public = ordered
-            .structure()
-            .logical_slots()
-            .into_iter()
-            .filter_map(|slot| match slot.aind {
-                PartialIndex::Explicit(index) => Some(index),
-                PartialIndex::Open(_) => None,
-            })
-            .collect::<HashSet<_>>();
-        let bound = history.difference(&public).copied().collect::<Vec<_>>();
-        assert_eq!(bound.len(), 1, "the closed pair retains its bound identity");
-        for retained_dummy in bound {
-            let slot = Minkowski {}
-                .new_rep(4)
-                .to_lib()
-                .slot::<AbstractIndex, _>(retained_dummy)
-                .to_atom();
-            let probe = SymbolicTensor::infer(function!(
-                tensor_symbol!("feynkit_graph::canonical_history_probe"),
-                slot
-            ))
-            .unwrap();
-            assert!(
-                matches!(ordered.multiply(&probe),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { index, occurrences: 3 }) if index == retained_dummy),
-                "retained index {retained_dummy:?}"
-            );
-        }
+        // The zero keeps only its nominal ports: the closed pair died with the
+        // payload, so a later use of its name is a new nominal port.
+        assert_eq!(history, HashSet::from([a, b]));
+        let slot = Minkowski {}
+            .new_rep(4)
+            .to_lib()
+            .slot::<AbstractIndex, _>(dummy)
+            .to_atom();
+        let probe = SymbolicTensor::infer(function!(
+            tensor_symbol!("feynkit_graph::canonical_history_probe"),
+            slot
+        ))
+        .unwrap();
+        let product = ordered.try_mul(&probe).unwrap();
+        assert!(product.is_zero());
+        assert_eq!(product.rank(), 3);
     }
 
     #[test]
@@ -1567,39 +1557,41 @@ mod tests {
     }
 
     #[test]
-    fn zero_transport_checks_hidden_indices_before_certifying_identity() {
+    fn scalar_transport_checks_hidden_indices_before_certifying_identity() {
         let rep = Minkowski {}.new_rep(4);
         let source_index = AbstractIndex::Named(symbols::hedge_index().into(), 1, 1);
         let target_index = AbstractIndex::Named(symbols::hedge_index().into(), 9, 1);
         let port = |index: AbstractIndex| rep.slot::<AbstractIndex, _>(index).to_atom();
         let left = tensor_symbol!("feynkit_graph::identity_history_left");
         let right = tensor_symbol!("feynkit_graph::identity_history_right");
-        let source = NumeratorInterface::admit(
+        let pair = NumeratorInterface::admit(
             function!(left, port(source_index)) * function!(right, port(source_index)),
             None,
         )
-        .unwrap()
-        .with_checked_expression(Atom::Zero)
         .unwrap();
-        assert!(source.is_scalar());
-        let same = NumeratorInterface::translate::<DiagramError>(&source, |atom| Ok(atom.clone()))
+        // Erased pairs carry no dead history, so both constant algebra results
+        // and zeros have no remaining explicit indices and compose freely.
+        for value in [Atom::num(4), Atom::Zero] {
+            let source = pair.with_algebra_result(value.clone()).unwrap();
+            assert!(source.is_scalar());
+            let same =
+                NumeratorInterface::translate::<DiagramError>(&source, |atom| Ok(atom.clone()))
+                    .unwrap();
+            let mapped = NumeratorInterface::translate::<DiagramError>(&source, |atom| {
+                Ok(atom
+                    .replace(source_index.to_atom().to_pattern())
+                    .with(target_index.to_atom()))
+            })
             .unwrap();
-        let mapped = NumeratorInterface::translate::<DiagramError>(&source, |atom| {
-            Ok(atom
-                .replace(source_index.to_atom().to_pattern())
-                .with(target_index.to_atom()))
-        })
-        .unwrap();
-        for (value, retained) in [(&same, source_index), (&mapped, target_index)] {
-            assert!(value.is_zero());
-            assert!(value.is_scalar());
-            assert_eq!(
-                value.explicit_indices().unwrap().collect::<HashSet<_>>(),
-                HashSet::from([retained])
-            );
-            let probe = NumeratorInterface::admit(function!(left, port(retained)), None).unwrap();
-            assert!(matches!(value.multiply(&probe),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { index, occurrences: 3 }) if index == retained));
+            for (result, index) in [(&same, source_index), (&mapped, target_index)] {
+                assert_eq!(result.expression(), &value);
+                assert!(result.is_scalar());
+                assert_eq!(result.explicit_indices().unwrap().count(), 0);
+                let probe = NumeratorInterface::admit(function!(left, port(index)), None).unwrap();
+                let product = result.try_mul(&probe).unwrap();
+                assert_eq!(product.is_zero(), value.is_zero());
+                assert_eq!(product.rank(), 1);
+            }
         }
     }
 
@@ -1681,12 +1673,12 @@ mod tests {
                 rep.to_symbolic([encoded.to_atom()])
             ))
             .unwrap();
-            // Compact dot notation hides the original explicit contraction key.
-            let compact = free.multiply(&free).unwrap();
-            assert!(matches!(
-                NumeratorInterface::export_source(&compact),
-                Err(DiagramError::LossyTensorSourceHistory)
-            ));
+            // Compact dot notation erases the contracted index and exports cleanly.
+            let compact = free.try_mul(&free).unwrap();
+            let (compact_expr, compact_iface) =
+                NumeratorInterface::export_source(&compact).unwrap();
+            let compact_restored = NumeratorInterface::admit(compact_expr, compact_iface).unwrap();
+            assert!(compact.same_value(&compact_restored));
             let contracted = SymbolicTensor::infer(free.expression() * free.expression()).unwrap();
             for tensor in [&free, &contracted] {
                 let (expression, interface) = NumeratorInterface::export_source(tensor).unwrap();
@@ -1698,7 +1690,13 @@ mod tests {
                     )
                     .unwrap();
                 assert!(normalized.same_value(&restored));
-                assert!(normalized.same_collision_history(&restored).unwrap());
+                assert_eq!(
+                    normalized
+                        .explicit_indices()
+                        .unwrap()
+                        .collect::<HashSet<_>>(),
+                    restored.explicit_indices().unwrap().collect::<HashSet<_>>()
+                );
             }
             let (expression, interface) = NumeratorInterface::export_source(&contracted).unwrap();
             let restored = NumeratorInterface::admit(expression, interface).unwrap();
@@ -1711,17 +1709,32 @@ mod tests {
                 None,
             )
             .unwrap();
-            assert!(contracted.multiply(&free).is_err());
-            assert!(restored.multiply(&native_probe).is_err());
-            for expression in [Atom::Zero, Atom::one()] {
-                let hidden = contracted.with_checked_expression(expression).unwrap();
-                assert!(matches!(
-                    NumeratorInterface::export_source(&hidden),
-                    Err(DiagramError::LossyTensorSourceHistory)
-                ));
+            // The restored pair stays recorded: a third, free use of its name
+            // is renamed apart instead of written beside it.
+            for (pair, probe) in [(&contracted, &free), (&restored, &native_probe)] {
+                let product = pair.try_mul(probe).unwrap();
+                assert_eq!(product.rank(), probe.rank());
+                assert!(SymbolicTensor::infer(product.expression().clone()).is_ok());
             }
+            // Checked and algebraic constants carry no dead history and export cleanly.
+            for expression in [Atom::Zero, Atom::one()] {
+                let checked = contracted
+                    .with_checked_expression(expression.clone())
+                    .unwrap();
+                let (exported, interface) = NumeratorInterface::export_source(&checked).unwrap();
+                assert_eq!(exported, expression);
+                let restored = NumeratorInterface::admit(exported, interface).unwrap();
+                assert!(restored.same_value(&checked));
+                assert_eq!(restored.explicit_indices().unwrap().count(), 0);
+            }
+            let algebra_one = contracted.with_algebra_result(Atom::one()).unwrap();
+            let (exported, interface) = NumeratorInterface::export_source(&algebra_one).unwrap();
+            assert_eq!(exported, Atom::one());
+            let restored = NumeratorInterface::admit(exported, interface).unwrap();
+            assert!(restored.same_value(&algebra_one));
+            assert_eq!(restored.explicit_indices().unwrap().count(), 0);
             // Distinct live aliases may not collapse to one source identity.
-            let collision = free.multiply(&native_probe).unwrap();
+            let collision = free.try_mul(&native_probe).unwrap();
             assert!(NumeratorInterface::export_source(&collision).is_err());
         }
     }

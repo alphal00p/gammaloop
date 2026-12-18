@@ -508,15 +508,16 @@ fn graph_pieces_keep_their_private_contractions_apart() {
         graph.underlying[edge].num.value = admit(dot(GS.emr_mom, 3, 5, &private));
         graph.global_prefactor.num = admit(dot(GS.emr_mom, 4, 4, &private));
         graph.global_prefactor.projector = admit(dot(GS.emr_mom, 5, 5, &private));
-        assert!(
-            graph.underlying[nodes[0]]
-                .num
-                .value
-                .clone()
-                .multiply(graph.underlying[edge].num.value.clone())
-                .is_err(),
-            "unscoped pieces would contract unrelated slots"
-        );
+        // Admitted pieces own their private pairs: a direct product renames
+        // the later pair apart instead of contracting unrelated slots.
+        let direct = graph.underlying[nodes[0]]
+            .num
+            .value
+            .clone()
+            .try_mul(&graph.underlying[edge].num.value)
+            .unwrap();
+        assert!(direct.is_scalar());
+        assert!(SymbolicTensor::infer(direct.expression().clone()).is_ok());
 
         let first_vertex = dot(
             GS.emr_mom,
@@ -729,14 +730,16 @@ fn compact_short_names_keep_composite_slots_and_private_contractions_apart() {
         source_of(&prefactor.projector),
         &opaque_weight * ported(1) * lorentz_pair(&private)
     );
-    assert!(vertex_num.clone().multiply(edge_num.clone()).is_err());
-    assert!(
-        prefactor
-            .num
-            .clone()
-            .multiply(prefactor.projector.clone())
-            .is_err()
-    );
+    // Direct products rename the later private pairs apart and keep every
+    // port.
+    for (left, right) in [
+        (vertex_num, &edge_num),
+        (&prefactor.num, &prefactor.projector),
+    ] {
+        let product = left.try_mul(right).unwrap();
+        assert_eq!(product.rank(), left.rank() + right.rank());
+        assert!(SymbolicTensor::infer(product.expression().clone()).is_ok());
+    }
 
     // Each producer owns its contractions; only the shared port closes across
     // pieces.
@@ -789,7 +792,7 @@ fn compact_short_names_keep_composite_slots_and_private_contractions_apart() {
     assert_eq!(
         source_of(
             &numerator(&graph)
-                .multiply(prefactor.scoped_product().unwrap())
+                .try_mul(&prefactor.scoped_product().unwrap())
                 .unwrap()
         ),
         full
@@ -858,7 +861,7 @@ fn global_tensor_json_and_dot_roundtrips_preserve_zero_ports_and_logical_order()
         assert!(restored_global.projector.same_value(&metric));
         let product = restored_global
             .num
-            .multiply(restored_global.projector)
+            .try_mul(&restored_global.projector)
             .unwrap();
         assert!(product.is_zero() && product.is_scalar());
 
@@ -886,7 +889,7 @@ fn global_tensor_json_and_dot_roundtrips_preserve_zero_ports_and_logical_order()
             .unwrap()
             .state
             .expr
-            .multiply(restored.global_numerator().unwrap())
+            .try_mul(&restored.global_numerator().unwrap())
             .unwrap();
         assert!(full.is_zero() && full.is_scalar());
         restored.validate_full_numerator_tensor_network().unwrap();
@@ -2027,7 +2030,7 @@ fn native_qqx_aaa_projectors_close_actual_runtime_ports() {
             .state
             .expr;
         let complete = numerator
-            .multiply(graph.global_numerator().unwrap())
+            .try_mul(&graph.global_numerator().unwrap())
             .unwrap();
         assert!(
             complete.structure().logical_slots().is_empty(),
@@ -2142,12 +2145,12 @@ fn compact_sewn_projector_uses_the_source_half_edge_chart() {
     let explicit_value = explicit_numerator
         .state
         .expr
-        .multiply(explicit.global_numerator().unwrap())
+        .try_mul(&explicit.global_numerator().unwrap())
         .unwrap();
     let automatic_value = automatic_numerator
         .state
         .expr
-        .multiply(automatic.global_numerator().unwrap())
+        .try_mul(&automatic.global_numerator().unwrap())
         .unwrap();
     assert!(
         explicit_value.same_value(&automatic_value),

@@ -1626,12 +1626,17 @@ mod tests {
             .structure()
             .logical_slots();
         assert_eq!(diagram.projector().structure().logical_slots(), ports);
-        assert!(vertex_a.numerator.multiply(edge_ab).is_err());
-        assert!(
+        // Raw typed composition renames the repeated short names apart, while
+        // the diagram's producers scope the contractions they close below.
+        assert!(vertex_a.numerator.try_mul(edge_ab).unwrap().is_scalar());
+        assert_eq!(
             diagram
                 .numerator_prefactor()
-                .multiply(diagram.projector())
-                .is_err()
+                .try_mul(diagram.projector())
+                .unwrap()
+                .structure()
+                .logical_slots(),
+            ports
         );
 
         // Each producer owns the contractions it closes.
@@ -1657,9 +1662,9 @@ mod tests {
         ]
         .map(|(tensor, scope)| tensor.claim_private_indices(scope).unwrap());
         let complete = diagram_numerator
-            .multiply(&prefactor)
+            .try_mul(&prefactor)
             .unwrap()
-            .multiply(&projector)
+            .try_mul(&projector)
             .unwrap();
         assert_eq!(complete.structure().logical_slots(), ports);
         assert_eq!(

@@ -202,7 +202,7 @@ impl SymbolicTensor<PartialStructure> {
             };
             let Some(region) = proofs.region_with_interface(payload, interface) else {
                 error = Some(TensorInferenceError::invalid(
-                    "bracket payload is missing its index history",
+                    "bracket payload is missing its regional interface",
                 ));
                 return;
             };
@@ -622,7 +622,7 @@ impl DotNormalizer {
                     .region_with_interface(scope, interface)
                     .ok_or_else(|| {
                         invalid(TensorInferenceError::invalid(
-                            "dot scope is missing its index history",
+                            "dot scope is missing its regional interface",
                         ))
                     })?;
                 let expanded = source
@@ -945,7 +945,6 @@ mod tests {
 
 #[cfg(test)]
 mod typed_dot_tests {
-    use crate::tensor::composition::TensorCompositionError;
     use crate::tensor::inference::tests::{INFERENCE_CALLS, INFERENCE_VISITS};
     use crate::test_support;
     use crate::test_support::test_initialize;
@@ -1367,10 +1366,8 @@ mod typed_dot_tests {
                 .finish(),
         )
         .unwrap();
-        assert!(matches!(opened.multiply(&extra),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { index, occurrences: 3 })
-                if index == slot.aind()
-        ));
+        // The recorded pair is renamed apart from a third, free use of its name.
+        test_support::assert_port_kept_beside_renamed_pair(&opened.try_mul(&extra).unwrap(), slot);
     }
 
     #[test]

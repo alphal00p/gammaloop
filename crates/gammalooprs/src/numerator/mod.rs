@@ -422,7 +422,7 @@ impl GlobalPrefactor {
     /// Returns an error if either piece cannot be scoped, or if their open
     /// indices do not compose, for example through an ambiguous pairing.
     pub fn scoped_product(&self) -> Result<SymbolicTensor<IndexedStructure>> {
-        Ok(self.scoped_num()?.multiply(self.scoped_projector()?)?)
+        Ok(self.scoped_num()?.try_mul(&self.scoped_projector()?)?)
     }
 
     /// The external polarizations of the scoped prefactor, so that each

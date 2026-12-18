@@ -287,20 +287,52 @@ impl TensorReduction {
     /// }
     /// ```
     pub fn expression(&self) -> Result<SymbolicTensor<PartialStructure>, TensorReductionError> {
-        let zero = self.source.with_checked_expression(Atom::Zero)?;
-        let sum = self.terms.iter().try_fold(zero, |sum, term| {
-            Ok::<_, TensorReductionError>(sum.try_add(&term.expression()?)?)
-        })?;
+        let terms = self
+            .terms
+            .iter()
+            .map(TensorReductionTerm::expression)
+            .collect::<Result<Vec<_>, _>>()?;
+        let sum = Self::sum_terms(&self.source, terms)?;
         Self::restore_layout(sum, self.source.structure().layout())
     }
 
     /// Consume the compact result while preserving its declared source interface.
     pub fn into_expression(self) -> Result<SymbolicTensor<PartialStructure>, TensorReductionError> {
-        let zero = self.source.with_checked_expression(Atom::Zero)?;
-        let sum = self.terms.into_iter().try_fold(zero, |sum, term| {
-            Ok::<_, TensorReductionError>(sum.try_add(&term.expression()?)?)
-        })?;
+        let terms = self
+            .terms
+            .into_iter()
+            .map(|term| term.expression())
+            .collect::<Result<Vec<_>, _>>()?;
+        let sum = Self::sum_terms(&self.source, terms)?;
         Self::restore_layout(sum, self.source.structure().layout())
+    }
+
+    fn sum_terms(
+        source: &SymbolicTensor<PartialStructure>,
+        mut terms: Vec<SymbolicTensor<PartialStructure>>,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorReductionError> {
+        if terms.is_empty() {
+            return Ok(source.with_checked_expression(Atom::Zero)?);
+        }
+        if terms.len() == 1 {
+            let zero = source.with_checked_expression(Atom::Zero)?;
+            return Ok(zero.try_add(&terms[0])?);
+        }
+        // Balanced pairwise reduction keeps left-to-right operand precedence
+        // while avoiding O(N^2) repeated projection over growing sums.
+        while terms.len() > 1 {
+            let mut next = Vec::with_capacity(terms.len().div_ceil(2));
+            let mut iter = terms.into_iter();
+            while let Some(left) = iter.next() {
+                if let Some(right) = iter.next() {
+                    next.push(left.try_add(&right)?);
+                } else {
+                    next.push(left);
+                }
+            }
+            terms = next;
+        }
+        Ok(terms.pop().expect("non-empty reduced term"))
     }
 
     fn restore_layout(
@@ -603,7 +635,7 @@ impl TensorReducer {
             };
             for term in projected {
                 let projected = selected.with_produced_expression(term.tensor)?;
-                let tensor = coefficient.multiply(&projected)?;
+                let tensor = coefficient.try_mul(&projected)?;
                 terms.push(TensorReductionTerm {
                     coefficient: term.coefficient,
                     tensor: source.with_produced_expression(tensor.into_expression())?,
@@ -1269,7 +1301,7 @@ impl FeynmanDiagramTensorExt for FeynmanDiagram {
                 self.numerator_of(subgraph, &SuBitGraph::empty(self.underlying().n_hedges()))?
             };
             // The projector is written independently of the numerator fragments.
-            numerator.multiply(&projector.claim_private_indices(symbols::projector_scope())?)?
+            numerator.try_mul(&projector.claim_private_indices(symbols::projector_scope())?)?
         };
         let projected = projected.map_representation_dimensions(|representation, current| {
             if representation == LibraryRep::from(Minkowski {}) && current == Atom::num(4).as_view()
@@ -1289,7 +1321,7 @@ impl FeynmanDiagramTensorExt for FeynmanDiagram {
         let projector = self
             .projector()
             .claim_private_indices(symbols::projector_scope())?;
-        let projected_numerator = self.numerator()?.multiply(&projector)?;
+        let projected_numerator = self.numerator()?.try_mul(&projector)?;
         reducer.reduce(&projected_numerator)
     }
 
@@ -2015,13 +2047,10 @@ fn atom_from_count(count: u128) -> Result<Atom, TensorReductionError> {
 mod tests {
     use super::*;
     use crate::CosetType;
-    use feynkit_graph::{
-        DiagramEdge, DiagramError, DiagramVertex, FeynmanDiagramBuilder, NumeratorInterface,
-    };
+    use feynkit_graph::{DiagramEdge, DiagramVertex, FeynmanDiagramBuilder, NumeratorInterface};
     use feynkit_model::Model;
     use idenso::representations::Bispinor;
     use idenso::shorthands::UndoShorthands;
-    use idenso::tensor::composition::TensorCompositionError;
     use spenso::structure::abstract_index::AbstractIndex;
     use spenso::structure::dimension::Dimension;
     use spenso::structure::representation::RepName;
@@ -2281,21 +2310,21 @@ mod tests {
                 .unwrap()
                 .permuted(&[1, 0])
                 .unwrap();
+        // The squared pair is recorded, so a third, free use of its name is
+        // renamed apart instead of written beside it.
         let probe = SymbolicTensor::infer(indexed(k, 1, &dimension, &contracted)).unwrap();
-        assert!(matches!(
-            source.multiply(&probe),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        let product = source.try_mul(&probe).unwrap();
+        assert_eq!(product.rank(), source.rank() + 1);
+        assert!(SymbolicTensor::infer(product.expression().clone()).is_ok());
         let reduced = TensorReducer::new(dimension)
             .with_integrated_head(k)
             .reduce(&source)
             .unwrap();
         assert_eq!(reduced.terms().len(), 1);
+        // The reduced source keeps its pair, which a zero rewrite would retire.
         assert!(
             reduced
                 .source
-                .with_checked_expression(Atom::Zero)
-                .unwrap()
                 .explicit_indices()
                 .unwrap()
                 .any(|index| index == hidden)
@@ -2309,16 +2338,15 @@ mod tests {
             for term in reduced.terms() {
                 let weighted = term.expression().unwrap();
                 assert_eq!(weighted.structure(), source.structure());
+                // Compact dot output erases the contracted dummy index.
                 assert!(
-                    weighted
+                    !weighted
                         .explicit_indices()
                         .unwrap()
                         .any(|index| index == hidden)
                 );
                 sum = sum.try_add(&weighted).unwrap();
             }
-            // Checked addition binds each term's internal pair. Restoring the
-            // declaration must retain that scoped history, including for zero.
             assert!(!sum.explicit_indices().unwrap().any(|index| index == hidden));
             for result in [
                 reduced.expression().unwrap(),
@@ -2330,7 +2358,7 @@ mod tests {
                     result.explicit_indices().unwrap().collect::<Vec<_>>(),
                     sum.explicit_indices().unwrap().collect::<Vec<_>>()
                 );
-                assert!(result.multiply(&probe).is_ok());
+                assert!(result.try_mul(&probe).is_ok());
                 assert_eq!(result.structure(), source.structure());
             }
         }
@@ -2674,13 +2702,13 @@ mod tests {
             // a native vector or block being projected.
             (
                 infer(indexed(k, 0, &dimension, &mu))
-                    .multiply(&encoded_spectator)
+                    .try_mul(&encoded_spectator)
                     .unwrap(),
                 &longitudinal * encoded_spectator.expression(),
             ),
             (
                 infer(indexed(k, 0, &dimension, &mu) * &fixed)
-                    .multiply(&encoded_spectator)
+                    .try_mul(&encoded_spectator)
                     .unwrap(),
                 &longitudinal * fixed * encoded_spectator.expression(),
             ),
@@ -2695,7 +2723,7 @@ mod tests {
         let native_spectator = SymbolicTensor::infer(dot(&q0, &q0)).unwrap();
         let encoded_vector = NumeratorInterface::admit(indexed(k, 0, &dimension, &mu), None)
             .unwrap()
-            .multiply(&native_spectator)
+            .try_mul(&native_spectator)
             .unwrap();
         let encoded_expected = dot(&encoded_k0, &encoded_k1) / dot(&encoded_k1, &encoded_k1)
             * NumeratorInterface::admit(indexed(k, 1, &dimension, &mu), None)
@@ -2751,7 +2779,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let rank_four = native_pair.multiply(&encoded_spectator).unwrap();
+        let rank_four = native_pair.try_mul(&encoded_spectator).unwrap();
         assert_eq!(rank_four.rank(), 4);
         let reduced_four = selected
             .reduce(&rank_four)
@@ -2797,13 +2825,13 @@ mod tests {
             NumeratorInterface::admit(indexed(k, 1, &dimension, &mu), None).unwrap();
         for (source, expected) in [
             (
-                native_k0_mu.multiply(&encoded_k1_mu).unwrap(),
+                native_k0_mu.try_mul(&encoded_k1_mu).unwrap(),
                 dot(&k0, &k1) / dot(&k1, &k1)
                     * native_k1_mu.expression()
                     * encoded_k1_mu.expression(),
             ),
             (
-                encoded_k0_mu.multiply(&native_k1_mu).unwrap(),
+                encoded_k0_mu.try_mul(&native_k1_mu).unwrap(),
                 dot(&encoded_k0, &encoded_k1) / dot(&encoded_k1, &encoded_k1)
                     * encoded_k1_mu.expression()
                     * native_k1_mu.expression(),
@@ -2838,7 +2866,7 @@ mod tests {
         let with_opaque =
             SymbolicTensor::infer(indexed(k, 0, &dimension, &mu) * indexed(k, 0, &dimension, &mu))
                 .unwrap()
-                .multiply(&opaque)
+                .try_mul(&opaque)
                 .unwrap();
         let reduced_opaque = selected
             .reduce(&with_opaque)
@@ -2855,12 +2883,12 @@ mod tests {
         );
         assert!(reduced_opaque.expression().contains(&encoded_mu));
 
-        let mixed_integrated = native_k0_mu.multiply(&encoded_k0_mu).unwrap();
+        let mixed_integrated = native_k0_mu.try_mul(&encoded_k0_mu).unwrap();
         assert_eq!(mixed_integrated.rank(), 2);
         let mixed_block =
             SymbolicTensor::infer(indexed(k, 0, &dimension, &mu) + indexed(q, 0, &dimension, &mu))
                 .unwrap()
-                .multiply(&encoded_k0_mu)
+                .try_mul(&encoded_k0_mu)
                 .unwrap();
         for reducer in [&selected, &external] {
             assert!(matches!(
@@ -3070,7 +3098,7 @@ mod tests {
                     &diagram
                         .numerator()
                         .unwrap()
-                        .multiply(diagram.projector())
+                        .try_mul(diagram.projector())
                         .unwrap(),
                 ),
             )
@@ -3082,7 +3110,7 @@ mod tests {
         let product = diagram
             .numerator()
             .unwrap()
-            .multiply(diagram.projector())
+            .try_mul(diagram.projector())
             .unwrap();
         let expanded = product
             .with_checked_expression(Atom::num(3) + Atom::num(2) * product.expression())
@@ -3182,21 +3210,26 @@ mod tests {
         assert_eq!(diagram.projector().expression(), &projector);
         graph.validate().unwrap();
         let term = reduction.terms()[0].expression().unwrap();
-        assert!(
+        assert!(graph.numerator().unwrap().same_value(&term));
+        assert_eq!(
             graph
                 .numerator()
                 .unwrap()
-                .same_collision_history(&term)
+                .explicit_indices()
                 .unwrap()
+                .collect::<Vec<_>>(),
+            term.explicit_indices().unwrap().collect::<Vec<_>>()
         );
-        assert!(matches!(
-            graph.to_json(),
-            Err(DiagramError::LossyTensorSourceHistory)
-        ));
-        assert!(matches!(
-            graph.to_dot(),
-            Err(DiagramError::LossyTensorSourceHistory)
-        ));
+        // Compact dot reduction carries no dead collision history and exports cleanly.
+        let from_json =
+            FeynmanDiagram::from_json(graph.model_arc(), &graph.to_json().unwrap()).unwrap();
+        let from_dot =
+            FeynmanDiagram::from_dot(graph.model_arc(), &graph.to_dot().unwrap()).unwrap();
+        for restored in [from_json, from_dot] {
+            assert_eq!(restored.numerator().unwrap().expression(), &expected);
+            assert_eq!(restored.numerator_prefactor().expression(), &prefactor);
+            assert_eq!(restored.projector().expression(), &Atom::one());
+        }
 
         // A separately authored scalar contribution has a fresh index scope.
         let authored = graph

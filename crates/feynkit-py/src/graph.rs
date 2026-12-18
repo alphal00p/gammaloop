@@ -2684,7 +2684,7 @@ impl PyFeynmanDiagram {
                 |edge| edge.is_dummy,
             )
             .map_err(error::diagram)?;
-        SymbolicTensor::multiply_many(&fragments)
+        SymbolicTensor::try_mul_many(&fragments)
             .map_err(|err| error::diagram(DiagramError::from(err)))
     }
 
@@ -3842,7 +3842,7 @@ impl PyFeynmanDiagram {
                     .claim_private_indices(symbols::projector_scope())
                     .map_err(|error| crate::error::DiagramError::new_err(error.to_string()))?;
                 self.local_numerator(None)?
-                    .multiply(&projector)
+                    .try_mul(&projector)
                     .map_err(|error| crate::error::DiagramError::new_err(error.to_string()))?
             }
         };

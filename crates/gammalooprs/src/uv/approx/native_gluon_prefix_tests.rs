@@ -311,10 +311,7 @@ impl QcdMassReference {
                     .state
                     .expr;
                 ensure!(
-                    child_raw
-                        .multiply(cograph.clone())?
-                        .try_sub(&full)?
-                        .is_zero(),
+                    child_raw.try_mul(&cograph)?.try_sub(&full)?.is_zero(),
                     "native source/cograph factor ownership"
                 );
                 let quotient = graph.lmb_with_loop_edges(
@@ -390,8 +387,8 @@ impl QcdMassReference {
                 let projector = projector.try_into_indexed()?;
                 let closed = actual_child
                     .clone()
-                    .multiply(cograph)?
-                    .multiply(projector)?;
+                    .try_mul(&cograph)?
+                    .try_mul(&projector)?;
                 let closed_expression = model
                     .expand_couplings(closed.expression())
                     .replace(mass_top.to_pattern())
@@ -838,7 +835,7 @@ impl QcdMassReference {
             let scalar_trace = |projector: &Atom| -> Result<Atom> {
                 let projector =
                     SymbolicTensor::infer_indexed(cooking.try_cook(projector.as_view())?)?;
-                let closed = aligned.clone().multiply(projector)?;
+                let closed = aligned.try_mul(&projector)?;
                 ensure!(closed.structure().canonical().is_scalar());
                 let contracted = closed
                     .simplify_algebra(&AlgebraSettings {

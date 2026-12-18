@@ -734,7 +734,7 @@ impl<'a> Direct3dApproximation<'a> {
             .numerator(&remaining, contracted)?
             .state
             .expr
-            .multiply(self.graph.global_numerator()?)?;
+            .try_mul(&self.graph.global_numerator()?)?;
         // Capacity analysis borrows the complete typed product at the existing
         // CFF Atom boundary; stored numerator families remain typed.
         let analysis = coefficient
@@ -744,8 +744,8 @@ impl<'a> Direct3dApproximation<'a> {
                 Ok(entry
                     .rhs
                     .clone()
-                    .multiply(cograph_numerator.clone())?
-                    .multiply(finite_coefficient.clone())?
+                    .try_mul(&cograph_numerator)?
+                    .try_mul(finite_coefficient)?
                     .expression()
                     .clone())
             })
@@ -1196,7 +1196,7 @@ impl<'a> Direct3dApproximation<'a> {
                 .numerator(&remaining, integrated_node.subgraph())?
                 .state
                 .expr;
-            let analysis = expr.clone().multiply(outside)?;
+            let analysis = expr.try_mul(&outside)?;
             let source =
                 self.source_in_frame(integrated_node.subgraph(), &[analysis.expression().clone()])?;
             let active = source.multiply_key_mapped(
@@ -1510,7 +1510,7 @@ impl<'a> Direct3dApproximation<'a> {
                     }
                 }
                 let coefficient = coefficient.with_produced_expression(expression)?;
-                Ok(product.multiply(coefficient)?)
+                Ok(product.try_mul(&coefficient)?)
             },
         )?;
         let (active, frozen_integrands) =

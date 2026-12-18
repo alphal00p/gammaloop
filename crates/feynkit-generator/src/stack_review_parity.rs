@@ -678,7 +678,7 @@ fn cross_section_initial_colours_are_closed() {
     let closed = diagram
         .numerator()
         .unwrap()
-        .multiply(diagram.projector())
+        .try_mul(diagram.projector())
         .unwrap();
     eprintln!(
         "XS projector {}\nXS numerator x projector rank {}",
@@ -695,7 +695,7 @@ fn cross_section_initial_colours_are_closed() {
     let open = amplitude.diagrams()[0]
         .numerator()
         .unwrap()
-        .multiply(amplitude.diagrams()[0].projector())
+        .try_mul(amplitude.diagrams()[0].projector())
         .unwrap();
     eprintln!("amplitude numerator x projector rank {}", open.rank());
     assert_eq!(open.rank(), 3, "amplitude colour ports stay open");

@@ -1,7 +1,6 @@
 use spenso::structure::partial::{PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, RepName};
 use spenso::structure::slot::{DualSlotTo, IsAbstractSlot, SlotMatcher};
-use std::sync::Arc;
 use symbolica::atom::{Atom, AtomCore, AtomView};
 
 use super::SymbolicTensor;
@@ -297,12 +296,12 @@ impl SymbolicTensor<PartialStructure> {
                 })?,
             };
             // This regional result returns only its payload to the enclosing
-            // carrier, so retain the enclosing conservative history intact.
-            self.explicit_index_occurrences()?;
+            // carrier, which keeps its own admission.
+            self.proofs.require_admitted()?;
             let domain = self
                 .proofs
                 .region_with_interface(value, interface)
-                .expect("admitted source retains construction history");
+                .expect("the admitted source opens its regions");
             domain.observe_replacement(self);
             let nested = domain.contract_prerequisite_scopes(settings, selected, allowed_vector)?;
             result.status = result.status.max(nested.status);
@@ -416,17 +415,8 @@ impl SymbolicTensor<PartialStructure> {
         ) else {
             return Ok(result);
         };
-        self.explicit_index_occurrences()?;
-        let mut domain = Self::from_validated_parts(
-            expression,
-            interface,
-            Arc::clone(
-                self.proofs
-                    .occurrences
-                    .get()
-                    .expect("published index history"),
-            ),
-        );
+        self.proofs.require_admitted()?;
+        let mut domain = Self::from_validated_parts(expression, interface);
         domain.proofs.inherit_interfaces([&self.proofs]);
         domain.observe_replacement(self);
         let contracted = domain.contract_parts(ContractSettings {
@@ -1179,7 +1169,7 @@ pub mod test {
                 .unwrap();
         let value = SymbolicTensor::infer(spectator.clone())
             .unwrap()
-            .multiply(&body)
+            .try_mul(&body)
             .unwrap();
         let metric_only = value
             .contract(ContractSettings::default().without_rank_one_tensors())
@@ -1297,7 +1287,7 @@ pub mod test {
         )
         .unwrap();
         let metric = SymbolicTensor::infer(g!(&a, &b)).unwrap();
-        let value = metric.multiply(&weight).unwrap();
+        let value = metric.try_mul(&weight).unwrap();
         assert!(!value.contraction_complete());
         let contracted = value.contract(Default::default()).unwrap();
         assert!(contracted.contraction_complete());
@@ -1627,6 +1617,7 @@ mod policy_tests {
     use spenso::structure::representation::{Minkowski, RepName};
     use spenso::structure::slot::IsAbstractSlot;
     use spenso::{g, mink};
+    use std::sync::Arc;
     use symbolica::atom::{AtomCore, FunctionBuilder};
     use symbolica::function;
 

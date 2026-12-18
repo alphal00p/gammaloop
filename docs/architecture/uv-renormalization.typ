@@ -89,8 +89,7 @@ Restoration reattaches the Minkowski representation to numeric backend labels an
 
 Before reinsertion, completed internal momentum pairs are contracted and written
 as scalar products. Each integration then claims deferred ownership of its
-remaining private contractions, including those kept only in the index history
-of a cancelled term or of a zero result whose every sector cancels, under its
+remaining live private contractions under its
 own forest node, and graph-numerator factors claim theirs under their producers.
 Non-colliding private contractions stay unscoped across counterterm sums, while
 factorized counterterm and cograph products wrap colliding private slot keys in

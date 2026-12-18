@@ -626,8 +626,8 @@ impl DomainObservations {
     }
 
     /// Verify producer claims independently without using the scan to construct
-    /// output metadata. A zero has no visible ports; its nominal interface and
-    /// conservative construction history remain owned by the tensor.
+    /// output metadata. A zero has no visible ports; its nominal interface
+    /// remains owned by the tensor.
     #[cfg(debug_assertions)]
     pub(crate) fn assert_terminal_result(
         &self,
@@ -2021,7 +2021,6 @@ mod tests {
         let cached = SymbolicTensor::from_validated_parts(
             combined.expression.clone(),
             combined.structure.clone(),
-            Arc::clone(combined.proofs.occurrences.get().unwrap()),
         );
         cached
             .work

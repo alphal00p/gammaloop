@@ -608,6 +608,7 @@ class ProducerTests(unittest.TestCase):
                 "gl16-evaluator-aliases",
                 "gl1-evaluator-guards",
                 "gl1-thermal",
+                "gamma-star-ddbar-top-bubble",
                 "paper-massless-soft-cff4d-arb",
                 "gl04-q1-squared-ltd-vs-cff-4d",
             },
@@ -726,8 +727,45 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(fixture.methods, ["SingleParametric", "SummedFunctionMap"])
         self.assertEqual(fixture.config["reference_method"], "SingleParametric")
 
+    def test_tensor_reduction_probe_keeps_nested_integrated_uv(self):
+        fixture = producer.Fixture.from_suite(
+            self.suite, "gamma-star-ddbar-top-bubble", self.repository
+        )
+        card = producer.tomllib.loads(fixture.card)
+        generation = card["cli_settings"]["global"]["generation"]
+        # Without integrated counterterms most of the tensor reduction disappears.
+        self.assertIs(generation["uv"]["subtract_uv"], True)
+        self.assertIs(generation["uv"]["generate_integrated"], True)
+        # Compilation or extra evaluators would dilute the symbolic work.
+        for flag in (
+            "compile",
+            "store_atom",
+            "summed",
+            "summed_function_map",
+            "iterative_orientation_optimization",
+        ):
+            self.assertIs(generation["evaluator"][flag], False)
+        graph = "benchmarks/performance/gamma-star-ddbar-top-bubble.dot"
+        self.assertEqual(fixture.corpus["inputs"], [graph])
+        self.assertTrue(
+            any(
+                shlex.split(command)[:3] == ["import", "graphs", graph]
+                for command in card["commands"]
+            )
+        )
+        self.assertEqual(
+            fixture.metrics,
+            [
+                "generation_seconds",
+                "warm_runtime_seconds_per_sample.SingleParametric",
+                "generation_peak_ram_bytes",
+            ],
+        )
+        self.assertEqual(fixture.corpus["continuous_dimension"], 6)
+        self.assertEqual(len(fixture.corpus["points"]), 2)
+
     @unittest.skipUnless(shutil.which("hyperfine"), "requires pinned Hyperfine")
-    def test_all_sixteen_cases_run_through_real_hyperfine_and_seal(self):
+    def test_all_seventeen_cases_run_through_real_hyperfine_and_seal(self):
         from gammabench.snapshot import load, verify
 
         self.hyperfine_read.stop()
@@ -808,7 +846,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 16)
+        self.assertEqual(len(main_cases), 17)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -846,7 +884,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 17)
+        self.assertEqual(len(names), 18)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -1771,7 +1809,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 17), ("slow", 1), ("all", 18)):
+        for lane, count in (("fast", 18), ("slow", 1), ("all", 19)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",

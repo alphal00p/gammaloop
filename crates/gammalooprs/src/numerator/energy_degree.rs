@@ -2119,8 +2119,8 @@ impl Graph {
             .scoped_product()
             .expect("validated global prefactor must have compatible tensor ports");
         let numerator = numerator
-            .multiply(prefactor)
-            .and_then(|value| value.multiply(overall_factor))
+            .try_mul(&prefactor)
+            .and_then(|value| value.try_mul(&overall_factor))
             .expect("the complete numerator must have compatible tensor ports");
         super::AppliedFeynmanRule::from_tensor(numerator)
             .get_single_atom()

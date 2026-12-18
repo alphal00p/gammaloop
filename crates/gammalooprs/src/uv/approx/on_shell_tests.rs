@@ -1467,7 +1467,7 @@ fn actual_native_charge_mates_have_the_same_os_component_conventions() -> Result
                 .num
                 .value
                 .clone()
-                .multiply(graph[EdgeIndex(incoming_edge)].num.value.clone())?;
+                .try_mul(&graph[EdgeIndex(incoming_edge)].num.value.clone())?;
             let adjacent_numerator = adjacent_numerator.with_checked_expression(
                 adjacent_numerator
                     .expression()
@@ -1537,8 +1537,7 @@ fn actual_native_charge_mates_have_the_same_os_component_conventions() -> Result
                 &format!("{name}: native open spin/color field insertion numerator"),
                 &graph,
                 &current,
-                &(NumeratorInterface::export(&adjacent_numerator.clone().multiply(field_tensor)?)
-                    .0
+                &(NumeratorInterface::export(&adjacent_numerator.try_mul(&field_tensor)?).0
                     - &expected_pinched),
                 SpinReduction::SymbolicFirst,
             )?;
@@ -1557,7 +1556,7 @@ fn actual_native_charge_mates_have_the_same_os_component_conventions() -> Result
                 &format!("{name}: actual finite insertion has the native pinched phase"),
                 &graph,
                 &current,
-                &(NumeratorInterface::export(&adjacent_numerator.multiply(finite.clone())?).0
+                &(NumeratorInterface::export(&adjacent_numerator.try_mul(&finite)?).0
                     - pinched_finite_coefficient * &physical_polynomial * &pinched_numerator),
                 SpinReduction::SymbolicFirst,
             )?;
@@ -1578,8 +1577,8 @@ fn actual_native_charge_mates_have_the_same_os_component_conventions() -> Result
                 .numerator(&remaining.subtract(&adjacent), current.subgraph())?
                 .state
                 .expr
-                .multiply(graph.global_prefactor.scoped_num()?)?
-                .multiply(overall_factor)?;
+                .try_mul(&graph.global_prefactor.scoped_num()?)?
+                .try_mul(&overall_factor)?;
             let pinched_prefix = current
                 .subgraph()
                 .union(&graph.get_edge_subgraph(EdgeIndex(incoming_edge)));
@@ -1602,9 +1601,9 @@ fn actual_native_charge_mates_have_the_same_os_component_conventions() -> Result
                     // reconstruction, including their raised-pole samples.
                     spectator
                         .clone()
-                        .multiply(graph[outgoing_edge].num.value.clone())?
-                        .multiply(finite)?
-                        .multiply(graph[EdgeIndex(incoming_edge)].num.value.clone())?,
+                        .try_mul(&graph[outgoing_edge].num.value)?
+                        .try_mul(&finite)?
+                        .try_mul(&graph[EdgeIndex(incoming_edge)].num.value.clone())?,
                     remaining,
                     current.subgraph().clone(),
                     3,
@@ -1612,7 +1611,7 @@ fn actual_native_charge_mates_have_the_same_os_component_conventions() -> Result
                 ),
                 (
                     "pinched",
-                    spectator.multiply(pinched_source)?,
+                    spectator.try_mul(&pinched_source)?,
                     pinched_owners,
                     pinched_prefix,
                     2,

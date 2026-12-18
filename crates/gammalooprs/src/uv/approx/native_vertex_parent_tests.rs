@@ -1304,7 +1304,7 @@ impl QcdMassReference {
         let phi = |tensor: &SymbolicTensor<IndexedStructure>,
                    lmb: &LoopMomentumBasis|
          -> Result<SymbolicTensor<IndexedStructure>> {
-            let projected = projector.clone().multiply(at_point(tensor, lmb)?)?;
+            let projected = projector.try_mul(&at_point(tensor, lmb)?)?;
             eyre::ensure!(
                 projected.structure().canonical().is_scalar(),
                 "D09 finalized mass probe leaves ports: projector={:?}; operand={:?}; product={:?}",
@@ -1455,7 +1455,7 @@ impl QcdMassReference {
             let (index, output) = outputs[0];
             eyre::ensure!(matched.insert(index), "D09 output domain was reused");
             let source = FourDSector {
-                atom: finalize(input.atom.clone().multiply(co_graph.clone())?)?,
+                atom: finalize(input.atom.try_mul(&co_graph)?)?,
                 ..input.clone()
             };
             let source = emit(&source)?;
@@ -2064,13 +2064,12 @@ impl QcdMassReference {
                             color: Some(ColorSimplifySettings::default()),
                             ..Default::default()
                         })?
-                        .multiply(source_graph.global_numerator()?)?;
+                        .try_mul(&source_graph.global_numerator()?)?;
                     eyre::ensure!(
                         !outside.is_scalar(),
                         "the actual D09 finite child has a tensor cograph"
                     );
-                    let complete_source =
-                        physical_child_finite.clone().multiply(outside.clone())?;
+                    let complete_source = physical_child_finite.try_mul(&outside)?;
                     // Compare the actual raw-grown input before any CFF map or
                     // Phi. The F/G witness below only certifies transport of
                     // complete_source and cannot supply this separate join.
@@ -2087,7 +2086,7 @@ impl QcdMassReference {
                         .color_simplify()?
                         .state
                         .expr
-                        .multiply(global.clone())?;
+                        .try_mul(&global)?;
                     Self::certify_parent_tensor_zero(
                         "D09 raw and source cographs have the same complete physical-four numerator and one global",
                         &normalize(&raw_outside)?.try_sub(&normalize(&outside)?)?,
@@ -2117,7 +2116,7 @@ impl QcdMassReference {
                         "D09 source loop and production-tree denominators must partition the raw cograph once"
                     );
                     let raw_source = FourDSector {
-                        atom: finalize(finite[0].atom.clone().multiply(co_graph.clone())?)?,
+                        atom: finalize(finite[0].atom.try_mul(&co_graph)?)?,
                         ..finite[0].clone()
                     };
                     let raw_terms = raw_source.physical_terms()?;
@@ -2135,7 +2134,7 @@ impl QcdMassReference {
                             )
                         }));
                     eyre::ensure!(literal_denominator == shared_denominator);
-                    let raw_emitted = emit(&raw_source)?.multiply(global)?;
+                    let raw_emitted = emit(&raw_source)?.try_mul(&global)?;
                     // Cancel only this independently matched literal product;
                     // no denominator is cleared across a Phi or forest sum.
                     let raw_numerator = raw_emitted.with_checked_expression(
@@ -2284,7 +2283,7 @@ impl QcdMassReference {
                                             &body.try_sub(&expected)?,
                                         )?;
                                     }
-                                    let complete_body = child_body.multiply(outside_body)?;
+                                    let complete_body = child_body.try_mul(&outside_body)?;
                                     eyre::ensure!(
                                         complete_body.structure().canonical().external_structure()
                                             == complete_source
@@ -2497,7 +2496,7 @@ impl QcdMassReference {
                 }
                 let probe = Self::explicit_momenta(&normalize(&mass_control)?)?;
                 let probe = probe.with_checked_expression(emitted_point(probe.expression())?)?;
-                let probe_projection = projector.clone().multiply(probe.clone())?;
+                let probe_projection = projector.try_mul(&probe)?;
                 Self::certify_parent_tensor_zero(
                     "D09 emitted Phi native mass identity keeps the independent unit calibration",
                     &probe_projection.try_sub(&projected_mass_control)?,
@@ -2683,7 +2682,7 @@ impl QcdMassReference {
                                 .next()
                                 .ok_or_else(|| eyre!("D09 Phi has no native matrix"))?;
                             for body in bodies {
-                                complete = complete.multiply(body)?;
+                                complete = complete.try_mul(&body)?;
                             }
                             eyre::ensure!(
                                 complete.structure().canonical().external_structure()
@@ -2698,7 +2697,7 @@ impl QcdMassReference {
                             let complete = Self::explicit_momenta(&normalize(&complete)?)?;
                             let complete = complete
                                 .with_checked_expression(emitted_point(complete.expression())?)?;
-                            let projected_raw = projector.clone().multiply(complete.clone())?;
+                            let projected_raw = projector.try_mul(&complete)?;
                             eyre::ensure!(
                                 projected_raw.structure().canonical().is_scalar(),
                                 "D09 {label} whole-monomial Phi left tensor ports: projector={:?}; operand={:?}; result={:?}",
@@ -2723,8 +2722,7 @@ impl QcdMassReference {
                             )?)?;
                             eyre::ensure!(!scalar.contains_symbol(family));
                             if controls == 0 {
-                                let wrong =
-                                    projector.clone().multiply(complete.try_add(&probe)?)?;
+                                let wrong = projector.try_mul(&complete.try_add(&probe)?)?;
                                 Self::certify_parent_tensor_zero(
                                     "D09 emitted whole-matrix mass shift leaves the independently calibrated unit",
                                     &wrong.try_sub(&projected_raw)?.try_sub(&probe_projection)?,
@@ -3767,7 +3765,7 @@ impl QcdMassReference {
         };
         let projector = at_point(&projector, 1)?;
         let phi = |tensor: &SymbolicTensor<IndexedStructure>| -> Result<SymbolicTensor<IndexedStructure>> {
-            Ok(projector.clone().multiply(at_point(tensor, 1)?)?)
+            Ok(projector.try_mul(&at_point(tensor, 1)?)?)
         };
         let [positive, negative] =
             graph.on_shell_branches(&graph.model, &source, parent.subgraph(), &lmb, &velocity)?;
@@ -4043,7 +4041,7 @@ impl QcdMassReference {
                 );
                 let normalized_block_source =
                     cooking.uncook(normalized_block.expression().as_view());
-                let projected_native = normalized_block.multiply(renamed_native)?;
+                let projected_native = normalized_block.try_mul(&renamed_native)?;
                 let projected_native = projected_native
                     .with_checked_expression(Atom::num(sign) * projected_native.expression())?;
                 let template_native = evaluated_native.try_add(&projected_native)?;
@@ -4440,7 +4438,7 @@ impl QcdMassReference {
                 }
             }
             assert_eq!(child_lorentz_ports, 1);
-            let attached = prefix.atom().clone().multiply(cograph_numerator)?;
+            let attached = prefix.atom().try_mul(&cograph_numerator)?;
             let attached =
                 attached.with_checked_expression(attached.expression() / &cograph_denominator)?;
             for slot in attached.structure().logical_slots() {
@@ -4780,7 +4778,7 @@ impl QcdMassReference {
             // replace any active-D momentum, denominator or vacuum numerator.
             for (row, dual) in closing_duals.iter().enumerate() {
                 for (column, basis) in open_basis.iter().enumerate() {
-                    let trace = dual.clone().multiply(basis.clone())?;
+                    let trace = dual.try_mul(basis)?;
                     ensure!(
                         trace.is_scalar(),
                         "D09 calibrated dual left native ports open"
@@ -5039,7 +5037,7 @@ impl QcdMassReference {
                         .external_structure()
             );
             let absorbed_source =
-                finalize(signed_child_u.multiply(grow_factor(ctx, parent, given)?)?)?;
+                finalize(signed_child_u.try_mul(&grow_factor(ctx, parent, given)?)?)?;
             let absorbed = t_raw(&absorbed_source, ctx, parent, given, &lmb)?;
             let [positive, negative] = graph.on_shell_branches(
                 ctx.model,
@@ -5186,8 +5184,7 @@ impl QcdMassReference {
                 source.structure().canonical().external_structure()
                     == actual_open.structure().canonical().external_structure()
             );
-            let source_trace =
-                integrated::simplify(&frame.closing_duals[0].clone().multiply(source)?)?;
+            let source_trace = integrated::simplify(&frame.closing_duals[0].try_mul(&source)?)?;
             let source_trace = source_trace
                 .with_checked_expression(graph.model.expand_couplings(source_trace.expression()))?;
             let expected_phase =
@@ -5585,7 +5582,7 @@ impl QcdMassReference {
             for (integral, coefficient) in classes {
                 let mut reconstruction = coefficient.with_checked_expression(Atom::Zero)?;
                 for (dual, basis) in frame.closing_duals.iter().zip(&frame.open_basis) {
-                    let trace = integrated::simplify(&dual.clone().multiply(coefficient.clone())?)?;
+                    let trace = integrated::simplify(&dual.try_mul(&coefficient)?)?;
                     eyre::ensure!(trace.is_scalar());
                     reconstruction =
                         reconstruction
@@ -5629,7 +5626,7 @@ impl QcdMassReference {
                         term.numerator.clone()
                     };
                     let numerator = prepare_numerator(&numerator, physical_four)?;
-                    let closed = integrated::simplify(&dual.clone().multiply(numerator)?)?;
+                    let closed = integrated::simplify(&dual.try_mul(&numerator)?)?;
                     eyre::ensure!(closed.is_scalar());
                     let closed = if physical_four {
                         // Only this declared finite numerator enters the existing
@@ -5818,9 +5815,7 @@ impl QcdMassReference {
             .state
             .expr;
         let full_global_factor = projection_graph.global_numerator()?;
-        let cograph = reduced_numerator
-            .clone()
-            .multiply(full_global_factor.clone())?;
+        let cograph = reduced_numerator.clone().try_mul(&full_global_factor)?;
         let cooking = CookSettings::indices()
             .with_mode(CookMode::ReversibleEncoding)
             .with_representation_payloads(true, true);
@@ -6083,7 +6078,7 @@ impl QcdMassReference {
                 .with_representation_payloads(true, true);
             let mut dual_rows = [Atom::Zero, Atom::Zero];
             for (index, dual) in frame.closing_duals.iter().enumerate() {
-                let trace = dual.clone().multiply(delta.clone())?;
+                let trace = dual.try_mul(&delta)?;
                 eyre::ensure!(trace.is_scalar());
                 dual_rows[index] = on_shell_tests::scalar_component(
                     &cooking.uncook(trace.expression().as_view()),

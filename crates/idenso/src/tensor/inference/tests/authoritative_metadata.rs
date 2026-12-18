@@ -304,7 +304,7 @@ fn renamed_generic_leaves_survive_collection_and_network_execution_without_infer
     assert!(!rows.is_empty());
     let mut reconstructed = Atom::Zero;
     for (tensor, coefficient) in rows {
-        let value = tensor.multiply(&coefficient).unwrap();
+        let value = tensor.try_mul(&coefficient).unwrap();
         let network = value
             .parse_to_symbolic_net::<AbstractIndex>(&ParseSettings::default())
             .unwrap();
@@ -330,9 +330,9 @@ fn expansion_keeps_coalesced_oriented_tensor_copies() {
     let y = Atom::var(symbol!("authoritative_metadata::expanded_y"));
     let coefficient = SymbolicTensor::infer(&x + &y).unwrap();
     let weighted = vector
-        .multiply(&vector)
+        .try_mul(&vector)
         .unwrap()
-        .multiply(&coefficient)
+        .try_mul(&coefficient)
         .unwrap();
     assert_eq!(weighted.rank(), 2);
     let expected = weighted.expression.expand();
@@ -343,22 +343,32 @@ fn expansion_keeps_coalesced_oriented_tensor_copies() {
     let expanded = weighted.expanded(None, false).unwrap();
     assert_eq!(expanded.expression, expected);
     assert_eq!(expanded.structure, weighted.structure);
-    assert_eq!(
-        expanded.explicit_index_occurrences().unwrap().count(slot),
-        2
-    );
-    assert!(matches!(
-        expanded.multiply(&vector),
-        Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-    ));
     assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
+    // The first product derives the expansion's outer bindings once from its
+    // retained facts; a repeated one reuses them.
+    let rejects = || {
+        matches!(
+            expanded.try_mul(&vector),
+            Err(TensorInferenceError::Composition(
+                TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. }
+            ))
+        )
+    };
+    assert!(rejects());
+    let classified = OCCURRENCE_FUNCTION_VISITS.with(|count| count.get());
+    assert!(rejects());
+    assert_eq!(
+        OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()),
+        classified
+    );
     assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+    assert_eq!(expanded.live_index_counts().unwrap().count(slot), 2);
 }
 
 #[test]
-fn zero_algebra_maps_hidden_pair_before_later_explicit_collisions() {
+fn zero_algebra_retires_hidden_pair_before_dimension_mapping() {
     test_support::test_initialize();
     let index = AbstractIndex::Normal(99471);
     let minkowski = LibraryRep::from(Minkowski {});
@@ -386,55 +396,43 @@ fn zero_algebra_maps_hidden_pair_before_later_explicit_collisions() {
     ))
     .unwrap();
     assert!(source.is_scalar());
-    assert_eq!(
-        source.explicit_index_occurrences().unwrap().count(physical),
-        2
-    );
-    physical_leaf.explicit_index_occurrences().unwrap();
-    extended_leaf.explicit_index_occurrences().unwrap();
+    assert_eq!(source.live_index_counts().unwrap().count(physical), 2);
+    physical_leaf.live_index_counts().unwrap();
+    extended_leaf.live_index_counts().unwrap();
     OCCURRENCE_FUNCTION_VISITS.with(|count| count.set(0));
     SCOPE_VALIDATIONS.with(|count| count.set(0));
     INFERENCE_CALLS.with(|count| count.set(0));
     INFERENCE_VISITS.with(|count| count.set(0));
 
+    // The zero retires the hidden pair, in either dimension, so a later use of
+    // its index is a nominal port.
     let zero = source.with_algebra_result(Atom::Zero).unwrap();
     assert!(zero.is_zero());
     assert!(zero.is_scalar());
+    assert_eq!(zero.live_index_counts().unwrap().count(physical), 0);
+    let reused = zero.try_mul(&physical_leaf).unwrap();
+    assert!(reused.is_zero());
     assert_eq!(
-        zero.explicit_index_occurrences().unwrap().count(physical),
-        2
+        reused.structure.logical_slots(),
+        [physical.rep().slot(PartialIndex::Explicit(index))]
     );
-    assert!(matches!(
-        zero.multiply(&physical_leaf),
-        Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
-            if found == index
-    ));
 
     let mapped = zero.with_lorentz_dimension(Dimension::Concrete(6)).unwrap();
     assert!(mapped.is_zero());
     assert!(mapped.is_scalar());
-    assert_eq!(
-        mapped.explicit_index_occurrences().unwrap().count(extended),
-        2
-    );
-    assert_eq!(
-        mapped.explicit_index_occurrences().unwrap().count(physical),
-        0
-    );
-    assert!(matches!(
-        mapped.multiply(&extended_leaf),
-        Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
-            if found == index
-    ));
-    let distinct_dimension = mapped.multiply(&physical_leaf).unwrap();
-    assert!(distinct_dimension.is_zero());
-    assert_eq!(
-        distinct_dimension.structure.logical_slots(),
-        [physical.rep().slot(PartialIndex::Explicit(index))]
-    );
-    let occurrences = distinct_dimension.explicit_index_occurrences().unwrap();
-    assert_eq!(occurrences.count(extended), 2);
-    assert_eq!(occurrences.count(physical), 1);
+    for slot in [extended, physical] {
+        assert_eq!(mapped.live_index_counts().unwrap().count(slot), 0);
+    }
+    for (leaf, slot) in [(&extended_leaf, extended), (&physical_leaf, physical)] {
+        let ranked = mapped.try_mul(leaf).unwrap();
+        assert!(ranked.is_zero());
+        assert_eq!(
+            ranked.structure.logical_slots(),
+            [slot.rep().slot(PartialIndex::Explicit(index))]
+        );
+        let occurrences = ranked.live_index_counts().unwrap();
+        assert_eq!(occurrences.entries().collect::<Vec<_>>(), [(slot, 1)]);
+    }
     assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
     assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
@@ -457,14 +455,10 @@ fn dual_free_dimension_mapping_preserves_orientation_and_later_collision_history
         partner_slot.to_atom()
     ))
     .unwrap();
-    assert_eq!(
-        source
-            .explicit_index_occurrences()
-            .unwrap()
-            .count(source_slot),
-        1
-    );
-    partner.explicit_index_occurrences().unwrap();
+    assert_eq!(source.live_index_counts().unwrap().count(source_slot), 1);
+    for tensor in [&source, &partner] {
+        tensor.outer_bindings().unwrap();
+    }
     OCCURRENCE_FUNCTION_VISITS.with(|count| count.set(0));
     SCOPE_VALIDATIONS.with(|count| count.set(0));
     INFERENCE_CALLS.with(|count| count.set(0));
@@ -489,7 +483,15 @@ fn dual_free_dimension_mapping_preserves_orientation_and_later_collision_history
         mapped.structure.logical_slots(),
         [dual_four.slot(PartialIndex::Explicit(index))]
     );
-    let occurrences = mapped.explicit_index_occurrences().unwrap();
+    let pair = mapped.try_mul(&partner).unwrap();
+    assert!(pair.is_scalar());
+    assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
+    assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
+    assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
+    assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+
+    // Reading live counts walks the payload, so it follows the budget.
+    let occurrences = mapped.live_index_counts().unwrap();
     assert_eq!(occurrences.count(source_slot), 0);
     assert_eq!(occurrences.count(mapped_slot), 1);
     assert_eq!(occurrences.count(partner_slot), 1);
@@ -497,24 +499,13 @@ fn dual_free_dimension_mapping_preserves_orientation_and_later_collision_history
         occurrences.entries().collect::<Vec<_>>(),
         [(mapped_slot, 1)]
     );
-
-    let pair = mapped.multiply(&partner).unwrap();
-    assert!(pair.is_scalar());
-    assert_eq!(
-        pair.explicit_index_occurrences()
-            .unwrap()
-            .count(mapped_slot),
-        2
+    assert_eq!(pair.live_index_counts().unwrap().count(mapped_slot), 2);
+    // The recorded pair is renamed apart from a third use of the mapped port,
+    // which classifies the pair's payload.
+    test_support::assert_port_kept_beside_renamed_pair(
+        &pair.try_mul(&mapped).unwrap(),
+        mapped_slot,
     );
-    assert!(matches!(
-        pair.multiply(&mapped),
-        Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
-            if found == index
-    ));
-    assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
-    assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
-    assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
-    assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
 }
 
 #[test]
@@ -552,7 +543,7 @@ fn admitted_arithmetic_owns_canonical_named_ports_and_composes_without_observati
     ))
     .unwrap();
     for source in [&a, &b, &scalar, &scalar_zero, &probe] {
-        source.explicit_index_occurrences().unwrap();
+        source.outer_bindings().unwrap();
     }
     OCCURRENCE_FUNCTION_VISITS.with(|count| count.set(0));
     SCOPE_VALIDATIONS.with(|count| count.set(0));
@@ -562,40 +553,61 @@ fn admitted_arithmetic_owns_canonical_named_ports_and_composes_without_observati
     let sum = a.try_add(&b).unwrap();
     let difference = a.try_sub(&b).unwrap();
     let negated = -sum.clone();
-    let weighted = sum.multiply(&scalar).unwrap();
+    let weighted = sum.try_mul(&scalar).unwrap();
     let cancelled = a.try_sub(&a).unwrap();
-    let scaled_zero = sum.multiply(&scalar_zero).unwrap();
+    let scaled_zero = sum.try_mul(&scalar_zero).unwrap();
     assert!(cancelled.is_zero());
     assert!(scaled_zero.is_zero());
-    for result in [sum, difference, negated, weighted, cancelled, scaled_zero] {
+    assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
+    // The normalization callback of `a` may respell a product, so a product
+    // with it derives its outer bindings once, from the retained facts and
+    // without inference. Sums, negation and zeros keep their operands'.
+    weighted.outer_bindings().unwrap();
+    let derived = OCCURRENCE_FUNCTION_VISITS.with(|count| count.get());
+    let results = [sum, difference, negated, weighted, cancelled, scaled_zero];
+    let mut pairs = Vec::new();
+    for result in &results {
         assert_eq!(result.structure.logical_slots(), [ports[1], ports[0]]);
-        let occurrences = result.explicit_index_occurrences().unwrap();
+        // The retained public port must contract once, including for a zero.
+        let contracted = result.try_mul(&probe).unwrap();
+        assert_eq!(contracted.structure.logical_slots(), [ports[1]]);
+        pairs.push(contracted);
+    }
+    assert_eq!(
+        OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()),
+        derived
+    );
+    assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
+    assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
+    assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+    // Reading live counts walks the payload, so it follows the budget. The
+    // contracted pair stays live unless the contraction is itself a zero.
+    for (result, contracted) in results.iter().zip(&pairs) {
+        let occurrences = result.live_index_counts().unwrap();
         assert_eq!(occurrences.entries().count(), 2);
         for slot in slots {
             assert_eq!(occurrences.count(slot), 1);
         }
-
-        // The retained public port must contract once, including for a zero,
-        // and that pair must reject a third use in a later composition.
-        let contracted = result.multiply(&probe).unwrap();
-        assert_eq!(contracted.structure.logical_slots(), [ports[1]]);
         assert_eq!(
-            contracted
-                .explicit_index_occurrences()
-                .unwrap()
-                .count(slots[0]),
-            2
+            contracted.live_index_counts().unwrap().count(slots[0]),
+            if contracted.is_zero() { 0 } else { 2 }
         );
-        assert!(matches!(
-            contracted.multiply(&probe),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
-                if found == indices[0]
-        ));
     }
-    assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
-    assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
-    assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
-    assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+    // A live pair is renamed apart from the third use, which classifies its
+    // payload, while a zero's dead pair leaves that use as a nominal port.
+    for contracted in pairs {
+        if contracted.is_zero() {
+            let ranked = contracted.try_mul(&probe).unwrap();
+            assert!(ranked.is_zero());
+            assert_eq!(ranked.rank(), 2);
+            assert!(ranked.structure.logical_slots().contains(&ports[0]));
+        } else {
+            test_support::assert_port_kept_beside_renamed_pair(
+                &contracted.try_mul(&probe).unwrap(),
+                slots[0],
+            );
+        }
+    }
 }
 
 #[test]
@@ -605,9 +617,11 @@ fn additive_branches_keep_maximum_public_multiplicity_in_both_operand_orders() {
     let slot = LibraryRep::from(Minkowski {})
         .new_rep(4)
         .slot::<AbstractIndex, _>(index);
-    // Explicit declared intake retains the slot-use history; tensor-free inference is opaque.
+    // A bare slot beside a rank-zero tensor is a live reservation; a
+    // tensor-free payload alone would be opaque.
+    let carrier = function!(tensor_symbol!("authoritative_metadata::branch_carrier"));
     let scalar = SymbolicTensor::from_declared_parts(
-        slot.to_atom(),
+        slot.to_atom() * &carrier,
         PartialStructure::from_logical_slots([]),
     )
     .unwrap();
@@ -622,40 +636,56 @@ fn additive_branches_keep_maximum_public_multiplicity_in_both_operand_orders() {
     ))
     .unwrap();
     assert!(scalar.is_scalar());
-    assert_eq!(scalar.explicit_index_occurrences().unwrap().count(slot), 1);
-    assert_eq!(vector.explicit_index_occurrences().unwrap().count(slot), 1);
-    extra.explicit_index_occurrences().unwrap();
+    assert_eq!(scalar.live_index_counts().unwrap().count(slot), 1);
+    assert_eq!(vector.live_index_counts().unwrap().count(slot), 1);
+    for source in [&scalar, &vector, &extra] {
+        source.outer_bindings().unwrap();
+    }
     OCCURRENCE_FUNCTION_VISITS.with(|count| count.set(0));
     SCOPE_VALIDATIONS.with(|count| count.set(0));
     INFERENCE_CALLS.with(|count| count.set(0));
     INFERENCE_VISITS.with(|count| count.set(0));
 
-    let branch = scalar.multiply(&vector).unwrap();
+    let branch = scalar.try_mul(&vector).unwrap();
     let interface = [slot.rep().slot(PartialIndex::Explicit(index))];
     assert_eq!(branch.structure.logical_slots(), interface);
-    assert_eq!(branch.explicit_index_occurrences().unwrap().count(slot), 2);
-    for result in [
+    let results = [
         vector.try_add(&branch).unwrap(),
         branch.try_add(&vector).unwrap(),
         vector.try_sub(&branch).unwrap(),
         branch.try_sub(&vector).unwrap(),
-    ] {
+    ];
+    assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
+    assert_eq!(branch.live_index_counts().unwrap().count(slot), 2);
+    for result in results {
         assert_eq!(result.structure.logical_slots(), interface);
         assert_eq!(
             result
-                .explicit_index_occurrences()
+                .live_index_counts()
                 .unwrap()
                 .entries()
                 .collect::<Vec<_>>(),
             [(slot, 2)]
         );
-        assert!(matches!(
-            result.multiply(&extra),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
-                if found == index
-        ));
+        // The bare reservation retains a use of `i` beyond the port, so the
+        // first product classifies the bindings of `result` once to tell it
+        // from a private binding beside the port; a repeated one reuses them.
+        let rejects = || {
+            matches!(
+                result.try_mul(&extra),
+                Err(TensorInferenceError::Composition(
+                    TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 }
+                )) if found == index
+            )
+        };
+        assert!(rejects());
+        let classified = OCCURRENCE_FUNCTION_VISITS.with(|count| count.get());
+        assert!(rejects());
+        assert_eq!(
+            OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()),
+            classified
+        );
     }
-    assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
     assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
@@ -670,8 +700,13 @@ fn mapping_hidden_base_use_separates_it_from_the_free_dual_port() {
     let base_slot = base_three.slot::<AbstractIndex, _>(index);
     let mapped_base_slot = base_four.slot::<AbstractIndex, _>(index);
     let dual_slot = base_three.dual().slot::<AbstractIndex, _>(index);
+    // A bare slot beside a rank-zero tensor is a live use; a tensor-free
+    // payload alone would be opaque.
+    let carrier = function!(tensor_symbol!(
+        "authoritative_metadata::hidden_base_carrier"
+    ));
     let scalar_base = SymbolicTensor::from_declared_parts(
-        base_slot.to_atom(),
+        base_slot.to_atom() * &carrier,
         PartialStructure::from_logical_slots([]),
     )
     .unwrap();
@@ -682,33 +717,19 @@ fn mapping_hidden_base_use_separates_it_from_the_free_dual_port() {
         base_slot.to_atom()
     ))
     .unwrap();
-    // Declared scalar intake retains the hidden base use; opaque inference does not.
     assert!(scalar_base.is_scalar());
-    assert_eq!(
-        scalar_base
-            .explicit_index_occurrences()
-            .unwrap()
-            .count(base_slot),
-        1
-    );
-    free_dual.explicit_index_occurrences().unwrap();
-    compatible.explicit_index_occurrences().unwrap();
+    assert_eq!(scalar_base.live_index_counts().unwrap().count(base_slot), 1);
+    for tensor in [&scalar_base, &free_dual, &compatible] {
+        tensor.outer_bindings().unwrap();
+    }
     OCCURRENCE_FUNCTION_VISITS.with(|count| count.set(0));
     SCOPE_VALIDATIONS.with(|count| count.set(0));
     INFERENCE_CALLS.with(|count| count.set(0));
     INFERENCE_VISITS.with(|count| count.set(0));
 
-    let source = free_dual.multiply(&scalar_base).unwrap();
+    let source = free_dual.try_mul(&scalar_base).unwrap();
     let interface = [dual_slot.rep().slot(PartialIndex::Explicit(index))];
     assert_eq!(source.structure.logical_slots(), interface);
-    assert_eq!(
-        source
-            .explicit_index_occurrences()
-            .unwrap()
-            .oriented_entries()
-            .collect::<Vec<_>>(),
-        [(dual_slot, 2, 1, 1)]
-    );
     let mapped = source
         .map_representation_dimensions(|representation, dimension| {
             if representation == base_three.rep && dimension == Atom::num(3).as_view() {
@@ -721,27 +742,39 @@ fn mapping_hidden_base_use_separates_it_from_the_free_dual_port() {
     assert_eq!(mapped.structure.logical_slots(), interface);
     assert_eq!(
         mapped.expression(),
-        &(function!(head, dual_slot.to_atom()) * mapped_base_slot.to_atom())
+        &(function!(head, dual_slot.to_atom()) * mapped_base_slot.to_atom() * &carrier)
     );
-    let occurrences = mapped.explicit_index_occurrences().unwrap();
+    assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
+
+    // The old dimension now has only the free dual use, so a new base use
+    // contracts it instead of encountering a spurious third occurrence. The
+    // mapping split the key of `i`, so the first product derives the mapped
+    // bindings once from the retained facts, without inference.
+    let contracted = mapped.try_mul(&compatible).unwrap();
+    assert!(contracted.is_scalar());
+    assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
+    assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
+    assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+
+    // Reading live counts walks the payload, so it follows the budget.
+    assert_eq!(
+        source
+            .live_index_counts()
+            .unwrap()
+            .oriented_entries()
+            .collect::<Vec<_>>(),
+        [(dual_slot, 2, 1, 1)]
+    );
+    let occurrences = mapped.live_index_counts().unwrap();
     assert_eq!(occurrences.count(base_slot), 1);
     assert_eq!(occurrences.count(mapped_base_slot), 1);
     assert_eq!(
         occurrences.oriented_entries().collect::<Vec<_>>(),
         [(dual_slot, 1, 0, 1), (mapped_base_slot, 1, 1, 0)]
     );
-
-    // The old dimension now has only the free dual use, so a new base use
-    // contracts it instead of encountering a spurious third occurrence.
-    let contracted = mapped.multiply(&compatible).unwrap();
-    assert!(contracted.is_scalar());
-    let occurrences = contracted.explicit_index_occurrences().unwrap();
+    let occurrences = contracted.live_index_counts().unwrap();
     assert_eq!(occurrences.count(base_slot), 2);
     assert_eq!(occurrences.count(mapped_base_slot), 1);
-    assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
-    assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
-    assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
-    assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
 
     // Protect the exact external variance, rather than hiding the opposite
     // orientation's use merely because it shares this collision key.
@@ -749,33 +782,23 @@ fn mapping_hidden_base_use_separates_it_from_the_free_dual_port() {
     let scoped_slot = base_three.slot::<AbstractIndex, _>(index.scoped(scope));
     let scoped = source.wrap_indices(scope, true).unwrap();
     assert_eq!(scoped.structure.logical_slots(), interface);
-    assert_eq!(
-        scoped
-            .explicit_index_occurrences()
-            .unwrap()
-            .count(base_slot),
-        1
-    );
-    assert_eq!(
-        scoped
-            .explicit_index_occurrences()
-            .unwrap()
-            .count(scoped_slot),
-        1
-    );
+    assert_eq!(scoped.live_index_counts().unwrap().count(base_slot), 1);
+    assert_eq!(scoped.live_index_counts().unwrap().count(scoped_slot), 1);
     assert_eq!(
         scoped.expression(),
-        &(function!(head, dual_slot.to_atom()) * scoped_slot.to_atom())
+        &(function!(head, dual_slot.to_atom()) * scoped_slot.to_atom() * &carrier)
     );
     let probe = SymbolicTensor::infer(function!(
         tensor_symbol!("authoritative_metadata::scoped_base_probe"),
         scoped_slot.to_atom()
     ))
     .unwrap();
-    let twice = scoped.multiply(&probe).unwrap();
-    assert!(matches!(twice.multiply(&probe),
-        Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
-            if found == index.scoped(scope)
+    let twice = scoped.try_mul(&probe).unwrap();
+    assert!(matches!(
+        twice.try_mul(&probe),
+        Err(TensorInferenceError::Composition(
+            TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 }
+        )) if found == index.scoped(scope)
     ));
 }
 
@@ -876,10 +899,10 @@ fn dummy_scoping_moves_a_pair_closed_inside_a_scalar_power_together() {
     // `bracket(a(ī)·b(i))^n` closes its pair, while `v` carries a free port of that name.
     let power = |index: AbstractIndex, free: Representation<LibraryRep>, exponent: i64| {
         let pair = leaf("a", free.dual().slot(index))
-            .multiply(&leaf("b", free.slot(index)))
+            .try_mul(&leaf("b", free.slot(index)))
             .unwrap();
         assert!(pair.is_scalar());
-        pair.pow(&SymbolicTensor::infer(Atom::num(exponent)).unwrap())
+        pair.try_pow(&SymbolicTensor::infer(Atom::num(exponent)).unwrap())
             .unwrap()
     };
     for free in [rep, rep.dual()] {
@@ -901,8 +924,8 @@ fn dummy_scoping_moves_a_pair_closed_inside_a_scalar_power_together() {
                 ));
                 assert!(closed_scope(scalar));
             }
-            let source = closed.multiply(&v).unwrap();
-            let expected = scoped_closed.multiply(&v).unwrap();
+            let source = closed.try_mul(&v).unwrap();
+            let expected = scoped_closed.try_mul(&v).unwrap();
             assert!(!source.is_scalar());
             assert_eq!(source.rank(), 1);
             assert_eq!(source.structure.logical_slots(), interface);
@@ -928,7 +951,7 @@ fn dummy_scoping_moves_a_pair_closed_inside_a_scalar_power_together() {
         .new_rep(4)
         .slot::<AbstractIndex, _>(AbstractIndex::Normal(99496));
     let tensor_power = leaf("t", mu)
-        .pow(&SymbolicTensor::infer(Atom::num(2)).unwrap())
+        .try_pow(&SymbolicTensor::infer(Atom::num(2)).unwrap())
         .unwrap();
     assert!(matches!(
         tensor_power.expression().as_view(),
@@ -937,7 +960,7 @@ fn dummy_scoping_moves_a_pair_closed_inside_a_scalar_power_together() {
     assert!(!closed_scope(&tensor_power));
     let free = rep.slot::<AbstractIndex, _>(index);
     let v = leaf("v", free);
-    let source = tensor_power.multiply(&v).unwrap();
+    let source = tensor_power.try_mul(&v).unwrap();
     assert!(!source.is_scalar());
     assert_eq!(source.rank(), 1);
     let scoped = source.wrap_indices(scope, true).unwrap();
@@ -962,7 +985,7 @@ fn dummy_scoping_moves_a_pair_closed_inside_a_scalar_power_together() {
 }
 
 #[test]
-fn intake_installs_hidden_history_before_zero_product_finishing() {
+fn zero_product_finishing_retires_installed_history() {
     test_support::test_initialize();
     let slot = LibraryRep::from(Minkowski {})
         .new_rep(4)
@@ -976,47 +999,39 @@ fn intake_installs_hidden_history_before_zero_product_finishing() {
         .finish();
     let value = SymbolicTensor::new(expression, PartialStructure::from_logical_slots([])).unwrap();
     assert!(value.is_zero());
-    assert_eq!(value.explicit_index_occurrences().unwrap().count(slot), 2);
+    // Finishing to zero retires the installed pair: a zero binds nothing.
+    assert_eq!(value.live_index_counts().unwrap().count(slot), 0);
     let probe = SymbolicTensor::infer(function!(
         tensor_symbol!("publication::probe"),
         slot.to_atom()
     ))
     .unwrap();
-    assert!(matches!(
-        value.multiply(&probe),
-        Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-    ));
+    let product = value.try_mul(&probe).unwrap();
+    assert!(product.is_zero());
+    assert_eq!(product.live_index_counts().unwrap().count(slot), 1);
 }
 
 #[test]
-fn publication_borrows_supplied_history_without_observing_the_payload() {
+fn publication_admits_supplied_parts_without_observing_the_payload() {
     test_support::test_initialize();
-    let slot = LibraryRep::from(Minkowski {})
-        .new_rep(4)
-        .slot::<AbstractIndex, _>(AbstractIndex::Normal(99593));
-    let mut history = ExplicitIndexOccurrences::default();
-    history.add(slot, 2);
-    let history = Arc::new(history);
     let value = SymbolicTensor::from_validated_parts(
-        Atom::Zero,
+        Atom::var(symbol!("publication::carrier")),
         PartialStructure::from_logical_slots([]),
-        Arc::clone(&history),
     );
     let scalar = SymbolicTensor::infer(Atom::num(3)).unwrap();
     OCCURRENCE_FUNCTION_VISITS.with(|count| count.set(0));
     SCOPE_VALIDATIONS.with(|count| count.set(0));
     INFERENCE_CALLS.with(|count| count.set(0));
     INFERENCE_VISITS.with(|count| count.set(0));
-    assert_eq!(value.explicit_index_occurrences().unwrap().count(slot), 2);
-    assert!(Arc::ptr_eq(
-        value.proofs.occurrences.get().unwrap(),
-        &history
-    ));
-    let result = SymbolicTensor::multiply_many([&value, &scalar]).unwrap();
-    assert_eq!(result.explicit_index_occurrences().unwrap().count(slot), 2);
+    assert!(value.proofs.is_admitted());
+    assert!(value.live_index_counts().unwrap().is_empty());
+    let result = SymbolicTensor::try_mul_many([&value, &scalar]).unwrap();
+    assert!(result.live_index_counts().unwrap().is_empty());
+    // Unpublished parts are rejected before any algebra.
     let mut unpublished = value;
     unpublished.proofs = TensorProofs::default();
-    assert!(unpublished.explicit_index_occurrences().is_err());
+    assert!(unpublished.live_index_counts().is_err());
+    assert!(unpublished.try_mul(&scalar).is_err());
     assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
     assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
@@ -1038,12 +1053,12 @@ fn checked_constructors_preserve_two_declared_zero_ports_with_the_same_index() {
         assert_eq!(value.structure.logical_slots(), [slot, slot]);
         assert_eq!(
             value
-                .explicit_index_occurrences()
+                .live_index_counts()
                 .unwrap()
                 .count(slot.rep().slot(AbstractIndex::Normal(99597))),
             2
         );
-        let product = SymbolicTensor::multiply_many([&value]).unwrap();
+        let product = SymbolicTensor::try_mul_many([&value]).unwrap();
         assert_eq!(product.rank(), 2);
         assert_eq!(product.structure.logical_slots(), [slot, slot]);
     }
@@ -1105,7 +1120,8 @@ fn expansion_carries_raw_ports_of_freshened_self_loops() {
     ] {
         let mut renamed = false;
         for (case, source) in [
-            // The raised loop is one bracketed contraction, `bracket(T(i,i))^2`.
+            // The raised loop is one bracketed contraction, `bracket(T(i,i))^2`,
+            // which complete expansion writes as two freshened copies.
             (&self_loop + &x).pow(2),
             // The neighbouring pair reuses the loop's closed name.
             (&self_loop + &x) * &pair,
@@ -1119,15 +1135,19 @@ fn expansion_carries_raw_ports_of_freshened_self_loops() {
             for via_poly in [false, true] {
                 let result = typed.expanded(None, via_poly).unwrap();
                 assert_eq!(result.structure, typed.structure, "{source}");
+                let loops = leaves_with_head(&result.expression, trace);
                 if case == 0 {
                     let power = function!(SPENSO_TAG.bracket, &self_loop).pow(2);
                     assert!(
-                        result.expression.contains(power.as_view()),
+                        !result.expression.contains(power.as_view()),
                         "{}",
                         result.expression
                     );
+                    let mut copies = loops.clone();
+                    copies.sort();
+                    copies.dedup();
+                    assert!(copies.len() >= 2, "{}", result.expression);
                 }
-                let loops = leaves_with_head(&result.expression, trace);
                 assert!(!loops.is_empty(), "{source}");
                 for leaf in &loops {
                     renamed |= *leaf != self_loop;
@@ -1350,12 +1370,12 @@ fn expansion_renamed_direct_leaves_keep_regional_interfaces() {
     let pair = SymbolicTensor::infer(pair).unwrap();
     let two = SymbolicTensor::infer(Atom::num(2)).unwrap();
     for typed in [
-        pair.try_add(&x).unwrap().multiply(&spectator).unwrap(),
-        pair.pow(&two)
+        pair.try_add(&x).unwrap().try_mul(&spectator).unwrap(),
+        pair.try_pow(&two)
             .unwrap()
             .try_add(&x)
             .unwrap()
-            .multiply(&spectator)
+            .try_mul(&spectator)
             .unwrap(),
     ] {
         let source = &typed.expression;
@@ -1449,7 +1469,7 @@ fn canonical_relabelling_keeps_the_declared_order_of_symmetric_leaves() {
         .retain_leaf_ports(leaf.as_view(), declared_ports.clone())
         .unwrap();
     let first = tensor
-        .multiply(&SymbolicTensor::infer(function!(p, i.to_atom())).unwrap())
+        .try_mul(&SymbolicTensor::infer(function!(p, i.to_atom())).unwrap())
         .unwrap();
     let second = SymbolicTensor::infer(
         function!(u, j.to_atom(), k.to_atom(), h.to_atom()) * function!(q, h.to_atom()),
@@ -1588,7 +1608,7 @@ fn canonical_relabelling_rejects_ambiguous_declared_symmetric_ports() {
             .unwrap();
         let p = SymbolicTensor::infer(function!(p, &i)).unwrap();
         let q = SymbolicTensor::infer(function!(q, &j)).unwrap();
-        let source = symmetric_tensor.multiply(&p).unwrap().multiply(&q).unwrap();
+        let source = symmetric_tensor.try_mul(&p).unwrap().try_mul(&q).unwrap();
 
         let error = source.canonize().unwrap_err();
         assert!(

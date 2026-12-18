@@ -448,7 +448,7 @@ impl Graph {
             .numerator(&self.full_filter(), &self.empty_subgraph())?
             .state
             .expr
-            .multiply(self.global_prefactor.scoped_product()?)?;
+            .try_mul(&self.global_prefactor.scoped_product()?)?;
         if full_num.is_zero() {
             return Ok(());
         }
@@ -583,7 +583,7 @@ impl Graph {
             .state
             .expr;
         let prefactor = self.global_numerator()?;
-        let full_num = numerator.multiply(prefactor)?;
+        let full_num = numerator.try_mul(&prefactor)?;
         let color_simplified = full_num
             .simplify_algebra(&idenso::tensor::AlgebraSettings {
                 color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),

@@ -388,10 +388,6 @@ fn unchanged_identity_retains_stronger_terminal_facts_and_index_history() {
         .unwrap();
     assert!(certified.reduction_observations().is_terminal_polynomial());
     assert!(!source.reduction_observations().is_terminal_polynomial());
-    assert!(Arc::ptr_eq(
-        source.proofs.occurrences.get().unwrap(),
-        certified.proofs.occurrences.get().unwrap(),
-    ));
     assert_eq!(CANDIDATE_NODE_VISITS.with(|count| count.get()), 0);
 
     let conservative = certified
@@ -424,10 +420,11 @@ fn unchanged_identity_retains_stronger_terminal_facts_and_index_history() {
         )
         .unwrap();
     assert_eq!(zero.structure, source.structure);
-    assert!(Arc::ptr_eq(
-        source.proofs.occurrences.get().unwrap(),
-        zero.proofs.occurrences.get().unwrap(),
-    ));
+    // The zero keeps only its nominal port, which is the source's.
+    assert_eq!(
+        test_support::live_counts(&zero),
+        test_support::interface_counts(&source.structure)
+    );
     assert!(zero.reduction_observations().is_terminal_polynomial());
     assert!(!zero.reduction_observations().is_closed_scalar());
     DOT_NOTATION_PASSES.with(|count| count.set(0));

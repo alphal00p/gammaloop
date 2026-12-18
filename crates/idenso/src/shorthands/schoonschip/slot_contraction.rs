@@ -236,8 +236,7 @@ impl SlotContraction {
         self
     }
 
-    /// Carry admitted regional boundaries and construction history into every
-    /// local contraction; emitted factors never need another admission pass.
+    /// Carry admitted regional boundaries into every local contraction; emitted factors never need another admission pass.
     pub(crate) fn admitted(mut self, source: &SymbolicTensor<PartialStructure>) -> Self {
         self.generated.get_mut().clear();
         self.graph = None;
@@ -2293,10 +2292,9 @@ mod tests {
                 [2, 1, 0],
             ] {
                 let product = factors[order[0]]
-                    .clone()
-                    .multiply(factors[order[1]].clone())
+                    .try_mul(&factors[order[1]])
                     .unwrap()
-                    .multiply(factors[order[2]].clone())
+                    .try_mul(&factors[order[2]])
                     .unwrap();
                 assert!(product.is_scalar());
                 assert_eq!(component(product.expression()), expected);
@@ -2430,7 +2428,6 @@ mod tests {
         let admitted = SymbolicTensor::from_validated_parts(
             input.clone(),
             PartialStructure::from_logical_slots([]),
-            Arc::default(),
         );
         let contractor = SlotContraction::new().admitted(&admitted);
         assert!(admitted.proofs.leaf_interfaces.read_cache().is_none());

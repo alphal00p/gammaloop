@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::sync::LazyLock;
 
 use crate::tensor::SymbolicTensor;
@@ -218,16 +217,7 @@ impl SymbolicTensor<PartialStructure> {
             },
             |interface| Ok(interface.clone()),
         )?;
-        let native = Self::from_validated_parts(
-            expression,
-            self.structure.clone(),
-            Arc::clone(
-                self.proofs
-                    .occurrences
-                    .get()
-                    .expect("conjugation source carries index history"),
-            ),
-        );
+        let native = Self::from_validated_parts(expression, self.structure.clone());
         let native = self.finish_mapped_result("native conjugation", native, mapped)?;
         let mut failure = None;
         let expression =
@@ -253,13 +243,7 @@ impl SymbolicTensor<PartialStructure> {
         // in the generator signature. Finish duality before publishing it.
         let words = expression;
         let fundamental = LibraryRep::from(ColorFundamental {});
-        let dual_slot = |slot: Slot<LibraryRep, AbstractIndex>| {
-            if slot.rep_name().base() == fundamental.base() {
-                slot.dual()
-            } else {
-                slot
-            }
-        };
+
         let dual_interface = |interface: &PartialStructure| {
             Ok(PartialStructure::from_logical_slots(
                 interface.logical_slots().into_iter().map(|slot| {
@@ -285,10 +269,9 @@ impl SymbolicTensor<PartialStructure> {
             },
             dual_interface,
         )?;
-        let occurrences = native
-            .explicit_index_occurrences()?
-            .mapped(|slot| Ok::<_, TensorInferenceError>(dual_slot(slot)))?;
-        let result = Self::from_validated_parts(expression, structure, Arc::new(occurrences));
+        // Conjugation flips orientations only; every live multiplicity stays.
+        native.proofs.require_admitted()?;
+        let result = Self::from_validated_parts(expression, structure);
         native.finish_mapped_result("colour conjugation", result, mapped)
     }
 }

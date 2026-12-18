@@ -172,7 +172,7 @@ fn disjoint_os_components_own_their_private_contractions() -> Result<()> {
     let distributed = |left: &SymbolicTensor<IndexedStructure>,
                        right: &SymbolicTensor<IndexedStructure>|
      -> Result<SymbolicTensor<IndexedStructure>> {
-        let product = left.clone().multiply(right.clone())?;
+        let product = left.try_mul(right)?;
         let expanded = NumeratorInterface::export(&product).0.expand();
         Ok(NumeratorInterface::admit(expanded, None)?.try_into_indexed()?)
     };

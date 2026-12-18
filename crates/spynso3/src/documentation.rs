@@ -587,7 +587,10 @@ TensorExpression or TensorNetwork
 
 Notes
 -----
-Other axes remain external. Axis numbers refer to ``axes``.
+Other axes remain external. Axis numbers refer to ``axes``. Dummy labels
+contracted inside either operand are private to it and are renamed apart
+when they would meet a label of the other operand; external axes keep
+their labels.
 
 Examples
 --------
@@ -615,6 +618,12 @@ Returns
 TensorExpression or TensorNetwork
     Symbolic operands return TensorExpression. A concrete rhs produces
     a TensorNetwork that retains its data.
+
+Notes
+-----
+Dummy labels contracted inside either operand are private to it and are
+renamed apart when they would meet a label of the other operand; channel
+and spectator axes keep their labels.
 
 Examples
 --------

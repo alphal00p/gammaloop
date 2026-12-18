@@ -563,7 +563,7 @@ fn native_finite_scalar_certificate_preserves_captured_d09_laurent_recomposition
     );
     let word = AppliedFeynmanRule::new(metric.clone())?.expr;
     ensure!(word.rank() == 2);
-    let trace = super::simplify(&word.clone().multiply(word)?)?;
+    let trace = super::simplify(&word.try_mul(&word)?)?;
     ensure!(trace.is_scalar());
     ensure!((trace.expression() - Atom::num(4)).is_zero());
 
@@ -1129,7 +1129,7 @@ impl QcdMassReference {
                 let vector = vector.try_into_indexed()?;
                 let gram_kinematics = gram_kinematics.with_mass_squared(&p_native, Atom::one())?;
                 let trace = |matrix: &SymbolicTensor<IndexedStructure>| -> Result<Atom> {
-                    let admitted = vector.clone().multiply(matrix.clone())?;
+                    let admitted = vector.try_mul(matrix)?;
                     let reduced = admitted.simplify_algebra(&AlgebraSettings {
                         gamma: Some(GammaSimplifySettings::canonical()),
                         color: Some(ColorSimplifySettings::default()),
@@ -1177,7 +1177,7 @@ impl QcdMassReference {
                 vector.into()
             }
         };
-        let admitted = dimensional.multiply(&projector)?;
+        let admitted = dimensional.try_mul(&projector)?;
         let projected_source = cooking.uncook(admitted.expression().as_view());
         ensure!(
             cooking.uncook(cooking.try_cook(projected_source.as_view())?.as_view())
@@ -2769,7 +2769,7 @@ impl QcdMassReference {
                     .state
                     .expr;
                 eyre::ensure!(
-                    child.multiply(cograph)?.try_sub(&full)?.is_zero(),
+                    child.try_mul(&cograph)?.try_sub(&full)?.is_zero(),
                     "exact native source/cograph factor ownership"
                 );
                 let ctx = UVCtx::new(&graph, model, &settings);
@@ -3158,7 +3158,7 @@ impl QcdMassReference {
                 .expr;
             ensure!(
                 child_source
-                    .multiply(cograph.clone())?
+                    .try_mul(&cograph)?
                     .try_sub(&parent_source)?
                     .is_zero(),
                 "actual native child/cograph factor ownership"
@@ -3168,7 +3168,7 @@ impl QcdMassReference {
             let projector =
                 projector.with_checked_expression(projector.expression().replace(CS.nc).with(3))?;
             let projector = projector.try_into_indexed()?;
-            let closed = completed.multiply(cograph)?.multiply(projector)?;
+            let closed = completed.try_mul(&cograph)?.try_mul(&projector)?;
             let closed_source = cooking.uncook(closed.expression().as_view());
             let mut wrong_dimension = false;
             closed_source.visitor(&mut |view| {
@@ -3831,8 +3831,7 @@ impl QcdMassReference {
         );
         // Phi(I)=1 in this original unit-mass projector normalization, for
         // generic p: the odd gamma trace is zero and Tr_spin,color(I)=4 Nc.
-        let unit_trace =
-            super::simplify(&projector.clone().multiply(transposed_identity.clone())?)?;
+        let unit_trace = super::simplify(&projector.try_mul(&transposed_identity)?)?;
         ensure!(unit_trace.is_scalar());
         Self::certify_finite_tagged_rows_zero(
             "independent unit matrix projector calibration",
@@ -4231,7 +4230,7 @@ impl QcdMassReference {
                     .with(1);
                 Ok(value.with_checked_expression(expression)?)
             };
-        let projected = at_point(&projector)?.multiply(at_point(&finite)?)?;
+        let projected = at_point(&projector)?.try_mul(&at_point(&finite)?)?;
         let cooking = CookSettings::indices()
             .with_mode(CookMode::ReversibleEncoding)
             .with_representation_payloads(true, true);

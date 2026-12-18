@@ -365,7 +365,7 @@ impl SymbolicTensor<PartialStructure> {
     /// Concrete `cind` arguments are observed as components; callback results
     /// must preserve the original logical ports, including the rank of zero.
     pub fn expand_dots(&self) -> Result<Self, TensorInferenceError> {
-        self.explicit_index_occurrences()?;
+        self.proofs.require_admitted()?;
         let settings =
             ParseSettings::default().with_strict_tensor_filter(StrictTensorFilter::ContainsReps);
         let compact = DotNormalizer::metric_shorthand_to_dot(self.expression().as_view());

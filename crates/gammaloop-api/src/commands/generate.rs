@@ -2262,7 +2262,7 @@ enable_thresholds = false
         let contracted = diagram
             .numerator()
             .unwrap()
-            .multiply(diagram.projector())
+            .try_mul(diagram.projector())
             .unwrap();
         assert!(contracted.structure().logical_slots().is_empty());
     }

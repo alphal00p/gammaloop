@@ -112,7 +112,8 @@ anchor = "fn load_selected_at_revision("
 # Reviewed 2026-12-09: artifact compilation takes the exclusive lease before checking for a published manifest; State::load, version-27 persistence and load order are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration changes only test printing to render().with(RenderOptions); state persistence and load order are unchanged.
 # Reviewed 2026-12-18: bumped state manifest version to 28 for `os_soft_carrier_edges` in `LmbMultiChannelingSetup`; architecture-current documents rejecting states through version 27.
-digest = "2ad9feb29b83843b0df9f48b39741a3fb8e428d2"
+# Reviewed 2026-12-20: bumped state manifest version to 29 for Idenso tensor archive v4 (removing persisted `ExplicitIndexOccurrences` history); architecture-current documents rejecting states through version 28.
+digest = "cac1c9d5334fb9f4371a53b7d6894760d53ad1dc"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -767,7 +768,11 @@ anchor = "pub struct FeynmanDiagram {"
 # in with_numerator_fragments, and map_data handle-replacement invalidation; staged
 # graph ownership, serialization, routing, and numerator provenance are unchanged.
 # Reviewed 2026-12-18: added `DiagramEdge::is_massless` and wired `prefer_massless_loop_edges` into `with_cut_aware_loop_momentum_basis` so canonical routing prefers massless edges in parallel bubbles and uncut virtual loops; graph ownership and serialization are unchanged.
-digest = "a5650d65f916eb6c293498fc8b225ba296647858"
+# Reviewed 2026-12-19: updated numerator history and zero-retirement tests for
+# hygienic typed products and retired dead zero history; FeynmanDiagram ownership,
+# serialization, routing, and numerator provenance are unchanged.
+# Reviewed 2026-12-20: removed dead-history expectations after Idenso retired persisted `ExplicitIndexOccurrences` and updated arithmetic calls to `try_mul`/`try_mul_many`; FeynmanDiagram ownership, serialization, routing, and numerator provenance are unchanged.
+digest = "a289cc25de54d2a3ce264c0bf7f6125ca0357638"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -822,7 +827,8 @@ end_anchor = "/// Build GammaLoop graphs from DOT text, as in tests and inline f
 # Reviewed 2026-12-15: extracted `Graph::parse_dot_diagrams` from `from_dot_with` so
 # `Graph::unit_numerator_fixtures` shares the same retired-key and `normalize_compact_slots`
 # front-end; the DOT import boundary and architecture are unchanged.
-digest = "ab86fc7bc9cea6dfba00132b1e137daaf2a53a1f"
+# Reviewed 2026-12-20: updated `multiply` calls to `try_mul`; the DOT import boundary and architecture are unchanged.
+digest = "b5a327093f9b5d3a92946bf683284296a3f9bb79"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/generation/ltd.rs"
@@ -988,7 +994,8 @@ anchor = "impl Graph {"
 # only import formatting and test fixtures changed relative to main; UV orchestrator runtime
 # behavior is unchanged.
 # Reviewed 2026-12-18: added `on_shell_soft_carrier_edges` and shared `is_massive_on_shell_component` alongside `validate_local_counterterm_schemes` for OS-aware sampling channel selection; UV forest assembly and subtraction ownership are unchanged.
-digest = "9ea6950a955efed01f0d97d7d13c5794ed333694"
+# Reviewed 2026-12-20: updated `multiply`/`pow` calls to `try_mul`/`try_pow`; UV forest assembly and subtraction ownership are unchanged.
+digest = "d92114de5c2370f7869608519048ba1be5fd1455"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -1153,7 +1160,8 @@ anchor = "impl Localizer<'_> {"
 # outside/global products; the retained integrated coefficient is cloned explicitly.
 # Coefficient interfaces, localization, routing and numerical assertions are unchanged.
 # Reviewed 2026-11-17: UV note records CFF allowed-key localization and LTD actual source-order localization, with model-aware tree denominators.
-digest = "c1fa5732e2d762c373645be01fed09616ad63996"
+# Reviewed 2026-12-20: updated `multiply` calls to borrowed `try_mul`; coefficient interfaces, localization and routing are unchanged.
+digest = "154ba3eecc91614e13a70c274d242680515b2a8c"
 
 [[section.note]]
 id = "spenso-parsing-flow"
@@ -1342,7 +1350,8 @@ anchor = "pub trait IndexTooling {"
 # Reviewed 2026-12-18: raw canonicalization preserves non-cyclic ordered traces
 # (`spenso::ordered`) via `ordered_trace::canonize_atom`; other IndexTooling
 # operations and syntax ownership are unchanged.
-digest = "a6bb57f5dc9c2c73a24d39bbdb2bbec83c4dd272"
+# Reviewed 2026-12-20: retired persisted `ExplicitIndexOccurrences` history in favor of live public/private bindings and transient multiplicity validation, and updated `multiply` calls to `try_mul`; documented in spenso-symbolica-syntax-and-rewrites.typ.
+digest = "91a79df724cbc3f03dda750bf6b0ab85bbae6b64"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1532,7 +1541,8 @@ anchor = "pub trait IndexTooling {"
 # Reviewed 2026-12-18: raw canonicalization preserves non-cyclic ordered traces
 # (`spenso::ordered`) via `ordered_trace::canonize_atom`; other IndexTooling
 # operations and ownership are unchanged.
-digest = "a6bb57f5dc9c2c73a24d39bbdb2bbec83c4dd272"
+# Reviewed 2026-12-20: retired persisted `ExplicitIndexOccurrences` history in favor of live public/private bindings and transient multiplicity validation, and updated `multiply` calls to `try_mul`; documented in idenso-architecture.typ.
+digest = "91a79df724cbc3f03dda750bf6b0ab85bbae6b64"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1571,7 +1581,8 @@ anchor = "pub struct CookSettings {"
 # No-impact attestation 2026-12-02: merging tag-aware portable dimension names
 # leaves native composite slot dimensions uncooked under index cooking; only
 # explicit dimension cooking encodes them.
-digest = "656126e8d390fd4f097c20862045b3f2096a2ca5"
+# Reviewed 2026-12-20: updated test `.pow` call to `.try_pow`; cooking semantics are unchanged.
+digest = "ce05064f4bb9c9543b600510ae2d854f7601395c"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/mod.rs"
@@ -1607,17 +1618,20 @@ anchor = "pub struct SymbolicTensor<S = OrderedStructure<LibraryRep, AbstractInd
 # dummies in factor-skeleton order; both are documented in the Idenso note.
 # No architecture impact 2026-12-04: widened `mod canonicalize` to `pub(crate)` so color simplification reuses the in-crate Linnet tensor canonicalizer; SymbolicTensor public API and ownership are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; the notebook presentation section now describes structured printing.
-digest = "17162ddd84d673a79165d52df806e31ddf21247c"
+# Reviewed 2026-12-19: added dummy_collection module, PrivateIndexOwners::merged/restricted_to, and reopened-scope reconciliation in ScalarTensor::scalar_power; documented in idenso-architecture.typ.
+# Reviewed 2026-12-20: replaced `TensorProofs::occurrences` with `admitted: bool` + transient `ExplicitIndexCounts`, advanced tensor archives to v4, and unified typed Rust arithmetic (`TensorArithmeticStructure` for `try_add_many`/`try_mul_many`, borrowed `Neg`, non-panicking `ScalarMul`); documented in idenso-architecture.typ.
+digest = "3e35a0e7d76581e3f0cc776859c29e2d572cf9f4"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/indexed.rs"
-symbol = "idenso::tensor::SymbolicTensor<IndexedStructure>::multiply"
-anchor = "    pub fn multiply("
+symbol = "idenso::tensor::SymbolicTensor<IndexedStructure>::try_mul"
+anchor = "    pub fn try_mul("
 end_anchor = "    pub fn reindex_interface_ports("
 # Reviewed 2026-10-18: both owned operands move into the existing partial engine;
 # product planning and strict indexed result validation are unchanged. The Idenso
 # and readiness notes record explicit clones for retained values and measurement limits.
-digest = "a4c365bd57958f94f9070df4562bc957bc1d425c"
+# Reviewed 2026-12-20: renamed `multiply` -> `try_mul` borrowing `&self, &Self` and returning `Result<Self, TensorInferenceError>` consistently with `PartialStructure`; batch `try_mul_many` and `try_add_many` share `TensorArithmeticStructure`.
+digest = "c9639098e6d489464ea70c7f2193d578cf4f84b9"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/inference.rs"
@@ -1665,7 +1679,11 @@ end_anchor = "    /// Scope explicit indices"
 # Reviewed 2026-12-18: dimension-remapping rebuilds preserve `larin_pseudoscalar`'s leading
 # scalar dimension prefix and re-validate both Larin markers when four-dimensional bispinors
 # change; dimension mapping semantics are unchanged.
-digest = "5c5a612f89dae10d9b84dc3ffd9c4930938e3ef0"
+# Reviewed 2026-12-19: dimension mapping and private-index scoping respect structural port
+# positions (leaving bare scalar literals opaque), retire dead zero history, and re-materialize
+# unrecoverable mapped leaf ports; documented in idenso-architecture.typ.
+# Reviewed 2026-12-20: dimension mapping validates transient live multiplicities without persisted `ExplicitIndexOccurrences`, guards `outer_bindings` reuse on intrinsic normalization, and uses unified `try_mul`; documented in idenso-architecture.typ.
+digest = "d801d1d0053a79cd0f318705eae4b07764062cb6"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/contract.rs"
@@ -1705,7 +1723,8 @@ anchor = "pub struct ContractSettings<'a> {"
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; contraction is unchanged.
 # Reviewed 2026-12-16: the projection Π is a pairing head like the metric, including
 # terminal pairs of external ports, as the Idenso note describes.
-digest = "6d8619f920e8e6bf6a1b1ce1a87ef5388023bae3"
+# Reviewed 2026-12-20: prerequisite region handoff validates admission without persisted `ExplicitIndexOccurrences` and uses `try_mul`; contraction policies and completion rules are unchanged.
+digest = "c3cf73afcd56c7de9c36193979aeff5b65cfdde0"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification.rs"
@@ -1753,7 +1772,10 @@ anchor = "pub struct AlgebraSettings {"
 # into Dirac, BMHV, and epsilon passes under one shared ReductionPolicy.
 # Reviewed 2026-12-16: a metric or projection Π is a prerequisite, not an identity
 # seed, as the Idenso note describes.
-digest = "370796674d8acf886f943108a254f070a21c181a"
+# Reviewed 2026-12-19: ReductionCache adds OnceLock slots for finished_spelling,
+# live IndexBindings, and ScopedPortSummary; AlgebraSettings and planner scheduling are unchanged.
+# Reviewed 2026-12-20: ReductionCache caches transient `OuterBindings` and `network_counts` in place of persisted `ExplicitIndexOccurrences`; AlgebraSettings and planner scheduling are unchanged.
+digest = "79e06644e2a075a620cbb7a7d37a76c9665cced1"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1779,7 +1801,8 @@ anchor = "pub(crate) struct DomainObservations {"
 # slots of non-plain dimensions as opaque, as the Idenso note describes.
 # Reviewed 2026-12-18: observation recognizes trace/chain factor containers via
 # `shadowing::is_factor_container`; observation sharing and validation are unchanged.
-digest = "1ac2e07cc5fed329b9fee35ae3ee0e415b4accac"
+# Reviewed 2026-12-20: updated test fixtures for retired persisted `ExplicitIndexOccurrences`; observation sharing and validation are unchanged.
+digest = "32d2b8d8f0a4e047a012e9f7489eb2048b507280"
 
 
 [[section.note.scope]]
@@ -1864,7 +1887,10 @@ anchor = "    fn simplify_product("
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; color simplification is unchanged.
 # Reviewed 2026-12-18: color trace container allowlists delegate to
 # `shadowing::is_factor_container`; color identities and policies are unchanged.
-digest = "318ba1213c9b8a6ebf2d48bd3487bdfe36c84eec"
+# Reviewed 2026-12-19: `retain_permuted_leaf_ports` takes the source expression
+# view for direct permuted-leaf fact projection; color identities and policies are unchanged.
+# Reviewed 2026-12-20: color polynomial materialization constructs admitted results without persisted `ExplicitIndexOccurrences`; color identities and policies are unchanged.
+digest = "d0a9e64cf540dfac97fc4843060d4b3c5bcc7978"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection/collected.rs"
@@ -1888,7 +1914,11 @@ anchor = "pub(crate) struct CollectedOutput"
 # as main polynomial variables alongside tensors; polynomial arithmetic and refusal
 # gates are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; collected terms are unchanged.
-digest = "707d6c736274e8dd0406f854df5386f9e3519303"
+# Reviewed 2026-12-19: CollectedOutput::collect merges occurrences and proofs
+# across combined sectors (including after a leading zero whose dead history was
+# retired); polynomial arithmetic and refusal gates are unchanged.
+# Reviewed 2026-12-20: CollectedOutput::collect merges admitted proofs without persisted `ExplicitIndexOccurrences`; polynomial arithmetic and refusal gates are unchanged.
+digest = "707bc5c69e345b1af1be3326efe81b76e8f849f1"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection.rs"
@@ -1906,7 +1936,8 @@ end_anchor = "    fn collection_observations("
 # sums and closed powers private, deferring only when freshening would rebuild
 # a function with a non-intrinsic normalizer.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; collection is unchanged.
-digest = "f4f1225775bb4da105cf9f059bb58ed6832da463"
+# Reviewed 2026-12-20: monomial collection uses live `OuterBindings` / transient `ExplicitIndexCounts` without persisted `ExplicitIndexOccurrences`, and skips bare scalar literals during port renaming; collection policies are unchanged.
+digest = "43d042c7eea858f51a0955e4e3ed4b3ee35f5f0f"
 
 [[section.note]]
 id = "idenso-form-color-dirac-source-map"

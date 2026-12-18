@@ -1,7 +1,6 @@
 //! Depth-limited planning graphs. Their leaves borrow a common evidence owner
 //! until an operation needs the leaf as an independent symbolic tensor.
 
-use super::composition::ExplicitIndexOccurrences;
 use super::inference::TensorInferenceError;
 use super::{SymbolicNet, SymbolicTensor, TensorProofs};
 use delegate::delegate;
@@ -189,7 +188,6 @@ impl PlanningNetwork<AtomOrView<'_>> {
 pub(crate) struct PlanningLeaf<E> {
     pub(crate) expression: E,
     pub(crate) structure: OrderedStructure,
-    pub(crate) history: Arc<ExplicitIndexOccurrences>,
     // Only a boundary whose freshly established facts differ from its enclosing
     // admission owns regional evidence at the leaf.
     pub(super) local: Option<Arc<TensorProofs>>,
@@ -206,17 +204,11 @@ impl<E> PlanningLeaf<E> {
     }
 
     fn from_tensor(tensor: SymbolicTensor<OrderedStructure, E>) -> Self {
-        let history = tensor
-            .proofs
-            .occurrences
-            .get()
-            .expect("validated parser leaf history");
-        let history = Arc::clone(history);
+        debug_assert!(tensor.proofs.is_admitted(), "validated parser leaf");
         let local = Some(Arc::new(tensor.proofs));
         Self {
             expression: tensor.expression,
             structure: tensor.structure,
-            history,
             local,
             is_metric: tensor.is_metric,
             is_composite: tensor.is_composite,
@@ -228,7 +220,8 @@ impl<E> PlanningLeaf<E> {
 #[derive(Clone)]
 pub(crate) struct PlanningSource<'src> {
     facts: Arc<TensorProofs>,
-    selected: Option<(AtomView<'src>, Arc<ExplicitIndexOccurrences>)>,
+    /// The opened occurrence, whose live uses its source already validated.
+    selected: Option<AtomView<'src>>,
 }
 
 impl PlanningSource<'_> {
@@ -239,18 +232,9 @@ impl PlanningSource<'_> {
         }
     }
 
-    fn history(&self, value: AtomView<'_>) -> Option<&ExplicitIndexOccurrences> {
-        match &self.selected {
-            Some(_) => self.selected_history(value).map(Arc::as_ref),
-            None => self.facts.parser_history(value),
-        }
-    }
-
-    fn selected_history(&self, value: AtomView<'_>) -> Option<&Arc<ExplicitIndexOccurrences>> {
+    fn is_selected(&self, value: AtomView<'_>) -> bool {
         self.selected
-            .as_ref()
-            .filter(|(selected, _)| value.get_data() == selected.get_data())
-            .map(|(_, history)| history)
+            .is_some_and(|selected| value.get_data() == selected.get_data())
     }
 }
 
@@ -269,8 +253,8 @@ impl<E: AtomCore> PlanningLeaf<E> {
         PlanningSource {
             facts: Arc::clone(facts),
             // A graph built from remapped tensors has only standalone owners.
-            // Their construction history is verified on the first parser pass.
-            selected: admission.map(|_| (value, Arc::clone(&self.history))),
+            // Their live uses are verified on the first parser pass.
+            selected: admission.map(|_| value),
         }
     }
 }
@@ -280,7 +264,6 @@ impl PlanningLeaf<AtomOrView<'_>> {
         PlanningLeaf {
             expression: self.expression.into_owned(),
             structure: self.structure,
-            history: self.history,
             local: self.local,
             is_metric: self.is_metric,
             is_composite: self.is_composite,
@@ -298,32 +281,25 @@ impl<'src> PlanningLeaf<AtomOrView<'src>> {
         let value = expression.as_view();
         let storage = structure.canonical();
         let boundary = TensorProofs::parser_boundary(storage)?;
-        let (history, local) = if let Some(owner) = admission
+        let local = if let Some(owner) = admission
             && owner.facts.published_interface_matches(value, &boundary)
         {
-            let history = if let Some(checked) = owner.selected_history(value) {
-                TensorProofs::with_parser_ports(Arc::clone(checked), storage)?
-            } else {
-                owner
-                    .facts
-                    .parser_occurrences(value, storage, owner.history(value))?
-            };
-            (history, None)
+            if !owner.is_selected(value) {
+                owner.facts.validate_parser_occurrences(value, storage)?;
+            }
+            None
         } else {
             let proofs = if let Some(owner) = admission {
-                owner
-                    .facts
-                    .admitted_parser_leaf(value, storage, boundary, owner.history(value))?
+                owner.facts.admitted_parser_leaf(value, storage, boundary)?
             } else if let Some(filter) = raw_filter
                 && !matches!(value, AtomView::Fun(_))
             {
                 let raw = TensorProofs::raw_parser_regions(value, filter)?;
-                raw.admitted_parser_leaf(value, storage, boundary, None)?
+                raw.admitted_parser_leaf(value, storage, boundary)?
             } else {
                 TensorProofs::parsed_leaf(value, &structure, None)?
             };
-            let history = Arc::clone(proofs.occurrences.get().expect("parser leaf history"));
-            (history, Some(Arc::new(proofs)))
+            Some(Arc::new(proofs))
         };
         let is_composite = !matches!(value, AtomView::Fun(_));
         let is_metric =
@@ -331,7 +307,6 @@ impl<'src> PlanningLeaf<AtomOrView<'src>> {
         Ok(structure.map_canonical(|structure| Self {
             expression,
             structure,
-            history,
             local,
             is_metric,
             is_composite,
@@ -339,7 +314,7 @@ impl<'src> PlanningLeaf<AtomOrView<'src>> {
     }
 }
 
-// The parser joins storage axes. The source expression and its checked history
+// The parser joins storage axes. The source expression and its admission
 // identify the original occurrence, independently of graph-side axis relabelling.
 impl<E> TensorStructure for PlanningLeaf<E> {
     type Slot = LibrarySlot<AbstractIndex>;

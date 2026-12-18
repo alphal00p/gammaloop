@@ -203,8 +203,8 @@ impl Graph {
             .claim_private_indices(feynkit_graph::symbols::projector_scope())?;
         let full_numerator = diagram
             .numerator()?
-            .multiply(&prefactor)?
-            .multiply(&projector)?;
+            .try_mul(&prefactor)?
+            .try_mul(&projector)?;
         let external_colour_indices = Self::external_colour_indices(&diagram)?;
         Self::require_contracted_indices(&full_numerator, |slot| {
             external_colour_indices.contains(slot)

@@ -1,4 +1,4 @@
-use self::composition::ExplicitIndexOccurrences;
+use self::composition::{ExplicitIndexCounts, WrapTarget};
 use self::inference::{InterfaceInference, LeafInference, TensorInferenceError, TensorInterface};
 use self::raw_leaves::RawLeafInterfaces;
 use self::regions::AdmittedInterfaces;
@@ -56,6 +56,7 @@ pub(crate) mod planning;
 pub(crate) use collection::SELECTED_OPENS;
 pub(crate) use collection::{CollectedOutput, CollectedPolynomial, CollectionMode};
 pub mod composition;
+mod dummy_collection;
 mod indexed;
 pub mod inference;
 mod network;
@@ -98,7 +99,7 @@ impl<S: TensorInterface> FunctionLibrary<SymbolicTensor<S>, Atom> for Wrap {
             .retained_interface(tensor.expression.as_view());
         let mut proofs = tensor.proofs.clone();
         if let Some(interface) = interface {
-            proofs.publish_interfaces(expression.as_view(), interface, []);
+            proofs.publish_interfaces(expression.as_view(), interface.into_algebra_result(), []);
         }
         Ok(SymbolicTensor {
             work: Default::default(),
@@ -244,10 +245,12 @@ where
 /// A [`spenso::structure::partial::PartialStructure`] also retains logical port
 /// order and occurrence-local unresolved indices for positional composition.
 /// The structure is independent of the expression, so a zero can retain its rank.
-/// Tensor metadata is authoritative after admission. Algebra derives the
-/// result's ports and scoped index uses from its operands; simplification of
-/// the symbolic payload does not erase that construction history. Raw inputs
-/// and arbitrary replacements must use a checked admission boundary. A callback
+/// Tensor metadata is authoritative after admission. An admitted tensor carries
+/// its public ports, the live private bindings of its payload, and regional
+/// interface facts; it keeps no record of index uses which simplification
+/// erased from the payload. Algebra derives the result's ports from its
+/// operands and renames colliding private bindings apart. Raw inputs and
+/// arbitrary replacements must use a checked admission boundary. A callback
 /// used by ordinary algebra must preserve the admitted tensor meaning.
 /// The payload defaults to `Atom`; borrowed views use the same tensor carrier.
 ///
@@ -274,11 +277,17 @@ where
 /// let zero = vector.try_sub(&vector)?;
 /// assert!(zero.is_zero());
 /// assert_eq!(zero.rank(), 1);
-/// assert!(zero.multiply(&vector)?.is_scalar());
+/// assert!(zero.try_mul(&vector)?.is_scalar());
 /// assert_eq!(vector.try_add(&vector)?.rank(), 1);
+/// assert!(vector.try_pow_int(2)?.is_scalar());
 /// let two = SymbolicTensor::infer(Atom::num(2))?;
-/// assert!(vector.pow(&two)?.is_scalar());
-/// assert_eq!(vector.multiply(&two)?.rank(), 1);
+/// assert!(vector.try_pow(&two)?.is_scalar());
+/// assert_eq!(vector.try_mul(&two)?.rank(), 1);
+/// assert_eq!(vector.try_scale(&Atom::num(2))?.rank(), 1);
+/// assert_eq!(SymbolicTensor::try_add_many([&vector, &vector])?.rank(), 1);
+/// assert_eq!(SymbolicTensor::try_mul_many([&vector, &two])?.rank(), 1);
+/// assert_eq!((&vector + &vector)?.rank(), 1);
+/// assert!((&vector * &vector)?.is_scalar());
 ///
 /// // Raw parts must be admitted before they are used as authoritative metadata.
 /// let admitted = SymbolicTensor::from_declared_parts(
@@ -290,16 +299,16 @@ where
 /// # Ok::<(), TensorInferenceError>(())
 /// ```
 ///
-/// Value comparisons exclude provenance and retained index-occurrence history.
+/// Value comparisons exclude provenance and cached facts.
 /// `same_value` and `Hash` compare the symbolic value and logical port order;
 /// `PartialEq` also compares the stored structure and classification flags.
-/// Equal values can therefore carry different collision histories or completion
+/// Equal values can therefore carry different regional facts or completion
 /// proofs. Consumers reusing such facts must compare the established facts too,
 /// rather than treating value equality as a metadata certificate.
 ///
 /// With the `bincode` feature, tensor archives are trusted GammaLoop state files.
-/// Decode restores serialized interfaces, regional facts, and index history
-/// without inference or replaying normalization in the same Symbolica state.
+/// Decode restores serialized interfaces and regional facts without inference
+/// or replaying normalization in the same Symbolica state.
 /// Symbolica's Atom decoder is not safe for untrusted bytes; the
 /// archive magic and version distinguish supported state files, not a security boundary.
 #[derive(Debug, Clone)]
@@ -325,6 +334,85 @@ pub(crate) struct PrivateIndexOwners {
 impl PrivateIndexOwners {
     pub(crate) fn owner_of(&self, base_key: Slot<LibraryRep, AbstractIndex>) -> Option<Symbol> {
         self.slots.get(&base_key).copied().or(self.default_owner)
+    }
+
+    /// The owners of a payload which keeps the owners `own` and assembles
+    /// regions owned by distinct `sources`.
+    ///
+    /// Without own owners, a single source shares its owners, and several
+    /// keep a default owner only when they all agree, with the first owner of
+    /// each slot. Own owners keep their default and every slot they name;
+    /// each source adds the slots they do not name, so the fresh dummies of a
+    /// renamed copy, such as one copy of a lowered closed power, keep the
+    /// producer of the binding they replaced.
+    ///
+    /// Owners alone do not list the keys a default claims, so disagreeing
+    /// defaults cannot become slot entries here. A producer assembling
+    /// independently claimed operands therefore assigns its owners from their
+    /// keys afterwards: products through hygienic preparation, see
+    /// [`SymbolicTensor::hygienic_product_factors`], and sums and scalar
+    /// powers through their operands' private keys.
+    pub(crate) fn merged(own: Option<Arc<Self>>, sources: &[&Arc<Self>]) -> Option<Arc<Self>> {
+        let Some(own) = own else {
+            if let [only] = sources {
+                return Some(Arc::clone(only));
+            }
+            let first_default = sources.first()?.default_owner;
+            let default_owner = sources
+                .iter()
+                .all(|owners| owners.default_owner == first_default)
+                .then_some(first_default)
+                .flatten();
+            let mut slots = AHashMap::new();
+            for owners in sources {
+                for (&slot, &owner) in &owners.slots {
+                    slots.entry(slot).or_insert(owner);
+                }
+            }
+            return (default_owner.is_some() || !slots.is_empty()).then(|| {
+                Arc::new(Self {
+                    default_owner,
+                    slots,
+                })
+            });
+        };
+        let mut added = None::<AHashMap<_, _>>;
+        for owners in sources {
+            for (&slot, &owner) in &owners.slots {
+                if !own.slots.contains_key(&slot) {
+                    added
+                        .get_or_insert_with(|| own.slots.clone())
+                        .entry(slot)
+                        .or_insert(owner);
+                }
+            }
+        }
+        Some(match added {
+            Some(slots) => Arc::new(Self {
+                default_owner: own.default_owner,
+                slots,
+            }),
+            None => own,
+        })
+    }
+
+    /// These owners without the slot entries of keys which `bound` rejects,
+    /// such as the keys of a summand merged into a renamed copy, or `None`
+    /// when nothing remains. The default owner is kept.
+    pub(crate) fn restricted_to(
+        &self,
+        bound: impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
+    ) -> Option<Self> {
+        let slots = self
+            .slots
+            .iter()
+            .filter(|&(&slot, _)| bound(slot))
+            .map(|(&slot, &owner)| (slot, owner))
+            .collect::<AHashMap<_, _>>();
+        (self.default_owner.is_some() || !slots.is_empty()).then_some(Self {
+            default_owner: self.default_owner,
+            slots,
+        })
     }
 
     pub(crate) fn try_map_slots<E>(
@@ -365,7 +453,7 @@ impl PrivateIndexOwners {
 
     pub(crate) fn after_wrapping(
         &self,
-        scope: Symbol,
+        target: WrapTarget<'_>,
         dummies_only: bool,
         wrap_all: bool,
         select: &impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
@@ -377,15 +465,12 @@ impl PrivateIndexOwners {
         for (&slot_key, &owner) in &self.slots {
             if !select(slot_key) {
                 slots.insert(slot_key, owner);
-            } else if owner != scope {
-                slots.insert(
-                    slot_key.rep().base().slot(slot_key.aind().scoped(scope)),
-                    owner,
-                );
+            } else if !target.discharges(owner) {
+                slots.insert(slot_key.rep().base().slot(target.index(slot_key)), owner);
             }
         }
         let default_owner = match self.default_owner {
-            Some(owner) if wrap_all && owner == scope => None,
+            Some(owner) if wrap_all && target.discharges(owner) => None,
             other => other,
         };
         (default_owner.is_some() || !slots.is_empty()).then(|| {
@@ -404,7 +489,9 @@ pub struct TensorProofs {
     /// Tensor product finishing is inert and there are no unresolved factor
     /// occurrences which ordinary multiplication could reorder or coalesce.
     pub(super) normalized_product: OnceLock<bool>,
-    pub(crate) occurrences: OnceLock<Arc<ExplicitIndexOccurrences>>,
+    /// Publication certified this payload's interface, private bindings and
+    /// live explicit-index multiplicities.
+    pub(crate) admitted: bool,
     /// Exact admitted subexpressions keep their free interfaces across known
     /// transformations; changed expressions cannot reuse another key's facts.
     pub(crate) admitted_interfaces: OnceLock<Arc<AdmittedInterfaces>>,
@@ -435,9 +522,20 @@ fn convert_parser_index<From: ParseableAind + 'static, To: ParseableAind + Copy 
 }
 
 impl TensorProofs {
-    /// Publication supplies index history even for a scalar or an empty tensor.
+    /// Publication admits every payload, including a scalar or an empty tensor.
     pub(crate) fn is_admitted(&self) -> bool {
-        self.occurrences.get().is_some()
+        self.admitted
+    }
+
+    /// Algebra consumes published parts only.
+    pub(crate) fn require_admitted(&self) -> Result<(), TensorInferenceError> {
+        if self.admitted {
+            Ok(())
+        } else {
+            Err(TensorInferenceError::invalid(
+                "tensor parts must be published before algebra; finish mutated parts explicitly",
+            ))
+        }
     }
 
     fn parse_constructor_port<Aind: AbsInd + ParseableAind>(
@@ -572,7 +670,7 @@ impl TensorProofs {
         }
         if Self::uses_custom_graph_indices(structure) {
             let mut proofs = Self {
-                occurrences: OnceLock::from(Arc::default()),
+                admitted: true,
                 ..Self::default()
             };
             let raw = structure
@@ -688,19 +786,7 @@ impl TensorProofs {
             )
             .map(|tensor| tensor.proofs);
         };
-        admission.admitted_parser_leaf(
-            expression,
-            structure,
-            interface,
-            admission.parser_history(expression),
-        )
-    }
-
-    fn parser_history(&self, expression: AtomView<'_>) -> Option<&ExplicitIndexOccurrences> {
-        self.occurrences
-            .get()
-            .filter(|_| self.owns_expression(expression))
-            .map(Arc::as_ref)
+        admission.admitted_parser_leaf(expression, structure, interface)
     }
 
     fn admitted_parser_leaf<Aind: AbsInd + ParseableAind>(
@@ -708,7 +794,6 @@ impl TensorProofs {
         expression: AtomView<'_>,
         structure: &OrderedStructure<LibraryRep, Aind>,
         interface: PartialStructure,
-        inherited: Option<&ExplicitIndexOccurrences>,
     ) -> Result<Self, TensorInferenceError> {
         let (occurrences, local) =
             InterfaceInference::parser_occurrences(expression, self, Some(&interface))?;
@@ -717,11 +802,8 @@ impl TensorProofs {
             // Product readiness belongs to the exact declared payload.
             proofs.normalized_product = OnceLock::new();
         }
-        proofs.occurrences = OnceLock::from(Self::finish_parser_history(
-            occurrences,
-            structure,
-            inherited,
-        )?);
+        Self::validate_parser_ports(occurrences, structure)?;
+        proofs.admitted = true;
         proofs.publish_interfaces(expression, interface, []);
         Ok(proofs)
     }
@@ -743,48 +825,35 @@ impl TensorProofs {
         ))
     }
 
-    /// Count both written and stored ports, including exact-owner history that
-    /// survived cancellation. All parser targets reject collisions eagerly.
-    fn parser_occurrences<Aind: AbsInd + ParseableAind>(
+    /// Count both written and stored ports. All parser targets reject
+    /// collisions eagerly.
+    fn validate_parser_occurrences<Aind: AbsInd + ParseableAind>(
         &self,
         expression: AtomView<'_>,
         structure: &OrderedStructure<LibraryRep, Aind>,
-        inherited: Option<&ExplicitIndexOccurrences>,
-    ) -> Result<Arc<ExplicitIndexOccurrences>, TensorInferenceError> {
+    ) -> Result<(), TensorInferenceError> {
         let (occurrences, _) = InterfaceInference::parser_occurrences(expression, self, None)?;
-        Self::finish_parser_history(occurrences, structure, inherited)
+        Self::validate_parser_ports(occurrences, structure)
     }
 
-    fn finish_parser_history<Aind: AbsInd + ParseableAind>(
-        mut occurrences: ExplicitIndexOccurrences,
+    /// Merge the graph's storage axes with the literal's live index uses.
+    fn validate_parser_ports<Aind: AbsInd + ParseableAind>(
+        mut occurrences: ExplicitIndexCounts,
         structure: &OrderedStructure<LibraryRep, Aind>,
-        inherited: Option<&ExplicitIndexOccurrences>,
-    ) -> Result<Arc<ExplicitIndexOccurrences>, TensorInferenceError> {
-        if let Some(history) = inherited {
-            occurrences.branch_max(history);
-        }
-        Self::with_parser_ports(Arc::new(occurrences), structure)
-    }
-
-    /// Merge the graph's storage axes with the literal's observed index uses.
-    /// Reopening an occurrence reuses its checked history when all axes are covered.
-    fn with_parser_ports<Aind: AbsInd + ParseableAind>(
-        mut occurrences: Arc<ExplicitIndexOccurrences>,
-        structure: &OrderedStructure<LibraryRep, Aind>,
-    ) -> Result<Arc<ExplicitIndexOccurrences>, TensorInferenceError> {
+    ) -> Result<(), TensorInferenceError> {
         // The raw graph includes both the free boundary and any traced pairs.
         // Merge its counts once, preserving the literal's first written variance.
-        let mut raw = ExplicitIndexOccurrences::default();
+        let mut raw = ExplicitIndexCounts::default();
         for slot in structure.external_structure_iter() {
             let index = convert_parser_index::<_, AbstractIndex>(slot.aind())
                 .map_err(|error| TensorInferenceError::invalid(error.to_string()))?;
             raw.add(slot.rep().slot(index), 1);
         }
         if !raw.is_bounded_by(&occurrences) {
-            Arc::make_mut(&mut occurrences).branch_max(&raw);
+            occurrences.branch_max(&raw);
         }
         occurrences.validate()?;
-        Ok(occurrences)
+        Ok(())
     }
 }
 
@@ -834,8 +903,7 @@ impl<S, E> SymbolicTensor<S, E> {
     /// their graphs or locking their contents.
     pub fn same_reduction_state(&self, other: &Self) -> bool {
         self.proofs.normalized_product.get() == other.proofs.normalized_product.get()
-            && self.proofs.occurrences.get().map(Arc::as_ptr)
-                == other.proofs.occurrences.get().map(Arc::as_ptr)
+            && self.proofs.is_admitted() == other.proofs.is_admitted()
             && self.proofs.admitted_interfaces.get().map(Arc::as_ptr)
                 == other.proofs.admitted_interfaces.get().map(Arc::as_ptr)
             && self
@@ -857,23 +925,54 @@ impl<S, E> SymbolicTensor<S, E> {
 }
 
 impl<S, E: AtomCore + From<E::Output>> SymbolicTensor<S, E> {
-    /// A sum can collapse to a product of indexed factors while its internal
-    /// occurrences stay scoped to the original summands.
+    /// Whether a power of this admitted scalar payload repeats live explicit
+    /// indices or an open factor. Unadmitted storage leaves the decision to
+    /// syntax.
     pub(super) fn has_indexed_power_base(&self) -> Option<bool> {
-        let history = self.proofs.occurrences.get()?;
+        if !self.proofs.is_admitted() {
+            return None;
+        }
+        let payload = self.expression.as_atom_view();
+        if !matches!(
+            payload,
+            AtomView::Mul(_) | AtomView::Pow(_) | AtomView::Fun(_)
+        ) {
+            return Some(false);
+        }
         let open_factor = |factor: AtomView<'_>| {
             self.proofs
                 .retained_interface(factor)
                 .is_some_and(|interface| !interface.canonical().is_scalar())
         };
-        Some(
-            !history.is_empty()
-                || match self.expression.as_atom_view() {
-                    AtomView::Mul(product) => product.iter().any(open_factor),
-                    AtomView::Pow(power) => open_factor(power.get_base_exp().0),
-                    _ => false,
-                },
-        )
+        let has_open_factor = || match payload {
+            AtomView::Mul(product) => product.iter().any(open_factor),
+            AtomView::Pow(power) => open_factor(power.get_base_exp().0),
+            _ => false,
+        };
+        // A scalar tensor's cached OuterBindings already accounts for every
+        // outer port or bare slot without walking the payload again.
+        if let Some(outer) = self.work.outer_bindings.get() {
+            return Some(!outer.is_empty() || has_open_factor());
+        }
+        // Closed scopes, such as the bracket of `1/bracket(P_i Q^i)`, own their
+        // pairs; only an index the outermost product meets protects the base.
+        // The producer's retained facts account for it without inference.
+        let outer = if payload.is_zero() || !InterfaceInference::contains_tensor_symbol(payload) {
+            ExplicitIndexCounts::from_atom(payload, &mut SlotMatcher::default())
+        } else {
+            let published;
+            let proofs = if self.proofs.owns_expression(payload) {
+                &self.proofs
+            } else {
+                let mut proofs = self.proofs.clone();
+                proofs.publish_interfaces(payload, PartialStructure::from_logical_slots([]), []);
+                published = proofs;
+                &published
+            };
+            InterfaceInference::produced_occurrences(payload, &mut SlotMatcher::default(), proofs)
+                .ok()?
+        };
+        Some(!outer.is_empty() || has_open_factor())
     }
 
     /// Protect an implicit scalar contraction when scalar arithmetic repeats it.
@@ -989,16 +1088,17 @@ impl<Aind: AbsInd> spenso::network::TensorCommonFactor<Atom>
 }
 
 impl<Aind: AbsInd> ScalarTensor for SymbolicTensor<OrderedStructure<LibraryRep, Aind>> {
+    /// # Panics
+    /// Panics if the tensor is not scalar, is unpublished, or lacks the facts
+    /// of a closed scope which the power reopens.
     fn scalar_power(self, exponent: i8, power: impl FnOnce(Atom) -> Atom) -> Self {
         assert!(
             self.structure.is_scalar(),
             "scalar power requires a scalar tensor"
         );
-        let occurrences = self
-            .proofs
-            .occurrences
-            .get()
-            .expect("published scalar tensor is missing construction history");
+        self.proofs
+            .require_admitted()
+            .expect("scalar power requires a published scalar tensor");
         let expression = if exponent == 1 {
             self.expression.clone()
         } else {
@@ -1006,22 +1106,29 @@ impl<Aind: AbsInd> ScalarTensor for SymbolicTensor<OrderedStructure<LibraryRep, 
         };
         let expression = power(expression);
         let mut proofs = self.proofs.clone();
-        if exponent != 1 {
-            // Every power of a scalar binds its internal contractions. Reusing
-            // the carrier must not expose those local identities to a product.
-            proofs.occurrences = OnceLock::from(Arc::new(
-                occurrences.scoped(&PartialStructure::from_logical_slots([])),
-            ));
-        }
         proofs.publish_interfaces(
             expression.as_view(),
             PartialStructure::from_logical_slots([]),
             [],
         );
-        Self {
+        // Raising `bracket(s)^-1` to `-1` reopens `bracket(s)`, whose pairs are
+        // live again; the scalar carrier is reconciled as a partial power is.
+        let scalar = |expression, proofs, work| SymbolicTensor {
             expression,
-            work: Default::default(),
+            work,
             proofs,
+            is_composite: true,
+            is_metric: false,
+            structure: PartialStructure::from_logical_slots([]),
+        };
+        let source = scalar(self.expression, self.proofs, self.work);
+        let powered = scalar(expression, proofs, Default::default())
+            .with_reopened_scopes_reconciled([&source])
+            .expect("a scalar power's facts describe every scope that it reopens");
+        Self {
+            expression: powered.expression,
+            work: Default::default(),
+            proofs: powered.proofs,
             is_composite: true,
             is_metric: false,
             structure: self.structure,
@@ -1051,15 +1158,13 @@ impl<Aind: AbsInd> ScalarTensor for SymbolicTensor<OrderedStructure<LibraryRep, 
             };
         }
         // This is fresh scalar intake, not a transfer of an existing carrier.
-        // Structured scalar payloads can retain internal pairs even when their
-        // free interface is empty; do not replace that history by an empty mask.
-        let occurrences =
-            ExplicitIndexOccurrences::from_atom(scalar.as_view(), &mut SlotMatcher::default());
-        occurrences
+        // Structured scalar payloads can contain internal pairs even when their
+        // free interface is empty.
+        ExplicitIndexCounts::from_atom(scalar.as_view(), &mut SlotMatcher::default())
             .validate()
             .expect("scalar tensor producer requires valid index multiplicities");
         let mut proofs = TensorProofs {
-            occurrences: OnceLock::from(Arc::new(occurrences)),
+            admitted: true,
             ..TensorProofs::default()
         };
         proofs.publish_interfaces(
@@ -1147,7 +1252,7 @@ impl<Aind: AbsInd + ParseableAind, E: AtomCore + From<E::Output>>
             is_metric: self.is_metric,
             is_composite: self.is_composite,
         };
-        source.explicit_index_occurrences()?;
+        source.proofs.require_admitted()?;
         Ok(source)
     }
 }
@@ -1236,23 +1341,9 @@ impl<Aind: AbsInd + ParseableAind, E: AtomCore + From<E::Output>> TensorStructur
                 map_interface,
             )
             .expect("dual must preserve admitted tensor syntax");
-        let occurrences = source
-            .explicit_index_occurrences()
-            .unwrap()
-            .mapped(|slot| {
-                Ok::<_, TensorInferenceError>(
-                    if ports.contains(&slot.rep().slot(PartialIndex::Explicit(slot.aind()))) {
-                        slot.rep().dual().slot(slot.aind())
-                    } else {
-                        slot
-                    },
-                )
-            })
-            .expect("dual preserves index identities");
-        occurrences
-            .validate()
-            .expect("dual preserves valid index multiplicities");
-        proofs.occurrences = OnceLock::from(Arc::new(occurrences));
+        // Dualizing a port changes its orientation, never an identity or its
+        // multiplicity.
+        proofs.admitted = true;
 
         let interface = InterfaceInference::merge_explicit_interface_sequence(&[map_interface(
             &source.structure,
@@ -1409,35 +1500,28 @@ impl<Aind: AbsInd> StructureContract for SymbolicTensor<OrderedStructure<Library
         let (structure, pos_self, pos_other, mergeinfo) = self.structure.merge(&other.structure)?;
         let left = self.proofs.retained_interface(self.expression.as_view());
         let right = other.proofs.retained_interface(other.expression.as_view());
-        let left_history = self
-            .proofs
-            .occurrences
-            .get()
-            .expect("published tensor is missing construction history");
-        let right_history = other
-            .proofs
-            .occurrences
-            .get()
-            .expect("published tensor is missing construction history");
         // Graph edges establish the contracted pairings. An index bound by
         // an earlier contraction must not attach to an independent later edge
         // that uses the same label, including powers written as repeated leaves.
-        let (interface, mut occurrences) = if let (Some(left), Some(right)) = (left, right) {
-            let mut active = left_history.scoped(&left);
-            active.append(&right_history.scoped(&right));
-            let interface = InterfaceInference::merge_explicit_interface_sequence(&[left, right])
-                .map_err(|error| StructureError::ParsingError(error.to_string()))?;
-            (Some(interface), active)
+        // Both operands' live uses are cached transiently across contractions.
+        let occurrences = ExplicitIndexCounts::contracted(
+            self.live_index_counts()?.as_ref(),
+            other.live_index_counts()?.as_ref(),
+            left.as_ref().zip(right.as_ref()),
+        );
+        let interface = if let (Some(left), Some(right)) = (left, right) {
+            Some(
+                InterfaceInference::merge_explicit_interface_sequence(&[left, right])
+                    .map_err(|error| StructureError::ParsingError(error.to_string()))?,
+            )
         } else {
-            (None, ExplicitIndexOccurrences::default())
+            None
         };
-        occurrences.branch_max(left_history);
-        occurrences.branch_max(right_history);
         occurrences
             .validate()
             .map_err(|error| StructureError::ParsingError(error.to_string()))?;
         let mut proofs = TensorProofs {
-            occurrences: OnceLock::from(Arc::new(occurrences)),
+            admitted: true,
             ..TensorProofs::default()
         };
         proofs.publish_interfaces(
@@ -1445,10 +1529,12 @@ impl<Aind: AbsInd> StructureContract for SymbolicTensor<OrderedStructure<Library
             interface,
             [&self.proofs, &other.proofs],
         );
+        let work = simplification::ReductionCache::default();
+        let _ = work.network_counts.set(Arc::new(occurrences));
 
         Ok((
             Self {
-                work: Default::default(),
+                work,
                 proofs,
                 structure,
                 is_composite: true,
@@ -1469,6 +1555,30 @@ impl<Aind: AbsInd> StructureContract for SymbolicTensor<OrderedStructure<Library
     fn trace(&mut self, i: usize, j: usize) {
         self.work = Default::default();
         self.structure.trace(i, j);
+    }
+}
+
+impl<Aind: AbsInd> SymbolicTensor<OrderedStructure<LibraryRep, Aind>> {
+    /// Live explicit-index multiplicities of a published network operand,
+    /// cached transiently in `work.network_counts`.
+    fn live_index_counts(&self) -> Result<Arc<ExplicitIndexCounts>, StructureError> {
+        if let Some(cached) = self.work.network_counts.get() {
+            return Ok(Arc::clone(cached));
+        }
+        let counts = self
+            .proofs
+            .require_admitted()
+            .and_then(|()| {
+                InterfaceInference::parser_occurrences(
+                    self.expression.as_view(),
+                    &self.proofs,
+                    None,
+                )
+            })
+            .map(|(occurrences, _)| Arc::new(occurrences))
+            .map_err(|error| StructureError::ParsingError(error.to_string()))?;
+        let _ = self.work.network_counts.set(Arc::clone(&counts));
+        Ok(counts)
     }
 }
 
@@ -1921,15 +2031,138 @@ impl<S: TensorInterface> std::ops::Neg for SymbolicTensor<S> {
         let expression = -self.expression;
         let mut proofs = self.proofs.clone();
         if let Some(interface) = interface {
-            proofs.publish_interfaces(expression.as_view(), interface, []);
+            proofs.publish_interfaces(expression.as_view(), interface.into_algebra_result(), []);
+        }
+        // A numeric coefficient writes no index, so the outer bindings stay.
+        let work = simplification::ReductionCache::default();
+        if let Some(bindings) = self.work.outer_bindings.get() {
+            let _ = work.outer_bindings.set(Arc::clone(bindings));
         }
         Self {
-            work: Default::default(),
+            work,
             proofs,
             expression,
             is_composite: true,
             is_metric: self.is_metric,
             structure: self.structure.into_algebra_result(),
+        }
+    }
+}
+
+mod arithmetic_sealed {
+    use super::SymbolicTensor;
+    use super::inference::TensorInferenceError;
+    use spenso::structure::IndexedStructure;
+    use spenso::structure::partial::PartialStructure;
+
+    pub trait Sealed: Sized + 'static {
+        fn try_add_many<'a>(
+            terms: impl IntoIterator<Item = &'a SymbolicTensor<Self>>,
+        ) -> Result<SymbolicTensor<Self>, TensorInferenceError>;
+
+        fn try_mul_many<'a>(
+            factors: impl IntoIterator<Item = &'a SymbolicTensor<Self>>,
+        ) -> Result<SymbolicTensor<Self>, TensorInferenceError>;
+    }
+
+    impl Sealed for PartialStructure {
+        fn try_add_many<'a>(
+            terms: impl IntoIterator<Item = &'a SymbolicTensor<Self>>,
+        ) -> Result<SymbolicTensor<Self>, TensorInferenceError> {
+            SymbolicTensor::try_add_many_partial(terms)
+        }
+
+        fn try_mul_many<'a>(
+            factors: impl IntoIterator<Item = &'a SymbolicTensor<Self>>,
+        ) -> Result<SymbolicTensor<Self>, TensorInferenceError> {
+            SymbolicTensor::try_mul_many_partial(factors)
+        }
+    }
+
+    impl Sealed for IndexedStructure {
+        fn try_add_many<'a>(
+            terms: impl IntoIterator<Item = &'a SymbolicTensor<Self>>,
+        ) -> Result<SymbolicTensor<Self>, TensorInferenceError> {
+            let partials = terms
+                .into_iter()
+                .map(SymbolicTensor::partial_engine)
+                .collect::<Vec<_>>();
+            SymbolicTensor::try_add_many_partial(&partials)?.try_into_indexed()
+        }
+
+        fn try_mul_many<'a>(
+            factors: impl IntoIterator<Item = &'a SymbolicTensor<Self>>,
+        ) -> Result<SymbolicTensor<Self>, TensorInferenceError> {
+            let partials = factors
+                .into_iter()
+                .map(SymbolicTensor::partial_engine)
+                .collect::<Vec<_>>();
+            SymbolicTensor::try_mul_many_partial(&partials)?.try_into_indexed()
+        }
+    }
+}
+
+/// Tensor structure families supporting typed batch arithmetic
+/// ([`SymbolicTensor::try_add_many`] and [`SymbolicTensor::try_mul_many`]).
+pub trait TensorArithmeticStructure: arithmetic_sealed::Sealed {}
+
+impl TensorArithmeticStructure for PartialStructure {}
+impl TensorArithmeticStructure for IndexedStructure {}
+
+impl<S: TensorArithmeticStructure> SymbolicTensor<S> {
+    /// Sum a sequence of admitted tensors with compatible interfaces in one pass.
+    ///
+    /// An empty sequence yields the admitted scalar zero. Works identically for
+    /// both [`PartialStructure`] and [`IndexedStructure`] tensors.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid operand metadata or incompatible logical interfaces.
+    pub fn try_add_many<'a>(
+        terms: impl IntoIterator<Item = &'a Self>,
+    ) -> Result<Self, inference::TensorInferenceError> {
+        S::try_add_many(terms)
+    }
+
+    /// Multiply an ordered sequence of admitted tensor factors in one batch pass.
+    ///
+    /// An empty sequence yields the admitted scalar one. Works identically for
+    /// both [`PartialStructure`] and [`IndexedStructure`] tensors. Each factor
+    /// owns its live private dummies, which are renamed apart on collision,
+    /// while ambiguous public ports (such as `[A_i, B_i, C_i]`) are rejected.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid source metadata, ambiguous compatible pairings,
+    /// unsupported channel composition, or excessive explicit-index multiplicity.
+    pub fn try_mul_many<'a>(
+        factors: impl IntoIterator<Item = &'a Self>,
+    ) -> Result<Self, inference::TensorInferenceError> {
+        S::try_mul_many(factors)
+    }
+}
+
+impl<S: TensorInterface + Clone> std::ops::Neg for &SymbolicTensor<S> {
+    type Output = SymbolicTensor<S>;
+
+    fn neg(self) -> Self::Output {
+        let interface = self.proofs.retained_interface(self.expression.as_view());
+        let expression = -&self.expression;
+        let mut proofs = self.proofs.clone();
+        if let Some(interface) = interface {
+            proofs.publish_interfaces(expression.as_view(), interface.into_algebra_result(), []);
+        }
+        let work = simplification::ReductionCache::default();
+        if let Some(bindings) = self.work.outer_bindings.get() {
+            let _ = work.outer_bindings.set(Arc::clone(bindings));
+        }
+        SymbolicTensor {
+            work,
+            proofs,
+            expression,
+            is_composite: true,
+            is_metric: self.is_metric,
+            structure: self.structure.clone().into_algebra_result(),
         }
     }
 }
@@ -1947,26 +2180,11 @@ impl<Aind: AbsInd> AddAssign<&SymbolicTensor<OrderedStructure<LibraryRep, Aind>>
 {
     fn add_assign(&mut self, rhs: &SymbolicTensor<OrderedStructure<LibraryRep, Aind>>) {
         debug_assert_eq!(self.structure, rhs.structure);
+        // Each summand scopes its own internal pairs to the shared ports, so
+        // a sum of published summands is published.
         let interface = self.proofs.retained_interface(self.expression.as_view());
-        let rhs_interface = rhs.proofs.retained_interface(rhs.expression.as_view());
-        let mut occurrences = ExplicitIndexOccurrences::default();
-        if let (Some(left), Some(right)) = (&interface, &rhs_interface) {
-            occurrences = self
-                .proofs
-                .occurrences
-                .get()
-                .expect("published tensor is missing construction history")
-                .scoped(left);
-            occurrences.branch_max(
-                &rhs.proofs
-                    .occurrences
-                    .get()
-                    .expect("published tensor is missing construction history")
-                    .scoped(right),
-            );
-        }
         let mut proofs = TensorProofs {
-            occurrences: OnceLock::from(Arc::new(occurrences)),
+            admitted: true,
             ..TensorProofs::default()
         };
         self.expression += &rhs.expression;
@@ -1994,26 +2212,16 @@ impl<Aind: AbsInd> ScalarMul<Atom> for SymbolicTensor<OrderedStructure<LibraryRe
 impl ScalarMul<Atom> for SymbolicTensor<PartialStructure> {
     type Output = Self;
 
-    /// # Panics
-    ///
-    /// Panics on invalid inputs; use [`Self::try_scalar_mul`] for typed errors.
     fn scalar_mul(&self, rhs: &Atom) -> Option<Self> {
-        Some(self.try_scalar_mul(rhs).unwrap_or_else(|error| {
-            panic!("symbolic tensor scalar multiplication failed: {error}")
-        }))
+        self.try_scale(rhs).ok()
     }
 }
 
 impl ScalarMul<Atom> for SymbolicTensor<IndexedStructure> {
     type Output = Self;
 
-    /// # Panics
-    ///
-    /// Panics on invalid inputs; use [`Self::try_scalar_mul`] for typed errors.
     fn scalar_mul(&self, rhs: &Atom) -> Option<Self> {
-        Some(self.try_scalar_mul(rhs).unwrap_or_else(|error| {
-            panic!("indexed symbolic tensor scalar multiplication failed: {error}")
-        }))
+        self.try_scale(rhs).ok()
     }
 }
 

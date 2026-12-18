@@ -794,14 +794,14 @@ impl<'a> ComparableExpr<'a> {
                         cache,
                     )?;
                     for factor in factors {
-                        result = result.multiply(Self::materialize(factor, numerators, cache)?)?;
+                        result = result.try_mul(&Self::materialize(factor, numerators, cache)?)?;
                     }
                     result
                 }
                 AtomView::Pow(power) => {
                     let (base, exponent) = power.get_base_exp();
                     Self::materialize(base, numerators, cache)?
-                        .pow(&Self::materialize(exponent, numerators, cache)?)?
+                        .try_pow(&Self::materialize(exponent, numerators, cache)?)?
                 }
                 AtomView::Fun(call) if call.get_symbol() == family => {
                     let mut entries = numerators.iter().filter(|entry| {

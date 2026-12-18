@@ -363,6 +363,40 @@ impl RawLeafInterfaces {
         Some(source.ports(node.get_data())?.to_owned(node))
     }
 
+    /// This table without the facts which `recoverable` accepts, given each
+    /// fact's node, sign and written ports. A table which loses no fact is
+    /// shared, and one which loses every fact is absent.
+    pub(super) fn without(
+        &self,
+        mut recoverable: impl FnMut(AtomView<'_>, bool, WrittenPorts<'_>) -> bool,
+    ) -> Self {
+        let Some(source) = self.0.get() else {
+            return Self::default();
+        };
+        let source = source.read();
+        let mut released = 0;
+        source.for_each(|bytes, ports| {
+            let node = AtomView::from(bytes);
+            let (positive, written) = ports.written(node);
+            released += usize::from(recoverable(node, positive, written));
+        });
+        if released == 0 {
+            return self.clone();
+        }
+        if released == source.len() {
+            return Self::default();
+        }
+        let mut kept = HashMap::new();
+        source.for_each(|bytes, ports| {
+            let node = AtomView::from(bytes);
+            let (positive, written) = ports.written(node);
+            if !recoverable(node, positive, written) {
+                kept.insert(node.to_owned(), ports.to_owned(node));
+            }
+        });
+        Self::from(Arc::new(Mutex::new(kept)))
+    }
+
     pub(super) fn project<'a>(
         payload: &Arc<Atom>,
         nodes: &[AtomView<'a>],
@@ -659,7 +693,7 @@ mod tests {
             factors.push(SymbolicTensor::infer(atom.clone()).unwrap());
             expected.push((atom, vec![right, left]));
         }
-        let product = SymbolicTensor::multiply_many(&factors).unwrap();
+        let product = SymbolicTensor::try_mul_many(&factors).unwrap();
         let Some(LeafSource::Published(packed)) = product.proofs.leaf_interfaces.0.get() else {
             panic!("expected product to own compact raw declarations");
         };
@@ -699,7 +733,7 @@ mod tests {
                 SymbolicTensor::infer(function!(head, port)).unwrap()
             })
             .collect::<Vec<_>>();
-        let product = SymbolicTensor::multiply_many(&factors).unwrap();
+        let product = SymbolicTensor::try_mul_many(&factors).unwrap();
         let Some(LeafSource::Published(published)) = product.proofs.leaf_interfaces.0.get() else {
             panic!("expected a compact predecessor");
         };
@@ -708,7 +742,6 @@ mod tests {
             SymbolicTensor::from_validated_parts(
                 source.expression.clone(),
                 source.structure.clone(),
-                Arc::clone(source.proofs.occurrences.get().unwrap()),
             )
         };
         let same = without_raw(&product);

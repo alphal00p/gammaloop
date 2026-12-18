@@ -10,6 +10,7 @@ use crate::tensor::{AlgebraSettings, ContractSettings};
 use itertools::Itertools;
 use spenso::dind;
 use spenso::network::library::symbolic::ETS;
+use spenso::structure::partial::PartialIndex;
 use std::env;
 use std::process::Command;
 use symbolica::id::Replacement;
@@ -333,13 +334,18 @@ fn colour_results_are_independent_of_label_order() {
             let source = SymbolicTensor::infer((case.build)(labels)).unwrap();
             let reduced = source.simplify_algebra(&settings).unwrap();
             assert_eq!(source.structure(), reduced.structure(), "{}", case.name);
+            // Contracted pairs may vanish; every public port stays live.
             let retained = reduced.explicit_indices().unwrap().collect::<Vec<_>>();
             assert!(
                 source
-                    .explicit_indices()
-                    .unwrap()
-                    .all(|index| retained.contains(&index)),
-                "{} lost index history",
+                    .structure()
+                    .canonical()
+                    .external_structure_iter()
+                    .all(|port| match port.aind {
+                        PartialIndex::Explicit(index) => retained.contains(&index),
+                        PartialIndex::Open(_) => true,
+                    }),
+                "{} lost a public port",
                 case.name
             );
             let result = reduced.into_expression();

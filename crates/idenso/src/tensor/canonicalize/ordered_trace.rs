@@ -7,7 +7,7 @@
 //! canonicalization and fold the chain back into `spenso::ordered(...)`
 //! afterward.
 
-use super::super::composition::ExplicitIndexOccurrences;
+use super::super::composition::ExplicitIndexCounts;
 use super::super::{SymbolicNetParse, SymbolicTensor};
 use crate::{CanonicalizationError, NetworkToolingError};
 use spenso::network::parsing::ParseSettings;
@@ -43,7 +43,7 @@ pub(crate) fn contains_ordered_trace(expression: AtomView<'_>) -> bool {
 
 fn is_closed_ordered_power_base(base: AtomView<'_>) -> bool {
     base.contains_symbol(*ORDERED)
-        && ExplicitIndexOccurrences::from_atom(base, &mut SlotMatcher::default())
+        && ExplicitIndexCounts::from_atom(base, &mut SlotMatcher::default())
             .entries()
             .all(|(_, count)| count != 1)
 }

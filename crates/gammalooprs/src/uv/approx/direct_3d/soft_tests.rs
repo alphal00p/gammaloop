@@ -806,11 +806,12 @@ fn disconnected_finite_counterterms_keep_their_contractions_apart() -> Result<()
             .canonize(Aind::Dummy)?)
     };
 
-    // Unscoped, the shared backend dummy would contract different components.
-    assert!(run(&backend[0], &backend[1]).is_err());
-    let actual = run(&scoped[0], &scoped[1])?;
-    assert!(!actual.is_zero());
-    assert_eq!(actual, run(&separate[0], &separate[1])?);
+    // Products rename the shared backend dummy apart, so unscoped components
+    // never contract each other and agree with scoped or separate names.
+    let expected = run(&separate[0], &separate[1])?;
+    assert!(!expected.is_zero());
+    assert_eq!(run(&scoped[0], &scoped[1])?, expected);
+    assert_eq!(run(&backend[0], &backend[1])?, expected);
     Ok(())
 }
 

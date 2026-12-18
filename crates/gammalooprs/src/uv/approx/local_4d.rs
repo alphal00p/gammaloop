@@ -1485,7 +1485,7 @@ impl Local4dCts {
         let mut has_on_shell_ancestry = false;
         let mut inherited_loop_edges = Vec::new();
         for factor in factors {
-            atom = atom.multiply(factor.0.atom)?;
+            atom = atom.try_mul(&factor.0.atom)?;
             has_soft_ancestry |= factor.0.has_soft_ancestry;
             has_on_shell_ancestry |= factor.0.has_on_shell_ancestry;
             for edge in &factor.0.inherited_loop_edges {
@@ -1518,7 +1518,7 @@ impl Local4dCts {
                             let mut frozen_lmbs = left.frozen_lmbs.clone();
                             frozen_lmbs.extend(right.frozen_lmbs);
                             let mut product = FourDSector::new(
-                                left.atom.clone().multiply(right.atom)?,
+                                left.atom.try_mul(&right.atom)?,
                                 active_components,
                                 frozen_lmbs,
                             );
@@ -2125,10 +2125,10 @@ impl Graph {
             // Contract the identity part directly. Each copy of the completed
             // numerator remains factored; the slash-velocity insertion retains its
             // ordered spinor contraction through the fresh internal port.
-            let gamma_term = slash_velocity.clone().multiply(projected)?;
-            let gamma_term = gamma_term.try_scalar_mul(&Atom::num(sigma))?;
+            let gamma_term = slash_velocity.try_mul(&projected)?;
+            let gamma_term = gamma_term.try_scale(&Atom::num(sigma))?;
             let branch = evaluated.try_add(&gamma_term)?;
-            Ok(branch.try_scalar_mul(&Atom::num((1, 2)))?)
+            Ok(branch.try_scale(&Atom::num((1, 2)))?)
         });
         Ok([positive?, negative?])
     }
@@ -2522,7 +2522,7 @@ fn grow<S: super::ForestNodeLike>(
     given: &S,
 ) -> Result<SymbolicTensor<IndexedStructure>> {
     let factor = grow_factor(ctx, current, given)?;
-    let integrand = finalize(integrand.0.atom.clone().multiply(factor)?)?;
+    let integrand = finalize(integrand.0.atom.try_mul(&factor)?)?;
 
     debug_tags!(#uv, #integrated, #algebra, #start; log.integrand = integrand.expression(), reduced = %current.reduced_subgraph(given).string_label());
 
@@ -3299,7 +3299,7 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                 if sector.atom.is_zero() {
                     let cograph = cograph_zero(co_graph.as_ref(), &mut zero_cograph)?;
                     return Ok(FourDSector::new(
-                        finalize(sector.atom.clone().multiply(cograph)?)?,
+                        finalize(sector.atom.try_mul(&cograph)?)?,
                         Vec::new(),
                         sector.frozen_lmbs.clone(),
                     ));
@@ -3308,7 +3308,7 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                     Some(co_graph) => co_graph.clone(),
                     None => co_graph.insert(grow_factor(ctx, current, given)?).clone(),
                 };
-                let grown = finalize(sector.atom.clone().multiply(co_graph)?)?;
+                let grown = finalize(sector.atom.try_mul(&co_graph)?)?;
                 let soft_route = (scheme == ApproximationType::IR && current.dod() > 0)
                     || scheme == ApproximationType::OS
                     || sector.has_soft_ancestry
@@ -3611,7 +3611,7 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                 FourDSectors::with_atom(
                     Vec::new(),
                     Vec::new(),
-                    finalize(integrand.0.atom.clone().multiply(cograph)?)?,
+                    finalize(integrand.0.atom.try_mul(&cograph)?)?,
                 )
             } else {
                 FourDSectors::new(sectors, Vec::new())?
@@ -4746,7 +4746,7 @@ mod tests {
         );
         let co_graph = grow_factor(&ctx, &parent, &child).unwrap();
         let parent_image = t_raw(
-            &refinement.multiply(co_graph).unwrap(),
+            &refinement.try_mul(&co_graph).unwrap(),
             &ctx,
             &parent,
             &child,
@@ -6390,7 +6390,7 @@ mod tests {
                     let direct_nested_delta = normalize(
                         (-finalize(
                             t_raw(
-                                &delta_child.multiply(co_graph).unwrap(),
+                                &delta_child.try_mul(&co_graph).unwrap(),
                                 &ctx,
                                 &parent,
                                 &child_h,
@@ -7052,7 +7052,10 @@ mod tests {
             Ok(AppliedFeynmanRule::new(trace / denominator.pow(2))?.expr)
         };
         let sources = [source(2)?, source(3)?];
-        assert!(sources[0].clone().multiply(sources[1].clone()).is_err());
+        // A direct product renames the second tadpole's pairs apart.
+        let direct = sources[0].try_mul(&sources[1])?;
+        assert!(direct.is_scalar());
+        SymbolicTensor::infer(direct.expression().clone())?;
         let integrate = |edge: usize, source: &SymbolicTensor<IndexedStructure>| {
             let subgraph = graph.get_edge_subgraph(EdgeIndex(edge));
             let current = TestNode {
@@ -8721,7 +8724,7 @@ mod tests {
                 );
                 assert_eq!(
                     nested_grown,
-                    finalize(child_local.atom().clone().multiply(co_graph).unwrap()).unwrap(),
+                    finalize(child_local.atom().try_mul(&co_graph).unwrap()).unwrap(),
                     "Appendix B.10-B.12 F_gamma must be the signed child forest atom times its co-graph",
                 );
                 let expected_co_graph_physical = (&co_graph_numerator[0] + &co_graph_numerator[1])
@@ -8745,9 +8748,9 @@ mod tests {
                 let verified_child_h = finalize(child_h.clone()).unwrap();
                 let verified_child_outer_u = finalize(child_u.clone()).unwrap();
                 let expected_b_16_physical =
-                    finalize(verified_child_h.multiply(AppliedFeynmanRule::new(expected_co_graph_physical.clone()).unwrap().expr).unwrap()).unwrap();
+                    finalize(verified_child_h.try_mul(&AppliedFeynmanRule::new(expected_co_graph_physical.clone()).unwrap().expr).unwrap()).unwrap();
                 let expected_b_16_uv =
-                    finalize(verified_child_outer_u.multiply(AppliedFeynmanRule::new(expected_co_graph_uv_quadratic.clone()).unwrap().expr).unwrap()).unwrap();
+                    finalize(verified_child_outer_u.try_mul(&AppliedFeynmanRule::new(expected_co_graph_uv_quadratic.clone()).unwrap().expr).unwrap()).unwrap();
                 let expected_b_16 = expected_b_16_physical.expression() + expected_b_16_uv.expression();
 
                 // B.15 identifies T(T(gamma_1)*(Gamma\\gamma_1)) as the first
@@ -9083,7 +9086,7 @@ mod tests {
         let completed_child = AppliedFeynmanRule::new(local_muv.clone())
             .unwrap()
             .expr
-            .multiply(inner_projection)
+            .try_mul(&inner_projection)
             .unwrap();
 
         // Equation (4.4) requires an outer Taylor operation to grade a free

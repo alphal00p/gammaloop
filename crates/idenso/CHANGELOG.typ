@@ -7,6 +7,25 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- Unified typed Rust arithmetic across `SymbolicTensor<PartialStructure>` and
+  `SymbolicTensor<IndexedStructure>`: all fallible operations borrow their
+  operands and return `Result<Self, TensorInferenceError>` under a consistent
+  `try_*` family (`try_add`, `try_sub`, `try_add_many`, `try_mul`,
+  `try_mul_many`, `try_div`, `try_pow`, `try_pow_int`, `try_scale`, `try_neg`),
+  paired with symmetric `std::ops::{Add, Sub, Mul, Div}` (owned and borrowed),
+  borrowed `std::ops::Neg`, and non-panicking `ScalarMul<Atom>`.
+- `SymbolicTensor::collect_dummies`, for partial and fully indexed tensors, merges
+  the summands of a sum which are equal up to renaming their dummy indices. A
+  summand matched by a direct renaming keeps its written labels; other candidates
+  are canonicalized as with `canonize`. The result keeps the interface of the
+  input, including the ports of a cancelled sum, and the producer owners of the
+  bindings it keeps as written.
+- Persisted explicit-index collision history (`ExplicitIndexOccurrences` and
+  `SymbolicTensor::same_collision_history`) is removed; admitted tensors retain
+  only their public interface, live private bindings (`IndexBindings` /
+  `OuterBindings`), and expression with regional/leaf interface facts.
+  `SymbolicTensor::explicit_indices` now reports live explicit indices only, and
+  the bincode tensor archive format advances from version 3 to version 4.
 - `SymbolicTensor::presentation_port_plan` returns the argument order that shows
   each tensor leaf in the logical order of its expression, without rebuilding the
   leaves. The `PresentationPortPlan` is keyed by the occurrence of a leaf, so equal

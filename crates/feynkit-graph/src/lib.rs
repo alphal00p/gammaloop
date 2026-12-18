@@ -1013,7 +1013,7 @@ impl FeynmanDiagram {
     fn compose_fragments<'a>(
         factors: impl IntoIterator<Item = &'a SymbolicTensor<PartialStructure>>,
     ) -> Result<SymbolicTensor<PartialStructure>, DiagramError> {
-        NumeratorInterface::canonical_ports(SymbolicTensor::multiply_many(factors)?)
+        NumeratorInterface::canonical_ports(SymbolicTensor::try_mul_many(factors)?)
     }
 
     /// The product with every fragment's private dummies eagerly wrapped,
@@ -6707,39 +6707,36 @@ mod tests {
         let probe =
             NumeratorInterface::admit(function!(kinematics_symbols::momentum(), 1, &port), None)
                 .unwrap();
-        for expression in [Atom::zero(), Atom::one()] {
-            let hidden = carrier.with_checked_expression(expression.clone()).unwrap();
-            let fresh = NumeratorInterface::admit(expression, None).unwrap();
-            assert!(hidden.same_value(&fresh));
-            assert!(!hidden.same_collision_history(&fresh).unwrap());
-            assert!(hidden.multiply(&probe).is_err());
-            assert!(fresh.multiply(&probe).is_ok());
-            let mut cache = SourceNotationCache::default();
-            cache.checked_fragment(&fresh).unwrap();
-            assert_eq!(cache.len(), 1);
-            assert!(matches!(
-                cache.checked_fragment(&hidden),
-                Err(DiagramError::LossyTensorSourceHistory)
-            ));
-            for projector in [false, true] {
-                let diagram = if projector {
-                    one_loop().with_projector(hidden.clone())
-                } else {
-                    one_loop().with_numerator_prefactor(hidden.clone())
-                };
-                diagram.validate().unwrap();
-                assert!(matches!(
-                    diagram.to_json(),
-                    Err(DiagramError::LossyTensorSourceHistory)
-                ));
-                assert!(matches!(
-                    diagram.to_dot(),
-                    Err(DiagramError::LossyTensorSourceHistory)
-                ));
+        // Checked and algebraic constants carry no dead collision history, so
+        // they have the same empty live index set as a fresh constant and
+        // export cleanly to source notation.
+        for expression in [Atom::zero(), Atom::one(), Atom::num(3)] {
+            for rewritten in [
+                carrier.with_checked_expression(expression.clone()).unwrap(),
+                carrier.with_algebra_result(expression.clone()).unwrap(),
+            ] {
+                let fresh = NumeratorInterface::admit(expression.clone(), None).unwrap();
+                assert!(rewritten.same_value(&fresh));
+                assert_eq!(rewritten.explicit_indices().unwrap().count(), 0);
+                assert!(rewritten.try_mul(&probe).is_ok());
+                assert!(fresh.try_mul(&probe).is_ok());
+                let mut cache = SourceNotationCache::default();
+                cache.checked_fragment(&fresh).unwrap();
+                cache.checked_fragment(&rewritten).unwrap();
+                assert_eq!(cache.len(), 1);
+                for projector in [false, true] {
+                    let diagram = if projector {
+                        one_loop().with_projector(rewritten.clone())
+                    } else {
+                        one_loop().with_numerator_prefactor(rewritten.clone())
+                    };
+                    diagram.validate().unwrap();
+                    let _ = diagram.to_json().unwrap();
+                    let _ = diagram.to_dot().unwrap();
+                }
             }
         }
-        // Visible contracted history is reconstructible, as is an ordinary free
-        // explicit port. Neither should be rejected merely for owning indices.
+        // Visible contracted pairs and ordinary free explicit ports round-trip cleanly.
         for tensor in [carrier, probe] {
             let diagram = one_loop().with_numerator_prefactor(tensor);
             for restored in [
@@ -6750,8 +6747,19 @@ mod tests {
                 assert!(
                     diagram
                         .numerator_prefactor()
-                        .same_collision_history(restored.numerator_prefactor())
+                        .same_value(restored.numerator_prefactor())
+                );
+                assert_eq!(
+                    diagram
+                        .numerator_prefactor()
+                        .explicit_indices()
                         .unwrap()
+                        .collect::<Vec<_>>(),
+                    restored
+                        .numerator_prefactor()
+                        .explicit_indices()
+                        .unwrap()
+                        .collect::<Vec<_>>()
                 );
             }
         }
@@ -6777,12 +6785,15 @@ mod tests {
             None,
         )
         .unwrap();
-        let forward = left.multiply(&right).unwrap();
-        let reversed = right.multiply(&left).unwrap();
+        let forward = left.try_mul(&right).unwrap();
+        let reversed = right.try_mul(&left).unwrap();
         assert_eq!(forward.expression(), reversed.expression());
         assert!(forward.is_scalar());
         assert!(reversed.is_scalar());
-        assert!(forward.same_collision_history(&reversed).unwrap());
+        assert_eq!(
+            forward.explicit_indices().unwrap().collect::<Vec<_>>(),
+            reversed.explicit_indices().unwrap().collect::<Vec<_>>()
+        );
         for tensor in [forward, reversed] {
             let diagram = one_loop().with_numerator_prefactor(tensor);
             for restored in [
@@ -6793,10 +6804,18 @@ mod tests {
                 let original = diagram.numerator_prefactor();
                 let recovered = restored.numerator_prefactor();
                 assert!(original.same_value(recovered));
-                assert!(original.same_collision_history(recovered).unwrap());
+                assert_eq!(
+                    original.explicit_indices().unwrap().collect::<Vec<_>>(),
+                    recovered.explicit_indices().unwrap().collect::<Vec<_>>()
+                );
+                // Both keep the pair recorded, so a third, free use of its name
+                // is renamed apart instead of written beside it.
                 for probe in [&left, &right] {
-                    assert!(original.multiply(probe).is_err());
-                    assert!(recovered.multiply(probe).is_err());
+                    for pair in [original, recovered] {
+                        let product = pair.try_mul(probe).unwrap();
+                        assert_eq!(product.rank(), probe.rank());
+                        assert!(SymbolicTensor::infer(product.expression().clone()).is_ok());
+                    }
                 }
                 restored.validate().unwrap();
             }
@@ -6877,7 +6896,7 @@ mod tests {
     }
 
     #[test]
-    fn derived_closed_ranked_zero_source_roundtrips_preserve_history() {
+    fn derived_closed_ranked_zero_source_roundtrips_retire_dead_history() {
         let original = one_loop();
         let vertex = original.vertices().next().unwrap().0;
         let edge = original
@@ -6903,11 +6922,12 @@ mod tests {
             .unwrap();
         let aggregate = diagram.numerator().unwrap();
         assert!(aggregate.is_scalar() && aggregate.is_zero());
-        assert!(matches!(
-            NumeratorInterface::export_source(aggregate),
-            Err(DiagramError::LossyTensorSourceHistory)
-        ));
+        // The pairs closed into the zero died with it, so the aggregate has the
+        // history of a fresh zero and is written as source.
         let fresh = SymbolicTensor::infer(Atom::Zero).unwrap();
+        assert!(aggregate.same_value(&fresh));
+        assert_eq!(aggregate.explicit_indices().unwrap().count(), 0);
+        let _ = NumeratorInterface::export_source(aggregate).unwrap();
         for index in [37, 41] {
             let probe = NumeratorInterface::admit(
                 function!(
@@ -6917,11 +6937,8 @@ mod tests {
                 None,
             )
             .unwrap();
-            assert!(matches!(
-                aggregate.multiply(&probe),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            ));
-            assert!(fresh.multiply(&probe).is_ok());
+            assert_eq!(aggregate.try_mul(&probe).unwrap().rank(), 1);
+            assert!(fresh.try_mul(&probe).is_ok());
         }
         for dot in [false, true] {
             let mut restored = diagram.clone();
@@ -6936,7 +6953,8 @@ mod tests {
                 assert!(matches!(restored.numerator, DiagramNumerator::Derived(_)));
                 let reconstructed = restored.numerator().unwrap();
                 assert!(reconstructed.is_scalar() && reconstructed.is_zero());
-                assert!(aggregate.same_collision_history(reconstructed).unwrap());
+                assert!(aggregate.same_value(reconstructed));
+                assert_eq!(reconstructed.explicit_indices().unwrap().count(), 0);
                 for index in [37, 41] {
                     let probe = NumeratorInterface::admit(
                         function!(
@@ -6946,13 +6964,7 @@ mod tests {
                         None,
                     )
                     .unwrap();
-                    assert!(matches!(
-                        reconstructed.multiply(&probe),
-                        Err(TensorCompositionError::InvalidExplicitMultiplicity {
-                            occurrences: 3,
-                            ..
-                        })
-                    ));
+                    assert_eq!(reconstructed.try_mul(&probe).unwrap().rank(), 1);
                 }
                 assert_eq!(
                     restored
@@ -7044,7 +7056,7 @@ mod tests {
     }
 
     #[test]
-    fn source_export_rejects_hidden_history_in_explicit_and_local_factors() {
+    fn source_export_accepts_erased_pairs_in_explicit_and_local_factors() {
         let diagram = one_loop();
         let vertex = diagram.vertices().next().unwrap().0;
         let edge = diagram
@@ -7053,37 +7065,52 @@ mod tests {
             .unwrap()
             .0;
         let port = Minkowski {}.new_rep(4).to_symbolic([Atom::num(37)]);
-        let hidden = NumeratorInterface::admit(
+        let contracted = NumeratorInterface::admit(
             function!(tensor_symbol!("feynkit_graph::hidden_source_a"), &port)
                 * function!(tensor_symbol!("feynkit_graph::hidden_source_b"), &port),
             None,
         )
         .unwrap();
-        for expression in [Atom::Zero, Atom::one()] {
-            let hidden = hidden.with_checked_expression(expression).unwrap();
+        // Erased pairs carry no dead history, so constant algebra results
+        // export cleanly to JSON and DOT.
+        for expression in [Atom::one(), Atom::num(3)] {
+            let simplified = contracted.with_algebra_result(expression).unwrap();
             for candidate in [
                 {
-                    let mut explicit = diagram.clone();
-                    explicit.numerator = DiagramNumerator::Explicit(hidden.clone());
+                    let mut explicit = diagram
+                        .clone()
+                        .with_numerator_fragments([(vertex, simplified.clone().into())], [])
+                        .unwrap();
+                    explicit.numerator = DiagramNumerator::Explicit(simplified.clone());
                     explicit
                 },
                 diagram
                     .clone()
-                    .with_numerator_fragments([(vertex, hidden.clone().into())], [])
+                    .with_numerator_fragments([(vertex, simplified.clone().into())], [])
                     .unwrap(),
                 diagram
                     .clone()
-                    .with_numerator_fragments([], [(edge, hidden.into())])
+                    .with_numerator_fragments([], [(edge, simplified.into())])
                     .unwrap(),
             ] {
-                assert!(matches!(
-                    candidate.to_json(),
-                    Err(DiagramError::LossyTensorSourceHistory)
-                ));
-                assert!(matches!(
-                    candidate.to_dot(),
-                    Err(DiagramError::LossyTensorSourceHistory)
-                ));
+                let from_json =
+                    FeynmanDiagram::from_json(candidate.model_arc(), &candidate.to_json().unwrap())
+                        .unwrap();
+                let from_dot =
+                    FeynmanDiagram::from_dot(candidate.model_arc(), &candidate.to_dot().unwrap())
+                        .unwrap();
+                assert!(
+                    from_json
+                        .numerator()
+                        .unwrap()
+                        .same_value(candidate.numerator().unwrap())
+                );
+                assert!(
+                    from_dot
+                        .numerator()
+                        .unwrap()
+                        .same_value(candidate.numerator().unwrap())
+                );
             }
         }
     }
@@ -7129,7 +7156,7 @@ mod tests {
                 )
                 .try_fold(
                     SymbolicTensor::infer(Atom::one()).unwrap(),
-                    |product, factor| product.multiply(factor),
+                    |product, factor| product.try_mul(factor),
                 )
                 .unwrap();
             assert!(diagram.numerator().unwrap().same_value(&expected));

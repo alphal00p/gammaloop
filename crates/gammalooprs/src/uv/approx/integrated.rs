@@ -103,8 +103,8 @@ impl IntegratedCts {
         let mut scale_power = first.scale_power;
 
         for factor in factors {
-            pole = pole.multiply(factor.pole.clone())?;
-            finite_counterterm = finite_counterterm.multiply(factor.finite_counterterm.clone())?;
+            pole = pole.try_mul(&factor.pole)?;
+            finite_counterterm = finite_counterterm.try_mul(&factor.finite_counterterm)?;
             scale_power += factor.scale_power;
         }
 
@@ -2390,12 +2390,8 @@ pub(crate) fn to_vakint_integrand<
         //     term
         // );
 
-        let normalization =
-            additional_normalization.pow(&SymbolicTensor::from_produced_indexed_parts(
-                Atom::num(nloops),
-                IndexedStructure::identity(OrderedStructure::scalar_structure()),
-            )?)?;
-        numerator = numerator.multiply(normalization)?;
+        let normalization = additional_normalization.try_pow_int(nloops as i64)?;
+        numerator = numerator.try_mul(&normalization)?;
         debug_tags!(#uv, #integrated, #vakint, #trace;
             stage = "to_vakint_integrand_term_after_loop_normalization",
             term_index = %term_index,
@@ -2721,7 +2717,7 @@ mod tests {
                 &series(right_source.expression(), 2)?,
                 4,
             )?;
-            let tensor_product = left.clone().multiply(right)?;
+            let tensor_product = left.try_mul(&right)?;
             assert_eq!(tensor_product.rank(), expected_rank);
             let product = IntegratedCts::factorized_product([&left_ct, &right_ct], 2)?;
             let pole = product.physical_pole()?;
@@ -2785,10 +2781,13 @@ mod tests {
             Ok(source.with_checked_expression(source.expression() * (epsilon.pow(-1) + 2))?)
         };
         let sources = [component([0, 1])?, component([2, 3])?];
-        // A cancelled component retains its closed names in its index history.
+        // A cancelled component drops its erased dummies while keeping its open
+        // quark line ports. Direct products rename colliding live pairs apart.
         let cancelled = sources[0].with_checked_expression(Atom::Zero)?;
         for left in [&sources[0], &cancelled] {
-            assert!(left.clone().multiply(sources[1].clone()).is_err());
+            let product = left.try_mul(&sources[1])?;
+            assert_eq!(product.rank(), left.rank() + sources[1].rank());
+            SymbolicTensor::infer(product.expression().clone())?;
         }
 
         let given = SuBitGraph::empty(8);
@@ -5292,14 +5291,14 @@ mod tests {
         let numerator = AppliedFeynmanRule::new(parse!(
             "gammalooprs::Q(0,spenso::mink(gammalooprs::dim,0))*gammalooprs::Q(0,spenso::mink(gammalooprs::dim,1))"
         ))?.expr;
-        let source = numerator.multiply(denominator)?;
+        let source = numerator.try_mul(&denominator)?;
         let metric = AppliedFeynmanRule::new(parse!(
             "spenso::g(spenso::mink(gammalooprs::dim,0),spenso::mink(gammalooprs::dim,1))"
         ))?
         .expr;
         let scalar_source = source
             .clone()
-            .multiply(metric.clone())?
+            .try_mul(&metric)?
             .contract(ContractSettings::default())?;
         assert!(scalar_source.is_scalar());
         let settings = UVgenerationSettings {
@@ -5333,7 +5332,7 @@ mod tests {
             assert!(scalar.is_scalar());
             assert!(!scalar.is_zero());
             let closed = result
-                .multiply(metric.clone())?
+                .try_mul(&metric)?
                 .contract(ContractSettings::default())?;
             assert!(closed.is_scalar());
             // Tensor metadata stays in symbolic D. Only this completed scalar
@@ -5868,7 +5867,7 @@ mod tests {
         let nested_source = child
             .physical_finite_counterterm()
             .unwrap()
-            .multiply(parent_poles)
+            .try_mul(&parent_poles)
             .unwrap();
         let nested = IntegratedCts::from_series(
             &nested_source,

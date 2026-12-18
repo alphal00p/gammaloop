@@ -60,7 +60,7 @@ impl Graph {
             let num = numerator
                 .state
                 .expr
-                .multiply(prefactor)?
+                .try_mul(&prefactor)?
                 .simplify_algebra(&idenso::tensor::AlgebraSettings {
                     color: settings
                         .do_color_algebra

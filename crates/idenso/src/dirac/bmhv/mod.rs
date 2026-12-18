@@ -6,7 +6,7 @@
 mod embedding;
 
 use self::embedding::MomentumEmbedding;
-use crate::tensor::composition::ExplicitIndexOccurrences;
+use crate::tensor::composition;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
@@ -773,7 +773,7 @@ impl BmhvSpaces {
                         **out = if rewritten.as_view() == base {
                             rewritten.pow(exponent)
                         } else {
-                            ExplicitIndexOccurrences::rewritten_power(
+                            composition::rewritten_power(
                                 base,
                                 rewritten,
                                 exponent.as_view(),

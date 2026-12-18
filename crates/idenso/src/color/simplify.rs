@@ -325,16 +325,7 @@ impl SymbolicTensor<PartialStructure> {
                 .into_iter()
                 .filter(|slot| is_colour(&slot.rep().rep)),
         );
-        let domain = Self::from_validated_parts(
-            expression,
-            interface,
-            Arc::clone(
-                self.proofs
-                    .occurrences
-                    .get()
-                    .expect("published index history"),
-            ),
-        );
+        let domain = Self::from_validated_parts(expression, interface);
         // Multiplying a subset of normalized intrinsic factors introduces
         // no new function heads. This proof is for the resulting product.
         if !domain.expression.as_view().needs_normalization() {
@@ -496,6 +487,7 @@ impl SymbolicTensor<PartialStructure> {
                     let mut proofs = selected.proofs.clone();
                     proofs.publish_interfaces(expression.as_view(), selected.structure.clone(), []);
                     selected.proofs.retain_permuted_leaf_ports(
+                        selected.expression.as_view(),
                         &expression,
                         simplifier.renamed_slots.borrow().iter(),
                         &proofs,
@@ -555,14 +547,8 @@ impl SymbolicTensor<PartialStructure> {
                     // This certificate is local to the enabled color policy.
                     // Restore ordinary observations before returning to the planner.
                     let status = root.work.frontier();
-                    let history = Arc::clone(
-                        root.proofs
-                            .occurrences
-                            .get()
-                            .expect("published index history"),
-                    );
                     let before_collection = root.proofs;
-                    root = Self::from_validated_parts(expression, root.structure, history);
+                    root = Self::from_validated_parts(expression, root.structure);
                     root.proofs.inherit_interfaces([&before_collection]);
                     root.work.get_mut().frontier = status;
                     let _ = root.work.get_or_init().observations.set(Arc::new(
@@ -643,11 +629,9 @@ impl SymbolicTensor<PartialStructure> {
         let certified = fixed_point.get() && value.work.frontier() == ReductionStatus::Complete;
         // Terminal collection facts certify this color call only: disabled
         // traces and other domains must remain visible to later policies.
-        let mut history = value.explicit_index_occurrences()?.clone();
-        history.branch_max(self.explicit_index_occurrences()?);
-        history.validate()?;
-        let mut result =
-            Self::from_validated_parts(value.expression, self.structure.clone(), Arc::new(history));
+        self.proofs.require_admitted()?;
+        value.proofs.require_admitted()?;
+        let mut result = Self::from_validated_parts(value.expression, self.structure.clone());
         result
             .proofs
             .inherit_interfaces([&value.proofs, &self.proofs]);
@@ -5382,7 +5366,21 @@ mod reconstruction_tests {
         );
         assert_eq!(reduced.structure(), source.structure());
         assert_eq!(reduced.reduction_status(), ReductionStatus::Complete);
-        assert!(reduced.same_collision_history(&source).unwrap());
+        // The contracted adjoint pairs `a` and `b` are gone; the free ports
+        // and the spectator's own pair remain live.
+        let live = test_support::live_counts(&reduced);
+        let contracted = [&a, &b].map(|pair| {
+            Slot::<LibraryRep, AbstractIndex>::try_from(pair.as_view())
+                .unwrap()
+                .aind()
+        });
+        assert!(
+            live.iter()
+                .all(|(slot, ..)| !contracted.contains(&slot.aind()))
+        );
+        for (port, ..) in test_support::interface_counts(reduced.structure()) {
+            assert!(live.iter().any(|(slot, ..)| *slot == port));
+        }
         assert!(Arc::ptr_eq(
             reduced.reduction_observations(),
             reduced

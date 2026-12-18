@@ -706,22 +706,39 @@ impl<'a> CollectedOutput<'a> {
                 retained.push((selected, coefficient));
                 continue;
             }
+            let sector = if coefficient.is_scalar() {
+                let mut selected = selected;
+                if !coefficient.is_zero() {
+                    selected.proofs.inherit_interfaces([&coefficient.proofs]);
+                }
+                selected
+            } else {
+                SymbolicTensor::collection_product(&[selected, coefficient])?
+            };
             if let Some(position) = generated.iter().position(|previous| {
                 InterfaceInference::additive_interfaces_match(
                     &previous.selected.structure,
                     &interface,
                 )
             }) {
-                let previous = &mut generated[position].polynomial;
-                *previous = mem::replace(previous, CollectedPolynomial::new_zero(&Q)) + polynomial;
+                let entry = &mut generated[position];
+                entry.polynomial =
+                    mem::replace(&mut entry.polynomial, CollectedPolynomial::new_zero(&Q))
+                        + polynomial;
+                // Retain the regional facts of merged sectors so dummies
+                // introduced by later rows (or after a leading zero) stay
+                // accounted for on publication.
+                if entry.selected.is_zero()
+                    && !sector.is_zero()
+                    && entry.selected.structure == sector.structure
+                {
+                    entry.selected = sector;
+                } else if !sector.is_zero() {
+                    entry.selected.proofs.inherit_interfaces([&sector.proofs]);
+                }
             } else {
-                let selected = if coefficient.is_scalar() {
-                    selected
-                } else {
-                    SymbolicTensor::collection_product(&[selected, coefficient])?
-                };
                 generated.push(CollectedSector {
-                    selected,
+                    selected: sector,
                     polynomial,
                 });
             }
@@ -740,7 +757,6 @@ impl<'a> CollectedOutput<'a> {
             let coefficient = SymbolicTensor::from_validated_parts(
                 Atom::one(),
                 PartialStructure::from_logical_slots([]),
-                Arc::default(),
             );
             retained.push((selected, coefficient));
         }
@@ -851,7 +867,6 @@ mod tests {
         let selected = SymbolicTensor::from_validated_parts(
             source.expression.pow(i64::from(i32::MAX)),
             PartialStructure::from_logical_slots([]),
-            Arc::clone(source.proofs.occurrences.get().unwrap()),
         );
         selected
             .work
@@ -934,5 +949,67 @@ mod tests {
         let mut bounded = CollectedOutput::new(&non_cancelling);
         assert!(bounded.collect_tensor(&non_cancelling).is_some());
         assert!(!bounded.atoms[1].contains_key(&big_sum));
+    }
+
+    #[test]
+    fn collect_merges_dummy_occurrences_after_leading_zero_sector() {
+        test_initialize();
+        let ext_a = mink!(4, 9201);
+        let ext_b = mink!(4, 9202);
+        let dummy_a = mink!(4, 9203);
+        let dummy_b = mink!(4, 9204);
+
+        let nonzero_expr_a = g!(&ext_a, &dummy_a) * g!(&dummy_a, &ext_b);
+        let nonzero_expr_b = g!(&ext_a, &dummy_b) * g!(&dummy_b, &ext_b);
+        let nonzero_a = SymbolicTensor::infer(nonzero_expr_a.clone()).unwrap();
+        let nonzero_b = SymbolicTensor::infer(nonzero_expr_b.clone()).unwrap();
+        let zero_sector = nonzero_a
+            .with_identity_result(
+                Atom::Zero,
+                Some(DomainObservations::terminal_polynomial(
+                    &nonzero_a.structure,
+                    false,
+                )),
+            )
+            .unwrap();
+        let sector_a = nonzero_a
+            .with_identity_result(
+                nonzero_expr_a.clone(),
+                Some(DomainObservations::terminal_polynomial(
+                    &nonzero_a.structure,
+                    false,
+                )),
+            )
+            .unwrap();
+        let sector_b = nonzero_b
+            .with_identity_result(
+                nonzero_expr_b.clone(),
+                Some(DomainObservations::terminal_polynomial(
+                    &nonzero_b.structure,
+                    false,
+                )),
+            )
+            .unwrap();
+
+        let mut output = CollectedOutput::new(&nonzero_a);
+        output.retain_product(&Atom::Zero);
+        output.retain_product(&nonzero_expr_a);
+        output.retain_product(&nonzero_expr_b);
+        let coeff_zero = SymbolicTensor::infer(parse!("sector_c0")).unwrap();
+        let coeff_a = SymbolicTensor::infer(parse!("sector_ca")).unwrap();
+        let coeff_b = SymbolicTensor::infer(parse!("sector_cb")).unwrap();
+
+        let mut states = vec![
+            (zero_sector, coeff_zero),
+            (sector_a, coeff_a.clone()),
+            (sector_b, coeff_b.clone()),
+        ];
+        output.collect(&mut states).unwrap();
+        assert_eq!(states.len(), 1);
+        assert_eq!(
+            states[0].0.expression.expand(),
+            (&coeff_a.expression * &nonzero_expr_a + &coeff_b.expression * &nonzero_expr_b)
+                .expand()
+        );
     }
 }

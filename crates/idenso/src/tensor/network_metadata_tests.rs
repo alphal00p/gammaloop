@@ -7,7 +7,7 @@ use crate::tensor::inference::tests::{
 };
 use crate::test_support;
 use spenso::network::parsing::{LeafInterfaceCache, ShorthandParsing};
-use spenso::structure::representation::RepName;
+use spenso::structure::representation::{Minkowski, RepName};
 use spenso::structure::slot::DualSlotTo;
 use spenso::{g, mink, tensor_symbol, vector_symbol};
 use symbolica::symbol;
@@ -36,21 +36,13 @@ fn planning_leaves_share_source_facts_until_selected() {
     assert!(leaves.iter().all(|leaf| leaf.local.is_none()));
     let shared = Arc::downgrade(plan.admission.as_ref().unwrap());
     let selected = leaves.iter().find(|leaf| leaf.expression == first).unwrap();
-    // A selected occurrence can retain a dummy which cancelled out of its
-    // source bytes. Reopening checks it only at this same root.
-    let mut scoped = selected.clone();
-    let hidden = selected
-        .structure
-        .get_slot(0)
-        .unwrap()
-        .rep()
-        .slot(AbstractIndex::Normal(99861));
-    Arc::make_mut(&mut scoped.history).add(hidden, 2);
+    // Reopening a selected leaf at this same root reuses its admitted facts
+    // without observing its payload again.
     OCCURRENCE_FUNCTION_VISITS.with(|visits| visits.set(0));
     let reopened = planning::parse(
         first.as_view(),
         None,
-        Some(scoped.source(first.as_view(), plan.admission.as_ref())),
+        Some(selected.source(first.as_view(), plan.admission.as_ref())),
         &ParseSettings::default(),
     )
     .unwrap();
@@ -59,16 +51,11 @@ fn planning_leaves_share_source_facts_until_selected() {
         plan.admission.as_ref().unwrap()
     ));
     assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|visits| visits.get()), 0);
-    assert!(Arc::ptr_eq(
-        &reopened.store.tensors[0].history,
-        &scoped.history
-    ));
-    assert_eq!(reopened.store.tensors[0].history.count(hidden), 2);
+    assert_eq!(reopened.store.tensors[0].structure, selected.structure);
     drop(reopened);
     let mut materialized = SymbolicTensor::from_validated_parts(
         selected.expression.clone(),
         TensorProofs::parser_boundary(&selected.structure).unwrap(),
-        Arc::clone(&selected.history),
     );
     materialized
         .proofs
@@ -127,13 +114,6 @@ fn planning_keeps_graph_storage_order_and_written_constructor_ports() {
     let storage = TensorProofs::parser_boundary(&leaf.structure).unwrap();
     assert_eq!(tensor.structure.canonical(), storage.canonical());
     assert_ne!(tensor.structure.layout(), storage.layout());
-    let hidden = leaf
-        .structure
-        .get_slot(0)
-        .unwrap()
-        .rep()
-        .slot(AbstractIndex::Normal(99875));
-    assert_eq!(leaf.history.count(hidden), 2);
     assert!(leaf.local.is_some());
     let facts = plan.evidence(leaf);
     assert_eq!(
@@ -153,8 +133,6 @@ fn planning_keeps_graph_storage_order_and_written_constructor_ports() {
     .unwrap();
     let reopened_leaf = &reopened.store.tensors[0];
     assert!(reopened_leaf.local.is_none());
-    assert_eq!(reopened_leaf.history.count(hidden), 2);
-    assert!(Arc::ptr_eq(&leaf.history, &reopened_leaf.history));
     assert_eq!(
         reopened
             .evidence(reopened_leaf)
@@ -223,7 +201,6 @@ fn collection_keeps_the_enclosing_declaration_in_both_leaf_orders() {
         let mut output = SymbolicTensor::from_validated_parts(
             tensor.expression.clone(),
             tensor.structure.clone(),
-            Arc::clone(tensor.proofs.occurrences.get().unwrap()),
         );
         plan.inherit_leaf_interfaces(&mut output.proofs, inputs);
         assert_eq!(
@@ -264,7 +241,7 @@ fn planning_keeps_local_facts_for_a_derived_only_leaf() {
 }
 
 #[test]
-fn parsed_history_keeps_written_orientation_and_independent_storage_slots() {
+fn parsed_leaf_admits_written_orientation_beside_independent_storage_slots() {
     test_support::test_initialize();
     let group = LibraryRep::from(ColorFundamental {}).new_rep(3);
     let written = group.slot::<AbstractIndex, _>(AbstractIndex::Normal(99851));
@@ -278,19 +255,9 @@ fn parsed_history_keeps_written_orientation_and_independent_storage_slots() {
         Some(&TensorProofs::default()),
     )
     .unwrap();
-    let occurrences = proofs.occurrences.get().unwrap();
-    assert_eq!(
-        occurrences.oriented_entries().next(),
-        Some((written.dual(), 2, 1, 1)),
-    );
-    assert_eq!(occurrences.count(storage), 2);
-    let reassigned = group.slot::<AbstractIndex, _>(AbstractIndex::Normal(99854));
-    let changed = OrderedStructure::new(vec![reassigned.dual(), reassigned]);
-    let reopened =
-        TensorProofs::with_parser_ports(Arc::clone(occurrences), changed.canonical()).unwrap();
-    assert_eq!(reopened.count(reassigned), 2);
-    assert_eq!(reopened.count(storage), 2);
-    assert_eq!(reopened.count(written), 2);
+    // The written pair and the storage pair are distinct keys, each used
+    // twice, so the literal is admitted without a persisted record.
+    assert!(proofs.is_admitted());
     assert!(
         proofs
             .retained_interface(expression.as_view())
@@ -372,13 +339,13 @@ fn named_products_publish_their_original_and_compact_vector_ports() {
     INFERENCE_CALLS.with(|count| count.set(0));
     RAW_PARSER_ADMISSIONS.with(|count| count.set(0));
 
-    let batched = SymbolicTensor::multiply_many([&scalar, &generic_value]).unwrap();
+    let batched = SymbolicTensor::try_mul_many([&scalar, &generic_value]).unwrap();
     let ports = batched.proofs.parser_leaf_interfaces();
     assert_eq!(ports.lock().unwrap()[&generic].1, [port]);
     for product in [
         left_vector.dot(&right_vector).unwrap(),
-        left_vector.multiply(&right_vector).unwrap(),
-        SymbolicTensor::multiply_many([&left_vector, &right_vector]).unwrap(),
+        left_vector.try_mul(&right_vector).unwrap(),
+        SymbolicTensor::try_mul_many([&left_vector, &right_vector]).unwrap(),
     ] {
         let ports = product.proofs.parser_leaf_interfaces();
         for head in [left, right] {
@@ -449,11 +416,11 @@ fn admitted_network_scalar_sums_retain_facts_without_inference() {
         let result = execute(&mut network);
         assert_eq!(result.expression, source.expression);
         assert!(result.structure.is_scalar());
-        assert!(result.proofs.occurrences.get().unwrap().is_empty());
         assert!(result.proofs.owns_expression(result.expression.as_view()));
         assert_eq!(RAW_PARSER_ADMISSIONS.with(|count| count.get()), 0);
         assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
         assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+        assert!(result.live_index_counts().unwrap().is_empty());
     }
 }
 
@@ -476,11 +443,42 @@ fn executed_scalar_power_keeps_its_contraction_scope_without_inference() {
     let result = execute(&mut network);
     assert_eq!(result.expression, bracket!(&source.expression).pow(2));
     assert!(result.structure.is_scalar());
-    assert!(result.proofs.occurrences.get().unwrap().is_empty());
     assert!(result.proofs.owns_expression(result.expression.as_view()));
     assert_eq!(RAW_PARSER_ADMISSIONS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+    assert!(result.live_index_counts().unwrap().is_empty());
+}
+
+#[test]
+fn executed_inverse_of_an_inverse_records_its_restored_contraction() {
+    test_support::test_initialize();
+    let source = SymbolicTensor::infer(contracted_pair(99786)).unwrap();
+    let settings = ParseSettings {
+        precontract_scalars: false,
+        shorthand_parsing: ShorthandParsing::Opaque,
+        ..ParseSettings::default()
+    };
+    let mut network = source
+        .parse_to_symbolic_net::<AbstractIndex>(&settings)
+        .unwrap()
+        .pow(-1);
+    let inverse = execute(&mut network);
+    assert!(inverse.live_index_counts().unwrap().is_empty());
+    let mut network = network.pow(-1);
+    let restored = execute(&mut network);
+    // The second inverse reopens the closed pair, which is live again.
+    assert_eq!(restored.expression, bracket!(&source.expression));
+    let pair = Minkowski {}
+        .new_rep(4)
+        .to_lib()
+        .slot::<AbstractIndex, _>(AbstractIndex::Normal(99786));
+    assert_eq!(
+        restored.live_index_counts().unwrap().count(pair),
+        2,
+        "{}",
+        restored.expression
+    );
 }
 
 #[test]
@@ -494,9 +492,9 @@ fn a_raw_scalar_power_retains_its_first_admission_for_later_powers() {
     let mut network = network.pow(2);
     let result = execute(&mut network);
     assert_eq!(result.expression, bracket!(expression).pow(4));
-    assert!(result.proofs.occurrences.get().unwrap().is_empty());
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+    assert!(result.live_index_counts().unwrap().is_empty());
 }
 
 #[test]
@@ -610,7 +608,6 @@ fn a_scalar_root_cannot_supply_missing_constructor_self_loop_ports() {
             &port
         ),
         PartialStructure::from_logical_slots([]),
-        Arc::default(),
     );
     INFERENCE_CALLS.with(|count| count.set(0));
     INFERENCE_VISITS.with(|count| count.set(0));
@@ -743,15 +740,14 @@ fn storage_dual_transports_oriented_ports_and_restores_them_on_second_dual() {
                 .to_atom()
         )
     );
+    assert_eq!(dual.clone().dual().expression, expression);
+    assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
+    assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+    assert!(dual.proofs.is_admitted());
     assert_eq!(
-        dual.proofs
-            .occurrences
-            .get()
+        dual.live_index_counts()
             .unwrap()
             .count(left.rep().dual().slot::<AbstractIndex, _>(left.aind())),
         1
     );
-    assert_eq!(dual.dual().expression, expression);
-    assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
-    assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
 }
