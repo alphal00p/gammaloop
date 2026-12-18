@@ -14194,6 +14194,7 @@ mod tests {
             );
             // Unbounded interactive Linnet Chalk-Slice hero pile + compact LU equation on landing.
             assert_eq!(html.matches("class=\"hero-slice-stage\"").count(), 1);
+            assert_eq!(html.matches("data-hero-slice-mode").count(), 1);
             assert_eq!(html.matches("data-hero-slice-scatter").count(), 1);
             assert_eq!(html.matches("data-hero-slice-heal").count(), 1);
             assert!(html.contains("src=\"assets/about-local-unitarity-equation-light.svg\""));

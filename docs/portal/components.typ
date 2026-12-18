@@ -121,6 +121,13 @@
       data-hero-slice-readout: "",
       aria-live: "polite",
     ))[#el("strong")[3-body cut] · #"γ*" → q q̄ (+g) (2L)]
+    #el("button", class: "hero-slice-btn hero-slice-mode-btn", attrs: (
+      type: "button",
+      tabindex: "-1",
+      aria-pressed: "false",
+      aria-label: "Toggle freehand slice mode",
+      data-hero-slice-mode: "",
+    ))[slice]
     #el("button", class: "hero-slice-btn", attrs: (
       type: "button",
       tabindex: "-1",
