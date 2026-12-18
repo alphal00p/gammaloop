@@ -1889,6 +1889,21 @@ impl<T: FloatLike> SamplingChannelBridge<T> {
         raw_coordinates: &[T],
         contexts: &mut SamplingChannelRuntimeContexts<'_, T>,
     ) -> Result<SamplingPartition<T>> {
+        self.partition_with_selected_density(raw_coordinates, contexts)
+            .map(|(partition, _)| partition)
+    }
+
+    /// [`Self::partition_with_contexts`], together with the independent
+    /// inverse density of the generating channel at the working precision
+    /// for a map-density partition, or `None` outside its support or for a
+    /// proxy partition. The partition score of that channel may instead take
+    /// a certified binary64 density, which is only close to it; consistency
+    /// checks of the generating map need the independent density itself.
+    pub(super) fn partition_with_selected_density(
+        &self,
+        raw_coordinates: &[T],
+        contexts: &mut SamplingChannelRuntimeContexts<'_, T>,
+    ) -> Result<(SamplingPartition<T>, Option<T>)> {
         if contexts.selected_host_count.is_none() {
             return Err(eyre!(
                 "sampling partition cannot run before selected host authority is sealed"
@@ -1910,7 +1925,8 @@ impl<T: FloatLike> SamplingChannelBridge<T> {
         }
         let generating_channel = contexts.generating_channel;
         let certified = self.certified_densities(raw_coordinates);
-        SamplingPartition::from_log_scores(
+        let mut selected_density = None;
+        let partition = SamplingPartition::from_log_scores(
             self.partition_mode,
             raw_coordinates,
             self.channels.iter().map(|channel| channel.name.as_str()),
@@ -1930,9 +1946,12 @@ impl<T: FloatLike> SamplingChannelBridge<T> {
                             .as_ref()
                             .and_then(|certified| certified[index].clone());
                         let density = if index == generating_channel.index() {
-                            channel
+                            selected_density = channel
                                 .inverse_with_context(raw_coordinates, &mut context)?
-                                .map(|evaluation| certified.unwrap_or(evaluation.inverse_jacobian))
+                                .map(|evaluation| evaluation.inverse_jacobian);
+                            selected_density
+                                .clone()
+                                .map(|density| certified.unwrap_or(density))
                         } else if let Some(certified) = certified {
                             Some(certified)
                         } else {
@@ -1974,7 +1993,8 @@ impl<T: FloatLike> SamplingChannelBridge<T> {
                     }
                 }
             },
-        )
+        )?;
+        Ok((partition, selected_density))
     }
 
     pub fn forward(
@@ -2023,33 +2043,37 @@ impl<T: FloatLike> SamplingChannelBridge<T> {
             }
             .into());
         }
-        let partition = self.partition_with_contexts(&map.point, contexts)?;
+        let (partition, selected_density) =
+            self.partition_with_selected_density(&map.point, contexts)?;
         // A small Cartesian round-trip residual does not certify the density
         // near a focused shell. Compare the selected determinant to the inverse
-        // density at the actual generated point, reusing the partition score
-        // when it already evaluates that inverse. Proxy partitions additionally
-        // invert restricted foreign maps to establish their actual support.
-        let log_density = match channel.partition_mode.unwrap_or(self.partition_mode) {
-            SamplingPartitionMode::MapDensity => F(partition.log_scores[channel_index]
-                .clone()
-                .ok_or_else(|| SamplingEvaluationError::UncertainGeometry {
-                    detail: format!(
-                        "forward point is outside selected channel '{}' inverse support",
-                        channel.name
-                    ),
-                })?),
-            SamplingPartitionMode::Ose | SamplingPartitionMode::SingularityProxy => {
-                let inverse = channel
-                    .inverse_with_context(&map.point, &mut contexts.for_channel(channel_id)?)?
-                    .ok_or_else(|| SamplingEvaluationError::UncertainGeometry {
+        // density at the actual generated point, reusing the independent
+        // inverse which the partition evaluates, never its possibly certified
+        // binary64 score. Proxy partitions additionally invert restricted
+        // foreign maps to establish their actual support.
+        let log_density =
+            match channel.partition_mode.unwrap_or(self.partition_mode) {
+                SamplingPartitionMode::MapDensity => F(selected_density.ok_or_else(|| {
+                    SamplingEvaluationError::UncertainGeometry {
                         detail: format!(
                             "forward point is outside selected channel '{}' inverse support",
                             channel.name
                         ),
-                    })?;
-                F(inverse.inverse_jacobian).ln()
-            }
-        };
+                    }
+                })?)
+                .ln(),
+                SamplingPartitionMode::Ose | SamplingPartitionMode::SingularityProxy => {
+                    let inverse = channel
+                        .inverse_with_context(&map.point, &mut contexts.for_channel(channel_id)?)?
+                        .ok_or_else(|| SamplingEvaluationError::UncertainGeometry {
+                            detail: format!(
+                                "forward point is outside selected channel '{}' inverse support",
+                                channel.name
+                            ),
+                        })?;
+                    F(inverse.inverse_jacobian).ln()
+                }
+            };
         let jacobian = F(map.jacobian.clone());
         let one = jacobian.one();
         let tolerance = self.relative_density_tolerance(&one);

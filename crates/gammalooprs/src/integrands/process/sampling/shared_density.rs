@@ -17,23 +17,27 @@
 //! The blocks are evaluated in binary64 together with a rigorous bound of
 //! their relative error with respect to the exact density at the raw point of
 //! the working precision. A block is certified only if its spherical
-//! coordinates are a margin of `2^-40` inside the unit cube, so that the exact
-//! inverse at any working precision has the same support. A channel whose
-//! density is not certified within the budget falls back to its exact inverse
-//! density. Every channel score is therefore a deterministic function of the
-//! raw point, whichever channel generated it, and the scores of a partition
-//! keep summing to one.
+//! coordinates lie strictly inside the unit cube with a margin derived from
+//! `MARGIN = 2^-40`, so that the exact inverse at any working precision has
+//! the same support, and only if every intermediate binary64 quantity, of the
+//! block as of the channel product, is a normal number, so that its relative
+//! rounding bound holds. A channel whose density is not certified within the
+//! budget falls back to its exact inverse density. Every channel score is
+//! therefore a deterministic function of the raw point, whichever channel
+//! generated it, and the scores of a partition keep summing to one.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use super::selection::{CompiledSamplingChannel, CompiledSamplingMap};
 use crate::settings::runtime::{ParameterizationMapping, ParameterizationMode};
 use crate::utils::{F, FloatLike};
 
 const UNIT_ROUNDOFF: f64 = f64::EPSILON / 2.0;
-/// Relative distance of certified spherical coordinates from the boundary of
-/// their support, and of certified radii from zero and infinity relative to
-/// the mapping scale.
+/// Relative margin of certified momenta from the boundary of the support of
+/// their spherical coordinates: `|k_y| >= MARGIN |k|`,
+/// `|k_z| <= (1 - MARGIN) |k|` and `MARGIN E b <= |k| <= E b / MARGIN`. See
+/// [`Block::density`] for the resulting margins of the unit coordinates.
 const MARGIN: f64 = 1.0 / (1u64 << 40) as f64;
 /// Largest relative error of the squared radius of a certified block.
 const MAX_SQUARED_RADIUS_ERROR: f64 = 1.0 / (1u64 << 41) as f64;
@@ -51,13 +55,16 @@ struct Block {
     /// `sum_j M^-1_ij t_j`, rounded to binary64, which the block subtracts.
     shifts: [f64; 3],
     /// `sum_j |M^-1_ij t_j|`, which bounds the rounding error of the shift at
-    /// the working precision.
+    /// the working precision. A block shared by several channels holds the
+    /// componentwise maximum over all of them.
     shift_scales: [f64; 3],
     e_cm: f64,
     b: f64,
 }
 
-/// Identity of a block up to its orientation.
+/// Identity of a block up to its orientation. It omits the conditioning
+/// `shift_scales`, which [`SharedChannelDensities::new`] merges
+/// conservatively over the channels sharing the block.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct BlockKey {
     rows: [Vec<(usize, i64)>; 3],
@@ -104,9 +111,25 @@ impl Block {
         }
     }
 
+    /// Merge the conditioning of an equivalent block of another channel, so
+    /// that the shared certificate bounds the shift error of every channel.
+    fn merge_conditioning(&mut self, other: &Self) {
+        for (scale, other) in self.shift_scales.iter_mut().zip(other.shift_scales) {
+            *scale = scale.max(other);
+        }
+    }
+
     /// The density of this block at the binary64 rounding `x` of a raw point,
     /// with a bound of its relative error with respect to the exact density at
     /// the raw point, or `None` if the block cannot be certified there.
+    ///
+    /// A certified momentum keeps a relative margin of `MARGIN` from the
+    /// boundary of the support of its unit coordinates. The azimuth
+    /// `phi / (2 pi)` has its seam next to the positive x axis, where
+    /// `|k_y| >= MARGIN |k|` keeps it at least `MARGIN / (2 pi)` from 0 and 1.
+    /// The polar coordinate `(1 + cos theta) / 2` stays at least `MARGIN / 2`
+    /// from 0 and 1, and the radial coordinate `k / (E b + k)` at least
+    /// `MARGIN / (1 + MARGIN)`.
     fn density(&self, x: &[f64]) -> Option<(f64, f64)> {
         let u = UNIT_ROUNDOFF;
         let mut momentum = [0.0; 3];
@@ -140,12 +163,15 @@ impl Block {
         if !squared_radius.is_normal() {
             return None;
         }
+        // A square below the normal range is rounded with an absolute error
+        // of at most half the smallest subnormal.
         let squared_radius_error = (momentum
             .iter()
             .zip(&errors)
             .map(|(value, error)| 2.0 * value.abs() * error + error * error)
             .sum::<f64>()
-            + 5.0 * u * squared_radius)
+            + 5.0 * u * squared_radius
+            + 3.0 * f64::from_bits(1))
             / squared_radius
             * 1.01;
         if squared_radius_error.is_nan() || squared_radius_error > MAX_SQUARED_RADIUS_ERROR {
@@ -168,9 +194,26 @@ impl Block {
         if !interior {
             return None;
         }
+        // Relative rounding bounds hold only for normal results: a quantity
+        // below the normal range may lose most of its digits, even when the
+        // density returns to the normal range.
         let sum = scale + radius;
-        let density = scale / (sum * sum * squared_radius * (4.0 * std::f64::consts::PI));
-        if !density.is_normal() {
+        let sum_squared = sum * sum;
+        let denominator_core = sum_squared * squared_radius;
+        let denominator = denominator_core * (4.0 * std::f64::consts::PI);
+        let density = scale / denominator;
+        if ![
+            scale,
+            radius,
+            sum,
+            sum_squared,
+            denominator_core,
+            denominator,
+            density,
+        ]
+        .iter()
+        .all(|value| value.is_normal())
+        {
             return None;
         }
         // To first order: the scale, which the working precision may round
@@ -200,18 +243,27 @@ pub(crate) struct SharedChannelDensities {
 }
 
 impl SharedChannelDensities {
+    /// Decompose the channels into their blocks, sharing equivalent blocks.
+    /// A shared block takes the worst conditioning of the channels sharing
+    /// it, so that its certificate holds for each of them and does not depend
+    /// on the order of the catalogue.
     pub(crate) fn new<T: FloatLike>(channels: &[CompiledSamplingChannel<T>]) -> Self {
         let mut shared = Self::default();
-        let mut index = HashMap::new();
+        let mut index = HashMap::<BlockKey, usize>::new();
         for channel in channels {
             let blocks = channel_blocks(&channel.map).map(|(blocks, frame_density)| {
                 let blocks = blocks
                     .into_iter()
-                    .map(|block| {
-                        *index.entry(block.key()).or_insert_with(|| {
+                    .map(|block| match index.entry(block.key()) {
+                        Entry::Occupied(entry) => {
+                            let position = *entry.get();
+                            shared.blocks[position].merge_conditioning(&block);
+                            position
+                        }
+                        Entry::Vacant(entry) => {
                             shared.blocks.push(block);
-                            shared.blocks.len() - 1
-                        })
+                            *entry.insert(shared.blocks.len() - 1)
+                        }
                     })
                     .collect();
                 ChannelBlocks {
@@ -257,11 +309,16 @@ impl SharedChannelDensities {
             .map(|channel| {
                 let channel = channel.as_ref()?;
                 // The frame density is rounded once from the working precision.
+                // Every partial product must stay normal for its rounding to
+                // be bounded relatively, even if the final product is normal.
                 let (density, error) = channel.blocks.iter().try_fold(
                     (channel.frame_density, 2.0 * UNIT_ROUNDOFF),
                     |(density, error), &block| {
                         let (block_density, block_error) = blocks[block]?;
-                        Some((density * block_density, error + block_error + UNIT_ROUNDOFF))
+                        let density = density * block_density;
+                        density
+                            .is_normal()
+                            .then_some((density, error + block_error + UNIT_ROUNDOFF))
                     },
                 )?;
                 (density.is_normal() && 1.01 * error <= budget).then_some(density)
@@ -370,14 +427,18 @@ fn channel_blocks<T: FloatLike>(map: &CompiledSamplingMap<T>) -> Option<(Vec<Blo
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::f64::consts::PI;
+
     use super::super::context::SamplingMapContext;
     use super::super::selection::{
         CompiledSamplingChannel, CompiledSamplingMap, SamplingChannelBridge, SamplingChannelId,
+        SamplingChannelRuntimeContexts,
     };
     use super::super::{
         SamplingMapAffine, SamplingMapComponent, SamplingMapDefinition, SamplingMapKernel,
     };
-    use super::{MAX_DENSITY_ERROR, SharedChannelDensities};
+    use super::{Block, ChannelBlocks, MAX_DENSITY_ERROR, SharedChannelDensities};
     use crate::settings::runtime::{
         ParameterizationMapping, ParameterizationMode, ParameterizationSettings,
     };
@@ -390,70 +451,86 @@ mod tests {
         QuadFloat::from_f64_exact_binary(value)
     }
 
-    /// Two loops with the edge momenta `k1`, `k2` and `k1 + k2 + p`, in the
-    /// bases `(k1, k2)`, `(k1, k1 + k2 + p)` and `(-k2, k1 + k2 + p)`, the last
-    /// with one reversed edge: three distinct edge momenta in six blocks.
-    fn channels() -> Vec<CompiledSamplingChannel<QuadFloat>> {
+    /// The ordinary spherical map of `loops` loops with the linear radial
+    /// mapping at `e_cm` and `b`.
+    fn kernel(loops: usize, e_cm: f64, b: f64) -> CompiledSamplingMap<QuadFloat> {
         let settings = ParameterizationSettings {
             mode: ParameterizationMode::Spherical,
             mapping: ParameterizationMapping::Linear,
-            b: 0.7,
+            b,
             ..Default::default()
         };
-        let kernel = || {
-            SamplingMapKernel::new(
-                SamplingMapDefinition::Lmb(vec![1, 2]),
-                settings.clone(),
-                E_CM,
-                2,
-            )
-            .unwrap()
-        };
-        // `point = M q + t` for 3x3 blocks `M = [[a, b], [c, d]] x identity`.
-        let frame = |blocks: [[f64; 2]; 2], translation: [[f64; 3]; 2]| {
-            let matrix = (0..6)
-                .map(|row| {
-                    (0..6)
-                        .map(|column| {
-                            if row % 3 == column % 3 {
-                                quad(blocks[row / 3][column / 3])
-                            } else {
-                                quad(0.0)
-                            }
-                        })
-                        .collect()
-                })
-                .collect();
-            let translation = translation.into_iter().flatten().map(quad).collect();
-            SamplingMapAffine::new(matrix, translation).unwrap()
-        };
-        let minus_p = EXTERNAL.map(|component| -component);
-        let maps = [
-            CompiledSamplingMap::Lmb(kernel()),
-            // q = (k1, k1 + k2 + p): k1 = q1, k2 = q2 - q1 - p.
-            CompiledSamplingMap::Affine {
-                map: Box::new(CompiledSamplingMap::Lmb(kernel())),
-                frame: frame([[1.0, 0.0], [-1.0, 1.0]], [[0.0; 3], minus_p]),
-            },
-            // q = (-k2, k1 + k2 + p): k1 = q1 + q2 - p, k2 = -q1.
-            CompiledSamplingMap::Affine {
-                map: Box::new(CompiledSamplingMap::Lmb(kernel())),
-                frame: frame([[1.0, 1.0], [-1.0, 0.0]], [minus_p, [0.0; 3]]),
-            },
-        ];
+        let edges = (1..=loops).collect();
+        CompiledSamplingMap::Lmb(
+            SamplingMapKernel::new(SamplingMapDefinition::Lmb(edges), settings, e_cm, loops)
+                .unwrap(),
+        )
+    }
+
+    /// `kernel` behind the two-loop frame `point = M q + t`, for 3x3 blocks
+    /// `M = [[a, b], [c, d]] x identity`.
+    fn framed(
+        kernel: CompiledSamplingMap<QuadFloat>,
+        blocks: [[f64; 2]; 2],
+        translation: [[f64; 3]; 2],
+    ) -> CompiledSamplingMap<QuadFloat> {
+        let matrix = (0..6)
+            .map(|row| {
+                (0..6)
+                    .map(|column| {
+                        if row % 3 == column % 3 {
+                            quad(blocks[row / 3][column / 3])
+                        } else {
+                            quad(0.0)
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let translation = translation.into_iter().flatten().map(quad).collect();
+        CompiledSamplingMap::Affine {
+            map: Box::new(kernel),
+            frame: SamplingMapAffine::new(matrix, translation).unwrap(),
+        }
+    }
+
+    /// A catalogue of the channels with `maps` over `loops` loops.
+    fn catalogue(
+        loops: usize,
+        maps: impl IntoIterator<Item = CompiledSamplingMap<QuadFloat>>,
+    ) -> Vec<CompiledSamplingChannel<QuadFloat>> {
+        let edges = (1..=loops).collect::<Vec<_>>();
         maps.into_iter()
             .enumerate()
             .map(|(index, map)| CompiledSamplingChannel {
                 name: format!("lmb{index}"),
                 master_graph: "G".into(),
                 basis_id: Some(index),
-                definition: SamplingMapDefinition::Lmb(vec![1, 2]),
-                embedded_edges: vec![1, 2],
+                definition: SamplingMapDefinition::Lmb(edges.clone()),
+                embedded_edges: edges.clone(),
                 map,
                 partition_mode: None,
                 singularity_proxy: None,
             })
             .collect()
+    }
+
+    /// Two loops with the edge momenta `k1`, `k2` and `k1 + k2 + p`, in the
+    /// bases `(k1, k2)`, `(k1, k1 + k2 + p)` and `(-k2, k1 + k2 + p)`, the last
+    /// with one reversed edge: three distinct edge momenta in six blocks.
+    fn channels() -> Vec<CompiledSamplingChannel<QuadFloat>> {
+        let kernel = || kernel(2, E_CM, 0.7);
+        let minus_p = EXTERNAL.map(|component| -component);
+        catalogue(
+            2,
+            [
+                kernel(),
+                // q = (k1, k1 + k2 + p): k1 = q1, k2 = q2 - q1 - p.
+                framed(kernel(), [[1.0, 0.0], [-1.0, 1.0]], [[0.0; 3], minus_p]),
+                // q = (-k2, k1 + k2 + p): k1 = q1 + q2 - p, k2 = -q1.
+                framed(kernel(), [[1.0, 1.0], [-1.0, 0.0]], [minus_p, [0.0; 3]]),
+            ],
+        )
     }
 
     fn exact_density(channel: &CompiledSamplingChannel<QuadFloat>, point: &[QuadFloat]) -> f64 {
@@ -618,6 +695,186 @@ mod tests {
                     assert_ne!(shared, exact);
                 }
             }
+        }
+    }
+
+    /// At `E_cm = 1`, `b = 2^-269` and `k = (0, 2^-269, 0)`, the factor
+    /// `(E b + k)^2 k^2 = 2^-1074` of the density is subnormal, although the
+    /// density `1 / (16 pi 2^-807)` returns to the normal range, where binary64
+    /// would round it to `1.64e241` instead of `1.70e241`. The block is left
+    /// to the exact density, while the same geometry at `2^-200` is certified.
+    #[test]
+    fn subnormal_block_intermediates_fall_back_to_exact_densities() {
+        for (exponent, certifiable) in [(-200, true), (-269, false)] {
+            let scale = 2.0_f64.powi(exponent);
+            let channels = catalogue(1, [kernel(1, 1.0, scale)]);
+            let raw = [0.0, scale, 0.0].map(quad).to_vec();
+            let certified = SharedChannelDensities::new(&channels).certified(&raw, 1.0e-12);
+            // rho = E b / (4 pi k^2 (E b + k)^2) = 1 / (16 pi scale^3).
+            let exact = 1.0 / (16.0 * PI * scale.powi(3));
+            match certified[0] {
+                Some(certified) => {
+                    assert!(certifiable, "2^{exponent}: certified {certified:e}");
+                    assert!(
+                        (certified - exact).abs() <= 1.0e-12 * exact,
+                        "{certified:e}"
+                    );
+                }
+                None => assert!(!certifiable, "2^{exponent} is not certified"),
+            }
+            // A bridge with an accuracy budget keeps the exact partition
+            // score wherever no density is certified.
+            let bridge = SamplingChannelBridge::new(channels).unwrap();
+            let budgeted = bridge
+                .clone()
+                .with_relative_density_tolerance(1.0e-8)
+                .unwrap();
+            let score = |bridge: &SamplingChannelBridge<QuadFloat>| {
+                bridge
+                    .inverse(SamplingChannelId(0), &raw)
+                    .unwrap()
+                    .unwrap()
+                    .partition
+                    .log_scores[0]
+                    .unwrap()
+            };
+            assert_eq!(score(&budgeted) == score(&bridge), !certifiable);
+        }
+    }
+
+    /// A channel whose running product of block densities drops below the
+    /// normal range before it returns there keeps its exact density, unlike
+    /// the same blocks multiplied in an order which stays normal.
+    #[test]
+    fn subnormal_partial_products_fall_back_to_exact_densities() {
+        let block = |offset: usize, b: f64| Block {
+            rows: [
+                vec![(offset, 1.0)],
+                vec![(offset + 1, 1.0)],
+                vec![(offset + 2, 1.0)],
+            ],
+            shifts: [0.0; 3],
+            shift_scales: [0.0; 3],
+            e_cm: 1.0,
+            b,
+        };
+        // Densities 2^-345 / (16 pi) for each of three hard blocks, whose
+        // product is subnormal, and 2^300 / (16 pi) for a soft one.
+        let (hard, soft) = (2.0_f64.powi(115), 2.0_f64.powi(-100));
+        let shared = SharedChannelDensities {
+            blocks: vec![
+                block(0, hard),
+                block(3, hard),
+                block(6, hard),
+                block(9, soft),
+            ],
+            channels: [vec![0, 1, 2, 3], vec![3, 0, 1, 2]]
+                .into_iter()
+                .map(|blocks| {
+                    Some(ChannelBlocks {
+                        blocks,
+                        frame_density: 1.0,
+                    })
+                })
+                .collect(),
+        };
+        let raw = [hard, hard, hard, soft]
+            .into_iter()
+            .flat_map(|scale| [quad(0.0), quad(scale), quad(0.0)])
+            .collect::<Vec<_>>();
+        let x = raw.iter().map(FloatLike::into_f64).collect::<Vec<_>>();
+        assert!(
+            shared
+                .blocks
+                .iter()
+                .all(|block| block.density(&x).is_some())
+        );
+        let three_hard = 2.0_f64.powi(-1035) / (16.0 * PI).powi(3);
+        assert!(three_hard != 0.0 && !three_hard.is_normal());
+        let exact = 2.0_f64.powi(-735) / (16.0 * PI).powi(4);
+        let certified = shared.certified(&raw, MAX_DENSITY_ERROR);
+        assert_eq!(certified[0], None);
+        let normal_order = certified[1].expect("every partial product is normal");
+        assert!(
+            (normal_order - exact).abs() <= 1.0e-12 * exact,
+            "{normal_order:e}"
+        );
+    }
+
+    /// Two frames with the same inverse row `[1, 1]` share the edge momentum
+    /// `x1 + x2`, but only that with the translations `(A, -A)` has a shift
+    /// whose rounding at the working precision scales with `|A|`. The shared
+    /// block takes the worse conditioning whichever channel comes first, so
+    /// the certificates do not depend on the order of the catalogue.
+    #[test]
+    fn shared_blocks_take_the_worst_conditioning_of_their_channels() {
+        let large = 2.0_f64.powi(66);
+        // q = (k1 - k2, k2) + t: k1 = q1 + q2 - t1 - t2, k2 = q2 - t2.
+        let frame = |translation: f64| {
+            framed(
+                kernel(2, E_CM, 0.7),
+                [[1.0, -1.0], [0.0, 1.0]],
+                [[translation; 3], [-translation; 3]],
+            )
+        };
+        let raw = point([185.0, -210.0, -170.0], [-75.0, 130.0, 210.0]);
+        let alone = SharedChannelDensities::new(&catalogue(2, [frame(0.0)]));
+        assert!(alone.certified(&raw, MAX_DENSITY_ERROR)[0].is_some());
+
+        let forward = SharedChannelDensities::new(&catalogue(2, [frame(0.0), frame(large)]));
+        let reversed = SharedChannelDensities::new(&catalogue(2, [frame(large), frame(0.0)]));
+        let conditioning = |shared: &SharedChannelDensities| {
+            shared
+                .blocks
+                .iter()
+                .map(|block| (block.key(), block.shift_scales))
+                .collect::<HashMap<_, _>>()
+        };
+        assert_eq!(forward.block_count(), 3);
+        assert_eq!(conditioning(&forward), conditioning(&reversed));
+        assert!(
+            forward
+                .blocks
+                .iter()
+                .any(|block| block.shifts == [0.0; 3] && block.shift_scales[0] >= 2.0 * large)
+        );
+        let forward = forward.certified(&raw, MAX_DENSITY_ERROR);
+        let mut reversed = reversed.certified(&raw, MAX_DENSITY_ERROR);
+        reversed.reverse();
+        assert_eq!(forward, reversed);
+        assert_eq!(forward, [None, None]);
+    }
+
+    /// The consistency check of a forward map compares its Jacobian with the
+    /// independent inverse density of the generating channel, which a
+    /// certified partition score only approximates.
+    #[test]
+    fn forward_consistency_uses_the_independent_selected_density() {
+        let exact = SamplingChannelBridge::new(channels()).unwrap();
+        let budgeted = exact
+            .clone()
+            .with_relative_density_tolerance(1.0e-8)
+            .unwrap();
+        let raw = point([150.0, -220.0, 60.0], [-75.0, 130.0, 210.0]);
+        // Detached contexts generate from the first channel.
+        let (partition, selected) = budgeted
+            .partition_with_selected_density(&raw, &mut SamplingChannelRuntimeContexts::new(3))
+            .unwrap();
+        let independent = exact
+            .inverse(SamplingChannelId(0), &raw)
+            .unwrap()
+            .unwrap()
+            .map;
+        let selected = selected.unwrap();
+        assert_eq!(selected, independent.inverse_jacobian);
+        let score = partition.log_scores[0].unwrap();
+        assert_ne!(score, F(selected).ln().0, "the score is certified");
+        // The forward maps of the point pass the check against their
+        // independent densities.
+        for channel in 0..3 {
+            let id = SamplingChannelId(channel);
+            let coordinates = exact.inverse(id, &raw).unwrap().unwrap().map.coordinates;
+            budgeted.forward(id, &coordinates).unwrap();
         }
     }
 }
