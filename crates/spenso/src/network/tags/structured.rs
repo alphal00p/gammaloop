@@ -65,7 +65,7 @@ const MAX_LABEL_COLUMNS: usize = 16;
 
 /// Heads of the built-in tensors. These symbols are known by name, so their notation
 /// needs no registration and does not travel with exported expressions.
-const BUILTIN_HEADS: [(&str, HeadSource<'static>); 5] = [
+const BUILTIN_HEADS: [(&str, HeadSource<'static>); 7] = [
     (
         "spenso::gamma",
         HeadSource {
@@ -109,6 +109,24 @@ const BUILTIN_HEADS: [(&str, HeadSource<'static>); 5] = [
             latex: r"\mathbb{P}_{-}",
             typst: "ℙ_m",
             mathml: "<msup><mi>ℙ</mi><mo>−</mo></msup>",
+        },
+    ),
+    (
+        "spenso::larin_axial_current",
+        HeadSource {
+            plain: "Γ₅,L",
+            latex: r"\Gamma_{5,L}",
+            typst: "Γ_(5,L)",
+            mathml: "<msub><mi>Γ</mi><mrow><mn>5</mn><mo>,</mo><mi>L</mi></mrow></msub>",
+        },
+    ),
+    (
+        "spenso::larin_pseudoscalar",
+        HeadSource {
+            plain: "γ⁵_L",
+            latex: r"\gamma_{5,L}",
+            typst: "γ_(5,L)",
+            mathml: "<msub><mi>γ</mi><mrow><mn>5</mn><mo>,</mo><mi>L</mi></mrow></msub>",
         },
     ),
 ];
@@ -1347,7 +1365,7 @@ impl<'a> TensorNotation<'a> {
     ) -> Option<Column> {
         let row = match (symbol.get_name(), count, position) {
             ("spenso::t", 3, 2) => IndexRow::Bottom,
-            ("spenso::gamma" | "spenso::t" | "spenso::f", 3, _)
+            ("spenso::gamma" | "spenso::larin_axial_current" | "spenso::t" | "spenso::f", 3, _)
             | ("spenso::gamma0" | "spenso::gamma5" | "spenso::projp" | "spenso::projm", 2, _) => {
                 IndexRow::Top
             }

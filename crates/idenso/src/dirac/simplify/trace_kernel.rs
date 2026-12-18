@@ -880,6 +880,7 @@ short_trace_dispatch!(2, 4, 6, 8, 10, 12, 14);
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::dirac::simplify::DiracWord;
     use crate::{
         dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings, LorentzSpace},
         epsilon::EPSILON_SYMBOL,
@@ -1511,7 +1512,13 @@ pub(super) mod tests {
             dummies.reserve_indices(factor.as_view());
         }
         let mut reduced = DiracSimplifier::new(&crate::dirac::GammaSimplifySettings::default())
-            .simplify_single_gamma5_trace(spin.as_view(), &parsed, 0, &dummies)
+            .simplify_single_gamma5_trace(
+                DiracWord::Trace(spin.as_view()),
+                spin.as_view(),
+                &parsed,
+                0,
+                &dummies,
+            )
             .unwrap();
         let basis = [
             p!(reps.mink4.to_symbolic([])),

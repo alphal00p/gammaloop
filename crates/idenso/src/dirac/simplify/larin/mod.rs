@@ -1,4 +1,4 @@
-//! Bare Larin insertions, in the normalization tr(γ5 γa γb γc γd) = 4 εabcd.
+//! Bare Larin insertions, scaled by [`EpsilonConvention::minkowski_linear_factor`].
 
 use super::{DiracFactor, DiracWord};
 use crate::dirac::simplify;
@@ -7,8 +7,9 @@ use crate::epsilon::{self, EpsilonConvention};
 use crate::representations::Bispinor;
 use crate::tensor::SymbolicTensor;
 use crate::tensor::inference::TensorInferenceError;
-use spenso::network::library::symbolic::ExplicitKey;
+use spenso::network::library::symbolic::{ETS, ExplicitKey};
 use spenso::network::parsing::ParseState;
+use spenso::network::tags;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::dimension::Dimension;
 use spenso::structure::partial::PartialStructure;
@@ -17,6 +18,12 @@ use spenso::structure::slot::ParseableAind;
 use spenso::{symbolica_init_lazy_static, tensor_symbol};
 use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomView, Symbol};
+
+struct LarinInsertion<'a> {
+    position: usize,
+    projector_sign: Option<i64>,
+    external: Option<AtomView<'a>>,
+}
 
 /// Bare axial operators in [Larin's prescription, Eqs. 2–4](https://arxiv.org/abs/hep-ph/9302240).
 /// Their epsilon tensors contract by Idenso's positive metric determinant,
@@ -46,8 +53,8 @@ pub struct Larin {
 
 symbolica_init_lazy_static! {
     static LARIN, LARIN_INNER: Larin = || Larin {
-        axial: tensor_symbol!("spenso::larin_axial_current"),
-        pseudo: tensor_symbol!("spenso::larin_pseudoscalar"),
+        axial: tensor_symbol!("spenso::larin_axial_current", print = tags::tensor_print),
+        pseudo: tensor_symbol!("spenso::larin_pseudoscalar", print = tags::tensor_print),
     };
 }
 
@@ -83,8 +90,11 @@ impl Larin {
         SymbolicTensor::from_signature(&dirac::gamma_matrix_structure(LARIN.axial, dimension))
     }
 
-    /// Build a pseudoscalar γ5 as ε(a,b,c,d) γa γb γc γd / 24, with two
-    /// unresolved four-component spinor axes. No additional factor of i is included.
+    /// Build a pseudoscalar γ5 as `c * ε(a,b,c,d) γa γb γc γd / 24`, with two
+    /// unresolved four-component spinor axes, where `c` is
+    /// [`EpsilonConvention::minkowski_linear_factor`] (`1` for the default
+    /// `ImaginaryMinus` convention, `-1` for `ImaginaryPlus`, `∓i` for real
+    /// conventions).
     ///
     /// # Errors
     /// Propagates a failure to construct the spinor signature or its tensor interface.
@@ -144,17 +154,66 @@ impl Larin {
         epsilon_convention: EpsilonConvention,
     ) -> Option<Atom> {
         let (word, dimension, external) = Self::marker(matrix)?;
-        if !word.is_four_dimensional() || !Self::continues_physical_space(dimension) {
+        if !word.has_four_dim_spinor() || !Self::continues_physical_space(dimension) {
             return None;
         }
         let (weight, factors) = Self::insertion(dimension, external, dummies, epsilon_convention);
         Some(weight * word.build(factors))
     }
 
-    /// The epsilon of an insertion continues the physical one. A slice that
-    /// skips the time direction does not contain the physical space.
+    /// The epsilon of an insertion continues the physical four-space: its
+    /// offset must include the time coordinate (`0`) and any concrete size
+    /// must be at least four.
     fn continues_physical_space(dimension: Dimension) -> bool {
         dimension.offset() == Dimension::Concrete(0)
+            && !matches!(dimension.size(), Dimension::Concrete(size) if size < 4)
+    }
+
+    fn merge_dimension(current: &mut Option<Dimension>, next: Dimension) -> bool {
+        !current
+            .replace(next)
+            .is_some_and(|previous| previous != next)
+    }
+
+    /// Extract the unique Lorentz dimension of a non-chiral spectator factor
+    /// (including weighted sums of slashes) without distributing it.
+    /// Returns `Ok(None)` for a dimension-neutral identity metric `g(in, out)`
+    /// or `Ok(Some(dim))` for a uniform-dimension gamma/sum of gammas.
+    fn spectator_dimension(factor: AtomView<'_>) -> Option<Option<Dimension>> {
+        if let AtomView::Fun(fun) = factor
+            && fun.get_symbol() == ETS.metric
+            && fun.get_nargs() == 2
+            && simplify::has_forward_chain_endpoints(fun.get(0), fun.get(1))
+        {
+            return Some(None);
+        }
+        if let DiracFactor::Gamma { dimension, .. } = DiracFactor::parse(factor) {
+            return Some(Some(Dimension::try_from(dimension?).ok()?));
+        }
+        match factor {
+            AtomView::Add(sum) => {
+                let mut dim = None;
+                for term in sum.iter() {
+                    if let Some(next) = Self::spectator_dimension(term)?
+                        && !Self::merge_dimension(&mut dim, next)
+                    {
+                        return None;
+                    }
+                }
+                Some(dim)
+            }
+            AtomView::Mul(product) => {
+                let mut matrices = product
+                    .iter()
+                    .filter(|part| !super::DiracSimplifier::exact_scalar_expression(*part));
+                let matrix = matrices.next()?;
+                if matrices.next().is_some() {
+                    return None;
+                }
+                Self::spectator_dimension(matrix)
+            }
+            _ => None,
+        }
     }
 
     fn insertion(
@@ -208,31 +267,13 @@ impl Larin {
         dummies: &ParseState<AbstractIndex>,
         epsilon_convention: EpsilonConvention,
     ) -> Option<Atom> {
-        if !word.is_four_dimensional() {
+        if !word.has_four_dim_spinor() {
             return None;
         }
-        // Matrix words are multilinear. Resolve a sum in one matrix slot
-        // before reading its Lorentz dimension or identifying its insertion.
-        // Spectator scalar expressions outside that slot stay factored.
-        if let Some((position, sum)) =
-            factors
-                .iter()
-                .enumerate()
-                .find_map(|(i, factor)| match factor {
-                    AtomView::Add(sum) => Some((i, *sum)),
-                    _ => None,
-                })
-        {
-            return Some(Atom::sum(sum.iter().map(|term| {
-                let letters = factors.iter().enumerate().map(|(i, factor)| {
-                    if i == position {
-                        term.to_owned()
-                    } else {
-                        factor.to_owned()
-                    }
-                });
-                word.build(letters.collect())
-            })));
+        // Only distribute a matrix sum that itself contains a chiral insertion;
+        // spectator sums (e.g. p_slash + q_slash) stay factored.
+        if let Some(distributed) = word.distribute_first_sum(factors, Self::chiral_factor) {
+            return Some(distributed);
         }
         let mut dimension = None;
         let mut temporal = false;
@@ -242,43 +283,53 @@ impl Larin {
                 && let Some((DiracWord::Chain(start, end), next, external)) = Self::marker(matrix)
             {
                 if !simplify::has_forward_chain_endpoints(start, end)
-                    || dimension
-                        .replace(next)
-                        .is_some_and(|previous| previous != next)
+                    || !Self::merge_dimension(&mut dimension, next)
                 {
                     return None;
                 }
-                insertion.get_or_insert((position, None, external));
+                insertion.get_or_insert(LarinInsertion {
+                    position,
+                    projector_sign: None,
+                    external,
+                });
                 continue;
             }
-            let next = match DiracFactor::parse(factor) {
-                DiracFactor::Gamma { dimension, .. } => Dimension::try_from(dimension?).ok()?,
+            match DiracFactor::parse(factor) {
                 DiracFactor::Gamma0(_) => {
                     temporal = true;
-                    continue;
                 }
                 DiracFactor::Gamma5(_) => {
-                    insertion.get_or_insert((position, None, None));
-                    continue;
+                    insertion.get_or_insert(LarinInsertion {
+                        position,
+                        projector_sign: None,
+                        external: None,
+                    });
                 }
                 DiracFactor::ProjectorPlus(_) => {
-                    insertion.get_or_insert((position, Some(1), None));
-                    continue;
+                    insertion.get_or_insert(LarinInsertion {
+                        position,
+                        projector_sign: Some(1),
+                        external: None,
+                    });
                 }
                 DiracFactor::ProjectorMinus(_) => {
-                    insertion.get_or_insert((position, Some(-1), None));
-                    continue;
+                    insertion.get_or_insert(LarinInsertion {
+                        position,
+                        projector_sign: Some(-1),
+                        external: None,
+                    });
                 }
-                _ => return None,
-            };
-            if dimension
-                .replace(next)
-                .is_some_and(|previous| previous != next)
-            {
-                return None;
+                _ => {
+                    let next = Self::spectator_dimension(factor)?;
+                    if let Some(next) = next
+                        && !Self::merge_dimension(&mut dimension, next)
+                    {
+                        return None;
+                    }
+                }
             }
         }
-        let (position, projector_sign, external) = insertion?;
+        let insertion = insertion?;
         // `gamma0` is the time component of whichever physical four-space the
         // other factors share, and of the native one if it stands alone.
         let dimension = if temporal {
@@ -289,9 +340,10 @@ impl Larin {
             dimension
         }
         .filter(|&dimension| Self::continues_physical_space(dimension))?;
-        let (weight, grades) = Self::insertion(dimension, external, dummies, epsilon_convention);
-        let before = &factors[..position];
-        let after = &factors[position + 1..];
+        let (weight, grades) =
+            Self::insertion(dimension, insertion.external, dummies, epsilon_convention);
+        let before = &factors[..insertion.position];
+        let after = &factors[insertion.position + 1..];
         let axial = weight
             * word.build(
                 before
@@ -301,7 +353,7 @@ impl Larin {
                     .chain(after.iter().map(AtomView::to_owned))
                     .collect(),
             );
-        Some(if let Some(sign) = projector_sign {
+        Some(if let Some(sign) = insertion.projector_sign {
             let ordinary = word.build(before.iter().chain(after).map(AtomView::to_owned).collect());
             (ordinary + Atom::num(sign) * axial) / 2
         } else {

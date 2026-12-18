@@ -11,12 +11,12 @@ use crate::test_support::SlicedReps;
 use crate::{bis, gamma, gamma0, gamma5};
 use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
-use spenso::shadowing::FactorProjector;
+use spenso::shadowing::{FactorProjector, ORDERED};
 use spenso::structure::abstract_index::AIND_SYMBOLS;
 use spenso::structure::partial::PartialStructureExt;
 use spenso::structure::representation::Representation;
 use spenso::structure::slot::IsAbstractSlot;
-use spenso::{chain, trace};
+use spenso::{chain, trace, vector_symbol};
 use std::collections::HashMap;
 use symbolica::atom::{AtomCore, FunctionBuilder, Symbol};
 use symbolica::{function, symbol};
@@ -407,4 +407,79 @@ fn closed_axial_spectators_lower_like_named_currents() {
         let reduced = closed.simplify_algebra(&larin_settings(true)).unwrap();
         assert_eq!((reduced.into_expression() - &expected).expand(), Atom::Zero);
     }
+}
+
+/// Concrete dimensions smaller than four cannot continue the physical
+/// four-dimensional Levi-Civita tensor and are declined by Larin lowering.
+#[test]
+fn concrete_dimensions_below_four_are_declined() {
+    test_support::test_initialize();
+    for size in [2usize, 3] {
+        let low_rep = Minkowski {}.new_rep(size);
+        let a = low_rep.to_symbolic([Atom::var(name("a"))]);
+        let b = low_rep.to_symbolic([Atom::var(name("b"))]);
+        let word = trace!(bis!(4), gamma5!(), gamma!(&a), gamma!(&b));
+        assert_eq!(reduce(word.clone()), word);
+
+        let leaf = indexed(Larin::pseudoscalar(size.into()).unwrap(), &["i", "j"]);
+        let reduced_leaf = reduce(leaf);
+        assert!(reduced_leaf.contains_symbol(Larin::matrix_heads()[1]));
+        assert!(!reduced_leaf.contains_symbol(*epsilon::EPSILON_SYMBOL));
+    }
+}
+
+/// Spectator gamma sums remain factored during Larin lowering instead of
+/// multiplying out into 2^k traces.
+#[test]
+fn spectator_sums_stay_factored_during_lowering() {
+    let reps = test_support::test_initialize();
+    let p_vec = vector_symbol!("larin_spectator_sum::p");
+    let q_vec = vector_symbol!("larin_spectator_sum::q");
+    let p_slash = gamma!(function!(p_vec, reps.mink_d.to_symbolic([])));
+    let q_slash = gamma!(function!(q_vec, reps.mink_d.to_symbolic([])));
+    let sum_slot = &p_slash + &q_slash;
+    let trace = trace!(
+        bis!(4),
+        gamma5!(),
+        &sum_slot,
+        &sum_slot,
+        &sum_slot,
+        &sum_slot
+    );
+    let one_step = SymbolicTensor::infer(trace)
+        .unwrap()
+        .simplify_algebra(&AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Larin)),
+            max_passes: Some(1),
+            ..Default::default()
+        })
+        .unwrap()
+        .into_expression();
+    // Single lowered trace (not an Add of 2^4 = 16 expanded traces).
+    assert!(
+        !matches!(one_step.as_view(), AtomView::Add(_)),
+        "expected a single lowered trace, got {one_step}"
+    );
+}
+
+/// Ordered traces keep their non-cyclic container when partially lowered under Larin.
+#[test]
+fn ordered_trace_stays_ordered_during_partial_larin_lowering() {
+    test_support::test_initialize();
+    let dim: Dimension = name("D").into();
+    let spin = Bispinor {}.new_rep(4).to_lib();
+    let pseudo = Larin::pseudoscalar(dim).unwrap();
+    let ordered = SymbolicTensor::trace_ordered(spin, &[pseudo.clone(), pseudo], 0).unwrap();
+    let partial = ordered
+        .simplify_algebra(&AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Larin)),
+            max_passes: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        partial.expression().contains_symbol(*ORDERED),
+        "expected ordered trace after partial Larin lowering, got {}",
+        partial.expression()
+    );
 }

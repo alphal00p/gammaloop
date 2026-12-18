@@ -1800,7 +1800,11 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # Reviewed 2026-12-18: simplify_trace_node dispatches non-cyclic ordered traces
 # (`spenso::ordered`) under GammaScheme::Kks directly to KksTrace at reading point 0;
 # documented in idenso-architecture.typ.
-digest = "8e08e0d15bf29e5e6f13a2c9d248575b491f4e00"
+# Reviewed 2026-12-18: simplify_trace_node threads DiracWord through intermediate trace
+# helpers so non-cyclic ordered traces preserve their reading cut, handles 4D Gamma0 in
+# single-gamma5 traces, zeroes short single-gamma5 D-dim NDR words, and wraps cyclic
+# chiral pairs before projector expansion; architectural contracts are unchanged.
+digest = "b3421d4c975f6b691382ac0d7e289535a3d418d1"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"

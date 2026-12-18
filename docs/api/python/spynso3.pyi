@@ -4489,7 +4489,8 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             An axial current with spinor row, spinor column, and Lorentz axes.
-            Use ``gamma_scheme="larin"`` to reduce expressions containing the current.
+            Use ``gamma_scheme="larin"`` to reduce expressions containing the current;
+            the lowered Levi-Civita weight follows ``epsilon_convention``.
             Finite axial-current renormalization belongs to the calling calculation.
 
         Examples
@@ -4513,6 +4514,8 @@ class TensorExpression(Expression):
         -------
         TensorExpression
             The pseudoscalar insertion, with four components per spinor axis.
+            Under ``gamma_scheme="larin"``, the lowered Levi-Civita weight follows
+            ``epsilon_convention``.
 
         Examples
         --------

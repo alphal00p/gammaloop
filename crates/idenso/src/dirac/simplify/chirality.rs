@@ -1,5 +1,6 @@
 use crate::dirac::AGS;
 use crate::dirac::simplify::{self, DiracFactor, DiracRuleDimension, DiracSimplifier, DiracWord};
+use spenso::structure::dimension::Dimension;
 use symbolica::atom::{Atom, AtomView};
 
 /// `gamma5` and the chiral projectors, the letters moved to the right end.
@@ -26,47 +27,86 @@ impl Chirality {
         odd.then_some(Atom::Zero)
     }
 
-    /// Combine two chiral letters separated by anticommuting vectors.
-    /// An open word also moves a lone chiral letter to the right; a cyclic
-    /// word has no distinguished end, so a lone letter keeps its position.
-    pub(super) fn normalize_word(word: DiracWord<'_>, factors: &[DiracFactor<'_>]) -> Option<Atom> {
-        if !word.is_four_dimensional() {
+    /// Under anticommuting gamma5, a trace with one gamma5 and fewer than four
+    /// anticommuting vectors vanishes in every dimension except the 2-vector
+    /// two-dimensional case (`Tr(γ5 γ^a γ^b)` in 2D).
+    pub(super) fn zero_from_short_axial_word(factors: &[DiracFactor<'_>]) -> Option<Atom> {
+        if factors.len() >= 4 {
             return None;
         }
+        let all_non_two_dim_vectors = factors.iter().all(|factor| {
+            factor.is_anticommuting_vector()
+                && !matches!(
+                    factor.gamma_dimension().and_then(|dim| Dimension::try_from(dim).ok()),
+                    Some(dim) if factors.len() == 2 && dim.size() == Dimension::Concrete(2)
+                )
+        });
+        all_non_two_dim_vectors.then_some(Atom::Zero)
+    }
+
+    /// Combine two chiral letters separated by anticommuting vectors.
+    /// An open word also moves a lone chiral letter to the right; cyclic traces
+    /// scan across the stored boundary so results do not depend on rotation,
+    /// while ordered traces never cross the reading cut at index 0.
+    pub(super) fn normalize_word(word: DiracWord<'_>, factors: &[DiracFactor<'_>]) -> Option<Atom> {
+        if !word.has_four_dim_spinor() {
+            return None;
+        }
+        let n = factors.len();
+        let cyclic = matches!(word, DiracWord::Trace(_));
         for (start, factor) in factors.iter().enumerate() {
             let Some(mut left) = factor.chirality() else {
                 continue;
             };
-            let mut end = start + 1;
+            let mut steps = 0usize;
             let mut sign = 1;
-            while factors
-                .get(end)
-                .is_some_and(|right| right.is_anticommuting_vector())
-            {
-                let (exchange_sign, exchanged) = left.past_anticommuting_gamma();
-                left = exchanged;
-                sign *= exchange_sign;
-                end += 1;
-            }
-            let (product, tail) =
-                if let Some(right) = factors.get(end).and_then(|right| right.chirality()) {
-                    let Some((pair_sign, product)) = left.times(right) else {
-                        return Some(Atom::Zero);
-                    };
-                    sign *= pair_sign;
-                    (product, end + 1)
-                } else if matches!(word, DiracWord::Chain(..)) && end > start + 1 {
-                    (Some(left), end)
+            let max_steps = if cyclic { n - 1 } else { n - 1 - start };
+            while steps < max_steps {
+                let next_idx = (start + 1 + steps) % n;
+                if factors[next_idx].is_anticommuting_vector() {
+                    let (exchange_sign, exchanged) = left.past_anticommuting_gamma();
+                    left = exchanged;
+                    sign *= exchange_sign;
+                    steps += 1;
                 } else {
-                    continue;
-                };
+                    break;
+                }
+            }
+            let target = (start + 1 + steps) % n;
+            let hit_chiral = if cyclic {
+                steps < max_steps
+            } else {
+                start + 1 + steps < n
+            }
+            .then(|| factors[target].chirality())
+            .flatten();
 
-            let mut remaining = Vec::with_capacity(factors.len());
-            DiracSimplifier::extend_factors(&mut remaining, &factors[..start]);
-            DiracSimplifier::extend_factors(&mut remaining, &factors[start + 1..end]);
-            remaining.extend(product.map(Self::atom));
-            DiracSimplifier::extend_factors(&mut remaining, &factors[tail..]);
-            return Some(Atom::num(sign) * word.build(remaining));
+            if let Some(right) = hit_chiral {
+                let Some((pair_sign, product)) = left.times(right) else {
+                    return Some(Atom::Zero);
+                };
+                sign *= pair_sign;
+                let mut remaining = Vec::with_capacity(n);
+                for (idx, factor) in factors.iter().enumerate() {
+                    if idx == start {
+                        continue;
+                    }
+                    if idx == target {
+                        remaining.extend(product.map(Self::atom));
+                    } else {
+                        remaining.push(factor.as_view().to_owned());
+                    }
+                }
+                return Some(Atom::num(sign) * word.build(remaining));
+            } else if matches!(word, DiracWord::Chain(..)) && steps > 0 {
+                let end = start + 1 + steps;
+                let mut remaining = Vec::with_capacity(n);
+                DiracSimplifier::extend_factors(&mut remaining, &factors[..start]);
+                DiracSimplifier::extend_factors(&mut remaining, &factors[start + 1..end]);
+                remaining.push(Self::atom(left));
+                DiracSimplifier::extend_factors(&mut remaining, &factors[end..]);
+                return Some(Atom::num(sign) * word.build(remaining));
+            }
         }
         None
     }

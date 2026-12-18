@@ -1,8 +1,12 @@
 use crate::dirac::{AGS, GammaScheme, GammaSimplifySettings};
 use crate::tensor::{AlgebraSettings, SymbolicTensor};
 use crate::test_support;
-use crate::{epsilon, gamma, gamma5};
+use crate::{epsilon, gamma, gamma0, gamma5};
+use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
+use spenso::shadowing;
+use spenso::structure::abstract_index::AIND_SYMBOLS;
+use spenso::structure::representation::{Minkowski, RepName};
 use spenso::{chain, p, q, slot, trace};
 use symbolica::atom::{Atom, AtomCore};
 use symbolica::function;
@@ -134,4 +138,85 @@ fn visibly_four_dimensional_axial_traces_keep_the_epsilon_convention() {
     for scheme in [GammaScheme::Ndr, GammaScheme::Kks] {
         assert_eq!(reduce(axial.clone(), scheme), expected);
     }
+}
+
+#[test]
+fn ndr_and_kks_reduce_four_dimensional_gamma0_axial_and_short_d_dim_traces() {
+    let reps = test_support::test_initialize();
+    let spin = reps.bis4.to_symbolic([]);
+    let a4 = slot!(reps.mink4, a);
+    let b4 = slot!(reps.mink4, b);
+    let c4 = slot!(reps.mink4, c);
+    let temporal_axial = trace!(
+        &spin,
+        gamma5!(),
+        gamma0!(),
+        gamma!(a4),
+        gamma!(b4),
+        gamma!(c4)
+    );
+    let time = function!(
+        ETS.delta,
+        function!(AIND_SYMBOLS.cind, 0),
+        reps.mink4.to_symbolic([])
+    );
+    let expected = Atom::num(4) * epsilon!(time, a4, b4, c4);
+    for scheme in [GammaScheme::Ndr, GammaScheme::Kks] {
+        assert_eq!(reduce(temporal_axial.clone(), scheme), expected);
+    }
+
+    // Two D-dimensional gammas with one gamma5 vanish in NDR (formal D != 2),
+    // while concrete 2D is preserved.
+    let short_d = trace!(
+        &spin,
+        gamma5!(),
+        gamma!(slot!(reps.mink_d, a)),
+        gamma!(slot!(reps.mink_d, b))
+    );
+    assert_eq!(reduce(short_d, GammaScheme::Ndr), Atom::Zero);
+    let mink2 = Minkowski {}.new_rep(2);
+    let short_2d = trace!(
+        &spin,
+        gamma5!(),
+        gamma!(slot!(mink2, a)),
+        gamma!(slot!(mink2, b))
+    );
+    assert_eq!(reduce(short_2d.clone(), GammaScheme::Ndr), short_2d);
+}
+
+#[test]
+fn ndr_preserves_ordered_traces_and_wraps_cyclic_chiral_pairs() {
+    let reps = test_support::test_initialize();
+    let spin = reps.bis4.to_symbolic([]);
+    let a = gamma!(slot!(reps.mink_d, a));
+    let b = gamma!(slot!(reps.mink_d, b));
+    let c = gamma!(slot!(reps.mink_d, c));
+    let e = gamma!(slot!(reps.mink_d, e));
+
+    // Partial reduction of an ordered trace under NDR must keep spenso::ordered.
+    let ordered = shadowing::trace_ordered(
+        spin.clone(),
+        [
+            gamma5!(),
+            gamma5!(),
+            gamma5!(),
+            a.clone(),
+            b.clone(),
+            c.clone(),
+            e.clone(),
+        ],
+    );
+    let expected = shadowing::trace_ordered(spin.clone(), [gamma5!(), a.clone(), b, c, e]);
+    assert_eq!(reduce(ordered, GammaScheme::Ndr), expected);
+
+    // Cyclic wrap-around chiral pairing across a blocking factor (charge conjugation).
+    let plus = function!(AGS.projp, SPENSO_TAG.chain_in, SPENSO_TAG.chain_out);
+    let cc = function!(
+        AGS.charge_conjugation,
+        SPENSO_TAG.chain_in,
+        SPENSO_TAG.chain_out
+    );
+    // Moving the rightmost P+ across `a` wraps to the leftmost P+: P+ * a * P+ = a * P- * P+ = 0.
+    let wrapped_zero = trace!(&spin, &plus, &cc, &plus, &a);
+    assert_eq!(reduce(wrapped_zero, GammaScheme::Ndr), Atom::Zero);
 }
