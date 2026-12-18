@@ -4333,8 +4333,9 @@ impl SiteBuilder {
         };
         let product_options = self.product_options(product, metadata, docs_root, scope);
         format!(
-            "<aside class=\"docs-sidebar\" id=\"docs-sidebar\" aria-label=\"{} manual\"><div class=\"sidebar-project\"><select id=\"project-select\" class=\"product-select\" data-product-select aria-label=\"Select project\">{product_options}</select><span class=\"sidebar-version\">{}</span></div>{navigation}<p class=\"sidebar-meta\"><a href=\"{}manual.pdf\">Download PDF</a></p></aside>",
+            "<aside class=\"docs-sidebar\" id=\"docs-sidebar\" aria-label=\"{} manual\"><div class=\"sidebar-project\"><select id=\"project-select\" class=\"product-select\" data-product-select aria-label=\"Select project\">{product_options}</select><a class=\"sidebar-version\" href=\"{}version-history/\" title=\"Version history\">{}</a></div>{navigation}<p class=\"sidebar-meta\"><a href=\"{}manual.pdf\">Download PDF</a></p></aside>",
             escape_html(&product.title),
+            escape_html(docs_root),
             escape_html(&version),
             escape_html(docs_root),
         )

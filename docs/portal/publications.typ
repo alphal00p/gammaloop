@@ -1,10 +1,33 @@
 #import "shared.typ": *
 #import "components.typ": *
 
-#let compact-authors(authors) = if authors.len() <= 8 {
-  authors.join("; ")
-} else {
-  authors.slice(0, 6).join("; ") + "; et al."
+#let collaboration-author-id(author-name, publication-people) = {
+  for member in publication-cache.authors {
+    if member.id not in publication-people { continue }
+    let last = member.name.split(" ").last()
+    if author-name.starts-with(last + ",") or (member.id == "ben-ruijl" and author-name.starts-with("Ruij,")) {
+      return member.id
+    }
+  }
+  none
+}
+
+#let compact-authors(publication) = {
+  let shown = if publication.authors.len() <= 8 {
+    publication.authors
+  } else {
+    publication.authors.slice(0, 6)
+  }
+  for (idx, author) in shown.enumerate() {
+    if idx > 0 { "; " }
+    let member-id = collaboration-author-id(author, publication.people)
+    if member-id != none {
+      link("../people/#" + member-id)[#author]
+    } else {
+      author
+    }
+  }
+  if publication.authors.len() > 8 { "; et al." }
 }
 
 #let publication-type-label(kind) = (
@@ -25,7 +48,7 @@
 
     == #link(publication.url)[#publication.title]
 
-    #publication-authors[#compact-authors(publication.authors)]
+    #publication-authors[#compact-authors(publication)]
 
     #navigation("Citation links")[
       #if doi != none {

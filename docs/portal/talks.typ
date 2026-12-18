@@ -13,12 +13,13 @@
 
 #let talk-entry(talk, year) = {
   let person = portal.people.find(person => person.id == talk.speaker)
+  let primary-url = talk.at("slides_url", default: talk.at("recording_url", default: talk.event_url))
   talk-card(talk.id, talk.date, date-label(talk.date), year)[
-      === #talk.title
+      === #link(primary-url)[#talk.title]
 
       #talk-byline[#link("../people/#" + person.id)[#person.name]]
 
-      #strong(talk.event) \
+      #el("a", class: "talk-card-event", attrs: (href: talk.event_url))[#strong(talk.event)] \
       #talk.location
 
       #navigation("Resources for " + talk.title)[
