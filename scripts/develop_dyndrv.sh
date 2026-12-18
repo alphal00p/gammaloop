@@ -183,8 +183,12 @@ dyndrv_main() {
     bootstrap=$(dyndrv_bootstrap)
     if [[ -n ${GAMMALOOP_EXTRA_RUSTFLAGS:-} ]]; then
         # An exported RUSTFLAGS replaces the worker's pinned compiler flags.
-        RUSTFLAGS="$("$bootstrap/tools/bin/python3" -c 'import json, sys; print(json.load(open(sys.argv[1]))["environment"].get("RUSTFLAGS", ""))' "$bootstrap/environment.json") $GAMMALOOP_EXTRA_RUSTFLAGS"
-        export RUSTFLAGS
+        # Extend the caller's flags when given, and the pinned ones otherwise.
+        local base_rustflags=${RUSTFLAGS:-}
+        if [[ -z $base_rustflags ]]; then
+            base_rustflags=$("$bootstrap/tools/bin/python3" -c 'import json, sys; print(json.load(open(sys.argv[1]))["environment"].get("RUSTFLAGS", ""))' "$bootstrap/environment.json")
+        fi
+        export RUSTFLAGS="${base_rustflags:+$base_rustflags }$GAMMALOOP_EXTRA_RUSTFLAGS"
     fi
     if [[ ( $action == test || $action == run ) && -z ${SYMBOLICA_DATA_DIRECTORY:-} && -f $root/crates/linnet-render-py/data.json ]]; then
         source "$root/scripts/develop_cache.sh"

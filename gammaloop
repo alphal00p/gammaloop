@@ -32,17 +32,35 @@ elif [ "${1-}" = "-d" ]; then
     shift
 fi
 
+# A `release-fma` binary uses hardware fused multiply-add on x86-64 and dies
+# with SIGILL on a CPU without it, such as another node sharing this checkout.
+# Only aarch64 and other targets build it without extra CPU features.
+host_supports_fma() {
+    local machine
+    machine="$(uname -m 2>/dev/null)" || return 1
+    case "$machine" in
+        x86_64|amd64|i?86) grep -qw fma /proc/cpuinfo 2>/dev/null ;;
+        *) return 0 ;;
+    esac
+}
+
 select_binary() {
     if [ -n "$profile_override" ]; then
         selected_profile="$profile_override"
         binary="$script_dir/target/$profile_override/gammaloop"
+        if [ "$profile_override" = "release-fma" ] && ! host_supports_fma; then
+            echo "WARNING: this CPU does not report FMA; a release-fma binary may fail with SIGILL" >&2
+        fi
         return
     fi
 
     local release_binary="$script_dir/target/release/gammaloop"
     local debug_binary="$script_dir/target/debug/gammaloop"
-    local profile candidate
-    for profile in release release-fma dev-optim ci-optim; do
+    local profile candidate profiles="release dev-optim ci-optim"
+    if host_supports_fma; then
+        profiles="release release-fma dev-optim ci-optim"
+    fi
+    for profile in $profiles; do
         candidate="$script_dir/target/$profile/gammaloop"
         if [ -x "$candidate" ] && { [ -z "$binary" ] || [ "$candidate" -nt "$binary" ]; }; then
             selected_profile="$profile"

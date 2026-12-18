@@ -32,6 +32,12 @@ if [[ $backend == auto ]]; then
                 fi
                 ;;
         esac
+        # Nix builds cannot take extra compiler flags. Select the pinned Cargo
+        # toolchain rather than reject a request which named no backend.
+        if [[ $backend == nix && -n ${GAMMALOOP_EXTRA_RUSTFLAGS:-} ]]; then
+            echo "GAMMALOOP_EXTRA_RUSTFLAGS: selecting backend=cargo instead of nix" >&2
+            backend=cargo
+        fi
     fi
 fi
 [[ $backend != nix && $backend != dyndrv ]] || command -v nix >/dev/null 2>&1 || fail 'Nix was explicitly selected but is not installed'
@@ -47,7 +53,8 @@ fi
 echo "Backend: $backend" >&2
 # Extra code generation flags, such as `-C target-feature=+fma`, extend the
 # pinned compiler flags of a native backend: replacing them would drop its
-# linker setup. Dyndrv composes them with its bootstrap flags in dyndrv_main.
+# linker setup. Dyndrv composes them with the caller's flags, or else its
+# bootstrap flags, in dyndrv_main. Only an explicit Nix backend rejects them.
 if [[ -n ${GAMMALOOP_EXTRA_RUSTFLAGS:-} ]]; then
     case "$backend" in
         cargo) export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$GAMMALOOP_EXTRA_RUSTFLAGS" ;;

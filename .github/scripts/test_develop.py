@@ -315,6 +315,62 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(
             [record for record in records if record["program"] != "nix"], records
         )
+        # Without a named backend, a host which would select Nix uses Cargo.
+        result, records = self.invoke(["build", "--profile", "release-fma"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("selecting backend=cargo instead of nix", result.stderr)
+        self.assertIn("Backend: cargo", result.stderr)
+        self.assertEqual([record["program"] for record in records], ["cargo"])
+        self.assertEqual(records[0]["env"]["RUSTFLAGS"], "-C target-feature=+fma")
+        # Without extra flags, the same host keeps Nix.
+        del self.env["GAMMALOOP_EXTRA_RUSTFLAGS"]
+        result, records = self.invoke(["check"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Backend: nix", result.stderr)
+        self.assertNotIn("cargo", [record["program"] for record in records])
+
+    def stub_dyndrv_bootstrap(self, environment=None):
+        """Resolve the dyndrv bootstrap to a stub worker with `environment`."""
+        for tool in ("id", "realpath", "sha256sum", "shasum"):
+            target = shutil.which(tool)
+            if target and not (self.bin / tool).exists():
+                (self.bin / tool).symlink_to(target)
+        bootstrap = self.root / "bootstrap"
+        (bootstrap / "tools/bin").mkdir(parents=True)
+        (bootstrap / "tools/bin/python3").symlink_to(sys.executable)
+        (bootstrap / "environment.json").write_text(
+            json.dumps({"environment": environment or {}})
+        )
+        self.stub("cargo-dyndrv-worker", directory=bootstrap / "tools/bin")
+        (self.root / "scripts/develop_dyndrv.sh").write_text(
+            (REPOSITORY / "scripts/develop_dyndrv.sh")
+            .read_text()
+            .replace("bootstrap=$(dyndrv_bootstrap)", f'bootstrap="{bootstrap}"')
+        )
+        self.env["CARGO_DYNDRV_STATE"] = str(self.root / "private-state")
+
+    @unittest.skipUnless(sys.platform == "linux" and os.geteuid() != 0, "Linux worker")
+    def test_extra_rustflags_extend_caller_or_pinned_dyndrv_flags(self):
+        self.enable_nix()
+        self.stub_dyndrv_bootstrap({"RUSTFLAGS": "-C linker=pinned"})
+        self.env["GAMMALOOP_EXTRA_RUSTFLAGS"] = "-C target-feature=+fma"
+        for caller, expected in (
+            (None, "-C linker=pinned -C target-feature=+fma"),
+            ("-C linker=caller", "-C linker=caller -C target-feature=+fma"),
+        ):
+            with self.subTest(caller=caller):
+                if caller is None:
+                    self.env.pop("RUSTFLAGS", None)
+                else:
+                    self.env["RUSTFLAGS"] = caller
+                result, records = self.invoke(
+                    ["--backend=dyndrv", "build", "-p", "gammaloop-api"]
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                worker = next(
+                    r for r in records if r["program"] == "cargo-dyndrv-worker"
+                )
+                self.assertEqual(worker["env"]["RUSTFLAGS"], expected)
 
     def test_just_profile_selection_reaches_native_and_python_recipes(self):
         (self.bin / "bash").symlink_to(self.bash)
@@ -1698,6 +1754,53 @@ class BootstrapTests(unittest.TestCase):
             binaries[profile].unlink()
         selected([], "debug")
 
+    def test_launcher_selects_release_fma_only_on_fma_hosts(self):
+        launcher = self.root / "gammaloop"
+        shutil.copyfile(REPOSITORY / "gammaloop", launcher)
+        (self.bin / "tr").symlink_to(shutil.which("tr"))
+        self.stub("uname", "print(os.environ['TEST_MACHINE'])")
+        # `grep -qw fma /proc/cpuinfo` reports the CPU flag of the fixture.
+        self.stub(
+            "grep",
+            "assert sys.argv[1:] == ['-qw', 'fma', '/proc/cpuinfo'], sys.argv\n"
+            "sys.exit(0 if os.environ.get('TEST_FMA') else 1)\n",
+        )
+        for offset, profile in enumerate(("release", "ci-optim", "release-fma")):
+            binary = self.root / "target" / profile / "gammaloop"
+            binary.parent.mkdir(parents=True)
+            binary.write_text(f'#!{self.bash}\nprintf "{profile}\\n"\n')
+            binary.chmod(0o755)
+            os.utime(binary, (100 + offset, 100 + offset))
+
+        def selected(arguments, machine, fma, expected):
+            self.env["TEST_MACHINE"] = machine
+            self.env.pop("TEST_FMA", None)
+            if fma:
+                self.env["TEST_FMA"] = "1"
+            result = subprocess.run(
+                [self.bash, str(launcher), *arguments],
+                cwd=self.root,
+                env=self.env,
+                capture_output=True,
+                check=False,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f"{expected}\n".encode(), (machine, fma))
+            # The banner of other profiles may split multibyte characters.
+            return result.stderr.decode(errors="replace")
+
+        # The newest binary is the FMA build, which only an FMA host selects.
+        selected([], "x86_64", True, "release-fma")
+        selected([], "x86_64", False, "ci-optim")
+        # Other targets build it without extra CPU features.
+        selected([], "aarch64", False, "release-fma")
+        # An explicit request runs it anyway, with a warning.
+        stderr = selected(["--release-fma"], "x86_64", False, "release-fma")
+        self.assertIn("does not report FMA", stderr)
+        stderr = selected(["--release-fma"], "x86_64", True, "release-fma")
+        self.assertNotIn("does not report FMA", stderr)
+
     def test_launcher_selects_fresh_nix_install_over_older_release(self):
         self.enable_nix()
         launcher = self.root / "gammaloop"
@@ -1782,16 +1885,7 @@ class BootstrapTests(unittest.TestCase):
         # when no host python3 is on PATH.
         (self.bin / "python3").unlink()
         self.enable_nix()
-        bootstrap = self.root / "bootstrap"
-        (bootstrap / "tools/bin").mkdir(parents=True)
-        (bootstrap / "tools/bin/python3").symlink_to(sys.executable)
-        self.stub("cargo-dyndrv-worker", directory=bootstrap / "tools/bin")
-        (self.root / "scripts/develop_dyndrv.sh").write_text(
-            (REPOSITORY / "scripts/develop_dyndrv.sh")
-            .read_text()
-            .replace("bootstrap=$(dyndrv_bootstrap)", f'bootstrap="{bootstrap}"')
-        )
-        self.env["CARGO_DYNDRV_STATE"] = str(self.root / "private-state")
+        self.stub_dyndrv_bootstrap()
         result, records = self.invoke(["--backend=dyndrv", "test", "-p", "feynkit-py"])
         self.assertEqual(result.returncode, 0, result.stderr)
         worker = next(r for r in records if r["program"] == "cargo-dyndrv-worker")
