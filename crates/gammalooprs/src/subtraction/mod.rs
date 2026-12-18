@@ -117,6 +117,118 @@ fn evaluate_uv_damper_dual<T: FloatLike>(
     exponent.exp()
 }
 
+/// The slope `Δ·∂_Δ b` of the even UV damper `b(Δ)` of [`evaluate_uv_damper`] at
+/// `Δ = radius - radius_star`, with `radius_star` and so the width held fixed.
+///
+/// Together with `b` it localizes the raised threshold poles, see
+/// [`raised_threshold_damper_atom`].
+fn evaluate_uv_damper_slope<T: FloatLike>(
+    radius: &F<T>,
+    radius_star: &F<T>,
+    e_cm: &F<T>,
+    settings: &UVLocalisationSettings,
+) -> F<T> {
+    if settings.force_uv_dampers_to_one {
+        return radius.zero();
+    }
+
+    let normalizing_scale = match settings.dynamic_width {
+        true => radius_star,
+        false => e_cm,
+    };
+
+    let delta_r = radius - radius_star;
+    let sliver_width = F::from_f64(settings.sliver_width) * normalizing_scale;
+
+    if delta_r.abs() > sliver_width || (settings.smooth_sliver && delta_r.abs() == sliver_width) {
+        return radius.zero();
+    }
+
+    let delta_r_sq = &delta_r * &delta_r;
+    let width = F::from_f64(settings.gaussian_width) * normalizing_scale;
+    let width_sq = &width * &width;
+    let two = F::from_f64(2.0);
+
+    let mut exponent = -&delta_r_sq / &width_sq;
+    // Δ times the derivative of the exponent in Δ.
+    let mut log_slope = -(&two * &delta_r_sq) / width_sq;
+    if settings.smooth_sliver {
+        let sliver_width_sq = sliver_width.square();
+        let gap = &sliver_width_sq - &delta_r_sq;
+        exponent -= &delta_r_sq / &gap;
+        log_slope -= two * delta_r_sq * sliver_width_sq / gap.square();
+    }
+    exponent.exp() * log_slope
+}
+
+fn evaluate_uv_damper_slope_dual<T: FloatLike>(
+    radius: &HyperDual<F<T>>,
+    radius_star: &HyperDual<F<T>>,
+    e_cm: &F<T>,
+    settings: &UVLocalisationSettings,
+) -> HyperDual<F<T>> {
+    if settings.force_uv_dampers_to_one {
+        return new_constant(radius, &radius.values[0].zero());
+    }
+
+    let normalizing_scale = if settings.dynamic_width {
+        radius_star.clone()
+    } else {
+        new_constant(radius, e_cm)
+    };
+
+    let delta_r = radius.clone() - radius_star.clone();
+    let sliver_width =
+        new_constant(radius, &F::from_f64(settings.sliver_width)) * normalizing_scale.clone();
+
+    if delta_r.values[0].abs() > sliver_width.values[0]
+        || (settings.smooth_sliver && delta_r.values[0].abs() == sliver_width.values[0])
+    {
+        return new_constant(radius, &radius.values[0].zero());
+    }
+
+    let delta_r_sq = delta_r.clone() * delta_r;
+    let width = new_constant(radius, &F::from_f64(settings.gaussian_width)) * normalizing_scale;
+    let width_sq = width.clone() * width;
+    let two = new_constant(radius, &F::from_f64(2.0));
+
+    let mut exponent = -delta_r_sq.clone() / width_sq.clone();
+    let mut log_slope = -(two.clone() * delta_r_sq.clone()) / width_sq;
+    if settings.smooth_sliver {
+        let sliver_width_sq = sliver_width.clone() * sliver_width;
+        let gap = sliver_width_sq.clone() - delta_r_sq.clone();
+        exponent -= delta_r_sq.clone() / gap.clone();
+        log_slope -= two * delta_r_sq * sliver_width_sq / (gap.clone() * gap);
+    }
+    exponent.exp() * log_slope
+}
+
+/// The localizing damper `D_k` of a raised threshold pole `1/Δ^k`, `k ≥ 2`, from the even UV
+/// damper `b(Δ)` of the simple pole and its slope `s = Δ·∂_Δ b`.
+///
+/// With `m = ⌈(k-1)/2⌉` and `P = 1 - (1-b)^m = 1 + O(Δ^(2m))`, the damper
+/// `D_k = P - Δ·P'/(k-1) = 1 - (1-b)^m - m (1-b)^(m-1) s/(k-1)` turns the pole into the exact
+/// derivative `D_k/Δ^k = -d/dΔ [P / ((k-1) Δ^(k-1))]`:
+/// - `D_k = 1 + O(Δ^k)` keeps every Laurent coefficient of the subtracted pole;
+/// - the Hadamard finite part of `D_k/Δ^k` over the mirrored radial line vanishes, as it did
+///   for the undamped pole, so the raised pole still has no integrated counterpart;
+/// - `D_k` vanishes wherever `b` does.
+pub(crate) fn raised_threshold_damper_atom(pole_order: u8, damp: &Atom, slope: &Atom) -> Atom {
+    assert!(
+        pole_order >= 2,
+        "raised threshold poles start at order 2, not {pole_order}"
+    );
+    let m = i64::from(pole_order / 2);
+    let complement = Atom::one() - damp;
+    // Spelled out for m = 1, where (1-b)^0 would read 0^0 at a forced unit damper.
+    let slope_factor = if m == 1 {
+        Atom::one()
+    } else {
+        Atom::num(m) * complement.pow(m - 1)
+    };
+    Atom::one() - complement.pow(m) - slope_factor * slope / Atom::num(i64::from(pole_order) - 1)
+}
+
 fn evaluate_integrated_ct_normalisation<T: FloatLike>(
     radius: &F<T>,
     radius_star: &F<T>,
@@ -698,8 +810,19 @@ mod tests {
                     let radius = F((i as f64 + 0.5) * step);
                     let plus = evaluate_uv_damper(&radius, &F(radius_star), &F(1.0), &settings);
                     let minus = evaluate_uv_damper(&(-radius), &F(radius_star), &F(1.0), &settings);
-                    let params = [F(1.0), F(1.0), radius, F(radius_star), plus, minus, F(0.0)]
-                        .map(Complex::new_re);
+                    // The simple pole leaves the raised-pole damper slopes unused.
+                    let params = [
+                        F(1.0),
+                        F(1.0),
+                        radius,
+                        F(radius_star),
+                        plus,
+                        minus,
+                        F(0.0),
+                        F(0.0),
+                        F(0.0),
+                    ]
+                    .map(Complex::new_re);
                     let value = f64::get_evaluator_single(&mut helper)(&params);
                     integral += value.re.0 * radius.0.powi(3 * loop_count as i32 - 1) * step;
                 }
@@ -748,5 +871,149 @@ mod tests {
     fn test_rstar_t_dependence_evaluator_zero_derivatives() {
         let evaluator = generate_rstar_t_dependence_evaluator(0).unwrap();
         assert!(!evaluator.supports_t_derivatives());
+    }
+
+    /// `D_k` of [`raised_threshold_damper_atom`], from the damper `b` and its slope `s`.
+    fn raised_threshold_damper<T: FloatLike>(pole_order: u8, damp: &F<T>, slope: &F<T>) -> F<T> {
+        let m = pole_order / 2;
+        let complement = damp.one() - damp;
+        let mut complement_power = damp.one();
+        for _ in 1..m {
+            complement_power *= &complement;
+        }
+        damp.one()
+            - complement_power.clone() * &complement
+            - F::from_f64(f64::from(m)) * complement_power * slope
+                / F::from_f64(f64::from(pole_order - 1))
+    }
+
+    #[test]
+    fn raised_threshold_damper_atom_matches_its_closed_form() {
+        // b=1/3 and s=-1/5 give 1-(2/3)^m-m(2/3)^(m-1)(-1/5)/(k-1) with m=floor(k/2).
+        for (pole_order, expected) in [(2, (8, 15)), (3, (13, 30)), (4, (29, 45)), (5, (28, 45))] {
+            assert_eq!(
+                raised_threshold_damper_atom(pole_order, &Atom::num((1, 3)), &Atom::num((-1, 5))),
+                Atom::num(expected),
+                "order {pole_order}"
+            );
+        }
+        // Forcing the dampers to one leaves the raised poles undamped.
+        for pole_order in 2..=5 {
+            assert_eq!(
+                raised_threshold_damper_atom(pole_order, &Atom::one(), &Atom::zero()),
+                Atom::one()
+            );
+        }
+    }
+
+    /// The mirrored raised counterterm `∫_0^∞ dr [D_k(r-r*)/(r-r*)^k + D_k(-r-r*)/(-r-r*)^k]`
+    /// is the Hadamard finite part of `∫_R dt D_k(t)/t^k`, which the undamped `D_k = 1`
+    /// sets to zero. Since `D_k = 1 + O(t^k)`, it equals the convergent
+    /// `∫_R (D_k(t)-1)/t^k dt`, which is integrated in quad precision beside `t = 0`.
+    #[test]
+    fn raised_threshold_dampers_keep_a_zero_hadamard_finite_part_and_the_laurent_coefficients() {
+        type Q = crate::utils::f128;
+        let q = |value: f64| F::<Q>::from_f64(value);
+        // Ten-point Gauss-Legendre nodes and weights on [-1, 1].
+        let gauss_legendre = [
+            (0.148_874_338_981_631_2, 0.295_524_224_714_752_9),
+            (0.433_395_394_129_247_2, 0.269_266_719_309_996_4),
+            (0.679_409_568_299_024_4, 0.219_086_362_515_982_04),
+            (0.865_063_366_688_984_5, 0.149_451_349_150_580_6),
+            (0.973_906_528_517_171_7, 0.066_671_344_308_688_14),
+        ];
+        let radius_star = q(1.3);
+        let e_cm = q(1.0);
+        for settings in [
+            UVLocalisationSettings::default(),
+            UVLocalisationSettings {
+                dynamic_width: true,
+                sliver_width: 0.5,
+                smooth_sliver: true,
+                ..Default::default()
+            },
+            UVLocalisationSettings {
+                dynamic_width: true,
+                gaussian_width: 0.3,
+                ..Default::default()
+            },
+        ] {
+            let scale = if settings.dynamic_width {
+                radius_star
+            } else {
+                e_cm
+            };
+            let width = q(settings.gaussian_width.min(settings.sliver_width)) * scale;
+            let half_line = q(settings.sliver_width) * scale;
+            let damp_and_slope = |t: &F<Q>| {
+                let radius = radius_star + *t;
+                (
+                    evaluate_uv_damper(&radius, &radius_star, &e_cm, &settings),
+                    evaluate_uv_damper_slope(&radius, &radius_star, &e_cm, &settings),
+                )
+            };
+            // Both dampers vanish beyond the sliver up to exp(-100), so the remaining line
+            // contributes the finite part of -1/t^k there.
+            let finite_part = |damper: &dyn Fn(&F<Q>) -> F<Q>, pole_order: u8| {
+                let panels = 4000;
+                let panel = q(2.0) * half_line / q(f64::from(panels));
+                let mut integral = q(0.0);
+                for index in 0..panels {
+                    let center = -half_line + (q(f64::from(index)) + q(0.5)) * panel;
+                    for (node, weight) in gauss_legendre {
+                        for sign in [-1.0, 1.0] {
+                            let t = center + q(sign * node / 2.0) * panel;
+                            let mut power = q(1.0);
+                            for _ in 0..pole_order {
+                                power *= t;
+                            }
+                            integral += (damper(&t) - q(1.0)) / power * q(weight / 2.0) * panel;
+                        }
+                    }
+                }
+                if pole_order.is_multiple_of(2) {
+                    let mut power = q(1.0);
+                    for _ in 1..pole_order {
+                        power *= half_line;
+                    }
+                    integral -= q(2.0) / (q(f64::from(pole_order - 1)) * power);
+                }
+                integral.into_ff64().0
+            };
+
+            // The bare simple-pole damper would shift the finite part of 1/t^2.
+            let bare = finite_part(&|t| damp_and_slope(t).0, 2);
+            assert!(
+                bare.abs() > 0.1 / width.into_ff64().0,
+                "{settings:?}: {bare}"
+            );
+
+            for pole_order in 2..=5 {
+                let damper = |t: &F<Q>| {
+                    let (damp, slope) = damp_and_slope(t);
+                    raised_threshold_damper(pole_order, &damp, &slope)
+                };
+                let finite_part = finite_part(&damper, pole_order);
+                assert!(
+                    finite_part.abs() < 1.0e-12 * bare.abs(),
+                    "{settings:?}: order {pole_order} has finite part {finite_part}"
+                );
+                // D_k = 1 + O(t^k): a lower power would grow against t^k as t -> 0.
+                for fraction in [1.0e-2, 1.0e-3, 1.0e-4] {
+                    for sign in [-1.0, 1.0] {
+                        let t = q(sign * fraction) * width;
+                        let shifted = (damper(&t) - q(1.0)).abs().into_ff64().0;
+                        assert!(
+                            shifted <= 1.0e2 * fraction.powi(i32::from(pole_order)),
+                            "{settings:?}: order {pole_order} at t/w={}: {shifted}",
+                            sign * fraction
+                        );
+                    }
+                }
+                // The damper still localizes: it vanishes with b outside the sliver.
+                let outside = q(1.01) * half_line;
+                assert_eq!(damper(&outside).into_ff64().0, 0.0);
+            }
+        }
     }
 }

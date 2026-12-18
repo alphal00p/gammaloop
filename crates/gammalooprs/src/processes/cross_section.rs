@@ -61,6 +61,7 @@ use crate::processes::{
 use crate::settings::global::GenerationSettings;
 use crate::settings::runtime::LockedRuntimeSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
+use crate::subtraction::raised_threshold_damper_atom;
 use crate::utils::hyperdual_utils::{shape_from_cut_cff_index, simple_n_deriv_shape};
 use crate::utils::{DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, F, GS};
 use crate::uv::approx::{CutStructure, OrientationProjection};
@@ -2469,6 +2470,17 @@ impl CrossSectionGraph {
         } else {
             Atom::var(GS.uv_damp_minus_left)
         };
+        let (uv_damp_slope_plus, uv_damp_slope_minus) = if is_on_right {
+            (
+                Atom::var(GS.uv_damp_slope_plus_right),
+                Atom::var(GS.uv_damp_slope_minus_right),
+            )
+        } else {
+            (
+                Atom::var(GS.uv_damp_slope_plus_left),
+                Atom::var(GS.uv_damp_slope_minus_left),
+            )
+        };
         let hfunction = if is_on_right {
             Atom::var(GS.hfunction_right_th)
         } else {
@@ -2489,7 +2501,7 @@ impl CrossSectionGraph {
         let jacobian_ratio = (Atom::one() / &radius).pow(loop_3 - 1);
 
         let local_prefactor =
-            &jacobian_ratio * (uv_damp_plus / &delta_r_plus + uv_damp_minus / &delta_r_minus);
+            &jacobian_ratio * (&uv_damp_plus / &delta_r_plus + &uv_damp_minus / &delta_r_minus);
 
         let integrated_prefactor = if include_integrated {
             // Runtime subtracts this helper. The left causal surface therefore
@@ -2511,11 +2523,16 @@ impl CrossSectionGraph {
         let mut local = local_prefactor * &leading_laurent_coeff;
         let integrated = integrated_prefactor * leading_laurent_coeff;
 
+        // The raised poles have no integrated counterpart. Their dampers keep it zero and keep
+        // every subtracted Laurent coefficient, see `raised_threshold_damper_atom`.
         for pow in 2..=order {
+            let damp_plus = raised_threshold_damper_atom(pow, &uv_damp_plus, &uv_damp_slope_plus);
+            let damp_minus =
+                raised_threshold_damper_atom(pow, &uv_damp_minus, &uv_damp_slope_minus);
             let raised = laurent_coeffs.next().unwrap()
                 * &jacobian_ratio
-                * (Atom::one() / delta_r_plus.pow(pow as i64)
-                    + Atom::one() / delta_r_minus.pow(pow as i64));
+                * (damp_plus / delta_r_plus.pow(pow as i64)
+                    + damp_minus / delta_r_minus.pow(pow as i64));
             legacy += raised.clone();
             local += raised;
         }
@@ -2692,6 +2709,13 @@ impl CrossSectionGraph {
         params.push(radius_star);
         params.push(uv_damp_plus);
         params.push(uv_damp_minus);
+        if is_on_right {
+            params.push(Atom::var(GS.uv_damp_slope_plus_right));
+            params.push(Atom::var(GS.uv_damp_slope_minus_right));
+        } else {
+            params.push(Atom::var(GS.uv_damp_slope_plus_left));
+            params.push(Atom::var(GS.uv_damp_slope_minus_left));
+        }
         params.push(hfunction);
         params
     }
@@ -2716,11 +2740,15 @@ impl CrossSectionGraph {
         iterated_params.push(left_radius_star);
         iterated_params.push(left_uv_damp_plus);
         iterated_params.push(left_uv_damp_minus);
+        iterated_params.push(Atom::var(GS.uv_damp_slope_plus_left));
+        iterated_params.push(Atom::var(GS.uv_damp_slope_minus_left));
         iterated_params.push(left_hfunction);
         iterated_params.push(right_radius);
         iterated_params.push(right_radius_star);
         iterated_params.push(right_uv_damp_plus);
         iterated_params.push(right_uv_damp_minus);
+        iterated_params.push(Atom::var(GS.uv_damp_slope_plus_right));
+        iterated_params.push(Atom::var(GS.uv_damp_slope_minus_right));
         iterated_params.push(right_hfunction);
         iterated_params
     }
@@ -6987,11 +7015,12 @@ mod tests {
         // For x=r-r*, take f=2+7x+11x²/2 and eta=2x+3x²/2+5x³/6.
         // Direct meromorphic residues of f/eta^n for n=1,2,3 are 1,1,-3/4.
         // The remaining Laurent coefficients are (1/2) for n=2 and
-        // (5/16,1/4) for n=3. At r=2,r*=1 and dampers (3,5), their
-        // principal-value helpers are 4/3,17/9,-89/216 before r^(1-3L).
+        // (5/16,1/4) for n=3. At r=2,r*=1, dampers (3,5) and damper slopes (7,11),
+        // the raised dampers are D_2=(-4,-6) and D_3=(-1/2,-1/2), and the
+        // principal-value helpers are 4/3,-1,-557/216 before r^(1-3L).
         // These fixed scalar jets are not a graph or loop-momentum numerator.
         let residues = [Atom::one(), Atom::one(), Atom::num((-3, 4))];
-        let principal_values = [Atom::num((4, 3)), Atom::num((17, 9)), Atom::num((-89, 216))];
+        let principal_values = [Atom::num((4, 3)), Atom::num(-1), Atom::num((-557, 216))];
         let f_jets = [2_i64, 7, 11];
         let eta_jets = [2_i64, 3, 5];
         let f = symbol!("f");
@@ -7041,6 +7070,10 @@ mod tests {
                     (GS.uv_damp_plus_right, 3),
                     (GS.uv_damp_minus_left, 5),
                     (GS.uv_damp_minus_right, 5),
+                    (GS.uv_damp_slope_plus_left, 7),
+                    (GS.uv_damp_slope_plus_right, 7),
+                    (GS.uv_damp_slope_minus_left, 11),
+                    (GS.uv_damp_slope_minus_right, 11),
                     (GS.pi, 3),
                 ] {
                     sampled = sampled.replace(parameter).with(Atom::num(value));
