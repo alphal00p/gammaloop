@@ -1526,6 +1526,65 @@ fn collect_compact_factors_within_budget(body: AtomView<'_>) -> Atom {
     }
 }
 
+/// Referenced families whose bodies differ from another referenced family's body
+/// only by a scalar prefactor, such as an integrand and its counterterm with
+/// different coupling powers.
+///
+/// Their contributions may cancel exactly between the families. Monomial-basis
+/// slices are separate per family and lose such cancellations to rounding, so
+/// these families keep their joint-component lowering.
+fn scalar_proportional_families(
+    definitions: &[Arc<NumeratorDefinition>],
+    referenced: &HashSet<usize>,
+) -> HashSet<usize> {
+    let mut bodies_by_cofactor = HashMap::<Atom, Vec<(usize, Atom)>>::new();
+    for &family_index in referenced {
+        let definition = &definitions[family_index];
+        let formals = definition
+            .args
+            .iter()
+            .cloned()
+            .map(Atom::from)
+            .collect::<Vec<_>>();
+        let cache_formals = (0..formals.len())
+            .map(cache_formal_var)
+            .collect::<HashSet<_>>();
+        let body = definition.rhs.expression().replace_map(|view, _, out| {
+            if let Some(position) = formals.iter().position(|formal| formal.as_view() == view) {
+                **out = Atom::var(cache_formal_var(position));
+            }
+        });
+        // Prefactor factors contain no formal argument and no function.
+        let is_prefactor = |factor: AtomView<'_>| {
+            let mut prefactor = true;
+            factor.visitor(&mut |part| {
+                prefactor &= match part {
+                    AtomView::Fun(_) => false,
+                    AtomView::Var(var) => !cache_formals.contains(&var.get_symbol()),
+                    _ => true,
+                };
+                prefactor
+            });
+            prefactor
+        };
+        let cofactor = match body.as_view() {
+            AtomView::Mul(product) => {
+                Atom::product(product.iter().filter(|factor| !is_prefactor(*factor)))
+            }
+            _ => body.clone(),
+        };
+        bodies_by_cofactor
+            .entry(cofactor)
+            .or_default()
+            .push((family_index, body));
+    }
+    bodies_by_cofactor
+        .into_values()
+        .filter(|members| members.iter().any(|(_, body)| *body != members[0].1))
+        .flat_map(|members| members.into_iter().map(|(family_index, _)| family_index))
+        .collect()
+}
+
 /// Numerator components rewritten over shared caller-scope definitions.
 struct SharedComponentSubexpressions {
     /// Rewritten component bodies, in input order.
@@ -4712,6 +4771,7 @@ impl EvaluatorStack {
         #[cfg(not(test))]
         let collection_cache_enabled = true;
         let alias_sym = cache_alias_symbol();
+        let proportional_families = scalar_proportional_families(&definitions, &referenced);
         for (family_index, definition) in definitions.iter().enumerate() {
             if !referenced.contains(&family_index) {
                 continue;
@@ -5235,6 +5295,7 @@ impl EvaluatorStack {
                         && captured_arguments.is_empty()
                         && !formal_args.is_empty()
                         && unique_calls >= MONOMIAL_BASIS_MIN_UNIQUE_CALLS
+                        && !proportional_families.contains(&family_index)
                         && !raw_entries.is_empty()
                     {
                         if max_raw_bytes <= raw_monomial_budget {
@@ -5412,6 +5473,8 @@ impl EvaluatorStack {
                             stage = "evaluator_family_monomial_basis_skipped",
                             reason = if unique_calls < MONOMIAL_BASIS_MIN_UNIQUE_CALLS {
                                 "too_few_calls"
+                            } else if proportional_families.contains(&family_index) {
+                                "scalar_proportional_family"
                             } else {
                                 "ineligible"
                             },
@@ -9886,6 +9949,135 @@ mod tests {
             (actual.re.0 - expected).abs() <= 1e-10 * expected.abs(),
             "expected {expected}, got {:?}",
             actual
+        );
+        assert!(actual.im.0.abs() <= 1e-12);
+    }
+
+    #[test]
+    fn scalar_proportional_families_keep_joint_components_and_preserve_values() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::proportional_family");
+        let x = Atom::var(symbol!("evaluator_test::proportional_x"));
+        let g = Atom::var(symbol!("evaluator_test::proportional_g"));
+        let w = Atom::var(symbol!("evaluator_test::proportional_w"));
+        let r = Atom::var(symbol!("evaluator_test::proportional_r"));
+        let mu = parse_lit!(spenso::mink(4, 1));
+        let nu = parse_lit!(spenso::mink(4, 2));
+        let lorentz = function!(spenso::network::library::symbolic::ETS.metric, &mu, &nu);
+        let pad = (1..=80).fold(Atom::Zero, |acc, k| acc + x.pow(k));
+        let polynomial = |su: &Atom, st: &Atom| -> Atom {
+            &x + su.pow(2) * x.pow(2) + su * st.pow(3) * (&x + Atom::num(2)) + st.pow(2) * 3
+        };
+        // An integrand and its counterterm: equal bodies up to coupling powers.
+        let formals = [
+            [
+                Atom::var(symbol!("evaluator_test::proportional_su0")),
+                Atom::var(symbol!("evaluator_test::proportional_st0")),
+            ],
+            [
+                Atom::var(symbol!("evaluator_test::proportional_su1")),
+                Atom::var(symbol!("evaluator_test::proportional_st1")),
+            ],
+        ];
+        let prefactors = [g.pow(6), -g.pow(4)];
+        let mut definitions = formals
+            .iter()
+            .zip(&prefactors)
+            .enumerate()
+            .map(|(index, ([su, st], prefactor))| {
+                Arc::new(
+                    NumeratorDefinition::try_from(FnMapEntry {
+                        inlining: InliningPolicy::Always,
+                        is_alias: false,
+                        lhs: function!(family, index, su.clone(), st.clone()),
+                        rhs: prefactor * &lorentz * polynomial(su, st),
+                        tags: vec![Atom::num(index as i64)],
+                        args: vec![
+                            Indeterminate::try_from(su.clone()).unwrap(),
+                            Indeterminate::try_from(st.clone()).unwrap(),
+                        ],
+                    })
+                    .unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        definitions.push(Arc::new(
+            NumeratorDefinition::try_from(FnMapEntry {
+                inlining: InliningPolicy::Always,
+                is_alias: false,
+                lhs: function!(family, 2, r.clone()),
+                rhs: &lorentz * (&r + &pad),
+                tags: vec![Atom::num(2)],
+                args: vec![Indeterminate::try_from(r).unwrap()],
+            })
+            .unwrap(),
+        ));
+        let referenced = (0..definitions.len()).collect::<HashSet<_>>();
+        assert_eq!(
+            scalar_proportional_families(&definitions, &referenced),
+            HashSet::from([0, 1])
+        );
+
+        let sign_tuples = [(-1i64, -1i64), (-1, 0), (-1, 1), (1, -1), (1, 0), (1, 1)];
+        let w_ref = &w;
+        let calls = Atom::sum((0..2).flat_map(|index| {
+            sign_tuples.iter().enumerate().map(move |(k, &(su, st))| {
+                (w_ref + Atom::num(k as i64)) * function!(family, index, su, st)
+            })
+        }));
+        let root = calls * function!(family, 2, 3);
+        let mut builder = ParamBuilder::new_empty();
+        builder.pairs.additional_params = [x, g, w].into_iter().collect();
+        builder.pairs.update_ranges();
+        let settings = EvaluatorSettings::default();
+        let (atoms, prepared) = EvaluatorStack::preprocess_numerator_families(
+            &[root],
+            &builder,
+            &definitions,
+            &settings,
+            symbol!("evaluator_test::proportional_scalar"),
+            InliningPolicy::Always,
+        )
+        .unwrap();
+        // Unlike a lone family with these calls, neither family becomes
+        // zero-argument monomial slices.
+        for index in 0..2 {
+            let entries = prepared
+                .reps
+                .iter()
+                .filter(|entry| entry.tags.first() == Some(&Atom::num(index)))
+                .collect::<Vec<_>>();
+            assert!(!entries.is_empty());
+            assert!(entries.iter().all(|entry| !entry.args.is_empty()));
+        }
+
+        let mut evaluator = GenericEvaluator::new_from_builder(
+            atoms,
+            &prepared,
+            None,
+            settings.optimization_settings(),
+            &settings,
+        )
+        .unwrap();
+        let (xv, gv, wv) = (1.0f64, 0.5f64, 2.0f64);
+        let polynomial_value = |su: f64, st: f64| {
+            xv + su * su * xv * xv + su * st * st * st * (xv + 2.0) + st * st * 3.0
+        };
+        let calls_value = sign_tuples
+            .iter()
+            .enumerate()
+            .map(|(k, &(su, st))| (wv + k as f64) * polynomial_value(su as f64, st as f64))
+            .sum::<f64>();
+        // metric(mu, nu) metric(mu, nu) = 4 and r + pad = 83 at x = 1.
+        let expected = 4.0 * 83.0 * (gv.powi(6) - gv.powi(4)) * calls_value;
+        let actual = scalar_value(<f64 as GenericEvaluatorFloat>::get_evaluator(
+            &mut evaluator,
+        )(
+            &[xv, gv, wv].map(|value| Complex::new_re(F(value)))
+        ));
+        assert!(
+            (actual.re.0 - expected).abs() <= 1e-10 * expected.abs(),
+            "expected {expected}, got {actual:?}"
         );
         assert!(actual.im.0.abs() <= 1e-12);
     }
