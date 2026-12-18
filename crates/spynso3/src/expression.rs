@@ -5983,18 +5983,19 @@ mod tests {
             }
             assert!(overloads.iter().all(|function| function.is_overload));
             assert!(overloads.iter().any(|function| {
-                let factors = function.parameters.last().unwrap();
-                matches!(factors.kind, ParameterKind::VarPositional)
-                    && (factors.type_info)()
-                        == (TensorExpression::type_input() | PythonExpression::type_input())
-                    && (function.r#return)() == TensorExpression::type_output()
+                function.parameters.iter().any(|factors| {
+                    matches!(factors.kind, ParameterKind::VarPositional)
+                        && (factors.type_info)()
+                            == (TensorExpression::type_input() | PythonExpression::type_input())
+                }) && (function.r#return)() == TensorExpression::type_output()
             }));
             // A possibly empty, mixed sequence cannot promise concrete promotion.
             assert!(overloads.iter().any(|function| {
                 (function.r#return)() == TensorDispatch::type_output()
-                    && !(function.parameters.last().unwrap().type_info)()
-                        .to_string()
-                        .contains("Any")
+                    && function
+                        .parameters
+                        .iter()
+                        .all(|parameter| !(parameter.type_info)().to_string().contains("Any"))
             }));
         }
     }

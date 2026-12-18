@@ -4664,11 +4664,20 @@ mod tests {
                 gamma(function!(p, mink!(4))),
             ],
         );
-        let [plain, latex, typst] = flat(&ordered, SpensoPrintSettings::typst(), "symbolic");
-        assert!(plain.contains("Tr(| "), "plain: {plain}");
-        assert!(latex.contains(r"\mathrm{Tr}(\mid "), "latex: {latex}");
-        assert!(typst.contains("bar.v "), "typst: {typst}");
-        let mathml = strict(&ordered, &RenderOptions::mathml(), &DEFAULT)
+        assert_flat(
+            &ordered,
+            [
+                "Tr(| γ⁵*slashed(p))",
+                r"\mathrm{Tr}(\mid \gamma_{5} \cancel{p})",
+                r#"upright("Tr")(bar.v γ_5 cancel(p))"#,
+            ],
+        );
+        let mathml_options = with_settings(
+            RenderOptions::mathml(),
+            SpensoPrintSettings::typst(),
+            "ports",
+        );
+        let mathml = export(&ordered, &mathml_options, &DEFAULT)
             .unwrap_or_else(|rejection| panic!("{rejection}"));
         assert!(mathml.contains("<mo>|</mo>"), "mathml: {mathml}");
     }
