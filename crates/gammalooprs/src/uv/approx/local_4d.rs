@@ -978,26 +978,22 @@ impl CanonicalUvSector {
             sum
         }
 
-        fn flatten_negated_add_summands(add: symbolica::atom::AddView<'_>) -> Atom {
+        /// Distributes numerical coefficients of additive summands, `c (a + b)`
+        /// to `c a + c b`, as `expand_num` does, without opening other products.
+        fn distribute_numeric_add_summands(add: symbolica::atom::AddView<'_>) -> Atom {
             let mut sum = Atom::Zero;
             for term in add.iter() {
                 if let AtomView::Mul(product) = term {
                     let mut factors = product.iter();
                     if let (Some(first), Some(second), None) =
                         (factors.next(), factors.next(), factors.next())
+                        && let (coeff @ AtomView::Num(_), AtomView::Add(inner))
+                        | (AtomView::Add(inner), coeff @ AtomView::Num(_)) = (first, second)
                     {
-                        let negated_inner = match (first, second) {
-                            (coeff, AtomView::Add(inner)) | (AtomView::Add(inner), coeff)
-                                if i64::try_from(coeff) == Ok(-1) =>
-                            {
-                                Some(inner)
-                            }
-                            _ => None,
-                        };
-                        if let Some(inner) = negated_inner {
-                            sum += negate_add_terms(inner);
-                            continue;
+                        for inner_term in inner.iter() {
+                            sum += coeff.to_owned() * inner_term.to_owned();
                         }
+                        continue;
                     }
                 }
                 sum += term;
@@ -1009,7 +1005,7 @@ impl CanonicalUvSector {
             if let AtomView::Add(add) = view
                 && context.parent_type != Some(symbolica::atom::AtomType::Pow)
             {
-                let base = flatten_negated_add_summands(add);
+                let base = distribute_numeric_add_summands(add);
                 if let AtomView::Add(base_add) = base.as_view() {
                     let opposite = negate_add_terms(base_add);
                     **output = if opposite < base { -opposite } else { base };
@@ -1027,7 +1023,7 @@ impl CanonicalUvSector {
             let AtomView::Add(base_add) = power.get_base() else {
                 return;
             };
-            let base = flatten_negated_add_summands(base_add);
+            let base = distribute_numeric_add_summands(base_add);
             if let AtomView::Add(base_add) = base.as_view() {
                 let opposite = negate_add_terms(base_add);
                 if opposite < base {
@@ -12149,6 +12145,15 @@ mod tests {
         assert_eq!(
             CanonicalUvSector::canonicalize_additive_signs(flat_lhs),
             CanonicalUvSector::canonicalize_additive_signs(flat_rhs)
+        );
+
+        // Numerical coefficients of additive summands distribute, so a factored
+        // sum and its expansion share one canonical form.
+        let factored = Atom::num(2) * (&a - &b) * &c + Atom::num(-3) * (&d - &e) + &a;
+        let expanded = Atom::num(2) * (&a - &b) * &c + Atom::num(3) * &e - Atom::num(3) * &d + &a;
+        assert_eq!(
+            CanonicalUvSector::canonicalize_additive_signs(factored),
+            CanonicalUvSector::canonicalize_additive_signs(expanded)
         );
 
         // Opposite additive factorizations and odd/even powers map to identical
