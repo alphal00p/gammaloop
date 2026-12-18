@@ -21,7 +21,7 @@ use crate::observables::{
     AdditionalWeightKey, EventProcessingRuntime, GenericEvent, GenericEventGroup,
     HistogramProcessInfo, ObservableAccumulationError, ObservableAccumulatorBundle,
     ObservableBatchDelta, ObservableBundleDefinition, ObservableError, ObservableFileFormat,
-    ObservableSnapshotBundle,
+    ObservableSnapshotBundle, SmoothObservableBins,
 };
 use crate::processes::{
     CutGroupId, GraphGenerationStats, GraphGroupSelectionSpec, StandaloneExportSettings,
@@ -1964,10 +1964,124 @@ fn stability_check_components<T: FloatLike>(
     )
 }
 
+/// Per-component scales of the optional absolute stability allowance, in the
+/// weighted units of the checked value. A component without a finite positive
+/// scale gets no allowance; one component's scale never relaxes the other.
+struct AbsoluteToleranceScale<'a, T: FloatLike> {
+    re: Option<&'a F<T>>,
+    im: Option<&'a F<T>>,
+}
+
+// Manual impls: derives would needlessly require `T: Copy`.
+impl<T: FloatLike> Clone for AbsoluteToleranceScale<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: FloatLike> Copy for AbsoluteToleranceScale<'_, T> {}
+
+impl<'a, T: FloatLike> AbsoluteToleranceScale<'a, T> {
+    /// One scale, such as the E_cm reference, for both components.
+    fn uniform(scale: Option<&'a F<T>>) -> Self {
+        Self {
+            re: scale,
+            im: scale,
+        }
+    }
+
+    fn valid(scale: Option<&F<T>>) -> bool {
+        scale.is_some_and(|scale| scale.0.is_finite() && scale > &scale.zero())
+    }
+
+    /// Whether `error` (weighted, nonnegative) is within `tolerance` times a
+    /// valid `scale`.
+    fn within(error: &F<T>, scale: Option<&F<T>>, tolerance: f64) -> bool {
+        error.0.is_finite()
+            && Self::valid(scale)
+            && error / scale.unwrap() <= F::<T>::from_f64(tolerance)
+    }
+}
+
+/// Weighted absolute-tolerance scale of one smooth reference bin.
+///
+/// Loop-rotation images (and sampling channels) can cancel a bin by symmetry,
+/// e.g. an odd moment of a parity-even integrand, leaving `0 ± ε S` with
+/// `S = Σ |bin(channel, image)|`. The relative probe discrepancy is then
+/// O(1), and the E_cm allowance alone fails whenever `ε S |wgt|` exceeds it.
+/// Each component's scale is therefore the larger of the E_cm scale and the
+/// smallest weighted uncancelled image scale over all rotation probes: a
+/// probe whose images do not reach the scale, a missing or nonfinite scale,
+/// or a nonfinite weight cannot relax the check.
+fn smooth_bin_absolute_tolerance_scale<T: FloatLike>(
+    ecm_scale: Option<&F<T>>,
+    probes: &[GraphEvaluationResult<T>],
+    index: usize,
+    wgt: &F<T>,
+) -> (Option<F<T>>, Option<F<T>>) {
+    let probe_scale = |component: fn(&Complex<F<T>>) -> &F<T>| -> Option<F<T>> {
+        if !wgt.0.is_finite() {
+            return None;
+        }
+        probes
+            .iter()
+            .map(|probe| {
+                let scale = component(probe.smooth_bins_image_scale.as_ref()?.get(index)?);
+                scale
+                    .0
+                    .is_finite()
+                    .then(|| scale.abs() * wgt.abs())
+                    .filter(|scale| scale.0.is_finite())
+            })
+            .reduce(|min, scale| match (min, scale) {
+                (Some(min), Some(scale)) => Some(if scale < min { scale } else { min }),
+                _ => None,
+            })?
+    };
+    let combine = |scale: Option<F<T>>| match (ecm_scale, scale) {
+        (Some(ecm), Some(scale)) => Some(ecm.clone().max(scale)),
+        (Some(ecm), None) => Some(ecm.clone()),
+        (None, scale) => scale,
+    };
+    (
+        combine(probe_scale(|bin| &bin.re)),
+        combine(probe_scale(|bin| &bin.im)),
+    )
+}
+
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn stability_check_components_with_estimate<T: FloatLike>(
     ecm_scale: Option<&F<T>>,
+    results: &[Complex<F<T>>],
+    stability_settings: &StabilityLevelSetting,
+    max_eval: Complex<F<T>>,
+    wgt: F<T>,
+    is_final_level: bool,
+    escalate_if_exact_zero: bool,
+    check_real: bool,
+    check_imag: bool,
+    integral_estimate: Option<(f64, f64)>,
+    min_abs_wgt_for_escalation: f64,
+) -> StabilityCheckResult<T> {
+    stability_check_components_with_scale(
+        AbsoluteToleranceScale::uniform(ecm_scale),
+        results,
+        stability_settings,
+        max_eval,
+        wgt,
+        is_final_level,
+        escalate_if_exact_zero,
+        check_real,
+        check_imag,
+        integral_estimate,
+        min_abs_wgt_for_escalation,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stability_check_components_with_scale<T: FloatLike>(
+    absolute_scale: AbsoluteToleranceScale<'_, T>,
     results: &[Complex<F<T>>],
     stability_settings: &StabilityLevelSetting,
     max_eval: Complex<F<T>>,
@@ -2103,23 +2217,19 @@ fn stability_check_components_with_estimate<T: FloatLike>(
         let real_absolute = stability_settings.ecm_relative_tolerance_for_re > 0.0
             && wgt.0.is_finite()
             && weighted_absolute_average.re.0.is_finite()
-            && absolute_error.re.0.is_finite()
-            && ecm_scale.is_some_and(|scale| {
-                scale.0.is_finite()
-                    && scale > &scale.zero()
-                    && &absolute_error.re / scale
-                        <= F::<T>::from_f64(stability_settings.ecm_relative_tolerance_for_re)
-            });
+            && AbsoluteToleranceScale::within(
+                &absolute_error.re,
+                absolute_scale.re,
+                stability_settings.ecm_relative_tolerance_for_re,
+            );
         let imag_absolute = stability_settings.ecm_relative_tolerance_for_im > 0.0
             && wgt.0.is_finite()
             && weighted_absolute_average.im.0.is_finite()
-            && absolute_error.im.0.is_finite()
-            && ecm_scale.is_some_and(|scale| {
-                scale.0.is_finite()
-                    && scale > &scale.zero()
-                    && &absolute_error.im / scale
-                        <= F::<T>::from_f64(stability_settings.ecm_relative_tolerance_for_im)
-            });
+            && AbsoluteToleranceScale::within(
+                &absolute_error.im,
+                absolute_scale.im,
+                stability_settings.ecm_relative_tolerance_for_im,
+            );
         if (check_real
             && error.re > F::<T>::from_f64(stability_settings.required_precision_for_re)
             && !real_underflow
@@ -2232,6 +2342,35 @@ fn stability_check_on_norm_components_with_estimate<T: FloatLike>(
     integral_estimate: Option<(f64, f64)>,
     min_abs_wgt_for_escalation: f64,
 ) -> StabilityCheckResult<T> {
+    stability_check_on_norm_components_with_scale(
+        AbsoluteToleranceScale::uniform(ecm_scale),
+        results,
+        stability_settings,
+        max_eval,
+        wgt,
+        is_final_level,
+        escalate_if_exact_zero,
+        check_real,
+        check_imag,
+        integral_estimate,
+        min_abs_wgt_for_escalation,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stability_check_on_norm_components_with_scale<T: FloatLike>(
+    absolute_scale: AbsoluteToleranceScale<'_, T>,
+    results: &[Complex<F<T>>],
+    stability_settings: &StabilityLevelSetting,
+    max_eval: Complex<F<T>>,
+    wgt: F<T>,
+    is_final_level: bool,
+    escalate_if_exact_zero: bool,
+    check_real: bool,
+    check_imag: bool,
+    integral_estimate: Option<(f64, f64)>,
+    min_abs_wgt_for_escalation: f64,
+) -> StabilityCheckResult<T> {
     // Nonfinite probes cannot establish stability, even at the final precision.
     if results.iter().any(|result| {
         (check_real && (result.re.is_nan() || result.re.is_infinite()))
@@ -2291,18 +2430,26 @@ fn stability_check_on_norm_components_with_estimate<T: FloatLike>(
         || stability_settings.ecm_relative_tolerance_for_im > 0.0)
         && wgt.0.is_finite()
         && weighted_absolute_average.0.is_finite()
-        && ecm_scale.is_some_and(|scale| scale.0.is_finite() && scale > &scale.zero())
+        // Each checked component requires its own valid scale below.
+        && (check_real
+            || check_imag
+            || AbsoluteToleranceScale::valid(absolute_scale.re)
+            || AbsoluteToleranceScale::valid(absolute_scale.im))
         && results.iter().all(|result| {
             let error_re = ((&result.re - &results[0].re) * &wgt).abs();
             let error_im = ((&result.im - &results[0].im) * &wgt).abs();
             (!check_real
-                || (error_re.0.is_finite()
-                    && error_re / ecm_scale.unwrap()
-                        <= F::<T>::from_f64(stability_settings.ecm_relative_tolerance_for_re)))
+                || AbsoluteToleranceScale::within(
+                    &error_re,
+                    absolute_scale.re,
+                    stability_settings.ecm_relative_tolerance_for_re,
+                ))
                 && (!check_imag
-                    || (error_im.0.is_finite()
-                        && error_im / ecm_scale.unwrap()
-                            <= F::<T>::from_f64(stability_settings.ecm_relative_tolerance_for_im)))
+                    || AbsoluteToleranceScale::within(
+                        &error_im,
+                        absolute_scale.im,
+                        stability_settings.ecm_relative_tolerance_for_im,
+                    ))
         });
 
     let errors = magnitudes
@@ -4633,11 +4780,14 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
         // Every smooth reference bin is an independent integrand: agreement of the
         // primary combination alone cannot certify that the other bins are stable
         // under rotation. Neither the primary's integral estimate nor its
-        // maximum-weight scale applies to them.
+        // maximum-weight scale applies to them. A bin cancelled by symmetry between
+        // loop-rotation images or channels takes its absolute allowance relative to
+        // the uncancelled image scale as well; see
+        // `smooth_bin_absolute_tolerance_scale`.
         let check = if context.check_on_norm {
-            stability_check_on_norm_components_with_estimate::<T>
+            stability_check_on_norm_components_with_scale::<T>
         } else {
-            stability_check_components_with_estimate::<T>
+            stability_check_components_with_scale::<T>
         };
         for (index, averaged) in smooth.bins.iter_mut().enumerate() {
             let bins = graph_results
@@ -4656,8 +4806,17 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
                         })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let (bin, accuracy, stable, _) = check(
+            let (re_scale, im_scale) = smooth_bin_absolute_tolerance_scale(
                 ecm_scale.as_ref(),
+                &graph_results,
+                index,
+                &wgt,
+            );
+            let (bin, accuracy, stable, _) = check(
+                AbsoluteToleranceScale {
+                    re: re_scale.as_ref(),
+                    im: im_scale.as_ref(),
+                },
                 &bins,
                 context.stability_level,
                 Complex::new_re(average_result.re.zero()),
@@ -4889,11 +5048,19 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
         ))
     .then(|| zero.clone());
     let mut has_sampling_channels = false;
+    // Uncancelled per-bin scale of the smooth reference bins: componentwise
+    // absolute values of each distinct (channel, image) contribution, summed.
+    // Any inconsistency (mismatched observables or bin counts) poisons it so
+    // that the stability check falls back to its E_cm scale alone.
+    let mut smooth_image_scale: Option<(String, Vec<Complex<F<T>>>)> = None;
+    let mut smooth_image_count = 0usize;
+    let mut smooth_image_scale_poisoned = false;
     for (group_index, (group_id, rows)) in gammaloop_sample.groups.iter().enumerate() {
         // Each loop-rotation image of the draw keeps its own event group; all images
         // together remain one statistical sample.
         let mut grouped_events = BTreeMap::<usize, GenericEventGroup<T>>::new();
         let mut channel_values = BTreeMap::new();
+        let mut channel_smooth_bins = BTreeMap::new();
         for (row_index, row) in rows.iter().enumerate() {
             let canonical_row =
                 canonical_sample.map(|sample| &sample.groups[group_index].1[row_index]);
@@ -4925,6 +5092,23 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
                 .entry((row.channel_id, row.image))
                 .or_insert_with(|| Complex::new_re(zero.clone())) +=
                 graph_result.integrand_result.clone();
+            if let Some(bins) = &graph_result.smooth_bins {
+                match channel_smooth_bins.entry((row.channel_id, row.image)) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(bins.clone());
+                    }
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        let current: &mut SmoothObservableBins<T> = entry.get_mut();
+                        if current.observable == bins.observable
+                            && current.bins.len() == bins.bins.len()
+                        {
+                            current.merge_in_place(bins.clone());
+                        } else {
+                            smooth_image_scale_poisoned = true;
+                        }
+                    }
+                }
+            }
             if group_id.is_some() {
                 let target_group = grouped_events.entry(row.image).or_default();
                 for mut events in graph_result.event_groups.drain(..) {
@@ -4944,7 +5128,38 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
             }
             absolute += Complex::new(value.re.abs(), value.im.abs());
         }
+        for bins in channel_smooth_bins.into_values() {
+            smooth_image_count += 1;
+            let SmoothObservableBins { observable, bins } = bins;
+            let magnitudes = bins
+                .into_iter()
+                .map(|bin| Complex::new(bin.re.abs(), bin.im.abs()));
+            match &mut smooth_image_scale {
+                None => smooth_image_scale = Some((observable, magnitudes.collect())),
+                Some((current_observable, current))
+                    if *current_observable == observable && current.len() == magnitudes.len() =>
+                {
+                    for (current, magnitude) in current.iter_mut().zip(magnitudes) {
+                        *current += magnitude;
+                    }
+                }
+                Some(_) => smooth_image_scale_poisoned = true,
+            }
+        }
     }
+    // A single contribution has scale |value|: the existing relative check is
+    // already at least as permissive, so keep that path bit-identical.
+    result.smooth_bins_image_scale = match (&result.smooth_bins, smooth_image_scale) {
+        (Some(bins), Some((observable, scale)))
+            if smooth_image_count > 1
+                && !smooth_image_scale_poisoned
+                && bins.observable == observable
+                && bins.bins.len() == scale.len() =>
+        {
+            Some(scale)
+        }
+        _ => None,
+    };
     result.channel_norm_sum = channel_norm_sum.map(|norm| {
         if has_sampling_channels {
             norm
@@ -6343,6 +6558,7 @@ pub(crate) mod tests {
     use linnet::half_edge::involution::{EdgeIndex, EdgeVec, Orientation};
     use linnet::half_edge::subgraph::subset::SubSet;
     use linnet::half_edge::subgraph::{ModifySubSet, SubSetLike};
+    use spenso::algebra::complex::Complex;
     use std::collections::BTreeSet;
     use std::sync::OnceLock;
     use symbolica::atom::AtomCore;
@@ -8011,6 +8227,306 @@ pub(crate) mod tests {
             false,
         );
         assert!(stable);
+    }
+
+    /// A rotation probe whose smooth bins have the given uncancelled image scale.
+    fn smooth_image_probe<T: utils::FloatLike>(
+        scale: Option<Complex<F<T>>>,
+    ) -> crate::integrands::evaluation::GraphEvaluationResult<T> {
+        let mut probe =
+            crate::integrands::evaluation::GraphEvaluationResult::zero(F::<T>::from_f64(0.0));
+        probe.smooth_bins_image_scale = scale.map(|scale| vec![scale]);
+        probe
+    }
+
+    fn complex<T: utils::FloatLike>(re: f64, im: f64) -> Complex<F<T>> {
+        Complex::new(F::<T>::from_f64(re), F::<T>::from_f64(im))
+    }
+
+    fn smooth_level(
+        precision: Precision,
+        required_precision: f64,
+        ecm_relative_tolerance: f64,
+    ) -> crate::settings::runtime::StabilityLevelSetting {
+        let mut level = crate::settings::runtime::StabilityLevelSetting::default_double();
+        level.precision = precision;
+        level.required_precision_for_re = required_precision;
+        level.required_precision_for_im = required_precision;
+        level.ecm_relative_tolerance_for_re = ecm_relative_tolerance;
+        level.ecm_relative_tolerance_for_im = ecm_relative_tolerance;
+        level
+    }
+
+    /// Stability of one smooth bin, as decided by the componentwise and the
+    /// norm owner with the scale of `smooth_bin_absolute_tolerance_scale`.
+    fn smooth_bin_stable<T: utils::FloatLike>(
+        probes: &[crate::integrands::evaluation::GraphEvaluationResult<T>],
+        bins: &[Complex<F<T>>],
+        ecm_scale: Option<F<T>>,
+        level: &crate::settings::runtime::StabilityLevelSetting,
+        wgt: F<T>,
+        (check_real, check_imag): (bool, bool),
+    ) -> [bool; 2] {
+        let (re, im) =
+            super::smooth_bin_absolute_tolerance_scale(ecm_scale.as_ref(), probes, 0, &wgt);
+        let scale = super::AbsoluteToleranceScale {
+            re: re.as_ref(),
+            im: im.as_ref(),
+        };
+        let components = super::stability_check_components_with_scale(
+            scale,
+            bins,
+            level,
+            Complex::new_re(F::<T>::from_f64(0.0)),
+            wgt.clone(),
+            false,
+            false,
+            check_real,
+            check_imag,
+            None,
+            0.0,
+        );
+        let norm = super::stability_check_on_norm_components_with_scale(
+            scale,
+            bins,
+            level,
+            Complex::new_re(F::<T>::from_f64(0.0)),
+            wgt,
+            false,
+            false,
+            check_real,
+            check_imag,
+            None,
+            0.0,
+        );
+        [components.2, norm.2]
+    }
+
+    /// An odd moment cancelled by loop-rotation images is `0 ± ε S`, with the
+    /// uncancelled image scale `S`; it is stable relative to `S`, not to E_cm.
+    fn assert_symmetry_cancelled_bin_is_stable<T: utils::FloatLike>(
+        precision: Precision,
+        image_scale: f64,
+        epsilon: f64,
+        tolerance: f64,
+    ) {
+        // S |wgt| = image_scale with E_cm scale 1: the E_cm allowance alone fails.
+        assert!(epsilon * image_scale > tolerance);
+        let wgt = F::<T>::from_f64(4.0);
+        let probe_scale = complex::<T>(image_scale / 4.0, image_scale / 4.0);
+        let probes = [
+            smooth_image_probe(Some(probe_scale.clone())),
+            smooth_image_probe(Some(probe_scale.clone() * complex::<T>(1.5, 0.0))),
+        ];
+        let noise = epsilon * image_scale / 4.0;
+        let bins = [
+            complex::<T>(0.3 * noise, -0.6 * noise),
+            complex::<T>(-0.7 * noise, 0.2 * noise),
+        ];
+        let ecm = Some(F::<T>::from_f64(1.0));
+        let level = smooth_level(precision, 1e-5, tolerance);
+        assert_eq!(
+            smooth_bin_stable(
+                &probes,
+                &bins,
+                ecm.clone(),
+                &level,
+                wgt.clone(),
+                (true, true)
+            ),
+            [true, true],
+            "{precision:?}"
+        );
+        // Without the image scale, only the E_cm scale bounds the noise.
+        let unscaled = [smooth_image_probe::<T>(None), smooth_image_probe(None)];
+        assert_eq!(
+            smooth_bin_stable(
+                &unscaled,
+                &bins,
+                ecm.clone(),
+                &level,
+                wgt.clone(),
+                (true, true)
+            ),
+            [false, false],
+            "{precision:?}"
+        );
+        // A zero tolerance disables every absolute allowance.
+        let disabled = smooth_level(precision, 1e-5, 0.0);
+        assert_eq!(
+            smooth_bin_stable(&probes, &bins, ecm, &disabled, wgt, (true, true)),
+            [false, false],
+            "{precision:?}"
+        );
+    }
+
+    #[test]
+    fn symmetry_cancelled_smooth_bins_are_stable_relative_to_their_image_scale() {
+        assert_symmetry_cancelled_bin_is_stable::<f64>(Precision::Double, 1e12, 1e-15, 1e-12);
+        assert_symmetry_cancelled_bin_is_stable::<utils::f128>(Precision::Quad, 1e16, 1e-33, 1e-20);
+    }
+
+    #[test]
+    fn smooth_bin_image_scale_relaxes_no_genuine_instability() {
+        let level = smooth_level(Precision::Double, 1e-5, 1e-12);
+        let both = (true, true);
+        let wgt = F(1.0);
+        // A probe without any uncancelled contribution supplies a zero scale: the
+        // rotation-dependent bin still fails, with or without an E_cm scale.
+        let probes = [
+            smooth_image_probe(Some(Complex::new_zero())),
+            smooth_image_probe(Some(Complex::new(F(1.0), F(1.0)))),
+        ];
+        let bins = [Complex::new_zero(), Complex::new(F(0.5), F(0.5))];
+        for ecm in [None, Some(F(1e-30))] {
+            assert_eq!(
+                smooth_bin_stable(&probes, &bins, ecm, &level, wgt, both),
+                [false, false]
+            );
+        }
+        // One blown-up probe cannot supply the scale of the others.
+        let probes = [
+            smooth_image_probe(Some(Complex::new(F(1e30), F(1e30)))),
+            smooth_image_probe(Some(Complex::new(F(1.0), F(1.0)))),
+        ];
+        let bins = [Complex::new(F(1e30), F(1e30)), Complex::new(F(1.0), F(1.0))];
+        assert_eq!(
+            smooth_bin_stable(&probes, &bins, None, &level, wgt, both),
+            [false, false]
+        );
+        // A mid-level instability, 1e-9 of the image scale, exceeds the 1e-12
+        // allowance and still escalates.
+        let strict = smooth_level(Precision::Double, 1e-10, 1e-12);
+        let probes = [
+            smooth_image_probe(Some(Complex::new(F(10.0), F(10.0)))),
+            smooth_image_probe(Some(Complex::new(F(10.0), F(10.0)))),
+        ];
+        let bins = [
+            Complex::new(F(1.0), F(1.0)),
+            Complex::new(F(1.0 + 2e-8), F(1.0 + 2e-8)),
+        ];
+        assert_eq!(
+            smooth_bin_stable(&probes, &bins, None, &strict, wgt, both),
+            [false, false]
+        );
+        // The same discrepancy within the allowance passes.
+        let relaxed = smooth_level(Precision::Double, 1e-10, 1e-8);
+        assert_eq!(
+            smooth_bin_stable(&probes, &bins, None, &relaxed, wgt, both),
+            [true, true]
+        );
+    }
+
+    #[test]
+    fn smooth_bin_image_scale_is_componentwise_and_fails_closed() {
+        let ecm = F(2.0);
+        let wgt = F(-3.0);
+        let probe = |re: f64, im: f64| smooth_image_probe(Some(Complex::new(F(re), F(im))));
+        // Each component is the larger of E_cm and min_p S_p |wgt|.
+        let (re, im) = super::smooth_bin_absolute_tolerance_scale(
+            Some(&ecm),
+            &[probe(5.0, 0.1), probe(4.0, 0.3)],
+            0,
+            &wgt,
+        );
+        assert_eq!((re, im), (Some(F(12.0)), Some(F(2.0))));
+        let (re, im) = super::smooth_bin_absolute_tolerance_scale(
+            None,
+            &[probe(5.0, 0.0), probe(4.0, 0.3)],
+            0,
+            &wgt,
+        );
+        assert_eq!((re, im), (Some(F(12.0)), Some(F(0.0))));
+        // Any missing or nonfinite probe scale, a missing bin, or a nonfinite
+        // weight falls back to the E_cm scale.
+        for (probes, index, wgt) in [
+            (vec![probe(5.0, 5.0), smooth_image_probe(None)], 0, F(1.0)),
+            (
+                vec![probe(5.0, 5.0), probe(f64::NAN, f64::INFINITY)],
+                0,
+                F(1.0),
+            ),
+            (vec![probe(5.0, 5.0), probe(5.0, 5.0)], 1, F(1.0)),
+            (vec![probe(5.0, 5.0), probe(5.0, 5.0)], 0, F(f64::NAN)),
+            (Vec::new(), 0, F(1.0)),
+        ] {
+            assert_eq!(
+                super::smooth_bin_absolute_tolerance_scale(Some(&ecm), &probes, index, &wgt),
+                (Some(ecm), Some(ecm))
+            );
+            assert_eq!(
+                super::smooth_bin_absolute_tolerance_scale(None, &probes, index, &wgt),
+                (None, None)
+            );
+        }
+
+        // A large real image scale never relaxes a cancelled imaginary part.
+        let level = smooth_level(Precision::Double, 1e-5, 1e-12);
+        let probes = [probe(1e12, 0.0), probe(1e12, 0.0)];
+        let bins = [
+            Complex::new(F(3e-4), F(3e-4)),
+            Complex::new(F(-7e-4), F(-7e-4)),
+        ];
+        assert_eq!(
+            smooth_bin_stable(&probes, &bins, None, &level, F(1.0), (true, false)),
+            [true, true]
+        );
+        assert_eq!(
+            smooth_bin_stable(&probes, &bins, None, &level, F(1.0), (false, true)),
+            [false, false]
+        );
+        assert_eq!(
+            smooth_bin_stable(&probes, &bins, None, &level, F(1.0), (true, true)),
+            [false, false]
+        );
+        // Likewise for the imaginary scale and the real part.
+        let probes = [probe(0.0, 1e12), probe(0.0, 1e12)];
+        assert_eq!(
+            smooth_bin_stable(&probes, &bins, None, &level, F(1.0), (true, false)),
+            [false, false]
+        );
+        assert_eq!(
+            smooth_bin_stable(&probes, &bins, None, &level, F(1.0), (false, true)),
+            [true, true]
+        );
+    }
+
+    #[test]
+    fn smooth_bin_image_scale_merges_only_with_complete_coverage() {
+        use crate::integrands::evaluation::GraphEvaluationResult;
+        use crate::observables::SmoothObservableBins;
+
+        let with_bins = |scale: Option<f64>| {
+            let mut result = GraphEvaluationResult::zero(F(0.0));
+            result.smooth_bins = Some(SmoothObservableBins {
+                observable: "moments".into(),
+                bins: vec![Complex::new(F(1.0), F(-1.0))],
+            });
+            result.smooth_bins_image_scale = scale.map(|scale| vec![Complex::new_re(F(scale))]);
+            result
+        };
+        let mut merged = with_bins(Some(1.0));
+        merged.merge_in_place(with_bins(Some(2.0)));
+        merged.apply_sampling_factor(F(-2.0));
+        assert_eq!(
+            merged.smooth_bins_image_scale,
+            Some(vec![Complex::new_re(F(6.0))])
+        );
+        let mut partial = with_bins(Some(1.0));
+        partial.merge_in_place(with_bins(None));
+        assert_eq!(partial.smooth_bins_image_scale, None);
+        let mut first = GraphEvaluationResult::zero(F(0.0));
+        first.merge_in_place(with_bins(Some(1.0)));
+        assert_eq!(
+            first.smooth_bins_image_scale,
+            Some(vec![Complex::new_re(F(1.0))])
+        );
+        let mut binless = with_bins(Some(1.0));
+        binless.merge_in_place(GraphEvaluationResult::zero(F(0.0)));
+        assert_eq!(
+            binless.smooth_bins_image_scale,
+            Some(vec![Complex::new_re(F(1.0))])
+        );
     }
 
     #[test]
@@ -10425,6 +10941,7 @@ n_bins = 8
                     ],
                 }),
                 event_groups: GenericEventGroupList(vec![GenericEventGroup(vec![event.clone()])]),
+                smooth_bins_image_scale: None,
                 event_processing_time: Duration::ZERO,
                 generated_event_count: 1,
                 accepted_event_count: 1,
