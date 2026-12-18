@@ -1433,10 +1433,12 @@
   if (heroSliceStage) {
     const svg = heroSliceStage.querySelector("[data-hero-slice-svg]");
     const readout = heroSliceStage.querySelector("[data-hero-slice-readout]");
+    const modeBtn = heroSliceStage.querySelector("[data-hero-slice-mode]");
     const scatterBtn = heroSliceStage.querySelector("[data-hero-slice-scatter]");
     const healBtn = heroSliceStage.querySelector("[data-hero-slice-heal]");
     const heroSection = heroSliceStage.closest(".portal-hero");
     const mobileQuery = window.matchMedia("(max-width: 52rem)");
+    const coarseQuery = window.matchMedia("(pointer: coarse), (hover: none)");
 
     const quadPt = (x1, y1, cx, cy, x2, y2, t) => {
       const mt = 1 - t;
@@ -1918,6 +1920,8 @@
     let viewW = 1000, viewH = 460;
     let graphs = [];
     let blade = null;
+    let touchTap = null;
+    let sliceMode = false;
     let hoveredIdx = -1;
     let animRaf = null;
     let lastSizeKey = "";
@@ -2122,7 +2126,7 @@
       const isMobile = mobileQuery.matches;
       const rect = heroSliceStage.getBoundingClientRect();
       const W = Math.max(300, Math.round(rect.width || (isMobile ? 390 : 1040)));
-      const H = Math.max(280, Math.round(rect.height || (isMobile ? 352 : 460)));
+      const H = Math.max(220, Math.round(rect.height || (isMobile ? 272 : 460)));
       lastSizeKey = `${isMobile}-${Math.round(W / 24)}-${Math.round(H / 24)}`;
       viewW = W; viewH = H;
       svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -2175,9 +2179,59 @@
       return best;
     };
 
+    const cycleGraphCut = (idx) => {
+      const g = graphs[idx];
+      if (!g) return;
+      const next = g.cycleIdx + 1;
+      if (next >= g.spec.cuts.length) {
+        g.cutLine = null; g.cutEdges = new Set(); g.hits = [];
+        g.cleaveTarget = 0; g.cycleIdx = -1;
+        setReadout("", `${g.spec.name} healed`);
+        startAnim();
+      } else {
+        const [p1, p2] = g.spec.cuts[next];
+        const [x1, y1] = localToWorld(g.cfg, p1[0], p1[1]);
+        const [x2, y2] = localToWorld(g.cfg, p2[0], p2[1]);
+        const count = applyCut(g, x1, y1, x2, y2, false);
+        g.cycleIdx = next;
+        setReadout(`${count}-body cut`, ` · ${g.spec.name} (${g.spec.order})`);
+      }
+    };
+
+    const setSliceMode = (next, announce = false) => {
+      sliceMode = Boolean(next);
+      if (sliceMode) heroSliceStage.dataset.sliceMode = "on";
+      else delete heroSliceStage.dataset.sliceMode;
+      modeBtn?.setAttribute("aria-pressed", String(sliceMode));
+      if (!sliceMode && blade) {
+        blade = null;
+        renderAll();
+      }
+      if (announce) {
+        if (sliceMode) setReadout("slice mode", " · drag to cut");
+        else setReadout("", "tap any diagram to cut");
+      }
+    };
+
     if (svg) {
       svg.addEventListener("pointerdown", (event) => {
         if (event.pointerType === "mouse" && event.button !== 0) return;
+        if (event.pointerType === "touch") {
+          heroSliceStage.dataset.touchSeen = "";
+          if (!sliceMode) {
+            if (touchTap && touchTap.id !== event.pointerId) {
+              touchTap = null;
+              return;
+            }
+            touchTap = {
+              id: event.pointerId,
+              clientX: event.clientX,
+              clientY: event.clientY,
+              moved: false,
+            };
+            return;
+          }
+        }
         event.preventDefault();
         try { svg.setPointerCapture(event.pointerId); } catch {}
         const p = svgPt(event);
@@ -2185,6 +2239,14 @@
         renderAll();
       });
       svg.addEventListener("pointermove", (event) => {
+        if (event.pointerType === "touch" && !sliceMode) {
+          if (touchTap && touchTap.id === event.pointerId) {
+            if (Math.hypot(event.clientX - touchTap.clientX, event.clientY - touchTap.clientY) > 10) {
+              touchTap.moved = true;
+            }
+          }
+          return;
+        }
         const p = svgPt(event);
         if (blade) {
           blade.x2 = p.x; blade.y2 = p.y;
@@ -2192,6 +2254,7 @@
           renderAll();
           return;
         }
+        if (event.pointerType === "touch") return;
         const hit = findNearestGraph(p);
         if (hit !== hoveredIdx) {
           hoveredIdx = hit;
@@ -2213,21 +2276,7 @@
         if (!b.moved) {
           const idx = findNearestGraph({ x: b.x1, y: b.y1 });
           if (idx >= 0) {
-            const g = graphs[idx];
-            const next = g.cycleIdx + 1;
-            if (next >= g.spec.cuts.length) {
-              g.cutLine = null; g.cutEdges = new Set(); g.hits = [];
-              g.cleaveTarget = 0; g.cycleIdx = -1;
-              setReadout("", `${g.spec.name} healed`);
-              startAnim();
-            } else {
-              const [p1, p2] = g.spec.cuts[next];
-              const [x1, y1] = localToWorld(g.cfg, p1[0], p1[1]);
-              const [x2, y2] = localToWorld(g.cfg, p2[0], p2[1]);
-              const count = applyCut(g, x1, y1, x2, y2, false);
-              g.cycleIdx = next;
-              setReadout(`${count}-body cut`, ` · ${g.spec.name} (${g.spec.order})`);
-            }
+            cycleGraphCut(idx);
             renderAll();
             return;
           }
@@ -2245,11 +2294,35 @@
         }
         renderAll();
       };
-      svg.addEventListener("pointerup", finishBlade);
-      svg.addEventListener("pointercancel", finishBlade);
+      svg.addEventListener("pointerup", (event) => {
+        if (event.pointerType === "touch" && !sliceMode) {
+          const tap = touchTap;
+          touchTap = null;
+          if (tap && tap.id === event.pointerId && !tap.moved) {
+            const idx = findNearestGraph(svgPt(event));
+            if (idx >= 0) {
+              cycleGraphCut(idx);
+              renderAll();
+            }
+          }
+          return;
+        }
+        finishBlade();
+      });
+      svg.addEventListener("pointercancel", (event) => {
+        if (touchTap && touchTap.id === event.pointerId) {
+          touchTap = null;
+          return;
+        }
+        finishBlade();
+      });
     }
 
-    [scatterBtn, healBtn].forEach((btn) => btn?.removeAttribute("tabindex"));
+    [modeBtn, scatterBtn, healBtn].forEach((btn) => btn?.removeAttribute("tabindex"));
+    modeBtn?.addEventListener("click", () => setSliceMode(!sliceMode, true));
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && sliceMode) setSliceMode(false, true);
+    });
     scatterBtn?.addEventListener("click", () => {
       scatterSeed = (scatterSeed * 1664525 + 1013904223) >>> 0;
       rebuild();
@@ -2259,7 +2332,8 @@
         g.cutLine = null; g.cutEdges = new Set(); g.hits = [];
         g.cleaveTarget = 0; g.cycleIdx = -1;
       });
-      setReadout("", "drag across any diagram to cut");
+      const canFreehand = sliceMode || (!coarseQuery.matches && !("touchSeen" in heroSliceStage.dataset));
+      setReadout("", canFreehand ? "drag across any diagram to cut" : "tap any diagram to cut");
       startAnim();
     });
 
