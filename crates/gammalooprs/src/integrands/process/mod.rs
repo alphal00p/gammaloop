@@ -1995,11 +1995,16 @@ impl<'a, T: FloatLike> AbsoluteToleranceScale<'a, T> {
     }
 
     /// Whether `error` (weighted, nonnegative) is within `tolerance` times a
-    /// valid `scale`.
+    /// valid `scale`. A non-positive `tolerance` disables scaling and only
+    /// accepts an exact zero discrepancy (preventing division underflow).
     fn within(error: &F<T>, scale: Option<&F<T>>, tolerance: f64) -> bool {
-        error.0.is_finite()
-            && Self::valid(scale)
-            && error / scale.unwrap() <= F::<T>::from_f64(tolerance)
+        if !error.0.is_finite() {
+            return false;
+        }
+        if tolerance <= 0.0 {
+            return IsZero::is_zero(error);
+        }
+        Self::valid(scale) && error / scale.unwrap() <= F::<T>::from_f64(tolerance)
     }
 }
 
@@ -5049,18 +5054,14 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
     .then(|| zero.clone());
     let mut has_sampling_channels = false;
     // Uncancelled per-bin scale of the smooth reference bins: componentwise
-    // absolute values of each distinct (channel, image) contribution, summed.
-    // Any inconsistency (mismatched observables or bin counts) poisons it so
-    // that the stability check falls back to its E_cm scale alone.
-    let mut smooth_image_scale: Option<(String, Vec<Complex<F<T>>>)> = None;
-    let mut smooth_image_count = 0usize;
-    let mut smooth_image_scale_poisoned = false;
+    // absolute values of each distinct (group-scoped channel, image) contribution,
+    // summed after merging graphs evaluated at the same point.
+    let mut smooth_image_scale = SmoothImageScaleAccumulator::<T>::default();
     for (group_index, (group_id, rows)) in gammaloop_sample.groups.iter().enumerate() {
         // Each loop-rotation image of the draw keeps its own event group; all images
         // together remain one statistical sample.
         let mut grouped_events = BTreeMap::<usize, GenericEventGroup<T>>::new();
         let mut channel_values = BTreeMap::new();
-        let mut channel_smooth_bins = BTreeMap::new();
         for (row_index, row) in rows.iter().enumerate() {
             let canonical_row =
                 canonical_sample.map(|sample| &sample.groups[group_index].1[row_index]);
@@ -5093,21 +5094,7 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
                 .or_insert_with(|| Complex::new_re(zero.clone())) +=
                 graph_result.integrand_result.clone();
             if let Some(bins) = &graph_result.smooth_bins {
-                match channel_smooth_bins.entry((row.channel_id, row.image)) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(bins.clone());
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        let current: &mut SmoothObservableBins<T> = entry.get_mut();
-                        if current.observable == bins.observable
-                            && current.bins.len() == bins.bins.len()
-                        {
-                            current.merge_in_place(bins.clone());
-                        } else {
-                            smooth_image_scale_poisoned = true;
-                        }
-                    }
-                }
+                smooth_image_scale.record(group_index, row.channel_id, row.image, bins);
             }
             if group_id.is_some() {
                 let target_group = grouped_events.entry(row.image).or_default();
@@ -5128,38 +5115,10 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
             }
             absolute += Complex::new(value.re.abs(), value.im.abs());
         }
-        for bins in channel_smooth_bins.into_values() {
-            smooth_image_count += 1;
-            let SmoothObservableBins { observable, bins } = bins;
-            let magnitudes = bins
-                .into_iter()
-                .map(|bin| Complex::new(bin.re.abs(), bin.im.abs()));
-            match &mut smooth_image_scale {
-                None => smooth_image_scale = Some((observable, magnitudes.collect())),
-                Some((current_observable, current))
-                    if *current_observable == observable && current.len() == magnitudes.len() =>
-                {
-                    for (current, magnitude) in current.iter_mut().zip(magnitudes) {
-                        *current += magnitude;
-                    }
-                }
-                Some(_) => smooth_image_scale_poisoned = true,
-            }
-        }
     }
     // A single contribution has scale |value|: the existing relative check is
     // already at least as permissive, so keep that path bit-identical.
-    result.smooth_bins_image_scale = match (&result.smooth_bins, smooth_image_scale) {
-        (Some(bins), Some((observable, scale)))
-            if smooth_image_count > 1
-                && !smooth_image_scale_poisoned
-                && bins.observable == observable
-                && bins.bins.len() == scale.len() =>
-        {
-            Some(scale)
-        }
-        _ => None,
-    };
+    result.smooth_bins_image_scale = smooth_image_scale.finish(result.smooth_bins.as_ref());
     result.channel_norm_sum = channel_norm_sum.map(|norm| {
         if has_sampling_channels {
             norm
@@ -5179,6 +5138,82 @@ fn evaluate_single<T: FloatLike, I: ProcessIntegrandImpl>(
         )
     });
     Ok(result)
+}
+
+/// Accumulates the uncancelled per-bin scale of smooth-reference bins across
+/// distinct `(group-scoped channel, image)` contributions.
+///
+/// Under `Default`/`Tropical` sampling (`channel_id == None`), all graphs at
+/// the same loop-rotation `image` are summed before taking componentwise
+/// absolute values, so inter-graph physical cancellations never inflate the
+/// allowance and a single-image draw yields `None`. Under multi-channeling
+/// (`channel_id == Some(id)`), graphs within the same `(group_index, id, image)`
+/// merge before taking `.abs()`, while distinct `(group_index, id, image)`
+/// points contribute separate absolute terms.
+type SmoothImageScaleKey = (Option<(usize, SamplingChannelId)>, usize);
+
+struct SmoothImageScaleAccumulator<T: FloatLike> {
+    by_channel_image: BTreeMap<SmoothImageScaleKey, SmoothObservableBins<T>>,
+    poisoned: bool,
+}
+
+impl<T: FloatLike> Default for SmoothImageScaleAccumulator<T> {
+    fn default() -> Self {
+        Self {
+            by_channel_image: BTreeMap::new(),
+            poisoned: false,
+        }
+    }
+}
+
+impl<T: FloatLike> SmoothImageScaleAccumulator<T> {
+    fn record(
+        &mut self,
+        group_index: usize,
+        channel_id: Option<SamplingChannelId>,
+        image: usize,
+        bins: &SmoothObservableBins<T>,
+    ) {
+        let key = (channel_id.map(|id| (group_index, id)), image);
+        match self.by_channel_image.entry(key) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(bins.clone());
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let current = entry.get_mut();
+                if current.observable == bins.observable && current.bins.len() == bins.bins.len() {
+                    current.merge_in_place(bins.clone());
+                } else {
+                    self.poisoned = true;
+                }
+            }
+        }
+    }
+
+    fn finish(self, result_bins: Option<&SmoothObservableBins<T>>) -> Option<Vec<Complex<F<T>>>> {
+        let result_bins = result_bins?;
+        if self.poisoned || self.by_channel_image.len() <= 1 {
+            return None;
+        }
+        let mut scale: Option<Vec<Complex<F<T>>>> = None;
+        for SmoothObservableBins { observable, bins } in self.by_channel_image.into_values() {
+            if observable != result_bins.observable || bins.len() != result_bins.bins.len() {
+                return None;
+            }
+            let magnitudes = bins
+                .into_iter()
+                .map(|bin| Complex::new(bin.re.abs(), bin.im.abs()));
+            match &mut scale {
+                None => scale = Some(magnitudes.collect()),
+                Some(current) => {
+                    for (current, magnitude) in current.iter_mut().zip(magnitudes) {
+                        *current += magnitude;
+                    }
+                }
+            }
+        }
+        scale
+    }
 }
 
 fn create_grid_for_graph<G: GraphTerm>(
@@ -8527,6 +8562,130 @@ pub(crate) mod tests {
             binless.smooth_bins_image_scale,
             Some(vec![Complex::new_re(F(1.0))])
         );
+    }
+
+    #[test]
+    fn smooth_image_scale_accumulator_merges_same_point_graphs_and_isolates_channels() {
+        use super::SmoothImageScaleAccumulator;
+        use crate::observables::SmoothObservableBins;
+        use spenso::algebra::complex::Complex;
+
+        let bins = |re: f64, im: f64| SmoothObservableBins {
+            observable: "moments".into(),
+            bins: vec![Complex::new(F(re), F(im))],
+        };
+
+        // Multi-graph Default sampling without loop_rotation: all graphs share
+        // (None, 0), so there is only 1 contribution and no image-scale waiver.
+        let mut default_no_rot = SmoothImageScaleAccumulator::<f64>::default();
+        default_no_rot.record(0, None, 0, &bins(1e10, 0.0));
+        default_no_rot.record(1, None, 0, &bins(-1e10, 0.0));
+        assert_eq!(default_no_rot.finish(Some(&bins(0.0, 0.0))), None);
+
+        // Multi-graph Default sampling WITH loop_rotation: graphs at the same
+        // image cancel physically before .abs(), so inter-graph cancellation of
+        // 1e10 never inflates the image scale across images 0 and 1.
+        let mut default_rot = SmoothImageScaleAccumulator::<f64>::default();
+        default_rot.record(0, None, 0, &bins(1e10 + 10.0, 0.0));
+        default_rot.record(1, None, 0, &bins(-1e10, 0.0));
+        default_rot.record(0, None, 1, &bins(-1e10 - 10.0, 0.0));
+        default_rot.record(1, None, 1, &bins(1e10, 0.0));
+        assert_eq!(
+            default_rot.finish(Some(&bins(0.0, 0.0))),
+            Some(vec![Complex::new(F(20.0), F(0.0))])
+        );
+
+        // Multi-group MultiChanneling (graphs = "summed"): member graphs within
+        // the same (group_index, channel_id, image) merge before .abs(), while
+        // distinct groups' channels contribute separately.
+        let mut multi_group = SmoothImageScaleAccumulator::<f64>::default();
+        multi_group.record(0, Some(super::SamplingChannelId(0)), 0, &bins(5.0, -1.0));
+        multi_group.record(0, Some(super::SamplingChannelId(0)), 0, &bins(-2.0, 1.0)); // group 0, ch 0 => (3, 0)
+        multi_group.record(1, Some(super::SamplingChannelId(0)), 0, &bins(-4.0, 2.0)); // group 1, ch 0 => (-4, 2)
+        assert_eq!(
+            multi_group.finish(Some(&bins(-1.0, 2.0))),
+            Some(vec![Complex::new(F(7.0), F(2.0))])
+        );
+    }
+
+    #[test]
+    fn smooth_bin_stability_rejects_zero_tolerance_underflow_and_scale_weight_overflow() {
+        use super::{
+            AbsoluteToleranceScale, smooth_bin_absolute_tolerance_scale,
+            stability_check_on_norm_components_with_scale,
+        };
+        use crate::integrands::evaluation::GraphEvaluationResult;
+        use crate::settings::runtime::StabilityLevelSetting;
+        use spenso::algebra::complex::Complex;
+
+        // Underflow on a 0.0-tolerance component must NOT pass when error is nonzero.
+        assert!(!AbsoluteToleranceScale::within(
+            &F(1e-250_f64),
+            Some(&F(1e100_f64)),
+            0.0
+        ));
+        assert!(AbsoluteToleranceScale::within(
+            &F(0.0_f64),
+            Some(&F(1e100_f64)),
+            0.0
+        ));
+
+        // On-norm check with tol_re > 0 and tol_im == 0 must reject tiny nonzero Im error
+        // even when error_im / scale_im underflows to 0.0 in f64.
+        let mut level = StabilityLevelSetting::default_double();
+        level.required_precision_for_re = 1e-5;
+        level.required_precision_for_im = 1e-5;
+        level.ecm_relative_tolerance_for_re = 1e-8;
+        level.ecm_relative_tolerance_for_im = 0.0;
+        let scale = AbsoluteToleranceScale {
+            re: Some(&F(1e100_f64)),
+            im: Some(&F(1e100_f64)),
+        };
+        let nonzero_im = [
+            Complex::new(F(1.0_f64), F(0.0_f64)),
+            Complex::new(F(1.001_f64), F(1e-250_f64)),
+        ];
+        let (_, _, stable_nonzero_im, _) = stability_check_on_norm_components_with_scale(
+            scale,
+            &nonzero_im,
+            &level,
+            Complex::new_zero(),
+            F(1.0_f64),
+            false,
+            false,
+            true,
+            true,
+            None,
+            0.0,
+        );
+        assert!(!stable_nonzero_im);
+        let exact_zero_im = [
+            Complex::new(F(1.0_f64), F(0.0_f64)),
+            Complex::new(F(1.001_f64), F(0.0_f64)),
+        ];
+        let (_, _, stable_exact_zero_im, _) = stability_check_on_norm_components_with_scale(
+            scale,
+            &exact_zero_im,
+            &level,
+            Complex::new_zero(),
+            F(1.0_f64),
+            false,
+            false,
+            true,
+            true,
+            None,
+            0.0,
+        );
+        assert!(stable_exact_zero_im);
+
+        // Overflowing scale * |wgt| must fail closed to ecm_scale.
+        let mut probe = GraphEvaluationResult::zero(F(0.0_f64));
+        probe.smooth_bins_image_scale = Some(vec![Complex::new(F(1e200_f64), F(1.0_f64))]);
+        let probes = [probe.clone(), probe];
+        let (re_scale, im_scale) =
+            smooth_bin_absolute_tolerance_scale(Some(&F(42.0_f64)), &probes, 0, &F(1e200_f64));
+        assert_eq!(re_scale, Some(F(42.0_f64)));
+        assert_eq!(im_scale, Some(F(1e200_f64)));
     }
 
     #[test]
