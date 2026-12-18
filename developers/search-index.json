@@ -513,673 +513,673 @@
     "title": "GammaLoop drawing architecture",
     "summary": "The current GammaLoop/Linnest/Kurvst drawing pipeline, DOT data ownership and style callbacks, with the superseded evaluated-field proposal kept behind an explicit historical boundary.",
     "href": "architecture/gammaloop-drawing-architecture/",
-    "kind": "developer current partially current · reviewed 2026-08-18"
+    "kind": "developer current partially current"
   },
   {
     "title": "Pipeline",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#pipeline",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Components",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#components",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Data Ownership",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#data-ownership",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "DOT Shape",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#dot-shape",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "GammaLoop DOT Syntax",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#gammaloop-dot-syntax",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Graph Attributes",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#graph-attributes",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Node Attributes",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#node-attributes",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Edge Attributes",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#edge-attributes",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Drawing DOT Syntax",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#drawing-dot-syntax",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Node Data In Drawing",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#node-data-in-drawing",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Edge Data In Drawing",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#edge-data-in-drawing",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Typed Render Configuration And Precedence",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#typed-render-configuration-and-precedence",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "GammaLoop Physics Styles And External Placement",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#gammaloop-physics-styles-and-external-placement",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Pattern Style Dictionaries",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#pattern-style-dictionaries",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Subgraph Drawing",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#subgraph-drawing",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Practical Guidance",
     "summary": "GammaLoop drawing architecture",
     "href": "architecture/gammaloop-drawing-architecture/#practical-guidance",
-    "kind": "developer current partially current · reviewed 2026-08-18 heading"
+    "kind": "developer current partially current heading"
   },
   {
     "title": "Spenso Symbolica syntax and rewrite idioms",
     "summary": "Implemented Spenso surface forms, tag-aware builders and patterns, and the Idenso pass boundaries used for static and dynamic algebraic rewrites.",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/",
-    "kind": "developer current implemented reference · reviewed 2026-10-05"
+    "kind": "developer current implemented reference"
   },
   {
     "title": "Tensor Syntax",
     "summary": "Spenso Symbolica syntax and rewrite idioms",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/#tensor-syntax",
-    "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented reference heading"
   },
   {
     "title": "Retained interfaces and source notation",
     "summary": "Spenso Symbolica syntax and rewrite idioms",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/#retained-interfaces-and-source-notation",
-    "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented reference heading"
   },
   {
     "title": "Supported Surface Forms",
     "summary": "Spenso Symbolica syntax and rewrite idioms",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/#supported-surface-forms",
-    "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented reference heading"
   },
   {
     "title": "Tagged Builders And Patterns",
     "summary": "Spenso Symbolica syntax and rewrite idioms",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/#tagged-builders-and-patterns",
-    "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented reference heading"
   },
   {
     "title": "Rust Rewrite Idioms",
     "summary": "Spenso Symbolica syntax and rewrite idioms",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/#rust-rewrite-idioms",
-    "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented reference heading"
   },
   {
     "title": "Factorization during index canonicalization",
     "summary": "Spenso Symbolica syntax and rewrite idioms",
     "href": "architecture/spenso-symbolica-syntax-and-rewrites/#factorization-during-index-canonicalization",
-    "kind": "developer current implemented reference · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented reference heading"
   },
   {
     "title": "Spenso implementation architecture",
     "summary": "Tensor structures and payloads, direct contraction, network graph/store execution, Symbolica parsing, serialization and ownership boundaries, invariants, and tests.",
     "href": "architecture/spenso-architecture/",
-    "kind": "developer current implemented · reviewed 2026-10-01"
+    "kind": "developer current implemented"
   },
   {
     "title": "Shared display notation",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#shared-display-notation",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Boundaries",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#boundaries",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Core representation",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#core-representation",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Direct contraction flow",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#direct-contraction-flow",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Network representation and execution",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#network-representation-and-execution",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Symbolic parallelism and optimized sums",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#symbolic-parallelism-and-optimized-sums",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Symbolica parsing boundary",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#symbolica-parsing-boundary",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Features and serialization",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#features-and-serialization",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Ownership and error boundaries",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#ownership-and-error-boundaries",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Maintained invariants",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#maintained-invariants",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Verification and related documentation",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#verification-and-related-documentation",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Factor preservation at materialization",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#factor-preservation-at-materialization",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Process-local notation registry",
     "summary": "Spenso implementation architecture",
     "href": "architecture/spenso-architecture/#process-local-notation-registry",
-    "kind": "developer current implemented · reviewed 2026-10-01 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Idenso implementation architecture",
     "summary": "Representation and symbol initialization, symbolic tensor/network boundaries, rewrite families, Schoonschip execution, feature and serialization limits, index ownership, invariants, and tests.",
     "href": "architecture/idenso-architecture/",
-    "kind": "developer current implemented · reviewed 2026-10-05"
+    "kind": "developer current implemented"
   },
   {
     "title": "Boundaries",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#boundaries",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Symbol and representation boundary",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#symbol-and-representation-boundary",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Core symbolic representation",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#core-symbolic-representation",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Rewrite families and execution flow",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#rewrite-families-and-execution-flow",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "One symbolic contraction path",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#one-symbolic-contraction-path",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Parsing, shorthand, and index invariants",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#parsing-shorthand-and-index-invariants",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Notebook presentation",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#notebook-presentation",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Features and serialization",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#features-and-serialization",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Ownership and error boundaries",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#ownership-and-error-boundaries",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Maintained invariants",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#maintained-invariants",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Verification and related documentation",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#verification-and-related-documentation",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Factorized canonicalization and symbolic targets",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#factorized-canonicalization-and-symbolic-targets",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Historical M1 consolidation measurements",
     "summary": "Idenso implementation architecture",
     "href": "architecture/idenso-architecture/#historical-m1-consolidation-measurements",
-    "kind": "developer current implemented · reviewed 2026-10-05 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Idenso FORM color and Dirac source map",
     "summary": "FORM sources, Symbolica and Spenso target patterns, implementation mappings, historical validation commands, and unresolved provenance retained behind the concise public convention contract.",
     "href": "architecture/idenso-form-color-dirac-source-map/",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21"
+    "kind": "developer proposal mixed shipped evidence and target specification"
   },
   {
     "title": "FORM color and Dirac rules",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#form-color-and-dirac-rules",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Source inventory",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#source-inventory",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Notational conventions",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#notational-conventions",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Gamma-algebra replacement rules",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#gamma-algebra-replacement-rules",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Overview",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#overview",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "G1. Gamma-chain product and joining",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#g1-gamma-chain-product-and-joining",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "G2. Chain orientation and reversal",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#g2-chain-orientation-and-reversal",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "G3. Metric contraction in gamma chains",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#g3-metric-contraction-in-gamma-chains",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "G4. Trace closure with explicit bispinor contraction",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#g4-trace-closure-with-explicit-bispinor-contraction",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "G5. Odd and even trace recursion",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#g5-odd-and-even-trace-recursion",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "G6. Four-dimensional Chisholm reductions",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#g6-four-dimensional-chisholm-reductions",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "G7. Gamma-five and epsilon rules",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#g7-gamma-five-and-epsilon-rules",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Color-algebra replacement rules from color.h",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#color-algebra-replacement-rules-from-color-h",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Overview",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#overview-2",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "C1. Open color-line joining",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#c1-open-color-line-joining",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "C2. Trace closure and trace normalization",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#c2-trace-closure-and-trace-normalization",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "C3. Fundamental Casimir and adjacent contractions",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#c3-fundamental-casimir-and-adjacent-contractions",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "C4. Fundamental Fierz generator contraction",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#c4-fundamental-fierz-generator-contraction",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "C5. Structure-constant loop contractions",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#c5-structure-constant-loop-contractions",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "C6. Mixed trace–structure contraction",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#c6-mixed-trace-structure-contraction",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "C7. Symmetric invariant contractions",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#c7-symmetric-invariant-contractions",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "C8. simpli and generalized Jacobi strategy",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#c8-simpli-and-generalized-jacobi-strategy",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Symbolica and Spenso rewrite patterns",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#symbolica-and-spenso-rewrite-patterns",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Rust pattern construction guidelines",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#rust-pattern-construction-guidelines",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Gamma collection patterns",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#gamma-collection-patterns",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Gamma terminal and trace patterns",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#gamma-terminal-and-trace-patterns",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Gamma Chisholm and trace recursion builders",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#gamma-chisholm-and-trace-recursion-builders",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Color collection patterns",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#color-collection-patterns",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Color trace and Casimir patterns",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#color-trace-and-casimir-patterns",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Color structure-constant and invariant patterns",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#color-structure-constant-and-invariant-patterns",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "FORM short-circuit rewrite order",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#form-short-circuit-rewrite-order",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "FORM-side test cases in Symbolica/Spenso syntax",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#form-side-test-cases-in-symbolica-spenso-syntax",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Gamma trace tests",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#gamma-trace-tests",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Compact color-rule tests",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#compact-color-rule-tests",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "FORM color.tar.gz example families",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#form-color-tar-gz-example-families",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Implementation caveats",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#implementation-caveats",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Appendix: source map",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#appendix-source-map",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Appendix: validation",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#appendix-validation",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Typst compile result",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#typst-compile-result",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Static checks",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#static-checks",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Unresolved uncertainties",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#unresolved-uncertainties",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "References",
     "summary": "Idenso FORM color and Dirac source map",
     "href": "architecture/idenso-form-color-dirac-source-map/#references",
-    "kind": "developer proposal mixed shipped evidence and target specification · reviewed 2026-08-21 heading"
+    "kind": "developer proposal mixed shipped evidence and target specification heading"
   },
   {
     "title": "Linnet implementation architecture",
     "summary": "Half-edge storage, subgraph views, mutation and DOT flows, feature and serialization boundaries, invariants, and verification.",
     "href": "architecture/linnet-architecture/",
-    "kind": "developer current implemented · reviewed 2026-08-18"
+    "kind": "developer current implemented"
   },
   {
     "title": "Boundaries",
     "summary": "Linnet implementation architecture",
     "href": "architecture/linnet-architecture/#boundaries",
-    "kind": "developer current implemented · reviewed 2026-08-18 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Core representation",
     "summary": "Linnet implementation architecture",
     "href": "architecture/linnet-architecture/#core-representation",
-    "kind": "developer current implemented · reviewed 2026-08-18 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Construction and data flow",
     "summary": "Linnet implementation architecture",
     "href": "architecture/linnet-architecture/#construction-and-data-flow",
-    "kind": "developer current implemented · reviewed 2026-08-18 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Feature and persistence boundaries",
     "summary": "Linnet implementation architecture",
     "href": "architecture/linnet-architecture/#feature-and-persistence-boundaries",
-    "kind": "developer current implemented · reviewed 2026-08-18 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Maintained invariants",
     "summary": "Linnet implementation architecture",
     "href": "architecture/linnet-architecture/#maintained-invariants",
-    "kind": "developer current implemented · reviewed 2026-08-18 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Verification and related documentation",
     "summary": "Linnet implementation architecture",
     "href": "architecture/linnet-architecture/#verification-and-related-documentation",
-    "kind": "developer current implemented · reviewed 2026-08-18 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Dense edge joins used by tensor contraction",
     "summary": "Linnet implementation architecture",
     "href": "architecture/linnet-architecture/#dense-edge-joins-used-by-tensor-contraction",
-    "kind": "developer current implemented · reviewed 2026-08-18 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Vakint implementation architecture",
     "summary": "Topology construction, canonicalization and tensor-reduction flow, backend selection, external-process ownership, persistence boundaries, invariants, and tests.",
     "href": "architecture/vakint-architecture/",
-    "kind": "developer current implemented · reviewed 2026-09-16"
+    "kind": "developer current implemented"
   },
   {
     "title": "Boundaries",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#boundaries",
-    "kind": "developer current implemented · reviewed 2026-09-16 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Core representation",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#core-representation",
-    "kind": "developer current implemented · reviewed 2026-09-16 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Main control flow",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#main-control-flow",
-    "kind": "developer current implemented · reviewed 2026-09-16 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "External tools and feature boundaries",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#external-tools-and-feature-boundaries",
-    "kind": "developer current implemented · reviewed 2026-09-16 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Persistence and reproducibility",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#persistence-and-reproducibility",
-    "kind": "developer current implemented · reviewed 2026-09-16 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Maintained invariants",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#maintained-invariants",
-    "kind": "developer current implemented · reviewed 2026-09-16 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Verification and related documentation",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#verification-and-related-documentation",
-    "kind": "developer current implemented · reviewed 2026-09-16 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "Factorized tensor projection and epsilon coefficients",
     "summary": "Vakint implementation architecture",
     "href": "architecture/vakint-architecture/#factorized-tensor-projection-and-epsilon-coefficients",
-    "kind": "developer current implemented · reviewed 2026-09-16 heading"
+    "kind": "developer current implemented heading"
   },
   {
     "title": "CFF surface-cache ownership",
@@ -3441,331 +3441,331 @@
     "title": "Manual content debt register",
     "summary": "A maintained inventory of audience, scientific-explanation, workflow, terminology, result-interpretation, and product-handoff gaps in the authored manuals.",
     "href": "architecture/manual-content-debt-register/",
-    "kind": "developer proposal open · reviewed 2026-08-21"
+    "kind": "developer proposal open"
   },
   {
     "title": "Purpose",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#purpose",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Audience contract",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#audience-contract",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Audit summary",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#audit-summary",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Maintenance contract",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#maintenance-contract",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "GammaLoop manual",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#gammaloop-manual",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "MANUAL-101 · Physics scope and Local Unitarity contract",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#manual-101-physics-scope-and-local-unitarity-contract",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "MANUAL-102 · Scientific conventions and GammaLoop glossary",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#manual-102-scientific-conventions-and-gammaloop-glossary",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "MANUAL-103 · Result interpretation and scientific validation",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#manual-103-result-interpretation-and-scientific-validation",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "MANUAL-104 · Public troubleshooting and companion-tool boundary",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#manual-104-public-troubleshooting-and-companion-tool-boundary",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Domain and graph manuals",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#domain-and-graph-manuals",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "MANUAL-201 · Vakint mathematical contract",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#manual-201-vakint-mathematical-contract",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "MANUAL-202 · Spenso physicist-to-type bridge",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#manual-202-spenso-physicist-to-type-bridge",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "MANUAL-203 · Idenso user contract versus implementation evidence",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#manual-203-idenso-user-contract-versus-implementation-evidence",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "MANUAL-204 · Linnest draw-first progression",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#manual-204-linnest-draw-first-progression",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "MANUAL-205 · Linnet physical cuts, flow, and mutation mappings",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#manual-205-linnet-physical-cuts-flow-and-mutation-mappings",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Cross-product findings",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#cross-product-findings",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "MANUAL-301 · Audience ladder and product handoffs",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#manual-301-audience-ladder-and-product-handoffs",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "MANUAL-302 · Canonical terminology ownership",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#manual-302-canonical-terminology-ownership",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Concrete findings already owned by the strategy register",
     "summary": "Manual content debt register",
     "href": "architecture/manual-content-debt-register/#concrete-findings-already-owned-by-the-strategy-register",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "API documentation debt register",
     "summary": "A maintained inventory of inaccurate, incomplete, provisional, and example-deficient Rust and Python reference surfaces, with stable IDs and completion conditions.",
     "href": "architecture/api-documentation-debt-register/",
-    "kind": "developer proposal open · reviewed 2026-08-21"
+    "kind": "developer proposal open"
   },
   {
     "title": "Purpose",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#purpose",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Maintenance contract",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#maintenance-contract",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Audit snapshot",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#audit-snapshot",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Native Rustdoc",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#native-rustdoc",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Python",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#python",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Integrity defects",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#integrity-defects",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-001 · GammaLoop sample coordinates and precision",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-001-gammaloop-sample-coordinates-and-precision",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-002 · Incorrect Linnet Rustdoc claims",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-002-incorrect-linnet-rustdoc-claims",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-003 · Contradictory Spynso network examples",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-003-contradictory-spynso-network-examples",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-004 · Idenso identity claims require scientific review",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-004-idenso-identity-claims-require-scientific-review",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-005 · Vakint reference examples and public terminology",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-005-vakint-reference-examples-and-public-terminology",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-006 · Spenso parallel state and error-label integrity",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-006-spenso-parallel-state-and-error-label-integrity",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-007 · GammaLoop accepted-but-unsupported calculation options",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-007-gammaloop-accepted-but-unsupported-calculation-options",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-008 · Spenso example isolation under restricted Symbolica",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-008-spenso-example-isolation-under-restricted-symbolica",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Native Rustdoc gaps",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#native-rustdoc-gaps",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-101 · GammaLoop scientific-core contract",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-101-gammaloop-scientific-core-contract",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-102 · GammaLoop Rust facade workflow",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-102-gammaloop-rust-facade-workflow",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-103 · Vakint native engine and result model",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-103-vakint-native-engine-and-result-model",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-104 · Spenso HEP conventions",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-104-spenso-hep-conventions",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-105 · Spenso structure and network invariants",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-105-spenso-structure-and-network-invariants",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-106 · Idenso rewrite-stage contracts",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-106-idenso-rewrite-stage-contracts",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-107 · Linnet behavioral Rust examples",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-107-linnet-behavioral-rust-examples",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-108 · Linnest Rust support boundary",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-108-linnest-rust-support-boundary",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Python reference gaps",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#python-reference-gaps",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-201 · GammaLoop integration-result boundary",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-201-gammaloop-integration-result-boundary",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-202 · GammaLoop evaluation and event journeys",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-202-gammaloop-evaluation-and-event-journeys",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-203 · Linnet Python algorithms and proxies",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-203-linnet-python-algorithms-and-proxies",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-204 · Spynso standalone examples and member semantics",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-204-spynso-standalone-examples-and-member-semantics",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-205 · Idenso Python transformation coverage",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-205-idenso-python-transformation-coverage",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-206 · Vakint Python journeys and failures",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-206-vakint-python-journeys-and-failures",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Cross-reference infrastructure gaps",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#cross-reference-infrastructure-gaps",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-301 · Curated support boundaries",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-301-curated-support-boundaries",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-302 · Structured, verified examples",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-302-structured-verified-examples",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "APIDOC-303 · Semantic completeness gate",
     "summary": "API documentation debt register",
     "href": "architecture/api-documentation-debt-register/#apidoc-303-semantic-completeness-gate",
-    "kind": "developer proposal open · reviewed 2026-08-21 heading"
+    "kind": "developer proposal open heading"
   },
   {
     "title": "Exact powered-denominator lifting and factorized EMR assignment",

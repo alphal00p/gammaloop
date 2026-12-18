@@ -171,14 +171,8 @@
   font-family: var(--gl-font-serif); font-size: 120px; letter-spacing: -0.02em;
   color: var(--gl-ink-strong);
 }
-.gl-showcase-stage .s-open .tagline {
-  position: absolute; left: 0; right: 0; top: 760px;
-  text-align: center;
-  font-family: var(--gl-font-serif); font-style: italic; font-size: 48px;
-  color: var(--gl-accent);
-}
 .gl-showcase-stage .s-open .sub {
-  position: absolute; left: 0; right: 0; top: 850px;
+  position: absolute; left: 0; right: 0; top: 765px;
   text-align: center;
   font-size: 26px; color: var(--gl-ink-muted);
 }

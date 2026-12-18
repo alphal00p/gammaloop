@@ -18,11 +18,8 @@
   "root": {
     "id": "vakint-community",
     "title": "Vakint Python API",
-    "docs": {
-      "format": "python-docstring",
-      "body": "Exports registered by vakint."
-    },
-    "summary": "Ordered Python module exports",
+    "docs": null,
+    "summary": null,
     "since": null,
     "keywords": [],
     "source": null,

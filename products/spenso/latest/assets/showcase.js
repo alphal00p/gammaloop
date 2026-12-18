@@ -453,16 +453,14 @@
       paths.forEach((path, i) => drawPath(path, a + 0.25 + i * 0.14, 1.1, ease.inOut));
 
       const word = el('div', { class: 'wordmark' }, 'GammaLoop');
-      const tag = el('div', { class: 'tagline' }, 'Local cancellation. Global precision.');
       const sub = el(
         'div',
         { class: 'sub' },
         'Differential collider cross-sections with Local Unitarity · CLI · Rust · Python',
       );
-      sc.append(word, tag, sub);
+      sc.append(word, sub);
       fadeIn(word, a + 2.6, 0.9, 30);
-      fadeIn(tag, a + 3.7, 0.9, 20);
-      fadeIn(sub, a + 4.7, 0.8, 14);
+      fadeIn(sub, a + 3.8, 0.8, 14);
     }
 
     // -- Local Unitarity ----------------------------------------------------
@@ -1407,6 +1405,8 @@ println!("{}", evaluate_sample(&mut loaded.state, &request)?);`;
     range.addEventListener('input', () => scrub(Number(range.value) / 1000));
     wrapper.addEventListener('keydown', (e) => {
       if (e.target === range && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+      // Native controls keep their own Space (activate) and Home behaviour.
+      if ((e.key === ' ' || e.key === 'Home') && e.target.closest?.('button, a, input, select, textarea')) return;
       if (e.key === ' ') {
         e.preventDefault();
         playing ? pause() : play();

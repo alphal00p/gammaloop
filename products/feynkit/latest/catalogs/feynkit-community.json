@@ -19,11 +19,8 @@
   "root": {
     "id": "feynkit-community",
     "title": "FeynKit Python API",
-    "docs": {
-      "format": "python-docstring",
-      "body": "Exports registered by feynkit-py."
-    },
-    "summary": "Ordered Python module exports",
+    "docs": null,
+    "summary": null,
     "since": null,
     "keywords": [],
     "source": null,

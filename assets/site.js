@@ -37,6 +37,18 @@
     script.src = `${docsRoot}assets/showcase.js`;
     document.head.append(script);
   }
+  if (document.querySelector("[data-lu-workbench]")) {
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    stylesheet.href = `${searchRoot}assets/lu-showcase.css`;
+    stylesheet.onload = () => {
+      const script = document.createElement("script");
+      script.src = `${searchRoot}assets/lu-showcase.js`;
+      document.head.append(script);
+    };
+    document.head.append(stylesheet);
+  }
+
   const searchDialog = document.querySelector("[data-search-dialog]");
   const searchInput = document.querySelector("[data-search-input]");
   const searchResults = document.querySelector("[data-search-results]");
@@ -157,7 +169,7 @@
       link.href = url.href;
     });
   };
-  const preferredTheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   const applyTheme = (theme, forceSync = false) => {
     root.dataset.theme = theme;
     syncNotebookTheme();
@@ -165,9 +177,12 @@
     const nextTheme = theme === "dark" ? "light" : "dark";
     themeButton?.setAttribute("aria-label", `Switch to ${nextTheme} theme`);
     themeButton?.setAttribute("aria-pressed", String(theme === "dark"));
-    themeColor?.setAttribute("content", theme === "dark" ? "#211a23" : "#f9f6f0");
+    themeColor?.setAttribute("content", theme === "dark" ? "#141419" : "#ffffff");
   };
-  applyTheme(explicitTheme || preferredTheme);
+  applyTheme(explicitTheme || (systemTheme.matches ? "dark" : "light"));
+  systemTheme.addEventListener("change", ({ matches }) => {
+    if (!explicitTheme) applyTheme(matches ? "dark" : "light");
+  });
   themeButton?.addEventListener("click", () => {
     const theme = root.dataset.theme === "dark" ? "light" : "dark";
     explicitTheme = theme;
@@ -191,7 +206,7 @@
   })();
   // Observe the pinned scientific worker without rewriting immutable runtime
   // assets or rewrapping fetch responses (which loses WASM code-cache metadata).
-  const notebookStartup = {phase: "Starting notebook worker…", listeners: new Set()};
+  const notebookStartup = {phase: "Starting Python…", listeners: new Set()};
   let rejectNotebookStartup;
   let resolveNotebookExecution;
   notebookStartup.failure = new Promise((_, reject) => { rejectNotebookStartup = reject; });
@@ -211,7 +226,7 @@
       const queued = [];
       const hold = (event) => { event.stopImmediatePropagation(); queued.push(event.data); };
       self.addEventListener("message", hold);
-      let phase = "Loading notebook worker module…";
+      let phase = "Loading Python environment…";
       const pending = new Map();
       let nextRequest = 0;
       new PerformanceObserver(list => {
@@ -252,18 +267,16 @@
       };
       const compileOriginal = WebAssembly.compileStreaming;
       WebAssembly.compileStreaming = async (...args) => {
-        phase = "Downloading and compiling scientific WebAssembly…";
+        phase = "Loading Python runtime…";
         send({phase});
         try { return await compileOriginal.apply(WebAssembly, args); }
-        finally { phase = "Initializing Python and installing runtime packages…"; }
+        finally { phase = "Starting Python session…"; }
       };
       const timer = setInterval(() => {
         const span = self.t?.getSpans?.().findLast(span => !span.endTime);
-        const stages = {loadPyodide: phase, "startSession.runPython": "Importing Marimo and creating the Python session…",
-          "pyodide.loadPackage": "Installing notebook Python packages…", "micropip.install": "Installing notebook dependencies…"};
-        const downloads = [...pending.values()].map(({url, start, headers}) =>
-          `${new URL(url, self.location.href).pathname.split("/").pop()} (${Math.floor((performance.now() - start) / 1000)} s${headers ? " headers received; awaiting completion" : " awaiting response headers"})`);
-        send({phase: downloads.length ? `Downloading ${downloads.join(", ")}…` : stages[span?.name] || phase});
+        const stages = {loadPyodide: phase, "startSession.runPython": "Starting Python session…",
+          "pyodide.loadPackage": "Installing example packages…", "micropip.install": "Installing example packages…"};
+        send({phase: pending.size ? "Downloading Python and example packages…" : stages[span?.name] || phase});
       }, 1000);
       self.addEventListener("message", (event) => {
         if (event.data?.notebookStartupStop) { event.stopImmediatePropagation(); clearInterval(timer); }
@@ -488,7 +501,7 @@
     container.append(toolbar);
     const help = document.createElement("p");
     help.className = "notebook-help";
-    help.textContent = "Edit source, then Run cell to update its output. Hide source keeps the result visible. Show setup cells reveals the runtime bootstrap. Run all starts a new session and keeps edits; Restart original discards them.";
+    help.textContent = "Run all starts a fresh session and keeps your edits. Restart original discards your edits.";
     options.append(help);
     const updateCells = () => {
       notebook.querySelectorAll("marimo-island").forEach((island) => {
@@ -499,9 +512,9 @@
           : island.querySelector(".text-error") ? "error"
           : island.hasAttribute("data-notebook-edited") ? "edited"
           : runtime?.stopped ? (runtime.runElapsedTimeMs === null ? "not run" : "stopped")
-          : started ? "finished" : "waiting for Python";
+          : started ? "finished" : "";
         if (label && label.textContent !== text) label.textContent = text;
-        if (label) label.hidden = false;
+        if (label) label.hidden = !text;
         const busy = ["running", "queued"].includes(state);
         const timing = island.parentElement.querySelector(":scope > .notebook-cell-header > .notebook-cell-time");
         const elapsed = runtime?.runElapsedTimeMs;
@@ -688,8 +701,8 @@
           const label = document.createElement("p");
           label.className = "notebook-cell-state";
           label.id = `notebook-state-${++notebookElementId}`;
-          label.textContent = "waiting for Python";
-          label.hidden = false;
+          label.textContent = "";
+          label.hidden = true;
           const header = document.createElement("div");
           header.className = "notebook-cell-header";
           header.append(label);
@@ -931,7 +944,13 @@
     const active = links[activeSearchResult];
     if (active) {
       searchInput.setAttribute("aria-activedescendant", active.id);
-      if (scroll) active.scrollIntoView({ block: "nearest" });
+      if (scroll) {
+        active.scrollIntoView({ block: "nearest" });
+        // The sticky search form covers the top of the dialog's scroll area.
+        const searchForm = searchDialog?.querySelector(".search-form");
+        const hidden = searchForm ? searchForm.getBoundingClientRect().bottom + 4 - active.getBoundingClientRect().top : 0;
+        if (hidden > 0) searchDialog.scrollTop -= hidden;
+      }
     } else searchInput?.removeAttribute("aria-activedescendant");
   };
   const searchKindLabel = (kind) => {
@@ -959,7 +978,7 @@
       const hint = document.createElement("li");
       hint.className = "search-empty";
       hint.textContent = body.dataset.searchIndex
-        ? "Search all five projects and the developer architecture notes."
+        ? "Search the product manuals and developer notes."
         : "Search tutorials, manual headings, and API entries.";
       searchResults.append(hint);
       return;
@@ -996,6 +1015,7 @@
       link.href = `${searchRoot}${entry.href}`;
       link.id = `search-result-${generation}-${searchResults.children.length}`;
       link.setAttribute("role", "option");
+      link.tabIndex = -1;
       link.addEventListener("pointermove", () => setActiveSearchResult([...searchResults.querySelectorAll("a")].indexOf(link)));
       link.addEventListener("focus", () => setActiveSearchResult([...searchResults.querySelectorAll("a")].indexOf(link)));
       const title = document.createElement("span");
@@ -1035,8 +1055,14 @@
     renderSearch(searchInput.value);
     return true;
   };
+  // Set when a result already moved focus to its in-page destination.
+  let searchFocusMoved = false;
   searchDialog?.addEventListener("close", () => {
     searchInput?.setAttribute("aria-expanded", "false");
+    if (searchFocusMoved) {
+      searchFocusMoved = false;
+      return;
+    }
     if (searchFocus?.isConnected && !notebookIntegration?.focusEditor(searchFocus)) {
       searchFocus.focus({ preventScroll: true });
     }
@@ -1073,6 +1099,29 @@
       event.preventDefault();
       searchResults.querySelectorAll("a")[activeSearchResult]?.click();
     });
+    // A result on the current page only changes the fragment, so the modal
+    // would stay open over its destination. Close it and focus the target.
+    searchResults.addEventListener("click", (event) => {
+      const link = event.target.closest("a[href]");
+      if (!link || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const url = new URL(link.href, location.href);
+      if (url.origin !== location.origin || url.pathname !== location.pathname || !url.hash) return;
+      const target = document.getElementById(fragmentId(url.hash));
+      if (!target) return;
+      event.preventDefault();
+      searchFocusMoved = true;
+      searchDialog.close();
+      if (!revealReferenceFragment(url.hash)) return;
+      if (location.hash !== url.hash) location.hash = url.hash;
+      else target.scrollIntoView({ block: "start" });
+      if (!target.matches("a[href], button, input, select, textarea, summary, [tabindex]")) {
+        target.tabIndex = -1;
+        target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
+      }
+      target.focus({ preventScroll: true });
+      scheduleScrollspy();
+    });
     searchDialog.querySelectorAll('button[value="close"], [data-search-close]').forEach((button) => {
       button.type = "button";
       button.addEventListener("click", () => searchDialog.close());
@@ -1092,15 +1141,102 @@
     }
   });
 
-  const tocLinks = [...document.querySelectorAll(".toc-link")];
-  const headings = tocLinks.map((link) => document.getElementById(link.hash.slice(1))).filter(Boolean);
-  if (headings.length && "IntersectionObserver" in window) {
-    const observer = new IntersectionObserver((entries) => {
-      const visible = entries.find((entry) => entry.isIntersecting);
-      if (!visible) return;
-      tocLinks.forEach((link) => link.classList.toggle("active", link.hash === `#${visible.target.id}`));
-    }, { rootMargin: "-20% 0px -70%" });
-    headings.forEach((heading) => observer.observe(heading));
+  const fragmentId = (hash) => {
+    try {
+      return hash ? decodeURIComponent(hash.slice(1)) : "";
+    } catch {
+      return "";
+    }
+  };
+  // Developer inline outlines are tracked even when a link lacks `.toc-link`;
+  // a bare anchor there only counts when it points at a heading on this page.
+  const tocHeadingIds = [];
+  const tocHeadingById = new Map();
+  const tocLinks = [...document.querySelectorAll(".toc-link, .developer-inline-toc a")].flatMap((link) => {
+    if (!link.matches(".toc-link") && link.pathname !== location.pathname) return [];
+    const id = fragmentId(link.hash);
+    if (!id) return [];
+    if (!tocHeadingById.has(id)) {
+      const heading = document.getElementById(id);
+      if (!heading) return [];
+      tocHeadingById.set(id, heading);
+      tocHeadingIds.push({ id, heading });
+    }
+    return [{ link, id }];
+  });
+  // A heading reached through a TOC link or fragment navigation stays preferred
+  // until the reader scrolls by hand: near the page end the browser cannot lift
+  // it to the reading line, and the last heading must not overrule the click.
+  let navigatedHeadingId = tocHeadingById.has(fragmentId(location.hash)) ? fragmentId(location.hash) : "";
+  let scrollspyFrame = 0;
+  const updateScrollspy = () => {
+    scrollspyFrame = 0;
+    if (!tocHeadingIds.length) return;
+    const visibleHeadings = tocHeadingIds.filter(({ heading }) => !heading.closest("[hidden]"));
+    if (!visibleHeadings.length) return;
+    const offset = (parseFloat(getComputedStyle(root).scrollPaddingTop) || 80) + 28;
+    const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+    let activeId = visibleHeadings[0].id;
+    if (nearBottom) {
+      activeId = visibleHeadings[visibleHeadings.length - 1].id;
+      const navigatedBox = visibleHeadings.find((entry) => entry.id === navigatedHeadingId)?.heading.getBoundingClientRect();
+      const readingLimit = Math.max(offset + 120, window.innerHeight * 0.45);
+      if (navigatedBox && navigatedBox.top >= 0 && (navigatedBox.top <= readingLimit || navigatedBox.bottom <= window.innerHeight)) {
+        activeId = navigatedHeadingId;
+      }
+    } else {
+      for (const { id, heading } of visibleHeadings) {
+        if (heading.getBoundingClientRect().top <= offset) activeId = id;
+        else break;
+      }
+    }
+    tocLinks.forEach(({ link, id }) => {
+      const active = id === activeId;
+      link.classList.toggle("active", active);
+      if (active) link.setAttribute("aria-current", "location");
+      else link.removeAttribute("aria-current");
+    });
+  };
+  const scheduleScrollspy = () => {
+    if (!scrollspyFrame) scrollspyFrame = requestAnimationFrame(updateScrollspy);
+  };
+  if (tocHeadingIds.length) {
+    const releaseNavigatedHeading = () => {
+      if (!navigatedHeadingId) return;
+      navigatedHeadingId = "";
+      scheduleScrollspy();
+    };
+    const scrollKeys = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "]);
+    addEventListener("wheel", releaseNavigatedHeading, { passive: true });
+    addEventListener("touchmove", releaseNavigatedHeading, { passive: true });
+    addEventListener("keydown", (event) => {
+      if (scrollKeys.has(event.key) && !event.composedPath().some((target) =>
+        target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName || ""))) {
+        releaseNavigatedHeading();
+      }
+    });
+    // Dragging the page scrollbar targets the root element.
+    addEventListener("pointerdown", (event) => {
+      if (event.target === root) releaseNavigatedHeading();
+    });
+    document.addEventListener("click", (event) => {
+      const entry = tocLinks.find(({ link }) => link === event.target.closest?.("a[href]"));
+      if (!entry) return;
+      navigatedHeadingId = entry.id;
+      scheduleScrollspy();
+    });
+    addEventListener("scroll", scheduleScrollspy, { passive: true });
+    addEventListener("resize", scheduleScrollspy, { passive: true });
+    addEventListener("hashchange", () => {
+      const id = fragmentId(location.hash);
+      if (tocHeadingById.has(id)) navigatedHeadingId = id;
+      scheduleScrollspy();
+    });
+    // Late layout shifts (framed code, fonts, images) move headings without scrolling.
+    addEventListener("load", scheduleScrollspy, { once: true });
+    const article = document.querySelector(".docs-article");
+    if (article && "ResizeObserver" in window) new ResizeObserver(scheduleScrollspy).observe(article);
+    updateScrollspy();
   }
 
   const publicationFilters = document.querySelector("[data-publication-filters]");
@@ -1111,6 +1247,7 @@
     const type = publicationFilters.querySelector("[data-publication-type]");
     const sort = publicationFilters.querySelector("[data-publication-sort]");
     const count = publicationFilters.querySelector("[data-publication-count]");
+    const reset = publicationFilters.querySelector('button[type="reset"]');
     const list = document.querySelector("[data-publication-list]");
     const cards = [...document.querySelectorAll("[data-publication]")];
     const restorePublicationFilters = () => {
@@ -1140,6 +1277,10 @@
         : right.dataset.date.localeCompare(left.dataset.date));
       ordered.forEach((card) => list.append(card));
       count.textContent = `${matches.length} publication${matches.length === 1 ? "" : "s"}`;
+      // Reset is offered only once the form differs from its default state.
+      if (reset) {
+        reset.hidden = !(query || author.value || year.value || type.value || sort.value !== "newest");
+      }
 
       const next = new URLSearchParams();
       if (query) next.set("q", search.value.trim());
@@ -1170,6 +1311,7 @@
     const search = talkFilters.querySelector("[data-talk-search]");
     const year = talkFilters.querySelector("[data-talk-year]");
     const count = talkFilters.querySelector("[data-talk-count]");
+    const reset = talkFilters.querySelector('button[type="reset"]');
     const cards = [...document.querySelectorAll("[data-talk]")];
     const restoreTalkFilters = () => {
       const params = new URLSearchParams(location.search);
@@ -1189,6 +1331,7 @@
         section.hidden = !section.querySelector("[data-talk]:not([hidden])");
       });
       count.textContent = `${matches} talk${matches === 1 ? "" : "s"}`;
+      if (reset) reset.hidden = !(query || year.value);
       const next = new URLSearchParams();
       if (query) next.set("q", search.value.trim());
       if (year.value) next.set("year", year.value);
@@ -1207,6 +1350,873 @@
       setTimeout(() => { updateTalks("push"); search.focus(); }, 0);
     });
     updateTalks();
+  }
+
+  // Unbounded Compact Linnet Chalk-Slice hero pile (35% layered overlap, red cuts).
+  const heroSliceStage = document.querySelector("[data-hero-slice]");
+  if (heroSliceStage) {
+    const svg = heroSliceStage.querySelector("[data-hero-slice-svg]");
+    const readout = heroSliceStage.querySelector("[data-hero-slice-readout]");
+    const scatterBtn = heroSliceStage.querySelector("[data-hero-slice-scatter]");
+    const healBtn = heroSliceStage.querySelector("[data-hero-slice-heal]");
+    const heroSection = heroSliceStage.closest(".portal-hero");
+    const mobileQuery = window.matchMedia("(max-width: 52rem)");
+
+    const quadPt = (x1, y1, cx, cy, x2, y2, t) => {
+      const mt = 1 - t;
+      return [mt * mt * x1 + 2 * mt * t * cx + t * t * x2, mt * mt * y1 + 2 * mt * t * cy + t * t * y2];
+    };
+    const quadTan = (x1, y1, cx, cy, x2, y2, t) => {
+      const dx = 2 * (1 - t) * (cx - x1) + 2 * t * (x2 - cx);
+      const dy = 2 * (1 - t) * (cy - y1) + 2 * t * (y2 - cy);
+      const len = Math.hypot(dx, dy) || 1;
+      return [dx / len, dy / len];
+    };
+    const controlPoint = (x1, y1, x2, y2, bend) => {
+      const mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5;
+      return bend ? [mx - (y2 - y1) * bend, my + (x2 - x1) * bend] : [mx, my];
+    };
+    const sampleCurve = (x1, y1, x2, y2, bend, steps = 14) => {
+      const [cx, cy] = controlPoint(x1, y1, x2, y2, bend);
+      const pts = [];
+      for (let i = 0; i <= steps; i += 1) pts.push(quadPt(x1, y1, cx, cy, x2, y2, i / steps));
+      return pts;
+    };
+    const curveLength = (x1, y1, cx, cy, x2, y2) => {
+      let len = 0, px = x1, py = y1;
+      for (let i = 1; i <= 14; i += 1) {
+        const [nx, ny] = quadPt(x1, y1, cx, cy, x2, y2, i / 14);
+        len += Math.hypot(nx - px, ny - py);
+        px = nx; py = ny;
+      }
+      return len;
+    };
+    const curvedGluonPath = (x1, y1, x2, y2, bend, amp, pitch) => {
+      const [cx, cy] = controlPoint(x1, y1, x2, y2, bend);
+      const len = curveLength(x1, y1, cx, cy, x2, y2);
+      if (len < 7) return `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      const loops = Math.max(3, Math.round(len / pitch));
+      const steps = loops * 14;
+      let d = "";
+      for (let i = 0; i <= steps; i += 1) {
+        const t = i / steps;
+        const [bx, by] = quadPt(x1, y1, cx, cy, x2, y2, t);
+        const [tx, ty] = quadTan(x1, y1, cx, cy, x2, y2, t);
+        const nx = -ty, ny = tx;
+        const env = Math.sin(Math.min(1, t * loops * 1.5) * Math.PI * 0.5)
+          * Math.sin(Math.min(1, (1 - t) * loops * 1.5) * Math.PI * 0.5);
+        const phi = t * loops * Math.PI * 2;
+        const along = -Math.sin(phi) * amp * 0.70 * env;
+        const perp = ((1 - Math.cos(phi)) * 0.5 - 0.5) * amp * 1.65 * env;
+        d += `${i === 0 ? "M" : "L"}${(bx + tx * along + nx * perp).toFixed(1)} ${(by + ty * along + ny * perp).toFixed(1)}`;
+      }
+      return d;
+    };
+    const curvedPhotonPath = (x1, y1, x2, y2, bend, amp, pitch) => {
+      const [cx, cy] = controlPoint(x1, y1, x2, y2, bend);
+      const len = curveLength(x1, y1, cx, cy, x2, y2);
+      if (len < 7) return `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      const waves = Math.max(2, Math.round(len / pitch));
+      const steps = waves * 10;
+      let d = "";
+      for (let i = 0; i <= steps; i += 1) {
+        const t = i / steps;
+        const [bx, by] = quadPt(x1, y1, cx, cy, x2, y2, t);
+        const [tx, ty] = quadTan(x1, y1, cx, cy, x2, y2, t);
+        const nx = -ty, ny = tx;
+        const env = Math.sin(Math.min(1, t * waves * 1.9) * Math.PI * 0.5)
+          * Math.sin(Math.min(1, (1 - t) * waves * 1.9) * Math.PI * 0.5);
+        const perp = Math.sin(t * waves * Math.PI * 2) * amp * env;
+        d += `${i === 0 ? "M" : "L"}${(bx + nx * perp).toFixed(1)} ${(by + ny * perp).toFixed(1)}`;
+      }
+      return d;
+    };
+    const curvedArrowPoly = (x1, y1, x2, y2, bend, size) => {
+      const [cx, cy] = controlPoint(x1, y1, x2, y2, bend);
+      if (curveLength(x1, y1, cx, cy, x2, y2) < 12) return "";
+      const [mx, my] = quadPt(x1, y1, cx, cy, x2, y2, 0.5);
+      const [ux, uy] = quadTan(x1, y1, cx, cy, x2, y2, 0.5);
+      const nx = -uy, ny = ux;
+      const tipX = mx + ux * size * 1.15, tipY = my + uy * size * 1.15;
+      const b1X = mx - ux * size * 0.90 + nx * size * 0.78, b1Y = my - uy * size * 0.90 + ny * size * 0.78;
+      const b2X = mx - ux * size * 0.90 - nx * size * 0.78, b2Y = my - uy * size * 0.90 - ny * size * 0.78;
+      return `${tipX.toFixed(1)},${tipY.toFixed(1)} ${b1X.toFixed(1)},${b1Y.toFixed(1)} ${b2X.toFixed(1)},${b2Y.toFixed(1)}`;
+    };
+    const edgePath = (type, x1, y1, x2, y2, bend, wp) => {
+      if (type === "gluon") return curvedGluonPath(x1, y1, x2, y2, bend, wp.coilAmp, wp.coilPitch);
+      if (type === "photon") return curvedPhotonPath(x1, y1, x2, y2, bend, wp.waveAmp, wp.wavePitch);
+      if (bend) {
+        const [cx, cy] = controlPoint(x1, y1, x2, y2, bend);
+        return `M${x1.toFixed(1)} ${y1.toFixed(1)}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      }
+      return `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`;
+    };
+
+    const WP = {
+      massless: 1.75, massive: 2.55, cutStroke: 2.95,
+      nodeR: 3.7, nodeStroke: 1.85, arrowSize: 4.3,
+      coilAmp: 4.4, coilPitch: 8.6, waveAmp: 3.4, wavePitch: 10.2,
+    };
+    const PILE_CFG = {
+      clearance: 0.62,
+      scaleBoost: 1.18,
+      layerOp: [0.44, 0.68, 0.86, 1.00],
+    };
+
+    const SPECS = {
+      doubleTri: {
+        name: "γ* → q q̄ (+g)", order: "2L",
+        nodes: [[-1.18, 0, true, "γ*"], [-0.64, 0], [0, -0.58], [0, 0.58], [0.64, 0], [1.18, 0, true, "γ*"]],
+        edges: [[0, 1, "photon", 0], [1, 2, "fermion", -0.18], [2, 3, "gluon", 0.08], [3, 1, "fermion", -0.18], [2, 4, "fermion", -0.18], [4, 3, "fermion", -0.18], [4, 5, "photon", 0]],
+        cuts: [[[-0.36, -0.86], [0.36, 0.86]], [[-0.34, -0.88], [-0.34, 0.88]], [[0.34, -0.88], [0.34, 0.88]]],
+      },
+      gghhh: {
+        name: "gg → HHH", order: "1L",
+        nodes: [[-1.18, -0.48, true, "g"], [-1.18, 0.48, true, "g"], [-0.50, -0.48], [-0.50, 0.48], [0.16, 0.62], [0.58, 0], [0.16, -0.62], [1.14, -0.68, true, "H"], [1.22, 0, true, "H"], [1.14, 0.68, true, "H"]],
+        edges: [[0, 2, "gluon", 0], [1, 3, "gluon", 0], [2, 3, "fermion", 0.12], [3, 4, "fermion", 0.12], [4, 5, "fermion", 0.12], [5, 6, "fermion", 0.12], [6, 2, "fermion", 0.12], [6, 7, "higgs", 0], [5, 8, "higgs", 0], [4, 9, "higgs", 0]],
+        cuts: [[[-0.14, -0.88], [-0.14, 0.88]], [[-0.28, -0.84], [0.48, 0.78]]],
+      },
+      tripleBox: {
+        name: "γγ → γγ", order: "3L",
+        nodes: [[-1.32, -0.54, true, "γ"], [-1.32, 0.54, true, "γ"], [-0.78, -0.44], [-0.78, 0.44], [-0.26, -0.47], [-0.26, 0.47], [0.26, -0.47], [0.26, 0.47], [0.78, -0.44], [0.78, 0.44], [1.32, -0.54, true, "γ"], [1.32, 0.54, true, "γ"]],
+        edges: [[0, 2, "photon", 0], [1, 3, "photon", 0], [2, 3, "fermion", 0.12], [2, 4, "fermion", -0.08], [5, 3, "fermion", -0.08], [4, 5, "gluon", 0], [4, 6, "fermion", -0.06], [7, 5, "fermion", -0.06], [6, 7, "gluon", 0], [6, 8, "fermion", -0.08], [9, 7, "fermion", -0.08], [8, 9, "fermion", -0.12], [8, 10, "photon", 0], [9, 11, "photon", 0]],
+        cuts: [[[-0.54, -0.78], [0.54, 0.78]], [[0, -0.78], [0, 0.78]]],
+      },
+      pentabox: {
+        name: "q q̄ → γγγ", order: "2L",
+        nodes: [[-1.18, -0.46, true, "q"], [-1.18, 0.46, true, "q̄"], [-0.58, -0.44], [-0.58, 0.44], [-0.02, -0.48], [-0.02, 0.48], [0.56, -0.40], [0.78, 0], [0.56, 0.40], [1.18, -0.60, true, "γ"], [1.26, 0, true, "γ"], [1.18, 0.60, true, "γ"]],
+        edges: [[0, 2, "fermion", 0], [3, 1, "fermion", 0], [2, 3, "gluon", 0.10], [2, 4, "fermion", -0.08], [5, 3, "fermion", -0.08], [4, 5, "gluon", 0], [4, 6, "fermion", -0.10], [6, 7, "fermion", -0.10], [7, 8, "fermion", -0.10], [8, 5, "fermion", -0.10], [6, 9, "photon", 0], [7, 10, "photon", 0], [8, 11, "photon", 0]],
+        cuts: [[[-0.32, -0.78], [0.30, 0.78]], [[0.30, -0.78], [0.30, 0.78]]],
+      },
+      doubleBox: {
+        name: "gg → gg", order: "2L",
+        nodes: [[-1.18, -0.54, true, "g"], [-1.18, 0.54, true, "g"], [-0.60, -0.44], [-0.60, 0.44], [0, -0.46], [0, 0.46], [0.60, -0.44], [0.60, 0.44], [1.18, -0.54, true, "g"], [1.18, 0.54, true, "g"]],
+        edges: [[0, 2, "gluon", 0], [1, 3, "gluon", 0], [2, 3, "gluon", 0.12], [2, 4, "gluon", -0.10], [3, 5, "gluon", 0.10], [4, 5, "gluon", 0], [4, 6, "gluon", -0.10], [5, 7, "gluon", 0.10], [6, 7, "gluon", -0.12], [6, 8, "gluon", 0], [7, 9, "gluon", 0]],
+        cuts: [[[-0.34, -0.78], [0.34, 0.78]], [[-0.30, -0.78], [-0.30, 0.78]]],
+      },
+      hgg: {
+        name: "H → γγ", order: "1L",
+        nodes: [[-1.08, 0, true, "H"], [-0.48, 0], [0.40, -0.54], [0.40, 0.54], [1.08, -0.62, true, "γ"], [1.08, 0.62, true, "γ"]],
+        edges: [[0, 1, "higgs", 0], [1, 2, "fermion", -0.18], [2, 3, "fermion", -0.16], [3, 1, "fermion", -0.18], [2, 4, "photon", 0], [3, 5, "photon", 0]],
+        cuts: [[[0, -0.80], [0, 0.80]], [[-0.16, -0.74], [0.58, 0.34]]],
+      },
+      epem: {
+        name: "e⁺e⁻ → b b̄", order: "1L",
+        nodes: [[-1.12, -0.44, true, "e⁻"], [-1.12, 0.44, true, "e⁺"], [-0.56, 0], [0.02, 0], [0.54, -0.46], [0.54, 0.46], [1.10, -0.58, true, "b"], [1.10, 0.58, true, "b̄"]],
+        edges: [[0, 2, "fermion", 0], [2, 1, "fermion", 0], [2, 3, "photon", 0], [3, 4, "fermion", -0.14], [4, 5, "gluon", -0.22], [5, 3, "fermion", -0.14], [4, 6, "fermion", 0], [7, 5, "fermion", 0]],
+        cuts: [[[0.30, -0.78], [0.30, 0.78]]],
+      },
+      sunrise: {
+        name: "2L sunrise", order: "2L",
+        nodes: [[-1.12, 0, true, "p"], [-0.56, 0], [0.56, 0], [1.12, 0, true, "p"]],
+        edges: [[0, 1, "higgs", 0], [1, 2, "fermion", -0.55], [1, 2, "gluon", 0], [2, 1, "fermion", -0.55], [2, 3, "higgs", 0]],
+        cuts: [[[0, -0.78], [0, 0.78]]],
+      },
+      bubble: {
+        name: "g → q q̄ → g", order: "1L",
+        nodes: [[-1.06, 0, true, "g"], [-0.48, 0], [0.48, 0], [1.06, 0, true, "g"]],
+        edges: [[0, 1, "gluon", 0], [1, 2, "fermion", -0.48], [2, 1, "fermion", -0.48], [2, 3, "gluon", 0]],
+        cuts: [[[0, -0.74], [0, 0.74]]],
+      },
+      crossedBox: {
+        name: "2L non-planar", order: "2L",
+        nodes: [[-1.16, -0.52, true, "γ"], [-1.16, 0.52, true, "γ"], [-0.56, -0.46], [-0.56, 0.46], [0.10, -0.50], [0.10, 0.50], [0.64, -0.44], [0.64, 0.44], [1.18, -0.52, true, "γ"], [1.18, 0.52, true, "γ"]],
+        edges: [[0, 2, "photon", 0], [1, 3, "photon", 0], [2, 3, "fermion", 0.14], [2, 4, "fermion", -0.10], [5, 3, "fermion", -0.10], [4, 7, "fermion", 0.08], [6, 5, "fermion", 0.08], [4, 6, "gluon", -0.22], [5, 7, "gluon", 0.22], [6, 8, "photon", 0], [7, 9, "photon", 0]],
+        cuts: [[[0.36, -0.78], [0.36, 0.78]], [[-0.22, -0.78], [0.42, 0.78]]],
+      },
+      kite: {
+        name: "2L kite", order: "2L",
+        nodes: [[-1.10, 0, true, "γ"], [-0.54, 0], [0, -0.52], [0, 0.52], [0.54, 0], [1.10, 0, true, "γ"]],
+        edges: [[0, 1, "photon", 0], [1, 2, "fermion", -0.24], [2, 4, "fermion", -0.24], [4, 3, "fermion", -0.24], [3, 1, "fermion", -0.24], [2, 3, "photon", 0.22], [4, 5, "photon", 0]],
+        cuts: [[[-0.28, -0.78], [0.28, 0.78]], [[0, -0.78], [0, 0.78]]],
+      },
+      box1L: {
+        name: "γγ → γγ", order: "1L",
+        nodes: [[-1.12, -0.58, true, "γ"], [-1.12, 0.58, true, "γ"], [-0.48, -0.48], [-0.48, 0.48], [0.48, -0.48], [0.48, 0.48], [1.12, -0.58, true, "γ"], [1.12, 0.58, true, "γ"]],
+        edges: [[0, 2, "photon", 0], [1, 3, "photon", 0], [2, 4, "fermion", -0.14], [4, 5, "fermion", -0.14], [5, 3, "fermion", -0.14], [3, 2, "fermion", -0.14], [4, 6, "photon", 0], [5, 7, "photon", 0]],
+        cuts: [[[0, -0.82], [0, 0.82]], [[-0.62, -0.62], [0.62, 0.62]]],
+      },
+      ggH: {
+        name: "gg → H", order: "1L",
+        nodes: [[-1.08, -0.60, true, "g"], [-1.08, 0.60, true, "g"], [-0.40, -0.52], [-0.40, 0.52], [0.48, 0], [1.08, 0, true, "H"]],
+        edges: [[0, 2, "gluon", 0], [1, 3, "gluon", 0], [2, 3, "fermion", 0.16], [3, 4, "fermion", 0.18], [4, 2, "fermion", 0.18], [4, 5, "higgs", 0]],
+        cuts: [[[0, -0.80], [0, 0.80]]],
+      },
+      ttBox: {
+        name: "q q̄ → t t̄", order: "1L",
+        nodes: [[-1.12, -0.54, true, "q"], [-1.12, 0.54, true, "q̄"], [-0.46, -0.46], [-0.46, 0.46], [0.46, -0.46], [0.46, 0.46], [1.12, -0.54, true, "t"], [1.12, 0.54, true, "t̄"]],
+        edges: [[0, 2, "fermion", 0], [3, 1, "fermion", 0], [2, 3, "fermion", 0.14], [2, 4, "gluon", -0.12], [3, 5, "gluon", 0.12], [4, 5, "fermion", -0.14], [4, 6, "fermion", 0], [7, 5, "fermion", 0]],
+        cuts: [[[0, -0.80], [0, 0.80]]],
+      },
+      doubleBubble: {
+        name: "2L double bubble", order: "2L",
+        nodes: [[-1.18, 0, true, "g"], [-0.68, 0], [0, 0], [0.68, 0], [1.18, 0, true, "g"]],
+        edges: [[0, 1, "gluon", 0], [1, 2, "fermion", -0.50], [2, 1, "fermion", -0.50], [2, 3, "fermion", -0.50], [3, 2, "fermion", -0.50], [3, 4, "gluon", 0]],
+        cuts: [[[-0.34, -0.72], [-0.34, 0.72]], [[0.34, -0.72], [0.34, 0.72]]],
+      },
+    };
+
+    const MASTER_LIST = [
+      { key: "bubble", scale: 44, layer: 0 },
+      { key: "sunrise", scale: 46, layer: 0 },
+      { key: "doubleBubble", scale: 45, layer: 0 },
+      { key: "ggH", scale: 47, layer: 0 },
+      { key: "ttBox", scale: 48, layer: 1 },
+      { key: "hgg", scale: 47, layer: 1 },
+      { key: "kite", scale: 48, layer: 1 },
+      { key: "epem", scale: 49, layer: 1 },
+      { key: "box1L", scale: 48, layer: 1 },
+      { key: "doubleBox", scale: 52, layer: 2 },
+      { key: "tripleBox", scale: 54, layer: 2 },
+      { key: "pentabox", scale: 54, layer: 2 },
+      { key: "crossedBox", scale: 53, layer: 2 },
+      { key: "gghhh", scale: 57, layer: 2 },
+      { key: "doubleTri", scale: 66, layer: 3, precut: 0 },
+    ];
+
+    const mulberry32 = (seed) => {
+      let a = seed >>> 0;
+      return () => {
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    };
+
+    const graphHalfExtents = (key, scale, rotDeg) => {
+      const rad = (rotDeg * Math.PI) / 180;
+      const ca = Math.cos(rad), sa = Math.sin(rad);
+      let mx = 0, my = 0;
+      for (const [lx, ly] of SPECS[key].nodes) {
+        const wx = Math.abs(lx * ca - ly * sa) * scale;
+        const wy = Math.abs(lx * sa + ly * ca) * scale;
+        if (wx > mx) mx = wx;
+        if (wy > my) my = wy;
+      }
+      return [mx + 6, my + 6];
+    };
+
+    const measureCopyExclusions = (isMobile) => {
+      if (isMobile || !heroSection) return [];
+      const stageRect = heroSliceStage.getBoundingClientRect();
+      const rects = [];
+      heroSection.querySelectorAll(".portal-hero-copy h1, .portal-hero-copy .portal-lede, .portal-hero-copy .portal-hero-actions").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          rects.push({
+            x0: r.left - stageRect.left,
+            y0: r.top - stageRect.top,
+            x1: r.right - stageRect.left,
+            y1: r.bottom - stageRect.top,
+          });
+        }
+      });
+      return rects;
+    };
+
+    const distToRect = (px, py, r) => {
+      const cx = Math.max(r.x0, Math.min(r.x1, px));
+      const cy = Math.max(r.y0, Math.min(r.y1, py));
+      return [px - cx, py - cy, Math.hypot(px - cx, py - cy)];
+    };
+
+    const inExclusion = (px, py, rects, pad = 26) => rects.some(
+      (r) => px >= r.x0 - pad && px <= r.x1 + pad && py >= r.y0 - pad && py <= r.y1 + pad,
+    );
+
+    const generateLayout = (seed, W, H, isMobile) => {
+      const rand = mulberry32(seed);
+      const excl = measureCopyExclusions(isMobile);
+      const sizeNorm = isMobile ? Math.min(1.0, W / 420) : Math.max(0.86, Math.min(1.12, W / 860));
+      const n = MASTER_LIST.length;
+      const heroIdx = n - 1;
+      const copyRight = excl.length ? Math.max(...excl.map((r) => r.x1)) : 0;
+
+      const samples = [];
+      const GX = isMobile ? 22 : Math.max(24, Math.round(W / 26));
+      const GY = isMobile ? 16 : Math.max(16, Math.round(H / 22));
+      for (let gy = 0; gy < GY; gy += 1) {
+        const sy = 16 + ((gy + 0.5) / GY) * (H - 42);
+        for (let gx = 0; gx < GX; gx += 1) {
+          const sx = 12 + ((gx + 0.5) / GX) * (W - 18);
+          if (inExclusion(sx, sy, excl, 26)) continue;
+          if (!isMobile && sx < copyRight * 0.55 && sy > 50 && sy < H - 55) continue;
+          samples.push([sx, sy]);
+        }
+      }
+      if (!samples.length) samples.push([W * 0.65, H * 0.5]);
+
+      const pts = new Array(n);
+      pts[heroIdx] = isMobile
+        ? [W * (0.50 + (rand() - 0.5) * 0.08), H * (0.48 + (rand() - 0.5) * 0.08)]
+        : [copyRight + (W - copyRight) * (0.50 + (rand() - 0.5) * 0.08), H * (0.47 + (rand() - 0.5) * 0.08)];
+
+      const order = MASTER_LIST.map((_, i) => i);
+      order.pop();
+      for (let i = order.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(rand() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      const seeded = [pts[heroIdx]];
+      for (const idx of order) {
+        let bestPt = samples[0], bestD = -1;
+        for (let k = 0; k < 30; k += 1) {
+          const cand = samples[Math.floor(rand() * samples.length)];
+          let md = Infinity;
+          for (const sp of seeded) md = Math.min(md, Math.hypot(cand[0] - sp[0], cand[1] - sp[1]));
+          if (md > bestD) { bestD = md; bestPt = cand; }
+        }
+        pts[idx] = [bestPt[0], bestPt[1]];
+        seeded.push(pts[idx]);
+      }
+
+      for (let pass = 0; pass < 12; pass += 1) {
+        const sumX = new Float64Array(n), sumY = new Float64Array(n), cnt = new Float64Array(n);
+        for (const [sx, sy] of samples) {
+          let best = 0, bestD = Infinity;
+          for (let i = 0; i < n; i += 1) {
+            const d = Math.hypot(sx - pts[i][0], sy - pts[i][1]) / (MASTER_LIST[i].scale / 50);
+            if (d < bestD) { bestD = d; best = i; }
+          }
+          sumX[best] += sx; sumY[best] += sy; cnt[best] += 1;
+        }
+        for (let i = 0; i < n; i += 1) {
+          if (cnt[i] > 0) {
+            const alpha = i === heroIdx ? 0.22 : 0.72;
+            pts[i][0] += (sumX[i] / cnt[i] - pts[i][0]) * alpha;
+            pts[i][1] += (sumY[i] / cnt[i] - pts[i][1]) * alpha;
+          }
+        }
+      }
+
+      const items = MASTER_LIST.map((raw, i) => {
+        const isHero = i === heroIdx;
+        const rot = isHero ? (rand() - 0.5) * 24 : (rand() - 0.5) * 62;
+        const scaled = raw.scale * PILE_CFG.scaleBoost * sizeNorm;
+        const [hx, hy] = graphHalfExtents(raw.key, scaled, rot);
+        return {
+          ...raw, effScale: scaled, op: PILE_CFG.layerOp[raw.layer],
+          cx: pts[i][0], cy: pts[i][1], rot, hx, hy, isHero,
+        };
+      });
+
+      for (let iter = 0; iter < 70; iter += 1) {
+        for (let i = 0; i < n; i += 1) {
+          const a = items[i];
+          for (let j = i + 1; j < n; j += 1) {
+            const b = items[j];
+            const dx = b.cx - a.cx, dy = b.cy - a.cy;
+            const sx = (a.hx + b.hx) * PILE_CFG.clearance;
+            const sy = (a.hy + b.hy) * PILE_CFG.clearance;
+            const nx = dx / sx, ny = dy / sy;
+            const dist = Math.hypot(nx, ny) || 0.001;
+            if (dist < 1.0) {
+              const push = (1.0 - dist) * 0.24;
+              const fx = (nx / dist) * push * sx;
+              const fy = (ny / dist) * push * sy;
+              const wa = a.isHero ? 0.16 : 0.5;
+              const wb = b.isHero ? 0.16 : 0.5;
+              a.cx -= fx * wa; a.cy -= fy * wa;
+              b.cx += fx * wb; b.cy += fy * wb;
+            }
+          }
+        }
+        for (const a of items) {
+          for (const r of excl) {
+            const [dx, dy] = distToRect(a.cx, a.cy, r);
+            const padX = a.hx * 0.88 + 10;
+            const padY = a.hy * 0.88 + 8;
+            const nx = dx / padX, ny = dy / padY;
+            const ed = Math.hypot(nx, ny);
+            if (ed < 1.0) {
+              if (ed < 0.01) a.cx = r.x1 + padX;
+              else {
+                const push = (1.0 - ed) * 0.42;
+                a.cx += (nx / ed) * push * padX;
+                a.cy += (ny / ed) * push * padY;
+              }
+            }
+          }
+          const padL = a.isHero ? a.hx + 14 : a.hx * 0.78;
+          const padR = a.isHero ? a.hx + 16 : a.hx * 0.55;
+          const padT = a.isHero ? a.hy + 14 : a.hy * 0.72;
+          const padB = a.isHero ? a.hy + 34 : a.hy * 0.72 + 18;
+          const minX = isMobile ? padL : (a.isHero ? copyRight + a.hx + 14 : padL);
+          const maxX = W - padR;
+          const minY = padT;
+          const maxY = H - padB;
+          if (minX < maxX) {
+            if (a.cx < minX) a.cx += (minX - a.cx) * 0.42;
+            if (a.cx > maxX) a.cx += (maxX - a.cx) * 0.42;
+          }
+          if (minY < maxY) {
+            if (a.cy < minY) a.cy += (minY - a.cy) * 0.42;
+            if (a.cy > maxY) a.cy += (maxY - a.cy) * 0.42;
+          }
+        }
+      }
+      return items;
+    };
+
+    const segIntersect = (x1, y1, x2, y2, x3, y3, x4, y4) => {
+      const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+      if (Math.abs(den) < 1e-6) return null;
+      const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den;
+      const u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / den;
+      return (t >= 0 && t <= 1 && u >= 0 && u <= 1)
+        ? { x: x1 + t * (x2 - x1), y: y1 + t * (y2 - y1) }
+        : null;
+    };
+    const curveSegIntersect = (x1, y1, x2, y2, ax, ay, bx, by, bend) => {
+      const pts = sampleCurve(ax, ay, bx, by, bend, 14);
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const hit = segIntersect(x1, y1, x2, y2, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const localToWorld = (cfg, lx, ly) => {
+      const rad = (cfg.rot * Math.PI) / 180;
+      const ca = Math.cos(rad), sa = Math.sin(rad);
+      return [(lx * ca - ly * sa) * cfg.effScale + cfg.cx, (lx * sa + ly * ca) * cfg.effScale + cfg.cy];
+    };
+
+    let scatterSeed = 23;
+    let viewW = 1000, viewH = 460;
+    let graphs = [];
+    let blade = null;
+    let hoveredIdx = -1;
+    let animRaf = null;
+    let lastSizeKey = "";
+
+    const testCut = (g, x1, y1, x2, y2) => {
+      const hits = [], cutSet = new Set();
+      g.edges.forEach((e, idx) => {
+        const a = g.nodes[e.a], b = g.nodes[e.b];
+        if (a.ext || b.ext) return;
+        const pt = curveSegIntersect(x1, y1, x2, y2, a.x, a.y, b.x, b.y, e.bend);
+        if (pt) { cutSet.add(idx); hits.push(pt); }
+      });
+      return { cutSet, hits };
+    };
+
+    const startAnim = () => {
+      if (animRaf) return;
+      const tick = () => {
+        let active = false;
+        for (const g of graphs) {
+          const diff = g.cleaveTarget - g.cleave;
+          if (Math.abs(diff) > 0.06) { g.cleave += diff * 0.22; active = true; }
+          else g.cleave = g.cleaveTarget;
+        }
+        renderAll();
+        if (active) animRaf = requestAnimationFrame(tick);
+        else animRaf = null;
+      };
+      animRaf = requestAnimationFrame(tick);
+    };
+
+    const applyCut = (g, x1, y1, x2, y2, instant = false) => {
+      const { cutSet, hits } = testCut(g, x1, y1, x2, y2);
+      if (!cutSet.size) return 0;
+      const dx = x2 - x1, dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len;
+      const projs = hits.map((h) => (h.x - x1) * ux + (h.y - y1) * uy);
+      const pad = Math.min(18, g.cfg.effScale * 0.30);
+      const pMin = Math.min(...projs) - pad, pMax = Math.max(...projs) + pad;
+      g.cutLine = [x1 + ux * pMin, y1 + uy * pMin, x1 + ux * pMax, y1 + uy * pMax];
+      g.cutEdges = cutSet;
+      g.hits = hits;
+      g.cleaveTarget = 4.6;
+      if (instant) g.cleave = 4.6;
+      else startAnim();
+      return cutSet.size;
+    };
+
+    const renderAll = () => {
+      if (!svg) return;
+      const livePreview = new Map();
+      if (blade && Math.hypot(blade.x2 - blade.x1, blade.y2 - blade.y1) > 6) {
+        graphs.forEach((g, idx) => {
+          const res = testCut(g, blade.x1, blade.y1, blade.x2, blade.y2);
+          if (res.cutSet.size > 0) livePreview.set(idx, res);
+        });
+      }
+      const drawOrder = graphs.map((_, i) => i).sort((a, b) => {
+        const rank = (i) => ((i === hoveredIdx || livePreview.has(i)) ? 3 : (graphs[i].cutEdges.size > 0 ? 2 : 1));
+        return rank(a) - rank(b) || a - b;
+      });
+      const anyHovered = hoveredIdx !== -1 && !blade;
+      const isDesktop = !mobileQuery.matches;
+      let html = "";
+
+      drawOrder.forEach((idx) => {
+        const g = graphs[idx];
+        const prev = livePreview.get(idx);
+        const isTop = idx === hoveredIdx || Boolean(prev) || g.cutEdges.size > 0;
+        let op = isTop ? 1 : g.op;
+        if (isDesktop && !isTop && g.cfg.cx < viewW * 0.40) op *= 0.78;
+        if (anyHovered && !isTop) op *= 0.62;
+        const scFactor = g.cfg.effScale / 58;
+
+        html += `<g class="g-unit" style="opacity:${op.toFixed(2)}">`;
+        const pts = g.nodes.map((n) => {
+          if (!g.cutLine || g.cleave < 0.05) return n;
+          const [x1, y1, x2, y2] = g.cutLine;
+          const dx = x2 - x1, dy = y2 - y1;
+          const len = Math.hypot(dx, dy) || 1;
+          const side = ((n.x - x1) * (-dy) + (n.y - y1) * dx) >= 0 ? 1 : -1;
+          return { ...n, x: n.x + (-dy / len) * side * g.cleave, y: n.y + (dx / len) * side * g.cleave };
+        });
+
+        if (idx === hoveredIdx && !g.cutEdges.size && !blade && g.spec.cuts[0]) {
+          const [p1, p2] = g.spec.cuts[0];
+          const [gx1, gy1] = localToWorld(g.cfg, p1[0] * 0.85, p1[1] * 0.85);
+          const [gx2, gy2] = localToWorld(g.cfg, p2[0] * 0.85, p2[1] * 0.85);
+          html += `<line class="cut-line ghost" x1="${gx1.toFixed(1)}" y1="${gy1.toFixed(1)}" x2="${gx2.toFixed(1)}" y2="${gy2.toFixed(1)}"/>`;
+        }
+
+        const localWp = {
+          coilAmp: WP.coilAmp * (0.76 + 0.24 * scFactor),
+          coilPitch: WP.coilPitch * (0.82 + 0.18 * scFactor),
+          waveAmp: WP.waveAmp * (0.78 + 0.22 * scFactor),
+          wavePitch: WP.wavePitch * (0.82 + 0.18 * scFactor),
+        };
+        const edgeDs = g.edges.map((e) => {
+          const a = pts[e.a], b = pts[e.b];
+          return edgePath(e.type, a.x, a.y, b.x, b.y, e.bend, localWp);
+        });
+
+        if (isTop) {
+          g.edges.forEach((e, ei) => {
+            const sw = (e.type === "fermion" ? WP.massive : WP.massless) * (0.80 + 0.20 * scFactor) + 4.4;
+            html += `<path class="e-halo" stroke-width="${sw.toFixed(1)}" d="${edgeDs[ei]}"/>`;
+          });
+        }
+
+        g.edges.forEach((e, ei) => {
+          const a = pts[e.a], b = pts[e.b];
+          const isPrev = prev && prev.cutSet.has(ei);
+          const isCut = !prev && g.cutEdges.has(ei);
+          const isFermion = e.type === "fermion";
+          const cls = `e-path${isFermion ? " is-fermion" : ""}${e.type === "higgs" ? " dashed" : ""}${isPrev ? " is-preview" : isCut ? " is-cut" : ""}`;
+          const baseSw = isFermion ? WP.massive : WP.massless;
+          const sw = (isCut || isPrev) ? WP.cutStroke : baseSw * (0.80 + 0.20 * scFactor);
+          html += `<path class="${cls}" stroke-width="${sw.toFixed(2)}" d="${edgeDs[ei]}"/>`;
+          if (isFermion) {
+            const poly = curvedArrowPoly(a.x, a.y, b.x, b.y, e.bend, WP.arrowSize * (0.80 + 0.20 * scFactor));
+            if (poly) {
+              html += `<polygon class="e-arrow${isPrev ? " is-preview" : isCut ? " is-cut" : ""}" points="${poly}"/>`;
+            }
+          }
+        });
+
+        pts.forEach((n) => {
+          if (!n.ext) {
+            const r = WP.nodeR * (0.78 + 0.22 * scFactor);
+            const nsw = WP.nodeStroke * (0.80 + 0.20 * scFactor);
+            html += `<circle class="v-dot${isTop ? " is-hot" : ""}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${r.toFixed(1)}" stroke-width="${nsw.toFixed(2)}"/>`;
+          } else if (n.lbl && g.cfg.layer >= 2) {
+            const dx = n.x - g.cfg.cx, dy = n.y - g.cfg.cy;
+            const d = Math.hypot(dx, dy) || 1;
+            const lx = n.x + (dx / d) * 8.5, ly = n.y + (dy / d) * 8.5 + 3;
+            if (lx > 8 && lx < viewW - 8 && ly > 12 && ly < viewH - 12) {
+              html += `<text class="ext-lbl" text-anchor="middle" x="${lx.toFixed(1)}" y="${ly.toFixed(1)}">${n.lbl}</text>`;
+            }
+          }
+        });
+
+        if (g.cutLine && !prev) {
+          const [x1, y1, x2, y2] = g.cutLine;
+          html += `<line class="cut-line" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
+          g.cutEdges.forEach((ei) => {
+            const e = g.edges[ei];
+            const a = pts[e.a], b = pts[e.b];
+            const h = curveSegIntersect(x1, y1, x2, y2, a.x, a.y, b.x, b.y, e.bend)
+              || { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
+            html += `<circle class="cut-ring" cx="${h.x.toFixed(1)}" cy="${h.y.toFixed(1)}" r="4.5"/>`;
+            html += `<circle class="cut-ring-core" cx="${h.x.toFixed(1)}" cy="${h.y.toFixed(1)}" r="1.9"/>`;
+          });
+          const bx = y1 > y2 ? x1 : x2;
+          const by = Math.max(y1, y2) + 13;
+          const txt = g.cutEdges.size === 1 ? "1-cut" : `${g.cutEdges.size}-body cut`;
+          const pw = txt.length * 5.7 + 12;
+          const px = Math.max(6, Math.min(viewW - 6 - pw, bx - pw * 0.5));
+          const py = Math.max(12, Math.min(viewH - 34, by));
+          html += `<rect class="cut-pill-bg" x="${px.toFixed(1)}" y="${(py - 10.5).toFixed(1)}" width="${pw.toFixed(1)}" height="15" rx="2"/>`;
+          html += `<text class="cut-pill-txt" x="${(px + 6).toFixed(1)}" y="${py.toFixed(1)}">${txt}</text>`;
+        }
+
+        if (prev) {
+          prev.hits.forEach((h) => {
+            html += `<circle class="cut-ring" cx="${h.x.toFixed(1)}" cy="${h.y.toFixed(1)}" r="4.8"/>`;
+          });
+        }
+        html += "</g>";
+      });
+
+      if (blade) {
+        html += `<line class="cut-line live" x1="${blade.x1.toFixed(1)}" y1="${blade.y1.toFixed(1)}" x2="${blade.x2.toFixed(1)}" y2="${blade.y2.toFixed(1)}"/>`;
+      }
+      svg.innerHTML = html;
+    };
+
+    const setReadout = (lead, rest) => {
+      if (!readout) return;
+      readout.replaceChildren();
+      if (lead) {
+        const strong = document.createElement("strong");
+        strong.textContent = lead;
+        readout.append(strong, rest || "");
+      } else {
+        readout.textContent = rest || "";
+      }
+    };
+
+    const rebuild = () => {
+      if (!svg) return;
+      const isMobile = mobileQuery.matches;
+      const rect = heroSliceStage.getBoundingClientRect();
+      const W = Math.max(300, Math.round(rect.width || (isMobile ? 390 : 1040)));
+      const H = Math.max(280, Math.round(rect.height || (isMobile ? 352 : 460)));
+      lastSizeKey = `${isMobile}-${Math.round(W / 24)}-${Math.round(H / 24)}`;
+      viewW = W; viewH = H;
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+
+      const items = generateLayout(scatterSeed, W, H, isMobile);
+      graphs = items.map((cfg, idx) => {
+        const spec = SPECS[cfg.key];
+        const nodes = spec.nodes.map(([x, y, ext, lbl]) => {
+          const [wx, wy] = localToWorld(cfg, x, y);
+          return { x: wx, y: wy, ext: Boolean(ext), lbl: lbl || "" };
+        });
+        const edges = spec.edges.map(([a, b, type, bend]) => ({ a, b, type, bend: bend || 0 }));
+        const g = {
+          id: idx, cfg, spec, nodes, edges, op: cfg.op,
+          cutLine: null, cutEdges: new Set(), hits: [],
+          cleave: 0, cleaveTarget: 0, cycleIdx: -1,
+        };
+        if (typeof cfg.precut === "number" && spec.cuts[cfg.precut]) {
+          const [p1, p2] = spec.cuts[cfg.precut];
+          const [x1, y1] = localToWorld(cfg, p1[0], p1[1]);
+          const [x2, y2] = localToWorld(cfg, p2[0], p2[1]);
+          applyCut(g, x1, y1, x2, y2, true);
+          g.cycleIdx = cfg.precut;
+        }
+        return g;
+      });
+      hoveredIdx = -1;
+      renderAll();
+      const cutG = graphs.find((g) => g.cutEdges.size > 0);
+      if (cutG) setReadout(`${cutG.cutEdges.size}-body cut`, ` · ${cutG.spec.name} (${cutG.spec.order})`);
+    };
+
+    const svgPt = (event) => {
+      const pt = svg.createSVGPoint();
+      pt.x = event.clientX; pt.y = event.clientY;
+      const ctm = svg.getScreenCTM();
+      return ctm ? pt.matrixTransform(ctm.inverse()) : { x: viewW * 0.5, y: viewH * 0.5 };
+    };
+
+    const findNearestGraph = (p) => {
+      let best = -1, bestScore = Infinity;
+      for (let idx = graphs.length - 1; idx >= 0; idx -= 1) {
+        const g = graphs[idx];
+        const d = Math.hypot(p.x - g.cfg.cx, p.y - g.cfg.cy);
+        if (d < g.cfg.effScale * 0.94) {
+          const score = d - g.cfg.layer * 6;
+          if (score < bestScore) { bestScore = score; best = idx; }
+        }
+      }
+      return best;
+    };
+
+    if (svg) {
+      svg.addEventListener("pointerdown", (event) => {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        event.preventDefault();
+        try { svg.setPointerCapture(event.pointerId); } catch {}
+        const p = svgPt(event);
+        blade = { x1: p.x, y1: p.y, x2: p.x, y2: p.y, moved: false };
+        renderAll();
+      });
+      svg.addEventListener("pointermove", (event) => {
+        const p = svgPt(event);
+        if (blade) {
+          blade.x2 = p.x; blade.y2 = p.y;
+          if (Math.hypot(blade.x2 - blade.x1, blade.y2 - blade.y1) > 10) blade.moved = true;
+          renderAll();
+          return;
+        }
+        const hit = findNearestGraph(p);
+        if (hit !== hoveredIdx) {
+          hoveredIdx = hit;
+          if (hit >= 0) {
+            const g = graphs[hit];
+            if (g.cutEdges.size > 0) setReadout(`${g.cutEdges.size}-body cut`, ` · ${g.spec.name} (${g.spec.order})`);
+            else setReadout("", `${g.spec.name} (${g.spec.order})`);
+          }
+          renderAll();
+        }
+      });
+      svg.addEventListener("pointerleave", () => {
+        if (!blade && hoveredIdx !== -1) { hoveredIdx = -1; renderAll(); }
+      });
+      const finishBlade = () => {
+        if (!blade) return;
+        const b = blade;
+        blade = null;
+        if (!b.moved) {
+          const idx = findNearestGraph({ x: b.x1, y: b.y1 });
+          if (idx >= 0) {
+            const g = graphs[idx];
+            const next = g.cycleIdx + 1;
+            if (next >= g.spec.cuts.length) {
+              g.cutLine = null; g.cutEdges = new Set(); g.hits = [];
+              g.cleaveTarget = 0; g.cycleIdx = -1;
+              setReadout("", `${g.spec.name} healed`);
+              startAnim();
+            } else {
+              const [p1, p2] = g.spec.cuts[next];
+              const [x1, y1] = localToWorld(g.cfg, p1[0], p1[1]);
+              const [x2, y2] = localToWorld(g.cfg, p2[0], p2[1]);
+              const count = applyCut(g, x1, y1, x2, y2, false);
+              g.cycleIdx = next;
+              setReadout(`${count}-body cut`, ` · ${g.spec.name} (${g.spec.order})`);
+            }
+            renderAll();
+            return;
+          }
+        } else {
+          let cutGraphs = 0, totalEdges = 0, lastG = null;
+          graphs.forEach((g) => {
+            const count = applyCut(g, b.x1, b.y1, b.x2, b.y2, false);
+            if (count > 0) { cutGraphs += 1; totalEdges += count; lastG = g; }
+          });
+          if (cutGraphs === 1 && lastG) {
+            setReadout(`${totalEdges}-body cut`, ` · ${lastG.spec.name} (${lastG.spec.order})`);
+          } else if (cutGraphs > 1) {
+            setReadout(`${cutGraphs} diagrams sliced`, ` · ${totalEdges} on-shell propagators`);
+          }
+        }
+        renderAll();
+      };
+      svg.addEventListener("pointerup", finishBlade);
+      svg.addEventListener("pointercancel", finishBlade);
+    }
+
+    [scatterBtn, healBtn].forEach((btn) => btn?.removeAttribute("tabindex"));
+    scatterBtn?.addEventListener("click", () => {
+      scatterSeed = (scatterSeed * 1664525 + 1013904223) >>> 0;
+      rebuild();
+    });
+    healBtn?.addEventListener("click", () => {
+      graphs.forEach((g) => {
+        g.cutLine = null; g.cutEdges = new Set(); g.hits = [];
+        g.cleaveTarget = 0; g.cycleIdx = -1;
+      });
+      setReadout("", "drag across any diagram to cut");
+      startAnim();
+    });
+
+    const maybeRebuild = () => {
+      const rect = heroSliceStage.getBoundingClientRect();
+      const k = `${mobileQuery.matches}-${Math.round((rect.width || 0) / 24)}-${Math.round((rect.height || 0) / 24)}`;
+      if (k !== lastSizeKey) rebuild();
+    };
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(maybeRebuild).observe(heroSliceStage);
+    }
+    window.addEventListener("resize", maybeRebuild);
+    document.fonts?.ready?.then(() => rebuild());
+    rebuild();
+  }
+
+  // Pointing at a package highlights the workflow plates that use it.
+  const packageStrip = document.querySelector(".portal-packages");
+  if (packageStrip) {
+    const packageLinks = [...packageStrip.querySelectorAll("a[data-pkg]")];
+    const plates = [...document.querySelectorAll(".portal-atlas [data-pkgs]")];
+    const packageLink = (node) => node?.closest?.(".portal-packages a[data-pkg]") ?? null;
+    const highlightPackage = (link) => {
+      const name = link?.dataset.pkg ?? null;
+      document.querySelectorAll(".portal-atlas").forEach((atlas) => atlas.classList.toggle("is-filtering", name !== null));
+      plates.forEach((plate) => {
+        plate.classList.toggle("is-match", name !== null && plate.dataset.pkgs.split(" ").includes(name));
+      });
+      packageLinks.forEach((candidate) => candidate.classList.toggle("is-active", candidate === link));
+    };
+    const leavePackage = (event) => {
+      const from = packageLink(event.target);
+      if (!from || from.contains(event.relatedTarget)) return;
+      // A pointer leaving the strip falls back to the keyboard-focused package, if any.
+      const focused = event.type === "pointerout" ? packageStrip.querySelector("a[data-pkg]:focus") : null;
+      highlightPackage(packageLink(event.relatedTarget) ?? focused);
+    };
+    packageStrip.addEventListener("pointerover", (event) => {
+      const link = packageLink(event.target);
+      if (link && event.pointerType !== "touch") highlightPackage(link);
+    });
+    packageStrip.addEventListener("focusin", (event) => {
+      const link = packageLink(event.target);
+      if (link) highlightPackage(link);
+    });
+    packageStrip.addEventListener("pointerout", leavePackage);
+    packageStrip.addEventListener("focusout", leavePackage);
+  }
+
+  // Tensor plate: contract μ (A·B → C), or trace the metric g^μ_μ, which then
+  // collapses to D = 4 − 2ε. Every state is pre-rendered; only one is shown.
+  if (document.querySelector("[data-tensor-stage]")) {
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    const tensorTimers = new WeakMap();
+    const tensorScope = (node) => node.closest(".plate-art") ?? node.parentElement ?? document;
+    const setTensor = (stage, state) => {
+      clearTimeout(tensorTimers.get(stage));
+      const hadFocus = stage.contains(document.activeElement);
+      stage.dataset.state = state;
+      let shown = null;
+      stage.querySelectorAll("[data-tensor-frame]").forEach((frame) => {
+        frame.hidden = frame.dataset.tensorFrame !== state;
+        if (!frame.hidden) shown = frame;
+      });
+      if (hadFocus) shown?.querySelector("[data-tensor-mu]")?.focus();
+      tensorScope(stage).querySelectorAll("[data-contract-mode]").forEach((button) => {
+        const on = button.dataset.contractMode === "ab" ? state === "ab" : state === "metric" || state === "dim";
+        button.setAttribute("aria-pressed", String(on));
+      });
+      if (state === "metric") {
+        tensorTimers.set(stage, setTimeout(() => setTensor(stage, "dim"), reducedMotion.matches ? 0 : 850));
+      }
+    };
+    const toggleTensor = (control) => {
+      const mode = control.closest("[data-contract-mode]")?.dataset.contractMode;
+      const stage = mode ? tensorScope(control).querySelector("[data-tensor-stage]") : control.closest("[data-tensor-stage]");
+      if (!stage) return;
+      const now = stage.dataset.state || "open";
+      const next = mode === "ab" ? (now === "ab" ? "open" : "ab")
+        : mode === "metric" ? (now === "metric" || now === "dim" ? "open" : "metric")
+        : {open: "ab", ab: "open", metric: "dim", dim: "metric"}[now] ?? "open";
+      setTensor(stage, next);
+    };
+    document.addEventListener("click", (event) => {
+      const control = event.target.closest?.("[data-contract-mode], [data-tensor-mu]");
+      if (control) toggleTensor(control);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const control = event.target.closest?.("[data-tensor-mu]");
+      if (!control) return;
+      event.preventDefault();
+      toggleTensor(control);
+    });
+    // Tensor nodes become buttons only once this script can contract them.
+    document.querySelectorAll("[data-tensor-mu]").forEach((control) => {
+      control.setAttribute("role", "button");
+      control.setAttribute("tabindex", "0");
+    });
   }
 
   const pythonTokens = /(?<comment>#[^\n]*)|(?<string>[rRuUbBfF]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))|(?<keyword>\b(?:False|None|True|and|as|assert|async|await|break|case|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|match|nonlocal|not|or|pass|raise|return|try|while|with|yield)\b)|(?<number>\b(?:0[xX][\dA-Fa-f](?:_?[\dA-Fa-f])*|\d(?:_?\d)*(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?j?)\b)|(?<call>\b[A-Za-z_]\w*(?=\s*\())|(?<operator>->|:=|==|!=|<=|>=|\/\/|\*\*|<<|>>|[-+*/%@&|^~<>:=])/g;
@@ -1298,6 +2308,16 @@
     }
     if (button.parentElement !== row) row.append(button);
   });
+  const staticCodeBlocks = [...document.querySelectorAll(".docs-article pre:has(> code)")].filter((pre) =>
+    !pre.matches(".api-signature, .api-member-signature, .live-notebook-code-preview") &&
+    !pre.closest(".live-notebook, .reference-default, .documentation-cell-output, .cm-tooltip, .documentation-type-info")
+  );
+  if (staticCodeBlocks.length && siteScript) {
+    import(new URL("code-blocks.js", siteScript.src)).then(({ frameSource }) => {
+      staticCodeBlocks.forEach((pre) => frameSource(pre));
+      scheduleScrollspy();
+    }).catch((error) => console.error("Code frames:", error));
+  }
 
   const writeClipboard = async (value) => {
     if (navigator.clipboard?.writeText) {
@@ -1363,15 +2383,53 @@
     });
   });
 
+  // Outline links whose heading sits inside a reference filter root follow the
+  // filter: a link is hidden while its heading is hidden, and an outline with no
+  // visible links is hidden with it. Clearing the filter restores both.
+  const outlines = [...document.querySelectorAll(".docs-inline-toc, .docs-toc")];
+  const filteredOutlineLinks = outlines.flatMap((outline) =>
+    [...outline.querySelectorAll(".toc-link")].flatMap((link) => {
+      const id = link.hash ? decodeURIComponent(link.hash.slice(1)) : "";
+      const target = id && document.getElementById(id);
+      return target?.closest("[data-reference-filter-root]") ? [{link, target}] : [];
+    })
+  );
+  const syncFilteredOutlines = () => {
+    if (!filteredOutlineLinks.length) return;
+    filteredOutlineLinks.forEach(({link, target}) => {
+      link.hidden = Boolean(target.closest("[hidden]"));
+    });
+    outlines.forEach((outline) => {
+      outline.hidden = !outline.querySelector(".toc-link:not([hidden])");
+    });
+    scheduleScrollspy();
+  };
+
   document.querySelectorAll("[data-reference-filter]").forEach((input) => {
     const root = input.closest("[data-reference-filter-root]");
     const scope = root?.querySelector("[data-reference-filter-scope]") ||
       document.querySelector("[data-reference-filter-scope]");
     if (!scope) return;
-    const entries = [...scope.querySelectorAll("[data-reference-entry]")];
+    const entries = [...scope.querySelectorAll("[data-reference-entry]")]
+      .filter((entry) => !entry.closest("[data-reference-jump-target], [data-reference-jump-group]"));
     const groups = [...scope.querySelectorAll("[data-reference-group]")];
+    // Jump-list links (such as a member overview) mirror their target entry;
+    // they are not entries themselves and do not enter the count.
+    const entryById = new Map(entries.filter((entry) => entry.id).map((entry) => [entry.id, entry]));
+    const jumpLinks = [...(root || document).querySelectorAll("[data-reference-jump-target]")]
+      .flatMap((link) => {
+        const target = entryById.get(link.dataset.referenceJumpTarget);
+        return target ? [{ link, target }] : [];
+      });
+    const jumpGroups = [...(root || document).querySelectorAll("[data-reference-jump-group]")];
     const count = input.parentElement?.querySelector("[data-reference-filter-count]") ||
       document.querySelector("[data-reference-filter-count]");
+    // Plural noun for this filter's entries, such as "symbols" or "commands".
+    const noun = input.dataset.referenceFilterNoun || "entries";
+    const counted = (total) => {
+      if (total !== 1) return `${total} ${noun}`;
+      return `1 ${noun.endsWith("ies") ? `${noun.slice(0, -3)}y` : noun.replace(/s$/, "")}`;
+    };
     const initialQuery = new URLSearchParams(location.search).get("q");
     if (initialQuery && !input.value) input.value = initialQuery;
     const updateReference = () => {
@@ -1386,9 +2444,23 @@
       groups.forEach((group) => {
         group.hidden = !group.querySelector("[data-reference-entry]:not([hidden])");
       });
-      if (count) {
-        count.textContent = `${visible} of ${entries.length} entr${entries.length === 1 ? "y" : "ies"}`;
+      jumpLinks.forEach(({ link, target }) => {
+        link.hidden = target.hidden;
+        if (link.parentElement?.tagName === "LI") link.parentElement.hidden = target.hidden;
+      });
+      jumpGroups.forEach((group) => {
+        group.hidden = !group.querySelector("[data-reference-jump-target]:not([hidden])");
+      });
+      if (jumpGroups.length) {
+        const jumpNav = jumpGroups[0].closest(".reference-jump-nav");
+        if (jumpNav) jumpNav.hidden = jumpGroups.every((group) => group.hidden);
       }
+      if (count) {
+        count.textContent = terms.length
+          ? `${visible} of ${counted(entries.length)}`
+          : counted(entries.length);
+      }
+      syncFilteredOutlines();
     };
     input.addEventListener("input", () => {
       const params = new URLSearchParams(location.search);
@@ -1400,13 +2472,21 @@
     updateReference();
   });
 
-  const revealReferenceFragment = () => {
-    if (!location.hash) return;
-    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-    if (!target) return;
+  // Opens the details and clears any filter hiding a fragment target; false when it redirects away.
+  const revealReferenceFragment = (hash = location.hash) => {
+    const target = document.getElementById(fragmentId(hash));
+    if (!target) return true;
     if (target.matches("a[data-reference-redirect]") && target.href) {
       location.replace(target.href);
-      return;
+      return false;
+    }
+    if (target.closest("[hidden]")) {
+      const filterRoot = target.closest("[data-reference-filter-root]");
+      const filterInput = filterRoot?.querySelector("[data-reference-filter]");
+      if (filterInput && filterInput.value) {
+        filterInput.value = "";
+        filterInput.dispatchEvent(new Event("input"));
+      }
     }
     if (target.matches("details")) target.open = true;
     let parent = target.parentElement?.closest("details");
@@ -1414,8 +2494,9 @@
       parent.open = true;
       parent = parent.parentElement?.closest("details");
     }
+    return true;
   };
-  addEventListener("hashchange", revealReferenceFragment);
+  addEventListener("hashchange", () => revealReferenceFragment());
   revealReferenceFragment();
   if (document.querySelector('.docs-article pre code[data-lang], .live-notebook')) {
     const script = document.querySelector('script[src*="/assets/site.js"]');

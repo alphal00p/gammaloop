@@ -19,9 +19,9 @@
     "title": "Spenso Python API",
     "docs": {
       "format": "python-docstring",
-      "body": "Exports registered by spynso3."
+      "body": "Symbolic and component-based tensor manipulation.\n\nUse Representation and TensorName to construct TensorExpression objects;\nTensor stores component data and TensorNetwork executes tensor calculations.\nTensorLibrary supplies reusable components, and TensorPattern/TensorRule\nprovide interface-aware rewriting. Dirac matrices, color tensors, and their\nsimplifiers are specialized helpers built on these generic tensor operations.\n\nAUTO (also exported as _) leaves a tensor axis unresolved during indexing.\nNc() returns the registered real Symbolica color-count symbol: its built-in numerical\nvalue is 3. Use your own dimension symbol for formal SU(N) calculations\nwhen that default numerical value is not appropriate.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, AUTO\n>>> matrix = TensorName(\"A\")(Representation.euc(3), Representation.euc(3))\n>>> matrix(AUTO, \"j\").rank\n2"
     },
-    "summary": "Ordered Python module exports",
+    "summary": "Symbolic and component-based tensor manipulation.",
     "since": null,
     "keywords": [],
     "source": null,
