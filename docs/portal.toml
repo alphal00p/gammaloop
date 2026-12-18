@@ -114,8 +114,7 @@ featured = true
 id = "mathijs-fraaije"
 name = "Mathijs Fraaije"
 initials = "MF"
-role = "PhD student · ITP, University of Bern"
-url = "https://www.itp.unibe.ch/about_us/people/people/index_eng.html?id=250"
+role = "Former PhD student · ITP, University of Bern"
 github = "https://github.com/GraDje13"
 portrait = "mathijs.webp"
 portrait_source = "https://itpcenter.itp.unibe.ch/ajax/proxy.php/people/Fraaije_Mathijs.jpg"
@@ -123,7 +122,8 @@ inspire_recid = 2099425
 inspire_bai = "M.Fraaije.1"
 orcid = "0000-0003-2968-8112"
 publications = true
-featured = true
+featured = false
+past = true
 
 [[people]]
 id = "lucien-huber"
