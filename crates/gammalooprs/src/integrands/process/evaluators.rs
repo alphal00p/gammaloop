@@ -57,7 +57,8 @@ use std::borrow::Cow;
 #[cfg(test)]
 use std::cell::Cell;
 use std::cmp::Reverse;
-use std::fs;
+use std::fs::File;
+use std::io::Write;
 use std::iter;
 use std::mem;
 use std::ops::Neg;
@@ -2074,6 +2075,23 @@ pub(crate) fn evaluate_evaluator<T: FloatLike + GenericEvaluatorFloat>(
 ) -> Vec<DualOrNot<Complex<F<T>>>> {
     let start = std::time::Instant::now();
     let result = <T as GenericEvaluatorFloat>::get_evaluator(generic_evaluator)(params);
+    evaluation_metadata.evaluator_evaluation_time = evaluation_metadata
+        .evaluator_evaluation_time
+        .saturating_add(start.elapsed());
+    result
+}
+
+/// [`evaluate_evaluator`] for a leaf program of an [`EvaluatorStack`], which a
+/// [`lane_batch::LaneBatchScope`] may record or evaluate together with other
+/// points. Programs whose values feed the arguments or the control flow of
+/// other programs use [`evaluate_evaluator`], which always evaluates them.
+fn evaluate_leaf_evaluator<T: FloatLike + GenericEvaluatorFloat>(
+    generic_evaluator: &mut GenericEvaluator,
+    params: &[Complex<F<T>>],
+    evaluation_metadata: &mut EvaluationMetaData,
+) -> Vec<DualOrNot<Complex<F<T>>>> {
+    let start = std::time::Instant::now();
+    let result = <T as GenericEvaluatorFloat>::get_leaf_evaluator(generic_evaluator)(params);
     evaluation_metadata.evaluator_evaluation_time = evaluation_metadata
         .evaluator_evaluation_time
         .saturating_add(start.elapsed());
@@ -6477,7 +6495,7 @@ impl EvaluatorStack {
         for (orientation_id, e) in orientations.iter() {
             input.set_residue_map_id(self.production_orientation_ids[usize::from(orientation_id)]);
             input.set_orientation_values(e);
-            let output = evaluate_evaluator(
+            let output = evaluate_leaf_evaluator(
                 &mut self.single_parametric,
                 input.as_slice(),
                 evaluation_metadata,
@@ -6504,7 +6522,7 @@ impl EvaluatorStack {
             ));
         };
 
-        let output = evaluate_evaluator(iterative, input.as_slice(), evaluation_metadata);
+        let output = evaluate_leaf_evaluator(iterative, input.as_slice(), evaluation_metadata);
         if *len == 0 {
             return Err(eyre!("Iterative evaluator has no generated orientations"));
         }
@@ -6539,7 +6557,7 @@ impl EvaluatorStack {
         //     }
         // }
 
-        Ok(evaluate_evaluator(
+        Ok(evaluate_leaf_evaluator(
             summed_function_map,
             input.as_slice(),
             evaluation_metadata,
@@ -6557,7 +6575,7 @@ impl EvaluatorStack {
             ));
         };
 
-        Ok(evaluate_evaluator(
+        Ok(evaluate_leaf_evaluator(
             summed,
             input.as_slice(),
             evaluation_metadata,
@@ -6612,7 +6630,7 @@ impl EvaluatorStack {
 
             // The atom already contains the complete orientation sum, so
             // applying orientation selection again would double count it.
-            return Ok(evaluate_evaluator(
+            return Ok(evaluate_leaf_evaluator(
                 &mut self.single_parametric,
                 input.as_slice(),
                 evaluation_metadata,
@@ -6835,40 +6853,14 @@ impl GenericEvaluator {
             .ok_or_else(|| eyre!("Frozen mode {frozen_mode} is not externally compiled"))?;
         let has_x64_assembly = matches!(frozen_mode, FrozenCompilationMode::Assembly(_))
             && InlineASM::default() == InlineASM::X64;
-        let axis_source = has_x64_assembly
-            .then(|| self.axis_program())
-            .flatten()
-            .and_then(|program| {
-                let name = Complex::<f64>::construct_function_name(function_name.as_ref());
-                let source = program
-                    .export_x64(&name)
-                    .inspect_err(|reason| {
-                        crate::debug_tags!(#generation, #compile, #summary;
-                            reason = %reason,
-                            "Evaluator stays in complex arithmetic"
-                        );
-                    })
-                    .ok()?;
-                // The library of a large program also evaluates four points per
-                // call where the processor allows it. The entry point above
-                // stays unchanged.
-                let batch_name = Complex::<f64>::construct_function_name(&format!(
-                    "{}{BATCH_SUFFIX}",
-                    function_name.as_ref()
-                ));
-                Some(match program.export_avx2(&batch_name, MIN_INSTRUCTIONS) {
-                    Ok(batch) => format!("{source}\n{batch}"),
-                    Err(reason) => {
-                        crate::debug_tags!(#generation, #compile, #summary;
-                            reason = %reason,
-                            "Evaluator evaluates one point per call"
-                        );
-                        source
-                    }
-                })
-            });
-        let exported = if let Some(source) = axis_source {
-            fs::write(cpp_path.as_ref(), source)?;
+        let axis_program = has_x64_assembly.then(|| self.axis_program()).flatten();
+        let axis_exported = match axis_program {
+            Some(program) => {
+                Self::write_axis_source(&program, cpp_path.as_ref(), function_name.as_ref())?
+            }
+            None => false,
+        };
+        let exported = if axis_exported {
             ExportedCode::new(cpp_path.as_ref(), function_name.as_ref().to_owned())
         } else {
             self.f64_eager
@@ -6893,11 +6885,56 @@ impl GenericEvaluator {
         Ok(())
     }
 
+    /// Write the native source of `program` to `cpp_path`, with the entry point
+    /// `function_name` and, for a large program, a four-point entry point.
+    /// Returns whether the program has native source. Each entry point is
+    /// written before the next one is generated, so that the source of only one
+    /// of them is held in memory at a time.
+    fn write_axis_source(
+        program: &AxisProgram,
+        cpp_path: &Path,
+        function_name: &str,
+    ) -> Result<bool> {
+        let name = Complex::<f64>::construct_function_name(function_name);
+        let source = match program.export_x64(&name) {
+            Ok(source) => source,
+            Err(reason) => {
+                crate::debug_tags!(#generation, #compile, #summary;
+                    reason = %reason,
+                    "Evaluator stays in complex arithmetic"
+                );
+                return Ok(false);
+            }
+        };
+        let mut file = File::create(cpp_path)?;
+        file.write_all(source.as_bytes())?;
+        drop(source);
+        // The library of a large program also evaluates four points per call
+        // where the processor allows it. The entry point above stays unchanged.
+        let batch_name =
+            Complex::<f64>::construct_function_name(&format!("{function_name}{BATCH_SUFFIX}"));
+        match program.export_avx2(&batch_name, MIN_INSTRUCTIONS) {
+            Ok(batch) => {
+                file.write_all(b"\n")?;
+                file.write_all(batch.as_bytes())?;
+            }
+            Err(reason) => {
+                crate::debug_tags!(#generation, #compile, #summary;
+                    reason = %reason,
+                    "Evaluator evaluates one point per call"
+                );
+            }
+        }
+        file.flush()?;
+        Ok(true)
+    }
+
     /// Bind the four-point entry point of an assembly library, if it has one.
     fn load_batch_kernel(&mut self, backend: ActiveF64Backend) {
+        let output_len = self.compute_out_size();
         match self.f64_compiled.as_ref() {
             Some(compiled) if backend == ActiveF64Backend::Assembly => {
-                match BatchKernel::load(compiled) {
+                match BatchKernel::load(compiled, output_len) {
                     Some(kernel) => self.batch_f64.set(kernel),
                     None => self.batch_f64.invalidate(),
                 }
@@ -6969,7 +7006,7 @@ impl GenericEvaluator {
     /// Evaluate the `f64` program at up to [`LANES`] points, each with the
     /// output layout of [`GenericEvaluatorFloat::get_evaluator`]. An assembly
     /// library evaluates them in one call where it can; every other backend
-    /// evaluates one point after the other.
+    /// evaluates one point after the other. Lane batch scopes do not affect it.
     ///
     /// # Panics
     /// Panics without points, with more than [`LANES`] of them, or if `out`
@@ -6980,7 +7017,7 @@ impl GenericEvaluator {
         out: &mut [&mut [Complex<F<f64>>]],
     ) {
         assert!((1..=LANES).contains(&params.len()) && params.len() == out.len());
-        if matches!(self.active_f64_backend(), ActiveF64Backend::Assembly)
+        if self.has_batch_kernel()
             && let Some(kernel) = self.batch_f64.as_mut()
         {
             // `Complex<F<f64>>` is a transparent wrapper of `Complex<f64>`.
@@ -7000,15 +7037,80 @@ impl GenericEvaluator {
             return;
         }
         for (point, out) in params.iter().zip(out.iter_mut()) {
-            let values = <f64 as GenericEvaluatorFloat>::get_evaluator(self)(point);
-            let values = values
-                .into_iter()
-                .flat_map(|value| match value {
-                    DualOrNot::NonDual(value) => vec![value],
-                    DualOrNot::Dual(dual) => dual.values.to_vec(),
-                })
-                .collect::<Vec<_>>();
-            out.copy_from_slice(&values);
+            self.evaluate_f64(point, out);
+        }
+    }
+
+    /// Whether the active `f64` backend evaluates four points per call.
+    pub(crate) fn has_batch_kernel(&self) -> bool {
+        self.active_f64_backend() == ActiveF64Backend::Assembly && self.batch_f64.as_ref().is_some()
+    }
+
+    /// Evaluate the active `f64` backend at one point. `out` holds
+    /// [`Self::compute_out_size`] values.
+    fn evaluate_f64(&mut self, params: &[Complex<F<f64>>], out: &mut [Complex<F<f64>>]) {
+        match self.active_f64_backend() {
+            ActiveF64Backend::Eager => {
+                self.f64_eager.evaluate(params, out);
+            }
+            ActiveF64Backend::Cpp | ActiveF64Backend::Assembly => {
+                let compiled = self
+                    .loaded_f64_compiled
+                    .as_mut()
+                    .expect("compiled f64 backend should be activated before evaluation");
+                unsafe {
+                    compiled.evaluate(
+                        mem::transmute::<&[Complex<F<f64>>], &[Complex<f64>]>(params),
+                        mem::transmute::<&mut [Complex<F<f64>>], &mut [Complex<f64>]>(out),
+                    );
+                }
+            }
+            ActiveF64Backend::Symjit => {
+                let compiled = self
+                    .symjit_f64
+                    .as_mut()
+                    .expect("symjit f64 backend should be activated before evaluation");
+                compiled.evaluate(params, out);
+            }
+        }
+    }
+
+    /// Serve a call of a leaf program under the current lane batch scope, and
+    /// return whether `out` holds the result. While recording, every leaf
+    /// program returns zeros, and those with a four-point entry point remember
+    /// their arguments; the others cost nothing.
+    fn intercept_leaf_f64(
+        &mut self,
+        params: &[Complex<F<f64>>],
+        out: &mut [Complex<F<f64>>],
+    ) -> bool {
+        let batched = self.has_batch_kernel();
+        match self.batch_f64.as_mut() {
+            Some(kernel) if batched => unsafe {
+                kernel.intercept(
+                    mem::transmute::<&[Complex<F<f64>>], &[Complex<f64>]>(params),
+                    mem::transmute::<&mut [Complex<F<f64>>], &mut [Complex<f64>]>(out),
+                )
+            },
+            _ if lane_batch::is_recording() => {
+                out.fill(Complex::default());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The values of the program from its `f64` outputs at one point.
+    fn f64_outputs(&self, out: Vec<Complex<F<f64>>>) -> Vec<DualOrNot<Complex<F<f64>>>> {
+        if let Some(dual_shape) = &self.dual_shape {
+            let dual_builder = HyperDual::<Complex<F<f64>>>::new(dual_shape.clone());
+            let dual_size = dual_builder.values.len();
+
+            out.chunks(dual_size)
+                .map(|chunk| DualOrNot::Dual(new_from_values(&dual_builder, chunk)))
+                .collect()
+        } else {
+            out.into_iter().map(DualOrNot::NonDual).collect()
         }
     }
 
@@ -7516,6 +7618,16 @@ pub trait GenericEvaluatorFloat<T: FloatLike = Self> {
         generic_evaluator: &mut GenericEvaluator,
     ) -> impl FnMut(&[Complex<F<T>>]) -> Vec<DualOrNot<Complex<F<T>>>>;
 
+    /// [`Self::get_evaluator`] for a leaf program of an [`EvaluatorStack`]. In
+    /// `f64`, a [`lane_batch::LaneBatchScope`] may record such a call, which
+    /// then returns zeros, or serve it together with recorded calls.
+    #[allow(clippy::type_complexity)]
+    fn get_leaf_evaluator(
+        generic_evaluator: &mut GenericEvaluator,
+    ) -> impl FnMut(&[Complex<F<T>>]) -> Vec<DualOrNot<Complex<F<T>>>> {
+        Self::get_evaluator(generic_evaluator)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn get_parameters<'a>(
         param_builder: &'a mut ParamBuilder,
@@ -7570,54 +7682,20 @@ impl GenericEvaluatorFloat for f64 {
     ) -> impl FnMut(&[Complex<F<Self>>]) -> Vec<DualOrNot<Complex<F<Self>>>> {
         |params: &[Complex<F<f64>>]| {
             let mut out = vec![Complex::default(); generic_evaluator.compute_out_size()];
-            let backend = generic_evaluator.active_f64_backend();
-            // A lane batch scope records this call, or serves it together with
-            // recorded calls. Recording returns zeros for every compiled program.
-            let intercepted = match generic_evaluator.batch_f64.as_mut() {
-                Some(kernel) if backend == ActiveF64Backend::Assembly => unsafe {
-                    kernel.intercept(
-                        mem::transmute::<&[Complex<F<f64>>], &[Complex<f64>]>(params),
-                        mem::transmute::<&mut [Complex<F<f64>>], &mut [Complex<f64>]>(&mut out),
-                    )
-                },
-                _ => lane_batch::is_recording(),
-            };
-            match backend {
-                _ if intercepted => {}
-                ActiveF64Backend::Eager => {
-                    generic_evaluator.f64_eager.evaluate(params, &mut out);
-                }
-                ActiveF64Backend::Cpp | ActiveF64Backend::Assembly => {
-                    let compiled = generic_evaluator
-                        .loaded_f64_compiled
-                        .as_mut()
-                        .expect("compiled f64 backend should be activated before evaluation");
-                    unsafe {
-                        compiled.evaluate(
-                            mem::transmute::<&[Complex<F<f64>>], &[Complex<f64>]>(params),
-                            mem::transmute::<&mut [Complex<F<f64>>], &mut [Complex<f64>]>(&mut out),
-                        );
-                    }
-                }
-                ActiveF64Backend::Symjit => {
-                    let compiled = generic_evaluator
-                        .symjit_f64
-                        .as_mut()
-                        .expect("symjit f64 backend should be activated before evaluation");
-                    compiled.evaluate(params, &mut out);
-                }
-            }
+            generic_evaluator.evaluate_f64(params, &mut out);
+            generic_evaluator.f64_outputs(out)
+        }
+    }
 
-            if let Some(dual_shape) = &generic_evaluator.dual_shape {
-                let dual_builder = HyperDual::<Complex<F<f64>>>::new(dual_shape.clone());
-                let dual_size = dual_builder.values.len();
-
-                out.chunks(dual_size)
-                    .map(|chunk| DualOrNot::Dual(new_from_values(&dual_builder, chunk)))
-                    .collect()
-            } else {
-                out.into_iter().map(DualOrNot::NonDual).collect()
+    fn get_leaf_evaluator(
+        generic_evaluator: &mut GenericEvaluator,
+    ) -> impl FnMut(&[Complex<F<Self>>]) -> Vec<DualOrNot<Complex<F<Self>>>> {
+        |params: &[Complex<F<f64>>]| {
+            let mut out = vec![Complex::default(); generic_evaluator.compute_out_size()];
+            if !generic_evaluator.intercept_leaf_f64(params, &mut out) {
+                generic_evaluator.evaluate_f64(params, &mut out);
             }
+            generic_evaluator.f64_outputs(out)
         }
     }
 

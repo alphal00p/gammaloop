@@ -847,7 +847,8 @@ pub struct ParamCache<T: FloatLike> {
 }
 
 impl<T: FloatLike> ParamCache<T> {
-    const CAPACITY: usize = 64;
+    /// Number of most recent keys kept.
+    pub(crate) const CAPACITY: usize = 64;
 
     pub fn get(&self, key: usize) -> Option<&Vec<Complex<F<T>>>> {
         if key >= self.len || self.len - key > Self::CAPACITY {

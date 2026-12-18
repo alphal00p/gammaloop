@@ -726,6 +726,7 @@ impl Amplitude {
             },
             event_processing_runtime: Default::default(),
             active_f64_backend: Default::default(),
+            batch_kernels: Default::default(),
         };
         let compile_times =
             amplitude_integrand.prepare_runtime_backends_after_generation_with_compile_times()?;

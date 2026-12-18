@@ -274,8 +274,7 @@ impl<'a> Generator<'a> {
                 doubles = 2 * LANES,
             )
         };
-        let code = &self.code;
-        Ok(format!(
+        let header = format!(
             r#"#include <cmath>
 #include <complex>
 #include <cstddef>
@@ -309,9 +308,15 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
 	const std::uintptr_t constants_base __attribute__((unused)) = reinterpret_cast<std::uintptr_t>({function_name}_CONSTANTS) + {BIAS};
 	const std::uintptr_t inputs_base __attribute__((unused)) = reinterpret_cast<std::uintptr_t>(inputs) + {BIAS};
 	const std::uintptr_t outputs_base __attribute__((unused)) = reinterpret_cast<std::uintptr_t>(outputs) + {BIAS};
-{code}{scatter}}}
 "#
-        ))
+        );
+        // The body is most of the source, so it grows in place rather than
+        // being copied into a second string.
+        let mut source = mem::take(&mut self.code);
+        source.insert_str(0, &header);
+        source.push_str(&scatter);
+        source.push_str("}\n");
+        Ok(source)
     }
 
     fn operation(&mut self, position: usize, operation: &Operation) {

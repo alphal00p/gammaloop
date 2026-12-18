@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::Path;
 use std::result::Result as StdResult;
@@ -97,6 +97,7 @@ pub use evaluators::{GenericEvaluator, GenericEvaluatorFloat};
 
 pub mod param_builder;
 mod param_value_pairs;
+use param_builder::ParamCache;
 pub use param_builder::{ParamBuilder, ParamValuePairs, ThresholdParams, UpdateAndGetParams};
 
 pub mod threshold_multiplier;
@@ -3597,6 +3598,11 @@ pub trait ProcessIntegrandImpl {
     fn event_processing_runtime_mut(&mut self) -> Option<&mut EventProcessingRuntime> {
         None
     }
+    /// Whether the active `f64` backend evaluates some leaf program of the
+    /// graph terms of this integrand four points per call.
+    fn has_batch_kernel(&self) -> bool {
+        false
+    }
     fn groups_default_sample_events_by_graph_group(&self) -> bool {
         false
     }
@@ -4220,30 +4226,23 @@ fn evaluate_all_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
         .iter()
         .position(Rotation::is_identity)
         .unwrap_or(0);
-    // Evaluate the compiled programs of all rotations and channels four points
-    // per call. Higher precisions evaluate one point at a time.
-    let points = gammaloop_samples
-        .iter()
-        .flat_map(|sample| &sample.groups)
-        .map(|(_, rows)| rows.len())
-        .sum::<usize>();
-    let _lane_batch = (T::sampling_precision() == SamplingPrecision::Double
-        && points > 1
-        && matches!(target, EvaluationTarget::Physical(_)))
-    .then(LaneBatchScope::open)
-    .flatten()
-    .inspect(|scope| {
-        scope.record(|| {
-            record_lane_batch(
-                integrand,
-                target,
-                &gammaloop_samples,
-                &rotations,
-                canonical_sample,
-                representation,
-            );
+    // Evaluate the leaf programs of all rotations and channels four points per
+    // call. Higher precisions evaluate one point at a time.
+    let _lane_batch = lane_batch_applies(integrand, target, &gammaloop_samples)
+        .then(LaneBatchScope::open)
+        .flatten()
+        .inspect(|scope| {
+            scope.record(|| {
+                record_lane_batch(
+                    integrand,
+                    target,
+                    &gammaloop_samples,
+                    &rotations,
+                    canonical_sample,
+                    representation,
+                );
+            });
         });
-    });
     let mut evaluation_results: Vec<GraphEvaluationResult<T>> =
         Vec::with_capacity(gammaloop_samples.len());
     for (gammaloop_sample, rotation) in gammaloop_samples.iter().zip(rotations.iter()) {
@@ -4281,12 +4280,72 @@ fn evaluate_all_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
     Ok((evaluation_results, primary_rotation_index, rotated_results))
 }
 
+/// Whether the evaluation of `samples`, one per rotation, records its leaf
+/// programs to evaluate them four points per call. This requires
+/// - double precision and the physical target, the only ones with four-point
+///   entry points;
+/// - an active backend with a four-point entry point for this integrand;
+/// - a graph met more than once, by several rows or rotations, since the
+///   programs of a graph only find partners at its other points;
+/// - no event selectors: the recording pass runs without event processing, so
+///   it would meet cuts which selectors reject, and selectors change the path
+///   of the canonical geometry of cross sections;
+/// - at most as many rotations as the polarization cache keeps external
+///   configurations, so that recording the last rotations keeps those of the
+///   first ones for the evaluation proper.
+fn lane_batch_applies<T: FloatLike, I: ProcessIntegrandImpl>(
+    integrand: &I,
+    target: EvaluationTarget<'_>,
+    samples: &[GammaLoopSample<T>],
+) -> bool {
+    if T::sampling_precision() != SamplingPrecision::Double
+        || !matches!(target, EvaluationTarget::Physical(_))
+        || samples.len() > ParamCache::<T>::CAPACITY
+        || !integrand.has_batch_kernel()
+        || integrand
+            .event_processing_runtime()
+            .is_some_and(EventProcessingRuntime::has_selectors)
+    {
+        return false;
+    }
+    let mut graphs = HashSet::new();
+    samples
+        .iter()
+        .flat_map(|sample| &sample.groups)
+        .flat_map(|(_, rows)| rows)
+        .any(|row| !graphs.insert(row.graph_id))
+}
+
+/// The event processing of an integrand, set aside while the integrand
+/// evaluates without it. Dropping it returns the event processing, also while
+/// unwinding.
+struct EventProcessingAside<'a, I: ProcessIntegrandImpl> {
+    integrand: &'a mut I,
+    runtime: Option<EventProcessingRuntime>,
+}
+
+impl<'a, I: ProcessIntegrandImpl> EventProcessingAside<'a, I> {
+    fn new(integrand: &'a mut I) -> Self {
+        let runtime = integrand.take_event_processing_runtime();
+        Self { integrand, runtime }
+    }
+}
+
+impl<I: ProcessIntegrandImpl> Drop for EventProcessingAside<'_, I> {
+    fn drop(&mut self) {
+        self.integrand
+            .restore_event_processing_runtime(self.runtime.take());
+    }
+}
+
 /// Recording pass of a [`LaneBatchScope`]: walk every graph term which the
-/// evaluation of `samples` will meet, so that its compiled programs remember
-/// their arguments. Terms are walked in the order of the evaluation, which
-/// fills caches keyed by sample, such as that of polarizations, in the order
-/// they expect. The results are discarded, and neither events nor timings are
-/// kept.
+/// evaluation of `samples` will meet, so that its leaf programs remember their
+/// arguments. Terms are walked in the order of the evaluation, which fills
+/// caches keyed by consecutive sample identifiers, such as that of
+/// polarizations, in the order they expect. Like the evaluation proper, the
+/// pass stops at the first term which fails, so that no identifier is skipped;
+/// the evaluation proper then continues the caches from there. The results are
+/// discarded, and neither events nor timings are kept.
 fn record_lane_batch<T: FloatLike, I: ProcessIntegrandImpl>(
     integrand: &mut I,
     target: EvaluationTarget<'_>,
@@ -4295,7 +4354,8 @@ fn record_lane_batch<T: FloatLike, I: ProcessIntegrandImpl>(
     canonical_sample: Option<&GammaLoopSample<ArbPrec>>,
     representation: RepresentationMode,
 ) {
-    let event_processing_runtime = integrand.take_event_processing_runtime();
+    let aside = EventProcessingAside::new(integrand);
+    let integrand = &mut *aside.integrand;
     let settings = integrand.get_settings().clone();
     let mut evaluation_metadata = EvaluationMetaData::new_empty();
     let terms = samples
@@ -4321,8 +4381,7 @@ fn record_lane_batch<T: FloatLike, I: ProcessIntegrandImpl>(
             evaluation_metadata: &mut evaluation_metadata,
         };
         let canonical_row = canonical_sample.map(|sample| &sample.groups[group_index].1[row_index]);
-        // A term which fails here leaves its programs to evaluate one point per call.
-        let _ = evaluate_graph_term(
+        let recorded = evaluate_graph_term(
             integrand,
             row.graph_id,
             &row.sample,
@@ -4331,8 +4390,11 @@ fn record_lane_batch<T: FloatLike, I: ProcessIntegrandImpl>(
                 .map(|id| (id, row.prepared_lu_hosts.as_slice())),
             canonical_row,
         );
+        if recorded.is_err() {
+            // Calls of the terms left out take recorded partners where any wait.
+            break;
+        }
     }
-    integrand.restore_event_processing_runtime(event_processing_runtime);
 }
 
 struct StabilityEvaluationContext<'a, 'm> {

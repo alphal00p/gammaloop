@@ -19,18 +19,22 @@ use crate::graph::threshold_counterterms::{
 use crate::initialisation::test_initialise;
 use crate::integrands::evaluation::EvaluationResult;
 use crate::integrands::process::cross_section::CrossSectionGraphTerm;
+use crate::integrands::process::evaluators::lane_batch;
 use crate::integrands::process::sampling::maps::SamplingEvaluationError;
 use crate::integrands::process::{ProcessIntegrand, ProcessIntegrandImpl};
 use crate::model::Model;
 use crate::momentum::ThreeMomentum;
 use crate::momentum::sample::LoopMomenta;
-use crate::observables::ThresholdCountertermComponentOccurrence;
+use crate::observables::{
+    QuantitySettings, SelectorSettings, ThresholdCountertermComponentOccurrence,
+};
 use crate::processes::threshold_counterterms::{
     ThresholdCountertermComponentKind, ThresholdCountertermMetadataRegistry,
     ThresholdCountertermSide, ThresholdCountertermVariantId,
 };
 use crate::processes::{CrossSection, CutGroupId, CutId, ProcessDefinition};
-use crate::settings::global::GenerationSettings;
+use crate::settings::global::{CompilationMode, GenerationSettings};
+use crate::settings::runtime::StabilityLevelSetting;
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::subtraction::lu_counterterm::CanonicalPrecision;
 use crate::utils::newton_solver::{
@@ -3529,6 +3533,187 @@ fn guarded_geometry_rejects_a_massless_cancellation_below_its_precision() {
                         .unwrap(),
                     precision
                 );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Raised-order threshold counterterms of a cross section evaluate the same
+/// when their leaf programs take four points per call. Stability rotations meet
+/// every graph twice, so the recording pass runs; its helper programs, such as
+/// the derivatives of threshold solutions, keep their values. Escalation to
+/// quadruple precision and event selectors, which turn batching off, give the
+/// same results as well.
+#[test]
+fn lane_batched_raised_cross_section_matches_one_point_per_call() {
+    std::thread::Builder::new()
+        .name("lane-batched-raised-cross-section".to_string())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            test_initialise().unwrap();
+            let model = Model::from_json(SCALARS_2P_3P_MODEL).unwrap();
+            let graph = Graph::from_dot(TRIPLE_DOTTED_BUBBLE, &model)
+                .unwrap()
+                .remove(0);
+            let mut generation = generation_settings();
+            // As in production, the leaf programs sum the orientations explicitly,
+            // which leaves them without branches and so with four-point entry points.
+            generation.explicit_orientation_sum_only = true;
+            generation.evaluator.summed = false;
+            generation.evaluator.summed_function_map = false;
+            generation.evaluator.iterative_orientation_optimization = false;
+            generation.evaluator.compile = true;
+            generation.compile.compilation_mode = CompilationMode::Assembly;
+            let runtime = runtime_settings();
+            assert_eq!(runtime.stability.rotation_axis.len(), 1);
+            let mut cross_section = preprocess_graph(graph, &model, &generation, &runtime);
+            assert!(
+                cross_section.supergraphs[0]
+                    .derived_data
+                    .cut_group_data
+                    .cut_groups
+                    .iter()
+                    .all(|group| group.related_esurface_group.max_occurence == 2)
+            );
+            let definition =
+                ProcessDefinition::from_cross_section_graphs(&cross_section.supergraphs, &model)
+                    .unwrap();
+            cross_section
+                .build_integrand(
+                    &model,
+                    &definition,
+                    &GlobalSettings {
+                        generation,
+                        ..Default::default()
+                    },
+                    (&runtime).into(),
+                    &generation_pool(),
+                )
+                .unwrap();
+            let directory = TemporaryDirectory::new("lane-batched-raised");
+            cross_section
+                .compile(&directory.0, true, &generation_pool())
+                .unwrap();
+            let batched = cross_section.integrand.as_mut().unwrap();
+            batched.warm_up(&model).unwrap();
+            let ProcessIntegrand::CrossSection(payload) = &*batched else {
+                unreachable!("the synthetic topology is a cross section")
+            };
+            assert_eq!(payload.has_batch_kernel(), lane_batch::is_supported());
+            let mut unbatched = batched.clone();
+            let ProcessIntegrand::CrossSection(payload) = &mut unbatched else {
+                unreachable!("the synthetic topology is a cross section")
+            };
+            payload.batch_kernels.set(false);
+            assert!(!payload.has_batch_kernel());
+
+            let n_dim = cross_section.supergraphs[0].graph.get_loop_number() * 3;
+            let samples = (0..3)
+                .map(|sample_index| {
+                    Sample::Continuous(
+                        F(1.0),
+                        (0..n_dim)
+                            .map(|axis| {
+                                F(0.12 + ((axis * 7 + sample_index * 5) % 17) as f64 * 0.043)
+                            })
+                            .collect(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            // Few double results are this precise, so samples escalate.
+            let escalating = vec![
+                StabilityLevelSetting {
+                    required_precision_for_re: 1.0e-15,
+                    required_precision_for_im: 1.0e-15,
+                    ..StabilityLevelSetting::default_double()
+                },
+                StabilityLevelSetting::default_quad(),
+            ];
+            let selector: SelectorSettings = serde_json::from_value(serde_json::json!({
+                "quantity": "graph", "active": true,
+                "selector": "discrete_range", "min": 0, "max": 0,
+            }))
+            .unwrap();
+            let batched = cross_section.integrand.as_mut().unwrap();
+            for (label, levels, selected) in [
+                ("double", None, false),
+                ("escalated", Some(escalating), false),
+                ("selected", None, true),
+            ] {
+                for integrand in [&mut *batched, &mut unbatched] {
+                    let settings = integrand.get_mut_settings();
+                    if let Some(levels) = &levels {
+                        settings.stability.levels = levels.clone();
+                        // Start every sample in double precision, whatever its loop momenta.
+                        settings.stability.loop_momenta_norm_escalation_factor = -1.0;
+                    }
+                    if selected {
+                        settings
+                            .quantities
+                            .insert("graph".into(), QuantitySettings::GraphId {});
+                        settings.selectors.insert("graph".into(), selector.clone());
+                    }
+                    integrand.warm_up(&model).unwrap();
+                }
+                let evaluate = |integrand: &mut ProcessIntegrand| {
+                    let before = lane_batch::batches_in_tests();
+                    let results = integrand
+                        .evaluate_samples_raw(
+                            EvaluationTarget::Physical(&model),
+                            &samples,
+                            0,
+                            false,
+                            false,
+                            Complex::new(F(0.0), F(0.0)),
+                        )
+                        .unwrap()
+                        .samples;
+                    (results, lane_batch::batches_in_tests() - before)
+                };
+                // Twice, so that the polarization cache of the second draws
+                // continues the one which the recording pass left behind.
+                for _ in 0..2 {
+                    let (expected, alone) = evaluate(&mut unbatched);
+                    let (actual, batches) = evaluate(&mut *batched);
+                    assert_eq!(alone, 0, "{label}");
+                    assert_eq!(
+                        batches > 0,
+                        lane_batch::is_supported() && !selected,
+                        "{label}: {batches} four-point calls"
+                    );
+                    assert_eq!(actual.len(), expected.len(), "{label}");
+                    for (actual, expected) in actual.iter().zip(&expected) {
+                        let (actual, expected) =
+                            (actual.integrand_result, expected.integrand_result);
+                        let scale = expected.re.0.hypot(expected.im.0);
+                        assert!(scale > 0.0, "{label}: the samples meet the integrand");
+                        let difference =
+                            (actual.re.0 - expected.re.0).hypot(actual.im.0 - expected.im.0);
+                        assert!(
+                            difference <= 1e-12 * scale,
+                            "{label}: {actual} instead of {expected}"
+                        );
+                    }
+                    let precisions = |results: &[EvaluationResult]| {
+                        results
+                            .iter()
+                            .map(|result| {
+                                result
+                                    .evaluation_metadata
+                                    .stability_results
+                                    .iter()
+                                    .map(|stability| stability.precision)
+                                    .collect::<Vec<_>>()
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(precisions(&actual), precisions(&expected), "{label}");
+                    if label == "escalated" {
+                        assert!(precisions(&actual).iter().any(|levels| levels.len() == 2));
+                    }
+                }
             }
         })
         .unwrap()

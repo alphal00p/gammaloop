@@ -124,6 +124,9 @@ pub struct CrossSectionIntegrand {
     pub data: CrossSectionIntegrandData,
     pub(crate) event_processing_runtime: RuntimeCache<EventProcessingRuntime>,
     pub(crate) active_f64_backend: RuntimeCache<ActiveF64Backend>,
+    /// Whether some program of the active `f64` backend evaluates four points
+    /// per call.
+    pub(crate) batch_kernels: RuntimeCache<bool>,
 }
 #[derive(Clone, Encode, Decode)]
 #[trait_decode(trait = GammaLoopContext)]
@@ -217,7 +220,7 @@ impl CrossSectionIntegrand {
         }
         let graph_to_group_id = graph_to_group_id_for_group_structure(&graph_group_structure);
 
-        Ok(Self {
+        let mut selected = Self {
             settings: self.settings.clone(),
             data: CrossSectionIntegrandData {
                 three_d_representations: self.data.three_d_representations.clone(),
@@ -242,7 +245,10 @@ impl CrossSectionIntegrand {
             },
             event_processing_runtime: RuntimeCache::default(),
             active_f64_backend: self.active_f64_backend.clone(),
-        })
+            batch_kernels: RuntimeCache::default(),
+        };
+        selected.note_batch_kernels()?;
+        Ok(selected)
     }
 
     pub(crate) fn frozen_compilation(&self) -> &FrozenCompilationMode {
@@ -273,6 +279,22 @@ impl CrossSectionIntegrand {
             Ok(())
         })?;
         Ok(has_all)
+    }
+
+    /// Note whether some program of the active `f64` backend which evaluates a
+    /// graph term in a representation takes four points per call, for
+    /// [`ProcessIntegrandImpl::has_batch_kernel`]. Helper programs never
+    /// batch, so their entry points do not count.
+    fn note_batch_kernels(&mut self) -> Result<()> {
+        let mut batched = false;
+        for graph_term in &mut self.data.graph_terms {
+            graph_term.for_each_generic_evaluator_mut(|representation, evaluator| {
+                batched |= representation.is_some() && evaluator.has_batch_kernel();
+                Ok(())
+            })?;
+        }
+        self.batch_kernels.set(batched);
+        Ok(())
     }
 
     pub(crate) fn prepare_runtime_backends_after_generation_with_compile_times(
@@ -377,6 +399,7 @@ impl CrossSectionIntegrand {
         }) {
             Ok(()) => {
                 self.active_f64_backend.set(backend);
+                self.note_batch_kernels()?;
                 Ok(None)
             }
             Err(err) if allow_symjit_fallback => {
@@ -416,6 +439,7 @@ impl CrossSectionIntegrand {
             data,
             event_processing_runtime: RuntimeCache::default(),
             active_f64_backend: RuntimeCache::default(),
+            batch_kernels: RuntimeCache::default(),
         })
     }
 
@@ -439,6 +463,7 @@ impl CrossSectionIntegrand {
 
         self.active_f64_backend
             .set(ActiveF64Backend::from_frozen_mode(&self.data.compilation));
+        self.note_batch_kernels()?;
         Ok(compile_times)
     }
 
@@ -615,6 +640,11 @@ impl ProcessIntegrandImpl for CrossSectionIntegrand {
 
     fn event_processing_runtime_mut(&mut self) -> Option<&mut EventProcessingRuntime> {
         self.event_processing_runtime.as_mut()
+    }
+
+    fn has_batch_kernel(&self) -> bool {
+        self.active_f64_backend() == ActiveF64Backend::Assembly
+            && self.batch_kernels.as_ref().copied().unwrap_or(false)
     }
 
     // fn get_builder_cache(&self) -> &ParamBuilder<f64> {

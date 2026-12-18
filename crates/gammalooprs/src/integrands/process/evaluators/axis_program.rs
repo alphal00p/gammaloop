@@ -705,6 +705,7 @@ mod tests {
     use symbolica::parse;
 
     use crate::initialisation::test_initialise;
+    use crate::integrands::process::evaluators::lane_batch::LaneBatchScope;
     use crate::integrands::process::evaluators::{
         ActiveF64Backend, GenericEvaluator, GenericEvaluatorFloat, lane_batch,
     };
@@ -848,15 +849,42 @@ mod tests {
             .iter()
             .map(|point| values(&mut evaluator, point))
             .collect();
-        let directory = env::temp_dir().join(format!("gammaloop-{name}-{}", process::id()));
-        fs::create_dir_all(&directory).unwrap();
+        let _scratch = compile_assembly(&mut evaluator, name);
+        for (point, expected) in points.iter().zip(&expected) {
+            assert_agreement(&values(&mut evaluator, point), expected, name);
+        }
+        assert_batch_agreement(&mut evaluator, points, &expected, name);
+    }
+
+    /// A directory for the files of one test, removed when the test ends, also
+    /// when it fails.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let directory = env::temp_dir().join(format!("gammaloop-{name}-{}", process::id()));
+            fs::create_dir_all(&directory).unwrap();
+            Self(directory)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Compile `evaluator` to an assembly library and load it as a stored one.
+    /// The library lives as long as the returned directory.
+    fn compile_assembly(evaluator: &mut GenericEvaluator, name: &str) -> Scratch {
+        let scratch = Scratch::new(name);
         let mode =
             FrozenCompilationMode::Assembly(GammaloopCompileOptions::default().options_snapshot());
         evaluator
             .compile_external(
-                directory.join("program.cpp"),
+                scratch.0.join("program.cpp"),
                 name,
-                directory.join("program.so"),
+                scratch.0.join("program.so"),
                 &mode,
             )
             .unwrap();
@@ -865,11 +893,7 @@ mod tests {
         evaluator
             .activate_external_from_artifact(ActiveF64Backend::Assembly)
             .unwrap();
-        for (point, expected) in points.iter().zip(&expected) {
-            assert_agreement(&values(&mut evaluator, point), expected, name);
-        }
-        assert_batch_agreement(&mut evaluator, points, &expected, name);
-        fs::remove_dir_all(directory).unwrap();
+        scratch
     }
 
     /// Evaluate one to four points per call, each lane at a different point, and
@@ -914,6 +938,60 @@ mod tests {
         let evaluator = evaluator(&EXPRESSIONS);
         assert!(evaluator.axis_program().is_some());
         assert_compiled_agreement(evaluator, "axis_program");
+    }
+
+    /// While recording, only leaf programs of evaluator stacks return zeros;
+    /// every other call keeps its value, whatever the backend, so that the
+    /// programs of kinematics and parameters still steer the recording pass.
+    /// The evaluation proper then serves leaf calls with their true values.
+    #[test]
+    fn recording_only_zeroes_leaf_programs() {
+        fn flat(values: Vec<DualOrNot<Complex<F<f64>>>>) -> Vec<Complex<F<f64>>> {
+            values
+                .into_iter()
+                .flat_map(|value| match value {
+                    DualOrNot::NonDual(value) => vec![value],
+                    DualOrNot::Dual(dual) => dual.values.to_vec(),
+                })
+                .collect()
+        }
+        let points = points();
+        let mut eager = evaluator(&EXPRESSIONS);
+        let expected = points
+            .iter()
+            .map(|point| values(&mut eager, point))
+            .collect_vec();
+        let mut compiled = evaluator(&EXPRESSIONS);
+        let _scratch = compile_assembly(&mut compiled, "axis_program_recording");
+        assert_eq!(compiled.has_batch_kernel(), lane_batch::is_supported());
+        let size = compiled.compute_out_size();
+        let scope = LaneBatchScope::begin().expect("no scope is active");
+        scope.record(|| {
+            for (label, evaluator) in [("eager", &mut eager), ("assembly", &mut compiled)] {
+                for (point, expected) in points.iter().zip(&expected) {
+                    let label = format!("{label} program while recording");
+                    assert_agreement(&values(evaluator, point), expected, &label);
+                    let leaf = flat(f64::get_leaf_evaluator(evaluator)(point));
+                    assert!(leaf.iter().all(|value| *value == Complex::default()));
+                }
+            }
+            let params = points.iter().map(Vec::as_slice).collect_vec();
+            let mut buffers = vec![vec![Complex::default(); size]; points.len()];
+            let mut out = buffers.iter_mut().map(Vec::as_mut_slice).collect_vec();
+            compiled.evaluate_batch(&params, &mut out);
+            for (actual, expected) in buffers.iter().zip(&expected) {
+                assert_agreement(actual, expected, "four points while recording");
+            }
+        });
+        for (label, evaluator) in [("eager", &mut eager), ("assembly", &mut compiled)] {
+            for (point, expected) in points.iter().zip(&expected).rev() {
+                let leaf = flat(f64::get_leaf_evaluator(evaluator)(point));
+                assert_agreement(&leaf, expected, &format!("{label} leaf program"));
+            }
+        }
+        drop(scope);
+        let leaf = flat(f64::get_leaf_evaluator(&mut compiled)(&points[0]));
+        assert_agreement(&leaf, &expected[0], "leaf program without a scope");
     }
 
     /// More live values than registers, on both axes and off them.
@@ -1245,7 +1323,9 @@ mod tests {
     }
 
     /// Both entry points compile without warnings, with library calls, spilled
-    /// values and outputs which no operation computes.
+    /// values and outputs which no operation computes. The generated assembly
+    /// is that of x86-64.
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn generated_code_compiles_without_warnings() {
         let mut outputs = EXPRESSIONS.map(str::to_owned).to_vec();
@@ -1260,16 +1340,7 @@ mod tests {
                 .export_avx2("warnings_batch4_complexf64", 0)
                 .unwrap()
         );
-        /// Removes the directory when the test ends, also when it fails.
-        struct Scratch(PathBuf);
-        impl Drop for Scratch {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-        let directory = env::temp_dir().join(format!("gammaloop-warnings-{}", process::id()));
-        fs::create_dir_all(&directory).unwrap();
-        let scratch = Scratch(directory);
+        let scratch = Scratch::new("warnings");
         let directory = &scratch.0;
         let path = directory.join("program.cpp");
         fs::write(&path, source).unwrap();

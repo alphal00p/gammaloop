@@ -1409,6 +1409,7 @@ impl CrossSection {
             },
             event_processing_runtime: Default::default(),
             active_f64_backend: Default::default(),
+            batch_kernels: Default::default(),
         };
         let compile_times = cross_section_integrand
             .prepare_runtime_backends_after_generation_with_compile_times()?;
