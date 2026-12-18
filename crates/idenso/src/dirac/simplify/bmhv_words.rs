@@ -27,7 +27,9 @@ use super::{
     DiracFactor, DiracWord, endpoint_factor, gamma_factor, has_four_dimensional_spin_endpoints,
     has_four_dimensional_trace_rep, is_minkowski_slot,
 };
-use crate::dirac::{AGS, BmhvSpaces, LorentzSpace, SharedLabelKey, SplitLabels};
+use crate::dirac::{
+    AGS, BmhvSpaces, GammaOutput, GammaScheme, LorentzSpace, SharedLabelKey, SplitLabels,
+};
 use crate::representations::Bispinor;
 use crate::tensor::{AlgebraSettings, ReductionStatus, SymbolicTensor};
 
@@ -197,7 +199,6 @@ pub(crate) enum WordKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum WordOutput {
     Raw,
-    #[allow(dead_code)] // Used by pre-expansion single-trace evaluation.
     Dots,
 }
 
@@ -342,6 +343,8 @@ struct DummyLinkInfo {
 pub(crate) struct WordMemo<'s> {
     settings: &'s AlgebraSettings,
     words: RefCell<HashMap<Atom, Option<Atom>>>,
+    /// Evaluate closed traces only; leave open chains untouched.
+    closed_only: bool,
 }
 
 impl<'s> WordMemo<'s> {
@@ -349,7 +352,13 @@ impl<'s> WordMemo<'s> {
         Self {
             settings,
             words: RefCell::new(HashMap::new()),
+            closed_only: false,
         }
+    }
+
+    pub(crate) fn closed_only(mut self) -> Self {
+        self.closed_only = true;
+        self
     }
 
     #[cfg(test)]
@@ -1156,7 +1165,7 @@ impl BmhvSpaces {
         for (word, kind) in words {
             match kind {
                 WordKind::Trace if !evaluate_traces => continue,
-                WordKind::Chain if word.len() < 2 => continue,
+                WordKind::Chain if word.len() < 2 || memo.closed_only => continue,
                 _ => {}
             }
             let in_word = |position: usize| word.iter().any(|&at| matrices[at].0 == position);
@@ -1497,6 +1506,305 @@ impl BmhvSpaces {
                 .filter(|factor| indexed_power(*factor))
                 .count(),
             factor => usize::from(indexed_power(factor)),
+        }
+    }
+
+    /// Typed per-summand free-slot inference for a single Dirac word or trace
+    /// node.
+    ///
+    /// Declines opaque slots, concrete component markers (`cind`/`find`),
+    /// wrapped representations, explicit slots inside powers, slot
+    /// multiplicity greater than two in any summand, mismatched free typed
+    /// slots across `Add` summands, bare index payloads reused across distinct
+    /// `(representation, dimension)` spaces, and summand-local bound indices
+    /// inside a nested `Add` that are reused outside that `Add`.
+    pub(crate) fn infer_word_free_indices(view: AtomView<'_>) -> Option<Vec<Atom>> {
+        type TypedSlot = (Symbol, Atom, Atom);
+
+        fn collect_monomial_slots(
+            view: AtomView<'_>,
+            matcher: &mut SlotMatcher,
+            counts: &mut HashMap<TypedSlot, usize>,
+            nested_bound: &mut HashSet<TypedSlot>,
+        ) -> Option<()> {
+            match view {
+                AtomView::Add(_) => {
+                    let (sub_free, sub_bound) = infer_typed_free_and_bound(view, matcher)?;
+                    for bound in &sub_bound {
+                        if counts.contains_key(bound) || !nested_bound.insert(bound.clone()) {
+                            return None;
+                        }
+                    }
+                    for typed_slot in sub_free {
+                        if nested_bound.contains(&typed_slot) {
+                            return None;
+                        }
+                        let count = counts.entry(typed_slot).or_insert(0);
+                        *count += 1;
+                        if *count > 2 {
+                            return None;
+                        }
+                    }
+                    Some(())
+                }
+                AtomView::Pow(_) => {
+                    let mut has_explicit = false;
+                    view.visitor(&mut |node| {
+                        if matches!(matcher.classify(node), SlotMatch::Explicit(_)) {
+                            has_explicit = true;
+                            return false;
+                        }
+                        true
+                    });
+                    (!has_explicit).then_some(())
+                }
+                AtomView::Mul(product) => {
+                    for factor in product.iter() {
+                        collect_monomial_slots(factor, matcher, counts, nested_bound)?;
+                    }
+                    for bound in nested_bound.iter() {
+                        if counts.contains_key(bound) {
+                            return None;
+                        }
+                    }
+                    Some(())
+                }
+                AtomView::Fun(function) => {
+                    match matcher.classify(view) {
+                        SlotMatch::Explicit(slot) => {
+                            if function.get_nargs() != 2
+                                || slot.is_concrete_index()
+                                || slot.representation().wrapper().is_some()
+                                || BmhvSpaces::is_open_index(slot.index())
+                            {
+                                return None;
+                            }
+                            let key = (
+                                slot.representation().head(),
+                                slot.dimension().to_owned(),
+                                slot.index().to_owned(),
+                            );
+                            if nested_bound.contains(&key) {
+                                return None;
+                            }
+                            let count = counts.entry(key).or_insert(0);
+                            *count += 1;
+                            if *count > 2 {
+                                return None;
+                            }
+                            return Some(());
+                        }
+                        SlotMatch::Opaque => return Some(()),
+                        SlotMatch::Other => {}
+                    }
+                    for arg in function.iter() {
+                        collect_monomial_slots(arg, matcher, counts, nested_bound)?;
+                    }
+                    Some(())
+                }
+                _ => Some(()),
+            }
+        }
+
+        fn infer_typed_free_and_bound(
+            view: AtomView<'_>,
+            matcher: &mut SlotMatcher,
+        ) -> Option<(Vec<TypedSlot>, HashSet<TypedSlot>)> {
+            match view {
+                AtomView::Add(sum) => {
+                    let mut expected: Option<HashSet<TypedSlot>> = None;
+                    let mut all_bound: HashSet<TypedSlot> = HashSet::new();
+                    for term in sum.iter() {
+                        let mut counts = HashMap::new();
+                        let mut sub_bound = HashSet::new();
+                        collect_monomial_slots(term, matcher, &mut counts, &mut sub_bound)?;
+                        let mut free = HashSet::new();
+                        for (slot, count) in counts {
+                            if count == 1 {
+                                free.insert(slot);
+                            } else {
+                                all_bound.insert(slot);
+                            }
+                        }
+                        all_bound.extend(sub_bound);
+                        if let Some(ref exp) = expected {
+                            if *exp != free {
+                                return None;
+                            }
+                        } else {
+                            expected = Some(free);
+                        }
+                    }
+                    let exp = expected.unwrap_or_default();
+                    if exp.iter().any(|slot| all_bound.contains(slot)) {
+                        return None;
+                    }
+                    Some((exp.into_iter().collect(), all_bound))
+                }
+                other => {
+                    let mut counts = HashMap::new();
+                    let mut all_bound = HashSet::new();
+                    collect_monomial_slots(other, matcher, &mut counts, &mut all_bound)?;
+                    let mut free = Vec::new();
+                    for (slot, count) in counts {
+                        if count == 1 {
+                            if all_bound.contains(&slot) {
+                                return None;
+                            }
+                            free.push(slot);
+                        } else {
+                            all_bound.insert(slot);
+                        }
+                    }
+                    Some((free, all_bound))
+                }
+            }
+        }
+
+        let mut matcher = SlotMatcher::default();
+        let mut payload_space: HashMap<Atom, (Symbol, Atom)> = HashMap::new();
+        let mut invalid = false;
+        view.visitor(&mut |part| {
+            match matcher.classify(part) {
+                SlotMatch::Explicit(slot) => {
+                    let is_plain_slot = matches!(part, AtomView::Fun(f) if f.get_nargs() == 2);
+                    if !is_plain_slot
+                        || slot.is_concrete_index()
+                        || slot.representation().wrapper().is_some()
+                        || Self::is_open_index(slot.index())
+                    {
+                        invalid = true;
+                        return false;
+                    }
+                    let index = slot.index().to_owned();
+                    let space = (slot.representation().head(), slot.dimension().to_owned());
+                    match payload_space.get(&index) {
+                        Some(previous) if previous != &space => {
+                            invalid = true;
+                            return false;
+                        }
+                        None => {
+                            payload_space.insert(index, space);
+                        }
+                        _ => {}
+                    }
+                    return false;
+                }
+                SlotMatch::Opaque => return false,
+                SlotMatch::Other => {}
+            }
+            true
+        });
+        if invalid {
+            return None;
+        }
+        let (free_typed, _) = infer_typed_free_and_bound(view, &mut matcher)?;
+        Some(free_typed.into_iter().map(|(_, _, index)| index).collect())
+    }
+
+    /// Evaluate a single `trace(...)` node in dot notation under this BMHV
+    /// scheme using the bounded process-wide canonicalized word memo.
+    ///
+    /// Returns `None` if `trace` is not a `trace(...)` node, `settings` does
+    /// not enable reduced BMHV trace evaluation for `self`, free-slot inference
+    /// declines the node, reduction is incomplete, or any Dirac object remains.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings};
+    /// use idenso::tensor::AlgebraSettings;
+    /// use idenso::{bis, gamma, gamma5};
+    /// use spenso::network::library::symbolic::ETS;
+    /// use spenso::trace;
+    /// use symbolica::atom::{Atom, AtomCore};
+    /// use symbolica::symbol;
+    ///
+    /// let spaces = BmhvSpaces::new(symbol!("single_tr::d"), symbol!("single_tr::dh"))?;
+    /// let hat = spaces.hat_rep();
+    /// let (mu, nu) = (symbol!("single_tr::mu"), symbol!("single_tr::nu"));
+    /// let word = trace!(bis!(4); [
+    ///     gamma5!(),
+    ///     gamma!(hat.to_symbolic([Atom::var(mu)])),
+    ///     gamma5!(),
+    ///     gamma!(hat.to_symbolic([Atom::var(nu)])),
+    /// ]);
+    /// let settings = AlgebraSettings {
+    ///     gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces))),
+    ///     ..Default::default()
+    /// };
+    /// let value = spaces
+    ///     .evaluate_single_trace(&word, &settings)
+    ///     .expect("trace evaluates cleanly");
+    /// let expected = Atom::num(4)
+    ///     * ETS.metric_literal(
+    ///         hat.to_symbolic([Atom::var(mu)]),
+    ///         hat.to_symbolic([Atom::var(nu)]),
+    ///     );
+    /// assert_eq!(value.expand(), expected);
+    /// # Ok::<(), idenso::dirac::BmhvError>(())
+    /// ```
+    pub fn evaluate_single_trace(&self, trace: &Atom, settings: &AlgebraSettings) -> Option<Atom> {
+        let AtomView::Fun(function) = trace.as_view() else {
+            return None;
+        };
+        if function.get_symbol() != SPENSO_TAG.trace {
+            return None;
+        }
+        if !settings.gamma.is_some_and(|gamma| {
+            gamma.output == GammaOutput::Reduced
+                && gamma.evaluate_traces
+                && gamma.scheme == GammaScheme::Bmhv(*self)
+        }) {
+            return None;
+        }
+        let free = Self::infer_word_free_indices(trace.as_view())?;
+        let dummies = ParseState::<AbstractIndex>::default();
+        dummies.reserve_indices(trace.as_view());
+        let labels = SplitLabels::private(&dummies);
+        self.evaluate_word_global(
+            trace,
+            &free,
+            &labels,
+            settings,
+            WordKind::Trace,
+            WordOutput::Dots,
+        )
+    }
+
+    /// Evaluate a `trace(...)` function node directly inside
+    /// [`Self::evaluate_closed_traces`], memoised in `memo` with fresh internal
+    /// dummies allocated from `labels`.
+    pub(crate) fn evaluate_trace_node(
+        &self,
+        node: AtomView<'_>,
+        labels: &SplitLabels<'_>,
+        memo: &WordMemo<'_>,
+    ) -> Option<Atom> {
+        let AtomView::Fun(function) = node else {
+            return None;
+        };
+        if function.get_symbol() != SPENSO_TAG.trace {
+            return None;
+        }
+        let free = Self::infer_word_free_indices(node)?;
+        let key = node.to_owned();
+        let known = memo.words.borrow().get(&key).cloned();
+        match known {
+            Some(Some(cached)) => self.fresh_internal_indices(&cached, &free, &[], labels),
+            Some(None) => None,
+            None => {
+                let evaluated = self.evaluate_word_global(
+                    &key,
+                    &free,
+                    labels,
+                    memo.settings,
+                    WordKind::Trace,
+                    WordOutput::Raw,
+                );
+                memo.words.borrow_mut().insert(key, evaluated.clone());
+                evaluated
+            }
         }
     }
 
