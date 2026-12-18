@@ -1330,7 +1330,14 @@ anchor = "pub trait IndexTooling {"
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
 # Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer and documented the removal of Graphica/Symbolica canonize_tensors delegation; IndexTooling API is unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration: IndexTooling::spenso_print returns a String instead of an AtomPrinter; syntax, rewrites and ownership are unchanged.
-digest = "35c7b152bf062d5762144a3bbfd82400df650bd2"
+# Reviewed 2026-11-30: BMHV embedding and Larin axial-current and pseudoscalar
+# heads register after the existing Dirac symbols and use the established slots.
+# Reviewed 2026-12-16: the BMHV embedding heads are retired in favour of Spenso's
+# slice projection Π; the Larin heads still register after the Dirac symbols.
+# Reviewed 2026-12-18: raw canonicalization preserves non-cyclic ordered traces
+# (`spenso::ordered`) via `ordered_trace::canonize_atom`; other IndexTooling
+# operations and syntax ownership are unchanged.
+digest = "a6bb57f5dc9c2c73a24d39bbdb2bbec83c4dd272"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1370,7 +1377,9 @@ anchor = "pub trait TensorStructure {"
 # existing logical-interface contract. Symbolic unresolved slots and finite component
 # execution remain distinct.
 # Reviewed 2026-10-18: The Spenso note documents IndexedStructure, strict partial-interface conversion and exact layout-preserving metadata transport; the partial positional interface and canonical-storage trait remain distinct.
-digest = "a8ab883ffeb40e79c09db5edc3e5c6f8b4b21f99"
+# Reviewed 2026-12-16: symbolic components on concrete-offset slices are labelled
+# by root coordinates (component_label); the note describes slices and Π.
+digest = "5363d92a8f744b2c0b761d4e3d8e0383319f0f7b"
 
 [[section.note.scope]]
 path = "crates/spenso/src/tensors/data.rs"
@@ -1391,7 +1400,9 @@ symbol = "spenso::contraction::Contract blanket implementation"
 anchor = "impl<T, U, O> Contract<T> for U"
 # No architecture impact: the 2026-08-21 APIDOC-105 review documented the
 # implemented structural matching, result-storage, and error boundaries.
-digest = "1a6c276ef07e2ee5b1270f4b0302ba6540295894"
+# Reviewed 2026-12-16: contraction checks matched slots for zero-length spaces and
+# unresolved slice signatures (NoComponents), as the note describes.
+digest = "6cd7423bc0a8f48ae288c53ef25353a022b9c137"
 
 [[section.note.scope]]
 path = "crates/spenso/src/network/mod.rs"
@@ -1416,7 +1427,9 @@ anchor = "pub struct Network<S, LibKey, FunKey, Aind = AbstractIndex> {"
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265) and gated
 # symbolica-only rayon import; network execution and tensor-storage ownership are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum; network execution is unchanged.
-digest = "4344fb2207fdbc8afda06c866c8f4dfd22bf4897"
+# Reviewed 2026-12-16: network traces of library and stored leaves use the checked
+# internal contraction described in the note.
+digest = "7c23500a0fec7f7db70784ffc2ae49b4e8ec5f79"
 
 [[section.note.scope]]
 path = "crates/spenso/src/network/parsing/mod.rs"
@@ -1507,7 +1520,14 @@ anchor = "pub trait IndexTooling {"
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
 # Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer; IndexTooling public API and ownership are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration: IndexTooling::spenso_print returns a String instead of an AtomPrinter; syntax, rewrites and ownership are unchanged.
-digest = "35c7b152bf062d5762144a3bbfd82400df650bd2"
+# Reviewed 2026-11-30: register the Larin matrix heads for the axial current and
+# pseudoscalar after the existing Dirac symbols.
+# Reviewed 2026-12-16: the BMHV embedding heads are retired; BMHV embeds through
+# Spenso's slice projection Π, as the Idenso note describes.
+# Reviewed 2026-12-18: raw canonicalization preserves non-cyclic ordered traces
+# (`spenso::ordered`) via `ordered_trace::canonize_atom`; other IndexTooling
+# operations and ownership are unchanged.
+digest = "a6bb57f5dc9c2c73a24d39bbdb2bbec83c4dd272"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1632,7 +1652,15 @@ end_anchor = "    /// Scope explicit indices"
 # ReductionCache and populated via zero-allocation base-count walks or
 # rank-preserving external-only seeding, folding has_unprotected_indices into
 # claim_private_indices; inference and scoping semantics are unchanged.
-digest = "8c6a6f8c4c56a437986e4bd15e4666438f77210e"
+# Reviewed 2026-12-16: dimension mapping reads slice dimensions and results natively, and
+# the projection Π is a pairing head whose ports are subspaces of one space; documented
+# in the Idenso note.
+# Reviewed 2026-12-18: `spenso::ordered` is recognized via `shadowing::is_factor_container`
+# alongside `spenso::cyclic`; dimension mapping semantics are unchanged.
+# Reviewed 2026-12-18: dimension-remapping rebuilds preserve `larin_pseudoscalar`'s leading
+# scalar dimension prefix and re-validate both Larin markers when four-dimensional bispinors
+# change; dimension mapping semantics are unchanged.
+digest = "5c5a612f89dae10d9b84dc3ffd9c4930938e3ef0"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/contract.rs"
@@ -1670,7 +1698,9 @@ anchor = "pub struct ContractSettings<'a> {"
 # tensor-present rejection. Contractor production code is unchanged; the Idenso
 # note documents the scalar admission policy and strict declared boundary.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; contraction is unchanged.
-digest = "67683c81f18488f4237a8cfb0a9e699b688a5801"
+# Reviewed 2026-12-16: the projection Π is a pairing head like the metric, including
+# terminal pairs of external ports, as the Idenso note describes.
+digest = "6d8619f920e8e6bf6a1b1ce1a87ef5388023bae3"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification.rs"
@@ -1708,7 +1738,17 @@ anchor = "pub struct AlgebraSettings {"
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 moved frontier
 # and domain observations into tensor work state); planner policies and scheduling are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::mul_many to Atom::product; simplification is unchanged.
-digest = "189a19a836b3ebb5ac08eb8c2cb8dc918dd83c62"
+# Reviewed 2026-11-30: the shared planner schedules BMHV rewrites ahead of
+# generic Dirac reduction and counts them against the requested pass budget.
+# At the budget boundary, a no-op BMHV step can certify completion.
+# A complete epsilon round that rewrites no row preserves the planner input.
+# Larin reduction of a closed, bracketed power base uses the same planner and
+# spends at most one change from a bounded outer pass.
+# Reviewed 2026-12-16: AlgebraSettings carries EpsilonConvention and threads it
+# into Dirac, BMHV, and epsilon passes under one shared ReductionPolicy.
+# Reviewed 2026-12-16: a metric or projection Π is a prerequisite, not an identity
+# seed, as the Idenso note describes.
+digest = "370796674d8acf886f943108a254f070a21c181a"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1728,7 +1768,13 @@ anchor = "pub(crate) struct DomainObservations {"
 # Post-stack source reconciliation. The current note describes the observed colour domains and contraction paths.
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 regional
 # interface observation tracking); observation sharing and validation boundaries are unchanged.
-digest = "4621ae1d7dc0aecdbaa3235ec6e8208451125314"
+# Reviewed 2026-11-30: observations include both Larin insertion heads among
+# the candidates for Dirac reduction.
+# Reviewed 2026-12-16: kernel observation counts Π as a pairing head and treats
+# slots of non-plain dimensions as opaque, as the Idenso note describes.
+# Reviewed 2026-12-18: observation recognizes trace/chain factor containers via
+# `shadowing::is_factor_container`; observation sharing and validation are unchanged.
+digest = "1ac2e07cc5fed329b9fee35ae3ee0e415b4accac"
 
 
 [[section.note.scope]]
@@ -1743,7 +1789,26 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # Reviewed 2026-10-17: shared named fixes preserve formal dimensions in temporal
 # sandwiches and uniformly reversed adjacent pairs; mixed-orientation guards remain.
 # Reviewed 2026-10-23: Dirac now imports the tensor-level collector; trace identities and their scoped behavior are unchanged.
-digest = "95ebfc105ffb0f9e506105642a6e1629b0e28ae8"
+# Reviewed 2026-11-30: simplify_trace_node normalizes uniformly transposed traces
+# before both opt-in GammaScheme::Bmhv dispatch (leaving declined full-gamma words
+# opaque) and the temporal-slash check; documented in idenso-architecture.typ.
+# Larin dispatch lowers chiral insertions in the oriented word before the
+# ordinary trace kernel evaluates the resulting gamma products. KKS preserves
+# cyclic words whose nonzero odd readings need an explicit reading point.
+# Reviewed 2026-12-16: simplify_trace_node threads EpsilonConvention into Larin
+# lowering and trace_kernel::evaluate.
+# Reviewed 2026-12-16: four-dimensional trace rules accept one physical four-space, mink(4)
+# or a slice starting at the time coordinate such as mink(slice(d, 0, 4)), and the temporal
+# basis vector shares it; documented in the Idenso note.
+# Reviewed 2026-12-18: simplify_trace_node dispatches non-cyclic ordered traces
+# (`spenso::ordered`) under GammaScheme::Kks directly to KksTrace at reading point 0;
+# documented in idenso-architecture.typ.
+# Reviewed 2026-12-18: simplify_trace_node threads DiracWord through intermediate trace
+# helpers so non-cyclic ordered traces preserve their reading cut, handles 4D Gamma0 in
+# single-gamma5 traces, zeroes short single-gamma5 D-dim NDR words, wraps cyclic
+# chiral pairs before projector expansion, normalizes uniformly transposed Larin traces,
+# and preserves residual ordered wrappers; architectural contracts are unchanged.
+digest = "8ab7cfb6e9d3b4f0626a528c2af2b8fc0b5371e0"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"
@@ -1789,7 +1854,9 @@ anchor = "    fn simplify_product("
 # as CollectedOutput basis variables so coefficient collection agrees with expanded-invariant
 # emission and avoids alternating with color_sum_factor; color identities and policies unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; color simplification is unchanged.
-digest = "2ea117e5e8566ca604e1cae102fe958d6f69cea0"
+# Reviewed 2026-12-18: color trace container allowlists delegate to
+# `shadowing::is_factor_container`; color identities and policies are unchanged.
+digest = "318ba1213c9b8a6ebf2d48bd3487bdfe36c84eec"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection/collected.rs"

@@ -135,6 +135,13 @@ NOTEBOOKS = (
         "guides/showcase/",
         "symbolica",
     ),
+    Notebook(
+        "../../../examples/notebooks/idenso_gamma5_slices.py",
+        "idenso_gamma5_slices",
+        "idenso",
+        "guides/gamma5-slices/",
+        "symbolica",
+    ),
     *(
         Notebook(
             f"../../../examples/notebooks/{name}.py",

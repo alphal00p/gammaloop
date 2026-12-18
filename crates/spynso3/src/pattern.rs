@@ -1167,6 +1167,52 @@ impl TensorPattern {
         Self::from_atom(py, fixed_tensor(ETS.flat, Vec::new(), vec![i, j]))
     }
 
+    /// Match the projection between two subspaces of one space.
+    ///
+    /// Parameters
+    /// ----------
+    /// rep_pattern : Representation or Expression
+    ///     Exact space or a representation-only PortPattern of the first port.
+    /// i : scalar expression
+    ///     Index value, wildcard, or contextual chain endpoint of the first port.
+    /// target_pattern : Representation or Expression
+    ///     Exact space or a representation-only PortPattern of the second port,
+    ///     for example a ``Representation.slice`` of the first space.
+    /// j : scalar expression
+    ///     Index value, wildcard, or contextual chain endpoint of the second port.
+    ///
+    /// Returns
+    /// -------
+    /// TensorPattern
+    ///     Registered ``spenso::Π`` syntax with representation-aware port patterns.
+    ///     Wildcards are retained rather than checked as a concrete tensor.
+    ///
+    /// Notes
+    /// -----
+    /// ``spenso::Π`` is symmetric, so a pattern also matches its ports in the
+    /// other order. Fully literal ports of equal or disjoint spaces normalize to
+    /// the metric or zero, as ``TensorExpression.proj`` does.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorPattern, Representation
+    /// >>> d, i_, j_ = S("proj_pattern_docs::d", "i_", "j_")
+    /// >>> full = Representation.mink(d)
+    /// >>> pattern = TensorPattern.proj(full, i_, full.slice(0, 4), j_)
+    #[staticmethod]
+    fn proj(
+        py: Python<'_>,
+        rep_pattern: RepresentationPattern,
+        i: ConvertibleToExpression,
+        target_pattern: RepresentationPattern,
+        j: ConvertibleToExpression,
+    ) -> PyResult<Py<Self>> {
+        let i = index_representation(rep_pattern.0, i.to_expression().expr)?;
+        let j = index_representation(target_pattern.0, j.to_expression().expr)?;
+        Self::from_atom(py, fixed_tensor(ETS.proj, Vec::new(), vec![i, j]))
+    }
+
     /// Match the Dirac gamma matrices for Clifford algebra.
     ///
     /// Parameters
@@ -1854,6 +1900,28 @@ for namespace in ('python', 'pattern_index_namespace'):
                 ),
                 67
             );
+            let space = Py::new(
+                py,
+                SpensoRepresentation {
+                    representation: Minkowski {}
+                        .new_rep(Dimension::Concrete(4))
+                        .slice(1, 3)
+                        .unwrap()
+                        .cast(),
+                },
+            )?;
+            assert_builtin!(
+                "proj",
+                (&representation, &space),
+                ("pattern_proj_i", "pattern_proj_j"),
+                (
+                    &representation,
+                    wildcard("pattern_proj_i_"),
+                    &space,
+                    wildcard("pattern_proj_j_")
+                ),
+                103
+            );
             assert_builtin!(
                 "dirac_gamma",
                 (7,),
@@ -2004,6 +2072,7 @@ for namespace in ('python', 'pattern_index_namespace'):
         for (method, expected) in [
             ("g", &["rep", "other"][..]),
             ("flat", &["rep"]),
+            ("proj", &["rep", "other"]),
             ("dirac_gamma", &["minkowski_dimension"]),
             ("gamma5", &["spinor_dimension"]),
             ("projm", &["spinor_dimension"]),
@@ -2018,6 +2087,7 @@ for namespace in ('python', 'pattern_index_namespace'):
         for (method, expected) in [
             ("g", &["rep_pattern", "i", "j"][..]),
             ("flat", &["rep_pattern", "i", "j"]),
+            ("proj", &["rep_pattern", "i", "target_pattern", "j"]),
             ("dirac_gamma", &["minkowski_dimension", "i", "j", "mu"]),
             ("gamma5", &["spinor_dimension", "i", "j"]),
             ("projm", &["spinor_dimension", "i", "j"]),
@@ -2078,6 +2148,7 @@ for namespace in ('python', 'pattern_index_namespace'):
                         "vector",
                         "g",
                         "flat",
+                        "proj",
                         "dirac_gamma",
                         "gamma5",
                         "projm",

@@ -2,6 +2,7 @@
 
 mod components;
 use super::SchoonschipWithSettings;
+use super::projection::{self, ProjectionProduct};
 pub(crate) use components::{FactorizedContraction, ReductionStatus};
 
 use crate::tensor::composition;
@@ -181,6 +182,7 @@ impl GeneratedFacts {
 #[derive(Clone)]
 pub(crate) struct SlotContraction {
     metric: Symbol,
+    proj: Symbol,
     metrics: bool,
     expand: bool,
     expand_scalars: bool,
@@ -196,13 +198,14 @@ pub(crate) struct SlotContraction {
     generated: RefCell<GeneratedFacts>,
     indices: OnceCell<ParseState<AbstractIndex>>,
     tags: &'static SpensoTags,
-    projectors: [Symbol; 2],
+    projectors: [Symbol; 3],
 }
 
 impl SlotContraction {
     pub(crate) fn new() -> Self {
         Self {
             metric: ETS.metric,
+            proj: ETS.proj,
             metrics: true,
             expand: true,
             expand_scalars: false,
@@ -216,7 +219,7 @@ impl SlotContraction {
             source_interfaces: OnceCell::new(),
             indices: Default::default(),
             tags: &SPENSO_TAG,
-            projectors: [*shadowing::CYCLIC, *shadowing::SYM],
+            projectors: [*shadowing::CYCLIC, *shadowing::ORDERED, *shadowing::SYM],
         }
     }
 
@@ -738,6 +741,11 @@ impl SlotContraction {
                 }
             }
         }
+        if self.metrics
+            && let Some(contraction) = self.find_projection(factors.clone(), slots, selection)
+        {
+            return Some(contraction);
+        }
         if rank_one {
             for (position, factor) in factors.clone().enumerate() {
                 let AtomView::Fun(function) = factor else {
@@ -811,7 +819,9 @@ impl SlotContraction {
         match expression {
             AtomView::Fun(function)
                 if function.get_symbol() == self.metric
-                    || (rank_one && function.get_symbol().has_tag(&self.tags.rank1)) =>
+                    || function.get_symbol() == self.proj
+                    || ((rank_one || self.is_projection(partner))
+                        && function.get_symbol().has_tag(&self.tags.rank1)) =>
             {
                 self.find_contraction(
                     [expression, partner].into_iter(),
@@ -853,6 +863,168 @@ impl SlotContraction {
                 None
             }
             _ => None,
+        }
+    }
+
+    fn is_projection(&self, value: AtomView<'_>) -> bool {
+        matches!(value, AtomView::Fun(function)
+            if function.get_symbol() == self.proj && function.get_nargs() == 2)
+    }
+
+    /// Find a projection whose summed index disappears against another
+    /// projection or a vector. Unlike a metric, a projection never renames a
+    /// slot of a general tensor, whose components may extend past its target.
+    fn find_projection<'a>(
+        &self,
+        factors: impl Iterator<Item = AtomView<'a>> + Clone,
+        slots: &mut SlotMatcher,
+        selection: Option<&[ContractionRole]>,
+    ) -> Option<ContractionCandidate> {
+        for (position, factor) in factors.clone().enumerate() {
+            if !self.is_projection(factor)
+                || selection.is_some_and(|selection| !selection[position].source)
+            {
+                continue;
+            }
+            for (partner, tensor) in factors.clone().enumerate() {
+                if partner == position || selection.is_some_and(|roles| !roles[partner].partner) {
+                    continue;
+                }
+                let (AtomView::Fun(projection), AtomView::Fun(tensor)) = (factor, tensor) else {
+                    continue;
+                };
+                if let Some(result) = self.contract_projection(projection, tensor, slots) {
+                    return Some((position, partner, result));
+                }
+            }
+        }
+        None
+    }
+
+    /// Sum the index that a projection shares with another projection or with a
+    /// vector, if the result has no summed index. `Π(a, m) v(m)` restricts the
+    /// vector onto a smaller space `a`; its inclusion into a larger one stays.
+    fn contract_projection(
+        &self,
+        projection: FunView<'_>,
+        partner: FunView<'_>,
+        slots: &mut SlotMatcher,
+    ) -> Option<Atom> {
+        for middle in 0..2 {
+            let SlotMatch::Explicit(slot) = slots.classify(projection.get(middle)) else {
+                continue;
+            };
+            if slot.is_concrete_index() {
+                continue;
+            }
+            let source = Endpoint::parse(projection.get(middle), slots)?;
+            if !self.permits(source.representation) {
+                continue;
+            }
+            let outer = projection.get(1 - middle);
+            if let Some((position, endpoint)) = self.rank_one_endpoint(partner, slots) {
+                if !source.matches(&endpoint) {
+                    continue;
+                }
+                let compact = source.representation.base().to_symbolic([source.dimension]);
+                let vector = self.replace_argument(partner, position, compact);
+                let result = ETS.proj_literal(outer, &vector);
+                if !self.is_projection(result.as_view()) {
+                    self.retain_pairing_ports(result.as_view(), slots);
+                    return Some(result);
+                }
+                continue;
+            }
+            if !self.is_projection(partner.as_view()) {
+                return None;
+            }
+            for other in 0..2 {
+                if !Endpoint::parse(partner.get(other), slots)
+                    .is_some_and(|endpoint| source.matches(&endpoint))
+                {
+                    continue;
+                }
+                let other_outer = partner.get(1 - other);
+                let (_, first) = slots.port_representation(outer)?;
+                let (_, second) = slots.port_representation(other_outer)?;
+                match ProjectionProduct::new(first, source.dimension, second) {
+                    Some(ProjectionProduct::Zero) => return Some(Atom::Zero),
+                    Some(ProjectionProduct::Outer) => {
+                        let result = ETS.proj_literal(outer, other_outer);
+                        self.retain_pairing_ports(result.as_view(), slots);
+                        return Some(result);
+                    }
+                    None => {}
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether [`Self::contract_projection`] can sum an index shared by these
+    /// factors, judged from their spaces without building the result.
+    fn projection_composes(&self, projection: FunView<'_>, partner: FunView<'_>) -> bool {
+        let mut slots = SlotMatcher::default();
+        let vector = self.rank_one_endpoint(partner, &mut slots);
+        if vector.is_none() && !self.is_projection(partner.as_view()) {
+            return false;
+        }
+        (0..2).any(|middle| {
+            let outer = projection.get(1 - middle);
+            let Some((source, (_, first))) = Endpoint::parse(projection.get(middle), &mut slots)
+                .zip(slots.port_representation(outer))
+            else {
+                return false;
+            };
+            if !self.permits(source.representation) {
+                return false;
+            }
+            if let Some((_, endpoint)) = &vector {
+                return source.matches(endpoint)
+                    && projection::is_subspace(first, source.dimension);
+            }
+            (0..2).any(|other| {
+                Endpoint::parse(partner.get(other), &mut slots)
+                    .is_some_and(|endpoint| source.matches(&endpoint))
+                    && slots
+                        .port_representation(partner.get(1 - other))
+                        .is_some_and(|(_, second)| {
+                            ProjectionProduct::new(first, source.dimension, second).is_some()
+                        })
+            })
+        })
+    }
+
+    /// Record the ports of a metric, projection or vector that a projection
+    /// normalized to: its explicit slots, and those of its compact vectors.
+    fn retain_pairing_ports(&self, value: AtomView<'_>, slots: &mut SlotMatcher) {
+        let AtomView::Fun(function) = value else {
+            return;
+        };
+        let head = function.get_symbol();
+        let mut generated = self.generated.borrow_mut();
+        let mut retain = |leaf: AtomView<'_>, ports: Vec<Atom>| {
+            generated
+                .retain_leaf_ports(leaf, ports)
+                .expect("a normalized projection retains its constructor ports");
+        };
+        if head.has_tag(&self.tags.rank1) {
+            if let Some(port) = slots.vector_argument(function) {
+                retain(value, vec![port.to_owned()]);
+            }
+        } else if head == self.metric || head == self.proj {
+            let mut ports = Vec::new();
+            for argument in function.iter() {
+                if matches!(slots.classify(argument), SlotMatch::Explicit(_)) {
+                    ports.push(argument.to_owned());
+                } else if let AtomView::Fun(vector) = argument
+                    && vector.get_symbol().has_tag(&self.tags.rank1)
+                    && let Some(port) = slots.vector_argument(vector)
+                {
+                    retain(argument, vec![port.to_owned()]);
+                }
+            }
+            retain(value, ports);
         }
     }
 
@@ -1204,6 +1376,10 @@ impl SlotContraction {
                         let _ = generated.retain_leaf_ports(target.as_view(), ports);
                     }
                 }
+            }
+            drop(generated);
+            if function.get_symbol() == self.proj && !self.is_projection(result.as_view()) {
+                self.retain_pairing_ports(result.as_view(), &mut SlotMatcher::default());
             }
         }
         result

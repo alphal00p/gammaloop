@@ -2,9 +2,11 @@ use std::sync::LazyLock;
 
 use spenso::{
     s,
+    structure::dimension::Dimension,
     structure::representation::{Minkowski, RepName, Representation},
     symbol_set,
 };
+use symbolica::atom::Atom;
 
 use crate::representations::{Bispinor, ColorAdjoint, ColorFundamental};
 
@@ -242,4 +244,34 @@ fn factored_snapshot_equality_keeps_opaque_leaves_and_degree_bounds() {
     assert!(std::panic::catch_unwind(|| assert_factored_snapshot_eq("d^2", "d")).is_err());
     assert!(std::panic::catch_unwind(|| assert_factored_snapshot_eq("f(a)", "f(b)")).is_err());
     assert!(std::panic::catch_unwind(|| assert_factored_snapshot_eq("d^(-1)", "d^(-1)")).is_err());
+}
+
+/// A Minkowski space of symbolic dimension with its physical slice
+/// `slice(d,0,4)`, whose metric has one positive sign, and the purely spacelike
+/// slices `slice(d,4,dh)` and `slice(d,4,4)`.
+pub(crate) struct SlicedReps {
+    pub full: Representation<Minkowski>,
+    pub physical: Representation<Minkowski>,
+    pub extra: Representation<Minkowski>,
+    pub extra4: Representation<Minkowski>,
+    /// The length of `extra`.
+    pub dh: Atom,
+}
+
+impl SlicedReps {
+    pub(crate) fn new() -> Self {
+        let full = test_initialize().mink_d;
+        let dh = s!(sliced_reps_dh);
+        let slice = |offset: usize, len: Dimension| {
+            full.slice(offset, len)
+                .expect("the fixture slices are in bounds")
+        };
+        Self {
+            full,
+            physical: slice(0, 4.into()),
+            extra: slice(4, dh.into()),
+            extra4: slice(4, 4.into()),
+            dh: Atom::var(dh),
+        }
+    }
 }

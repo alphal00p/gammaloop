@@ -465,9 +465,11 @@ impl<const N: usize> TensorCollectFilter<N> {
             );
         }
         if symbol == SPENSO_TAG.trace {
-            return fun.iter().skip(1).any(
-                |arg| matches!(arg, AtomView::Fun(arg) if Self::function_contains_rep(arg, reps)),
-            );
+            let args = fun.iter().collect::<Vec<_>>();
+            return args.len() > 1
+                && super::trace_factor_views(&args[1..]).into_iter().any(|arg| {
+                    matches!(arg, AtomView::Fun(arg) if Self::function_contains_rep(arg, reps))
+                });
         }
 
         // A registered tensor can carry an explicitly scalar metadata field.

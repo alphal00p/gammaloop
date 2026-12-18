@@ -16,7 +16,7 @@ use crate::{
     },
     structure::{
         HasStructure, MergeInfo, SlotIndex, StructureContract, StructureError, TensorStructure,
-        dimension::DimensionError,
+        dimension::{Dimension, DimensionError},
     },
     tensors::data::DataTensor,
 };
@@ -33,10 +33,15 @@ pub enum ContractionError {
     /// A sparse kernel requires at least one explicitly stored component.
     #[error("Sparse tensor is empty")]
     EmptySparse,
+    /// An operand has a zero-length axis, so it has no component to take the
+    /// zero of a nonempty result from.
+    #[error("Tensor has no components")]
+    NoComponents,
     /// The operand structures cannot be merged consistently.
     #[error("Structure Error:{0}")]
     StructureError(#[from] StructureError),
-    /// A symbolic or otherwise invalid dimension could not be used numerically.
+    /// A symbolic or otherwise invalid dimension could not be used numerically,
+    /// including a slice whose symbolic offset hides its metric signs.
     #[error("Dimension Error:{0}")]
     DimensionError(#[from] DimensionError),
     /// A storage or coefficient operation failed.
@@ -173,6 +178,40 @@ where
     type Out = Out;
 }
 
+/// Zero-filled storage for a dense result of `size` components.
+///
+/// The zero is derived from the first component of `operand`, so that it
+/// matches its precision and shape. An empty result needs no such component.
+fn dense_zeros<U, T>(operand: &[U], size: usize) -> Result<Vec<U::Out>, ContractionError>
+where
+    U: ContractableWith<T>,
+{
+    if size == 0 {
+        return Ok(Vec::new());
+    }
+    let component = operand.first().ok_or(ContractionError::NoComponents)?;
+    let zero = component.try_upgrade().unwrap().into_owned().ref_zero();
+    Ok(vec![zero; size])
+}
+
+/// Check that the matched slots have known metric signs and at least one
+/// coordinate to sum over, as fiber iterators assume.
+pub(crate) fn check_matched_slots<S: TensorStructure>(
+    structure: &S,
+    matched: impl IntoIterator<Item = SlotIndex>,
+) -> Result<(), ContractionError> {
+    for representation in matched
+        .into_iter()
+        .filter_map(|position| structure.get_rep(position))
+    {
+        representation.signature_offset()?;
+        if representation.dim.size() == Dimension::Concrete(0) {
+            return Err(ContractionError::NoComponents);
+        }
+    }
+    Ok(())
+}
+
 pub mod exteriorproduct;
 pub mod multicontract;
 pub mod singlecontract;
@@ -203,6 +242,8 @@ where
     fn contract(&self, other: &T) -> Result<Self::LCM, ContractionError> {
         let (resulting_structure, pos_self, pos_other, mergeinfo) =
             self.structure().merge(other.structure())?;
+
+        check_matched_slots(self.structure(), pos_self.included_iter())?;
 
         // Count bits set to true in the BitVec
         let common_count_self = pos_self.n_included();

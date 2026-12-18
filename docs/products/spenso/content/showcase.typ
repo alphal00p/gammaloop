@@ -52,6 +52,7 @@ connects these symbolic tools to models, Feynman diagrams, CFF, and tensor reduc
 - #product-link("spenso", page: "guides/current-kernel/", label: "Derive a quark current"): contract the vertex and propagator and check four complex components.
 - #product-link("spenso", page: "guides/notation/", label: "Read tensor notation"): compare display conventions and verify component identities.
 - #product-link("spenso", page: "guides/tensor-explorer/", label: "Explore a spinor tensor"): execute the current and select any of its 256 components.
+- #product-link("idenso", page: "guides/gamma5-slices/", label: "Gamma five, slices and projections"): compare gamma-five schemes and epsilon conventions, and project a BMHV result to four dimensions.
 
 == Run and edit locally
 

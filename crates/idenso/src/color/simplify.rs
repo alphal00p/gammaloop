@@ -181,14 +181,7 @@ impl ColourShape {
 
 /// Literal colour normalization may enter these word containers.
 pub(crate) fn is_colour_word(head: Symbol) -> bool {
-    [
-        T.trace,
-        T.chain,
-        *shadowing::SYM,
-        *shadowing::ANTISYM,
-        *shadowing::CYCLIC,
-    ]
-    .contains(&head)
+    head == T.trace || head == T.chain || shadowing::is_factor_container(head)
 }
 
 /// Match a metric's intrinsic trace or compact-vector substitution in colour.
@@ -295,20 +288,10 @@ impl SymbolicTensor<PartialStructure> {
                     if let AtomView::Fun(function) = node {
                         let head = function.get_symbol();
                         foreign |= ![
-                            CS.f,
-                            CS.d,
-                            CS.t,
-                            CS.gram,
-                            CS.cas,
-                            CS.idx,
-                            ETS.metric,
-                            T.chain,
-                            T.trace,
-                            *shadowing::CYCLIC,
-                            *shadowing::SYM,
-                            *shadowing::ANTISYM,
+                            CS.f, CS.d, CS.t, CS.gram, CS.cas, CS.idx, ETS.metric, T.chain, T.trace,
                         ]
                         .contains(&head)
+                            && !shadowing::is_factor_container(head)
                             && atom_contains_color_node(node);
                     }
                     !foreign
@@ -4350,18 +4333,9 @@ fn colour_slot_occurrences(factor: AtomView<'_>, slot: AtomView<'_>) -> Option<u
             .sum(),
         AtomView::Fun(_) if representation_slot(factor, CS.adjoint_rep).is_some() => Some(0),
         AtomView::Fun(function)
-            if [
-                CS.f,
-                CS.t,
-                CS.d,
-                T.chain,
-                T.trace,
-                ETS.metric,
-                *shadowing::SYM,
-                *shadowing::ANTISYM,
-                *shadowing::CYCLIC,
-            ]
-            .contains(&function.get_symbol()) =>
+            if [CS.f, CS.t, CS.d, T.chain, T.trace, ETS.metric]
+                .contains(&function.get_symbol())
+                || shadowing::is_factor_container(function.get_symbol()) =>
         {
             function
                 .iter()

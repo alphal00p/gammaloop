@@ -1148,6 +1148,19 @@ impl SlotContraction {
                 if (source || matrix) && connected {
                     return Some(true);
                 }
+                if settings.metrics
+                    && self.is_projection(literal)
+                    && connected
+                    && nodes
+                        .iter()
+                        .filter(|&&partner| partner != node && component.contains(&partner))
+                        .any(|&partner| {
+                            matches!(scope.literal(partner), Some(AtomView::Fun(partner))
+                                if self.projection_composes(function, partner))
+                        })
+                {
+                    return Some(true);
+                }
                 if !source
                     && scope.ports[&node].0.is_empty()
                     && settings.collect_traces
@@ -2924,8 +2937,7 @@ impl<'a> ComponentSum<'a, '_> {
         match argument {
             Argument::Original(value) => value.to_owned(),
             Argument::Vector(space, head) => {
-                let (representation, dimension) = self.spaces[space];
-                self.emit_vector(head, representation.to_symbolic([dimension]).as_view())
+                self.emit_vector(head, self.spaces[space].to_compact().as_view())
             }
         }
     }
@@ -3004,7 +3016,7 @@ impl<'a> ComponentSum<'a, '_> {
                     if first_index == second_index {
                         return None;
                     }
-                    self.factor(self.spaces[space].1, exponent / 2)?;
+                    self.factor(self.spaces[space].size, exponent / 2)?;
                     self.contracted = true;
                 }
                 if exponent % 2 == 1 {

@@ -288,6 +288,13 @@ representation : Representation
     are retained as spectator axes. Scalar factors multiply the whole trace.
     In the overloads, factor, first, and second name leading entries in
     this same sequence of positional factors.
+cyclic : bool, optional
+    Whether the trace is canonicalized up to cyclic permutations.
+    Defaults to True unless reading_point is supplied. Pass cyclic=False
+    to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS.
+reading_point : int, optional
+    Zero-based position of the first factor in a non-cyclic ordered trace.
+    Implies cyclic=False and cannot be combined with cyclic=True.
 
 Returns
 -------

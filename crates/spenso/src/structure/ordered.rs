@@ -670,7 +670,7 @@ impl<R: RepName<Dual = R>, Aind: AbsInd + ParseableAind> ToSymbolic for OrderedS
     fn concrete_atom(&self, id: FlatIndex) -> ExpandedCoefficent<()> {
         ExpandedCoefficent {
             name: None,
-            index: self.co_expanded_index(id).unwrap(),
+            index: self.component_label(None, id).unwrap(),
             args: None,
         }
     }

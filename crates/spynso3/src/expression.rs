@@ -6,7 +6,7 @@ use std::sync::Arc;
 use idenso::IndexTooling;
 use idenso::color::CS;
 use idenso::dirac;
-use idenso::dirac::AGS;
+use idenso::dirac::{AGS, BmhvError, GammaScheme, Larin};
 use idenso::epsilon::EPSILON_SYMBOL;
 use idenso::tensor::composition::MatrixChannel;
 use idenso::tensor::inference::{InterfaceInference, TensorInferenceError};
@@ -35,8 +35,10 @@ use pyo3_stub_gen::{PyStubType, TypeInfo};
 use spenso::network::library::symbolic::{ETS, ExplicitKey};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
-use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
-use spenso::structure::representation::{LibraryRep, Representation};
+use spenso::structure::partial::{
+    PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
+};
+use spenso::structure::representation::{LibraryRep, RepName, Representation};
 use spenso::structure::slot::{IsAbstractSlot, Slot};
 use spenso::structure::{Canonicalized, HasName, TensorStructure};
 use spenso_macros::track_usage;
@@ -153,6 +155,14 @@ pub struct TensorExpression {
 }
 
 impl TensorExpression {
+    /// A BMHV failure as a Python exception; tensor failures keep their own mapping.
+    fn bmhv_error(error: BmhvError) -> PyErr {
+        match error {
+            BmhvError::Tensor(error) => Self::inference_error(error),
+            other => PyValueError::new_err(other.to_string()),
+        }
+    }
+
     pub(crate) fn inference_error(error: TensorInferenceError) -> PyErr {
         let message = match &error {
             TensorInferenceError::Interrupted => return PyKeyboardInterrupt::new_err(()),
@@ -164,6 +174,7 @@ impl TensorExpression {
                     "gamma" => "dirac_gamma",
                     "f" => "color_f",
                     "t" => "color_t",
+                    "Π" => "proj",
                     name => name,
                 };
                 format!(
@@ -475,6 +486,59 @@ impl TensorExpression {
             interface,
             indices.structure.canonical().name(),
             indices.structure.canonical().args().unwrap_or_default(),
+        )
+    }
+
+    /// A port of a two-slot pairing factory: a slot keeps its index, while a
+    /// representation leaves an open port at `position`.
+    fn pairing_port(
+        argument: SpensoSlotOrArgOrRep,
+        position: usize,
+        kind: &str,
+    ) -> PyResult<PartialSlot> {
+        match argument {
+            SpensoSlotOrArgOrRep::Slot(slot) => Ok(slot
+                .slot
+                .rep()
+                .slot(PartialIndex::Explicit(slot.slot.aind()))),
+            SpensoSlotOrArgOrRep::Rep(rep) => {
+                Ok(rep.representation.slot(PartialIndex::open(position)))
+            }
+            SpensoSlotOrArgOrRep::Arg(_) => Err(PyTypeError::new_err(format!(
+                "{kind} ports must be Representation or Slot objects"
+            ))),
+        }
+    }
+
+    /// The projection `Π` between two ports in subspaces of one space,
+    /// after its intrinsic identities: a metric for equal spaces and zero for
+    /// disjoint ones. Its ports pair like a metric's: a dualizable space needs
+    /// complementary variance on the two ports.
+    pub(crate) fn projection(
+        py: Python<'_>,
+        left: PartialSlot,
+        right: PartialSlot,
+    ) -> PyResult<Py<TensorExpression>> {
+        let (first, second) = (left.rep(), right.rep());
+        if !first.rep.matches(&second.rep) || first.dim.root() != second.dim.root() {
+            return Err(PyValueError::new_err(format!(
+                "projection ports must pair subspaces of one representation space, with \
+                 complementary variance for a dualizable space; got {} and {}",
+                first.to_symbolic([]),
+                second.to_symbolic([]),
+            )));
+        }
+        let atom = ETS.proj(composition::port_atom(left), composition::port_atom(right));
+        let name = match atom.as_view() {
+            AtomView::Fun(function) => Some(function.get_symbol()),
+            _ => None,
+        };
+        Self::from_known_parts(
+            py,
+            atom,
+            PartialStructure::from_logical_slots([left, right]),
+            name,
+            Vec::new(),
         )
     }
 
@@ -850,21 +914,9 @@ impl TensorExpression {
             SpensoSlotOrArgOrRep,
         >,
     ) -> PyResult<Py<TensorExpression>> {
-        let port = |argument, position| match argument {
-            SpensoSlotOrArgOrRep::Slot(slot) => Ok(slot
-                .slot
-                .rep()
-                .slot(PartialIndex::Explicit(slot.slot.aind()))),
-            SpensoSlotOrArgOrRep::Rep(rep) => {
-                Ok(rep.representation.slot(PartialIndex::open(position)))
-            }
-            SpensoSlotOrArgOrRep::Arg(_) => Err(PyTypeError::new_err(
-                "metric ports must be Representation or Slot objects",
-            )),
-        };
-        let left = port(rep, 0)?;
+        let left = Self::pairing_port(rep, 0, "metric")?;
         let right = other
-            .map(|other| port(other, 1))
+            .map(|other| Self::pairing_port(other, 1, "metric"))
             .transpose()?
             .unwrap_or_else(|| left.rep().slot(PartialIndex::open(1)));
         if left.rep() != right.rep() && left.rep().dual() != right.rep() {
@@ -882,6 +934,70 @@ impl TensorExpression {
             Some(ETS.metric),
             Vec::new(),
         )
+    }
+
+    /// Construct the projection or inclusion between two subspaces of one space.
+    ///
+    /// Parameters
+    /// ----------
+    /// rep : Representation or Slot
+    ///     First axis. A representation leaves it unresolved; a slot supplies
+    ///     both its representation and its index.
+    /// other : Representation or Slot
+    ///     Second axis, in a subspace of the same root space, for example a
+    ///     ``Representation.slice`` of it or the root itself.
+    ///
+    /// Returns
+    /// -------
+    /// TensorExpression
+    ///     The projection ``spenso::Π`` with supplied indices in argument order:
+    ///     the identity on the coordinates the two spaces share. Equal spaces
+    ///     give the metric ``TensorExpression.g`` and disjoint spaces give zero.
+    ///     Matching compatible indices contract, as for the metric.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the two spaces are not slices of one representation space,
+    ///     including a native ``mink(4)`` and ``mink(d).slice(0, 4)``, or if
+    ///     the ports of a dualizable space do not have complementary variance,
+    ///     as for ``cof(n)`` and ``cof(n).slice(0, 2)``.
+    /// TypeError
+    ///     If an argument is not a Representation or Slot.
+    ///
+    /// Notes
+    /// -----
+    /// ``spenso::Π`` is symmetric. Contracted with a compact vector of a
+    /// containing space it restricts the vector, ``Π(x, mu) k(mu) = k(x)``.
+    /// Two projections joined in a subspace, ``Π(mu, x) Π(x, nu)``, are the
+    /// part of the root metric on that subspace and stay unevaluated. In the
+    /// BMHV scheme of ``simplify_algebra`` it embeds the barred
+    /// ``mink(d).slice(0, 4)`` and hatted ``mink(d).slice(4, dh)`` subspaces into
+    /// the full ``mink(d)``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorExpression, Representation
+    /// >>> d, dh = S("proj_docs::d", "proj_docs::dh")
+    /// >>> full = Representation.mink(d)
+    /// >>> bar, hat = full.slice(0, 4), full.slice(4, dh)
+    /// >>> embedding = TensorExpression.proj(full("mu"), bar("x"))
+    /// >>> embedding.rank
+    /// 2
+    /// >>> TensorExpression.proj(bar("x"), hat("y")).to_expression() == 0
+    /// True
+    /// >>> TensorExpression.proj(bar("x"), bar("y")) == TensorExpression.g(bar("x"), bar("y"))
+    /// True
+    #[staticmethod]
+    fn proj(
+        py: Python<'_>,
+        #[gen_stub(override_type(type_repr = "Representation | Slot"))] rep: SpensoSlotOrArgOrRep,
+        #[gen_stub(override_type(type_repr = "Representation | Slot"))] other: SpensoSlotOrArgOrRep,
+    ) -> PyResult<Py<TensorExpression>> {
+        let left = Self::pairing_port(rep, 0, "projection")?;
+        let right = Self::pairing_port(other, 1, "projection")?;
+        Self::projection(py, left, right)
     }
 
     /// Construct the metric map for raising or lowering an index.
@@ -1117,6 +1233,65 @@ impl TensorExpression {
         Self::from_structure(py, &AGS.gamma5_strct::<AbstractIndex>(spinor_dimension.0))
     }
 
+    /// Construct a bare Larin axial-current insertion.
+    ///
+    /// Parameters
+    /// ----------
+    /// minkowski_dimension : int, str or Expression
+    ///     Dimension of the Lorentz index in the continued Clifford algebra.
+    ///
+    /// Returns
+    /// -------
+    /// TensorExpression
+    ///     An axial current with spinor row, spinor column, and Lorentz axes.
+    ///     Use ``gamma_scheme="larin"`` to reduce expressions containing the current;
+    ///     the lowered Levi-Civita weight follows ``epsilon_convention``.
+    ///     Finite axial-current renormalization belongs to the calling calculation.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorExpression
+    /// >>> TensorExpression.larin_axial_current(S("D")).rank
+    /// 3
+    #[staticmethod]
+    fn larin_axial_current(
+        py: Python<'_>,
+        minkowski_dimension: ConvertibleToDimension,
+    ) -> PyResult<Py<Self>> {
+        let current = Larin::axial_current(minkowski_dimension.0).map_err(Self::inference_error)?;
+        Self::from_structured(py, current)
+    }
+
+    /// Construct a bare Larin gamma-five insertion with two spinor axes.
+    ///
+    /// Parameters
+    /// ----------
+    /// minkowski_dimension : int, str or Expression
+    ///     Dimension of the gamma matrices in the epsilon contraction.
+    ///
+    /// Returns
+    /// -------
+    /// TensorExpression
+    ///     The pseudoscalar insertion, with four components per spinor axis.
+    ///     Under ``gamma_scheme="larin"``, the lowered Levi-Civita weight follows
+    ///     ``epsilon_convention``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorExpression
+    /// >>> TensorExpression.larin_pseudoscalar(S("D")).rank
+    /// 2
+    #[staticmethod]
+    fn larin_pseudoscalar(
+        py: Python<'_>,
+        minkowski_dimension: ConvertibleToDimension,
+    ) -> PyResult<Py<Self>> {
+        let matrix = Larin::pseudoscalar(minkowski_dimension.0).map_err(Self::inference_error)?;
+        Self::from_structured(py, matrix)
+    }
+
     /// Construct the left-chiral Dirac projector (I - gamma^5)/2.
     ///
     /// Parameters
@@ -1328,6 +1503,7 @@ impl TensorExpression {
     /// -------
     /// tuple of int or Expression
     ///     Concrete dimensions are integers; symbolic dimensions remain expressions.
+    ///     A ``Representation.slice`` contributes its length.
     ///
     /// Examples
     /// --------
@@ -2384,6 +2560,50 @@ impl TensorExpression {
     ///     With reduced output, expand three compatible four-dimensional gammas
     ///     in a gamma5/epsilon basis; defaults to False. This can introduce sums
     ///     and epsilon tensors, but does not enable epsilon identities.
+    /// gamma_scheme : {"four_dimensional", "anticommuting_gamma5_pairs", "bmhv", "ndr", "larin", "kks"}, optional
+    ///     Dimensional scheme of gamma5 and of words mixing Lorentz dimensions;
+    ///     defaults to "four_dimensional", where gamma5 anticommutes only with
+    ///     gamma0 and gammas of dimension 4, so a trace whose two gamma5 are
+    ///     separated on both sides by gammas of another dimension stays
+    ///     unevaluated. "anticommuting_gamma5_pairs" lets gamma5 anticommute with
+    ///     gammas of any Lorentz dimension before a pair in a trace cancels:
+    ///     naive dimensional regularization for traces with an even number of
+    ///     gamma5. "bmhv" selects the Breitenlohner-Maison-'t Hooft-Veltman
+    ///     scheme with full dimension bmhv_dimension (d) and hatted dimension
+    ///     bmhv_hat_dimension (dh = d - 4): with full = Representation.mink(d),
+    ///     slots of full.slice(0, 4), i.e. mink(slice(d, 0, 4)), are barred, slots
+    ///     of full.slice(4, dh), i.e. mink(slice(d, 4, dh)), hatted and slots of
+    ///     full itself full. A native mink(4) or mink(dh) is not part of the
+    ///     scheme. gamma5 anticommutes with barred and commutes with hatted
+    ///     gammas, traces factorise into a four-dimensional and a hatted trace,
+    ///     the Levi-Civita tensor is barred, and every Dirac matrix in a word
+    ///     lives in 4 + dh dimensions (free full indices are split through the
+    ///     projection spenso::Π of TensorExpression.proj onto the barred and
+    ///     hatted slices; pure-full traces are evaluated directly in 4 + dh
+    ///     dimensions).
+    ///     "ndr" uses a fully anticommuting gamma5 in open words and permits
+    ///     pair cancellation in closed words. Ambiguous odd axial traces remain
+    ///     unevaluated. "larin" implements the bare epsilon prescription;
+    ///     use larin_axial_current(d) at the axial vertex. A raw gamma(mu)*gamma5
+    ///     or gamma(mu)*P_L retains its written order, including evanescent
+    ///     terms that differ from the symmetrized axial vertex. Use
+    ///     larin_pseudoscalar(d) for a pseudoscalar insertion. If three or more
+    ///     epsilon tensors require a prescribed pairing, keep epsilon=False
+    ///     until that pairing is specified. "kks" requires a non-cyclic ordered
+    ///     trace with an explicit reading point for an odd axial trace in D
+    ///     dimensions: build it with
+    ///     trace(spin, *factors, cyclic=False, reading_point=i) or
+    ///     line.trace(cyclic=False, reading_point=i) before calling
+    ///     simplify_algebra(gamma_scheme="kks").
+    ///     Requires gamma=True.
+    /// bmhv_dimension, bmhv_hat_dimension : Expression, optional
+    ///     The single symbols d and dh of gamma_scheme="bmhv"; required with it
+    ///     and rejected without it. Substitutions such as d -> 4 - 2*eps or
+    ///     dh -> -2*eps belong to the caller.
+    /// bmhv_four_dimensional : sequence of Expression, optional
+    ///     Symbols of rank-one vectors declared four-dimensional under
+    ///     gamma_scheme="bmhv" (for example external momenta of physical legs):
+    ///     their hatted parts vanish before the reduction.
     /// color_evaluate_traces : bool, optional
     ///     Evaluate supported closed color traces; defaults to True. False retains
     ///     unevaluated traces, but enabled Fierz identities may still join or change
@@ -2398,6 +2618,19 @@ impl TensorExpression {
     ///     In the supported fundamental/adjoint spaces this gives
     ///     C_F=(N**2-1)/(2*N) and C_A=N. The dimension comes from the representation:
     ///     this does not set every color space to SU(3) or reduce arbitrary groups.
+    /// epsilon_convention : {"imaginary_minus", "imaginary_plus", "real_plus", "real_minus"}, optional
+    ///     Normalization of the four-dimensional Minkowski Levi-Civita tensor
+    ///     spenso::epsilon in metric signature (+, -, -, -) with
+    ///     gamma5 = i gamma^0 gamma^1 gamma^2 gamma^3; defaults to
+    ///     "imaginary_minus" (FORM: eps^{0123} = -i, Tr[gamma5 gamma^mu gamma^nu
+    ///     gamma^rho gamma^sigma] = +4 eps^{mu nu rho sigma}, Minkowski eps*eps = +det g).
+    ///     "imaginary_plus" flips the sign (eps^{0123} = +i, Tr = -4 eps, eps*eps = +det g).
+    ///     "real_plus" uses the real Peskin-Schroeder / FeynCalc convention
+    ///     (eps^{0123} = +1, Tr = -4i eps, Minkowski eps*eps = -det g).
+    ///     "real_minus" uses the real Bjorken-Drell / UFO convention
+    ///     (eps^{0123} = -1, eps_{0123} = +1, Tr = +4i eps, Minkowski eps*eps = -det g).
+    ///     Euclidean and color Levi-Civita tensors always contract with +det g.
+    ///     Requires gamma=True or epsilon=True.
     /// max_steps_per_domain : int or None, default None
     ///     Optional nonnegative limit on successful planner transformations in each
     ///     active expression domain. None imposes no automatic work limit. This is
@@ -2434,9 +2667,12 @@ impl TensorExpression {
     ///
     /// Dimensions belong to the tensor representations. Set them before reduction,
     /// for example with with_lorentz_dimension(D). Ordinary Clifford contractions
-    /// support compatible symbolic Lorentz dimensions. Four-dimensional gamma5,
-    /// axial-trace and epsilon-basis rules are not a general D-dimensional gamma5
-    /// prescription; changing D after evaluation cannot recover lost dimension factors.
+    /// support compatible symbolic Lorentz dimensions. In the default scheme the
+    /// four-dimensional gamma5, axial-trace and epsilon-basis rules are not a
+    /// D-dimensional gamma5 prescription; changing D after evaluation cannot recover
+    /// lost dimension factors. gamma_scheme="bmhv" is the D-dimensional prescription
+    /// of Breitenlohner, Maison, 't Hooft and Veltman; see bmhv_physical_projection
+    /// for the four-dimensional limit of its results.
     ///
     /// Family-specific None values use the defaults documented above. Even an
     /// explicitly supplied False option requires its family to be enabled. Reusable
@@ -2536,7 +2772,19 @@ impl TensorExpression {
     /// >>> assert pending.reduction_status == sp.ReductionStatus.Capped
     /// >>> assert pending == cycle
     /// >>> assert pending.simplify_algebra(**structural).to_expression() == 3
-    #[pyo3(signature=(*, gamma=true, color=true, epsilon=false, contract="fully", representations=None, collect_coefficients=true, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, max_steps_per_domain=None))]
+    ///
+    /// In the BMHV scheme the hatted subspace is the slice
+    /// mink(d).slice(4, dh), and gamma5 commutes with hatted gammas, so
+    /// tr(gamma5 ghat^mu gamma5 ghat^nu) = +4 ghat^(mu nu).
+    ///
+    /// >>> d, dh = S("algebra_docs::d"), S("algebra_docs::dh")
+    /// >>> hat = sp.Representation.mink(d).slice(4, dh)
+    /// >>> ghat = sp.TensorExpression.dirac_gamma(hat.dimension)
+    /// >>> g5 = sp.TensorExpression.gamma5(4)
+    /// >>> word = g5("a", "b") * ghat("b", "c", "mu") * g5("c", "e") * ghat("e", "a", "nu")
+    /// >>> bmhv = dict(color=False, gamma_scheme="bmhv", bmhv_dimension=d, bmhv_hat_dimension=dh)
+    /// >>> assert word.simplify_algebra(**bmhv) == 4 * sp.TensorExpression.g(hat)("mu", "nu")
+    #[pyo3(signature=(*, gamma=true, color=true, epsilon=false, contract="fully", representations=None, collect_coefficients=true, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, gamma_scheme=None, bmhv_dimension=None, bmhv_hat_dimension=None, bmhv_four_dimensional=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, epsilon_convention=None, max_steps_per_domain=None))]
     #[allow(clippy::too_many_arguments)]
     fn simplify_algebra(
         &self,
@@ -2557,9 +2805,17 @@ impl TensorExpression {
         gamma0: Option<bool>,
         gamma_conjugate: Option<bool>,
         gamma_expand_three_gamma_epsilon: Option<bool>,
+        #[gen_stub(override_type(type_repr="typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']]", imports=("typing")))]
+        gamma_scheme: Option<&str>,
+        bmhv_dimension: Option<PythonExpression>,
+        bmhv_hat_dimension: Option<PythonExpression>,
+        #[gen_stub(override_type(type_repr="typing.Optional[typing.Sequence[Expression]]", imports=("typing")))]
+        bmhv_four_dimensional: Option<Vec<PythonExpression>>,
         color_evaluate_traces: Option<bool>,
         color_expand_fierz: Option<bool>,
         color_substitute_cof_dimension_invariants: Option<bool>,
+        #[gen_stub(override_type(type_repr="typing.Optional[typing.Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']]", imports=("typing")))]
+        epsilon_convention: Option<&str>,
         max_steps_per_domain: Option<usize>,
     ) -> PyResult<Py<Self>> {
         let settings = crate::simplification::algebra_settings(
@@ -2575,18 +2831,106 @@ impl TensorExpression {
             gamma0,
             gamma_conjugate,
             gamma_expand_three_gamma_epsilon,
+            gamma_scheme,
+            bmhv_dimension.as_ref(),
+            bmhv_hat_dimension.as_ref(),
+            bmhv_four_dimensional.is_some(),
             color_evaluate_traces,
             color_expand_fierz,
             color_substitute_cof_dimension_invariants,
+            epsilon_convention,
             max_steps_per_domain,
         )?;
-        let value = self
-            .value
+        let declared = match (
+            settings.gamma.and_then(|gamma| match gamma.scheme {
+                GammaScheme::Bmhv(spaces) => Some(spaces),
+                _ => None,
+            }),
+            bmhv_four_dimensional,
+        ) {
+            (_, None) => None,
+            (Some(spaces), Some(vectors)) => {
+                let vectors = vectors
+                    .iter()
+                    .map(|vector| {
+                        crate::simplification::single_symbol(vector, "bmhv_four_dimensional")
+                    })
+                    .collect::<PyResult<Vec<_>>>()?;
+                Some(
+                    spaces
+                        .declare_four_dimensional(&self.value, vectors)
+                        .map_err(Self::bmhv_error)?,
+                )
+            }
+            (None, Some(_)) => {
+                unreachable!("algebra_settings rejects bmhv_four_dimensional outside bmhv")
+            }
+        };
+        let value = declared
+            .as_ref()
+            .unwrap_or(&self.value)
             .simplify_algebra(&settings)
             .map_err(Self::inference_error)?;
         let result = Self::from_shared(py, Arc::new(value), self.name, self.name_args.clone())?;
         crate::citations::USED.record_algebra(&settings);
         Ok(result)
+    }
+
+    /// The physical projection of the BMHV scheme: the four-dimensional limit of
+    /// a reduced expression.
+    ///
+    /// Every hatted object with an external index and every hatted external
+    /// vector is set to zero, the projection spenso::Π onto the barred slice
+    /// mink(d).slice(0, 4) identifies a full index with its barred part, and
+    /// every remaining full mink(d) or barred mink(d).slice(0, 4) representation
+    /// becomes the native mink(4): the result no longer refers to the full
+    /// space. The scalars d and dh are kept: dh from closed hatted cycles (the
+    /// evanescent tag) survives the projection.
+    ///
+    /// Parameters
+    /// ----------
+    /// dimension, hat_dimension : Expression
+    ///     The single symbols d and dh of the BMHV scheme, as passed to
+    ///     simplify_algebra(gamma_scheme="bmhv", ...).
+    ///
+    /// Returns
+    /// -------
+    /// TensorExpression
+    ///     The projected tensor; its full and barred ports become mink(4).
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     A full or hatted index is still summed: the projection does not commute
+    ///     with contractions, so reduce the expression first. Also raised for
+    ///     dimensions that are not two different single symbols.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community import tensor as sp
+    /// >>> d, dh = S("projection_docs::d"), S("projection_docs::dh")
+    /// >>> full = sp.Representation.mink(d)
+    /// >>> four = sp.TensorExpression.g(sp.Representation.mink(4))("mu", "nu")
+    /// >>> for space in (full, full.slice(0, 4)):
+    /// ...     metric = sp.TensorExpression.g(space)("mu", "nu")
+    /// ...     assert (dh * metric).bmhv_physical_projection(d, dh) == dh * four
+    fn bmhv_physical_projection(
+        &self,
+        py: Python<'_>,
+        dimension: PythonExpression,
+        hat_dimension: PythonExpression,
+    ) -> PyResult<Py<Self>> {
+        let spaces = crate::simplification::bmhv_spaces_from_args(
+            &dimension,
+            &hat_dimension,
+            "dimension",
+            "hat_dimension",
+        )?;
+        let value = spaces
+            .physical_projection(&self.value)
+            .map_err(Self::bmhv_error)?;
+        Self::from_shared(py, Arc::new(value), self.name, self.name_args.clone())
     }
 
     /// Give explicit indices a scope that separates them from other copies.
@@ -3953,6 +4297,14 @@ impl TensorExpression {
     ///     (input_axis, output_axis) to contract. If omitted, the matrix channel
     ///     must be uniquely determined by the representations. Specify it when
     ///     more than one pairing is possible.
+    /// cyclic : bool, optional
+    ///     Whether the trace is canonicalized up to cyclic permutations.
+    ///     Defaults to True unless reading_point is supplied. Pass cyclic=False
+    ///     to emit a non-cyclic ordered trace (`spenso::ordered`) that preserves
+    ///     the reading cut for `gamma_scheme="kks"`.
+    /// reading_point : int, optional
+    ///     Zero-based position of the first factor in a non-cyclic ordered trace.
+    ///     Implies cyclic=False and cannot be combined with cyclic=True.
     ///
     /// Returns
     /// -------
@@ -3966,18 +4318,25 @@ impl TensorExpression {
     /// >>> A = TensorName("M")(space, space)
     /// >>> A.trace(channel=(0, 1)).is_scalar
     /// True
-    #[pyo3(signature = (*, channel = None))]
+    #[pyo3(signature = (*, channel = None, cyclic = None, reading_point = None))]
     fn trace(
         self_: PyRef<'_, Self>,
         py: Python<'_>,
         channel: Option<(usize, usize)>,
+        cyclic: Option<bool>,
+        reading_point: Option<usize>,
     ) -> PyResult<Py<Self>> {
+        let order = resolve_trace_order(cyclic, reading_point)?;
         let value = Self::structured(&self_);
-        let traced = match channel {
-            Some((input, output)) => {
+        let traced = match (channel, order) {
+            (Some((input, output)), TraceOrder::Cyclic) => {
                 value.trace_ports(composition::MatrixChannel { input, output })
             }
-            None => value.trace_unique(),
+            (None, TraceOrder::Cyclic) => value.trace_unique(),
+            (Some((input, output)), TraceOrder::Ordered(point)) => {
+                value.trace_ports_ordered(composition::MatrixChannel { input, output }, point)
+            }
+            (None, TraceOrder::Ordered(point)) => value.trace_unique_ordered(point),
         };
         traced
             .map_err(|error| PyValueError::new_err(error.to_string()))
@@ -4551,7 +4910,7 @@ fn structured_operand(
 // Preserve actual Rust type names/imports for the symbolic function overloads.
 #[cfg(feature = "python-stubs")]
 macro_rules! symbolic_function_overload {
-    ($name:literal, $doc:expr, [$($argument:literal: $input:ty),*], [$($value:literal: $kind:ident),+]) => {
+    ($name:literal, $doc:expr, [$($argument:literal: $input:ty),*], [$($value:literal: $kind:ident),+] $(, [$($kw:literal: $kw_ty:ty),*])?) => {
         submit! {
             pyo3_stub_gen::type_info::PyFunctionInfo {
                 name: $name,
@@ -4568,6 +4927,12 @@ macro_rules! symbolic_function_overload {
                         default: ParameterDefault::None,
                         type_info: || TensorExpression::type_input() | PythonExpression::type_input(),
                     },)+
+                    $($(ParameterInfo {
+                        name: $kw,
+                        kind: ParameterKind::KeywordOnly,
+                        default: ParameterDefault::Expr(|| "None".to_owned()),
+                        type_info: <$kw_ty>::type_input,
+                    },)*)?
                 ],
                 r#return: TensorExpression::type_output,
                 doc: $doc, module: Some("symbolica.community.tensor"),
@@ -4799,8 +5164,31 @@ fn chain(
         .map(TensorDispatch::Expression)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TraceOrder {
+    Cyclic,
+    Ordered(usize),
+}
+
+fn resolve_trace_order(cyclic: Option<bool>, reading_point: Option<usize>) -> PyResult<TraceOrder> {
+    match (cyclic, reading_point) {
+        (Some(true), Some(_)) => Err(PyValueError::new_err(
+            "reading_point cannot be combined with cyclic=True",
+        )),
+        (Some(false), point) => Ok(TraceOrder::Ordered(point.unwrap_or(0))),
+        (None, Some(point)) => Ok(TraceOrder::Ordered(point)),
+        (Some(true) | None, None) => Ok(TraceOrder::Cyclic),
+    }
+}
+
 #[cfg(feature = "python-stubs")]
-symbolic_function_overload!("trace", python_doc!("trace"), ["representation": SpensoRepresentation], ["factors": VarPositional]);
+symbolic_function_overload!(
+    "trace",
+    python_doc!("trace"),
+    ["representation": SpensoRepresentation],
+    ["factors": VarPositional],
+    ["cyclic": Option<bool>, "reading_point": Option<usize>]
+);
 
 #[doc = python_doc!("trace")]
 #[cfg_attr(
@@ -4813,7 +5201,7 @@ symbolic_function_overload!("trace", python_doc!("trace"), ["representation": Sp
 
         @overload
         def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], factor: typing.Union[Tensor, TensorNetwork], /, *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"]) -> pyo3_stub_gen.RustType["SpensoNet"]:
-            """Close an ordered factor sequence into a canonical cyclic trace.
+            """Close an ordered factor sequence into a trace.
 
             Examples
             --------
@@ -4832,7 +5220,7 @@ symbolic_function_overload!("trace", python_doc!("trace"), ["representation": Sp
                 Ordered tensor factors. Symbolic operands produce a TensorExpression; any component tensor or network promotes the result to a TensorNetwork."""
         @overload
         def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], first: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"], second: typing.Union[Tensor, TensorNetwork], /, *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"]) -> pyo3_stub_gen.RustType["SpensoNet"]:
-            """Close an ordered factor sequence into a canonical cyclic trace.
+            """Close an ordered factor sequence into a trace.
 
             Examples
             --------
@@ -4852,8 +5240,8 @@ symbolic_function_overload!("trace", python_doc!("trace"), ["representation": Sp
             factors : pyo3_stub_gen.RustType['ConvertibleToSpensoNet']
                 Ordered tensor factors. Symbolic operands produce a TensorExpression; any component tensor or network promotes the result to a TensorNetwork."""
         @overload
-        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"]) -> pyo3_stub_gen.RustType["TensorDispatch"]:
-            """Close an ordered factor sequence into a canonical cyclic trace.
+        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"], cyclic: typing.Optional[bool] = None, reading_point: typing.Optional[int] = None) -> pyo3_stub_gen.RustType["TensorDispatch"]:
+            """Close an ordered factor sequence into a trace.
 
             Examples
             --------
@@ -4873,13 +5261,21 @@ symbolic_function_overload!("trace", python_doc!("trace"), ["representation": Sp
 )]
 #[track_usage(crate::record_usage, on_success)]
 #[pyfunction]
-#[pyo3(signature = (representation, *factors))]
+#[pyo3(signature = (representation, *factors, cyclic = None, reading_point = None))]
 fn trace(
     py: Python<'_>,
     representation: SpensoRepresentation,
     factors: &Bound<'_, PyTuple>,
+    cyclic: Option<bool>,
+    reading_point: Option<usize>,
 ) -> PyResult<TensorDispatch> {
+    let order = resolve_trace_order(cyclic, reading_point)?;
     if factors.iter().any(|factor| is_concrete_network(&factor)) {
+        if matches!(order, TraceOrder::Ordered(_)) {
+            return Err(PyValueError::new_err(
+                "non-cyclic ordered traces are only supported for symbolic TensorExpressions",
+            ));
+        }
         let mut factors = factors.iter();
         let mut value = factors
             .next()
@@ -4909,7 +5305,13 @@ fn trace(
         .iter()
         .map(|factor| structured_operand(&factor, "trace()"))
         .collect::<PyResult<Vec<_>>>()?;
-    SymbolicTensor::trace(representation.representation, &factors)
+    let traced = match order {
+        TraceOrder::Cyclic => SymbolicTensor::trace(representation.representation, &factors),
+        TraceOrder::Ordered(point) => {
+            SymbolicTensor::trace_ordered(representation.representation, &factors, point)
+        }
+    };
+    traced
         .map_err(|error| PyValueError::new_err(error.to_string()))
         .and_then(|value| TensorExpression::from_structured(py, value))
         .map(TensorDispatch::Expression)
@@ -5581,18 +5983,19 @@ mod tests {
             }
             assert!(overloads.iter().all(|function| function.is_overload));
             assert!(overloads.iter().any(|function| {
-                let factors = function.parameters.last().unwrap();
-                matches!(factors.kind, ParameterKind::VarPositional)
-                    && (factors.type_info)()
-                        == (TensorExpression::type_input() | PythonExpression::type_input())
-                    && (function.r#return)() == TensorExpression::type_output()
+                function.parameters.iter().any(|factors| {
+                    matches!(factors.kind, ParameterKind::VarPositional)
+                        && (factors.type_info)()
+                            == (TensorExpression::type_input() | PythonExpression::type_input())
+                }) && (function.r#return)() == TensorExpression::type_output()
             }));
             // A possibly empty, mixed sequence cannot promise concrete promotion.
             assert!(overloads.iter().any(|function| {
                 (function.r#return)() == TensorDispatch::type_output()
-                    && !(function.parameters.last().unwrap().type_info)()
-                        .to_string()
-                        .contains("Any")
+                    && function
+                        .parameters
+                        .iter()
+                        .all(|parameter| !(parameter.type_info)().to_string().contains("Any"))
             }));
         }
     }
@@ -7051,6 +7454,64 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn projection_pairs_complementary_ports_of_one_root() {
+        representations::initialize();
+        Python::initialize();
+        Python::attach(|py| -> PyResult<()> {
+            let n = Dimension::from(symbol!("projection_variance_n"));
+            let d = Dimension::from(symbol!("projection_variance_d"));
+            let dh = Dimension::from(symbol!("projection_variance_dh"));
+            let port =
+                |rep: Representation<LibraryRep>, position| rep.slot(PartialIndex::open(position));
+            let rank = |tensor: &Py<TensorExpression>| -> PyResult<usize> {
+                tensor.bind(py).getattr("rank")?.extract()
+            };
+            let cof = ColorFundamental {}.new_rep(n).cast::<LibraryRep>();
+            let part = cof.slice(0, 2).unwrap();
+            // A dualizable space pairs an upper with a lower port, as a metric does.
+            for (left, right) in [(cof, part), (cof.dual(), part.dual())] {
+                let error = TensorExpression::projection(py, port(left, 0), port(right, 1))
+                    .expect_err("same-variance projection ports must be rejected");
+                assert!(error.is_instance_of::<PyValueError>(py));
+                assert!(error.to_string().contains("complementary variance"));
+            }
+            for (left, right) in [(cof.dual(), part), (part, cof.dual())] {
+                let projection = TensorExpression::projection(py, port(left, 0), port(right, 1))?;
+                assert_eq!(rank(&projection)?, 2);
+            }
+
+            let mink = ExtendibleReps::MINKOWSKI.new_rep(d);
+            let (bar, hat) = (mink.slice(0, 4).unwrap(), mink.slice(4, dh).unwrap());
+            let disjoint = TensorExpression::projection(py, port(bar, 0), port(hat, 1))?;
+            assert!(disjoint.borrow(py).atom().is_zero());
+            assert_eq!(rank(&disjoint)?, 2);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn builtin_signature_errors_name_the_python_constructor() {
+        Python::initialize();
+        Python::attach(|py| {
+            for (factory, constructor) in [("Π", "proj"), ("gamma", "dirac_gamma")] {
+                let error = TensorExpression::inference_error(
+                    TensorInferenceError::InvalidBuiltinSignature {
+                        factory,
+                        signature: "two ports",
+                    },
+                );
+                assert!(error.is_instance_of::<PyValueError>(py));
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("use TensorExpression.{constructor}(...)"))
+                );
+            }
+        });
     }
 
     #[test]

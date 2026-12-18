@@ -191,6 +191,7 @@ fn contracted_sixteen_unsupported_coefficients_keep_atom_fallback() {
         // through the same local trace evaluator, without a public raw route.
         let result = DiracSimplifier {
             settings: &settings,
+            epsilon_convention: crate::epsilon::EpsilonConvention::default(),
             output: trace_kernel::TraceOutput::Expanded,
         }
         .evaluate_terminal_trace::<false>(input.as_view())

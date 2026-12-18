@@ -248,6 +248,9 @@ reducer: only one selected factor contributes alternatives at a time, while
 remaining factors carry occurrence-local port overrides. Equal remaining states
 share a coefficient. Scalar
 spectators, disconnected components and foreign sectors remain factorized.
+The projection `Π` between subspaces (`ETS.proj`) is a pairing head like the metric:
+contraction, prerequisite seeding and kernel observation treat both alike, and a projection
+with two ports external to its domain is terminal.
 The current state key retains original factor identity and port bindings, so it
 can under-merge different bindings that normalize to equal factors. This is a
 performance limitation, not an algebraic equivalence assumption.
@@ -327,7 +330,8 @@ It retains the summed operand and its scalar spectators without distributing the
 This admission pass leaves explicit metrics, dots, indexed contractions and
 scalar payloads unchanged. Callback-sensitive ancestors and metadata remain
 on the existing checked path. The native fixed-component delta shares the
-intrinsic-normalizer classification used by metric, dot and dual notation:
+intrinsic-normalizer classification used by metric, projection (`Π`), slice, dot and dual
+notation:
 its normalizer only compares literal components. Descendants are still checked
 for callbacks; this classification is not an interface certificate. Full admission
 validates the normalized expression before publishing it.
@@ -398,7 +402,8 @@ materializes indices; the compact-vector recognizer keeps its existing grammar.
 logical interface and retained scoped index usage, including ports carried only
 by a ranked zero and indices absent after cancellation. Its callback receives
 the representation kind and the decoded dimension; portable dimension payloads
-are decoded and encoded individually. It does not substitute unrelated scalar
+are decoded and encoded individually; native composite and slice dimensions, and slice
+results, are read natively. It does not substitute unrelated scalar
 coefficients. `with_lorentz_dimension` delegates to this owner for its
 physical-four-dimensional Lorentz replacement. Newly coincident compatible
 explicit ports contract; invalid dimensions, incompatible internal pairs and
@@ -559,15 +564,58 @@ Each family retains its internal kernel:
 - the shared component contractor and internal chain/dot normalization own metric
   contraction, compact scalar products, open chains and closed traces;
 - the Dirac pass collects bispinor chains and applies dimension-gated Clifford, trace,
-  projector, gamma5, and optional four-dimensional epsilon rules;
+  projector, gamma5, and optional four-dimensional epsilon rules; the opt-in BMHV scheme
+  (`GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?)`, module `dirac::bmhv`), whose barred and hatted
+  slots are the Spenso slices `mink(slice(d, 0, 4))` and `mink(slice(d, 4, dh))` of the full
+  `mink(d)` (a native `mink(4)` or `mink(dh)` is outside the scheme) and whose free full indices
+  are embedded through Spenso's projection `Π` (`ETS.proj`), adds two hooks: in the
+  Dirac pass, chains and traces first pass through `BmhvSpaces::normalize_word`
+  (`dirac/simplify/bmhv_words.rs`) to split full gammas into barred/hatted subspaces, order
+  letters, and factorise traces. The shared planner schedules the BMHV tensor rules before
+  generic contraction can consume a full Dirac word. Each change consumes the same pass budget
+  as other reductions. The rules evaluate pure-full traces in `4 + dh` via `split_full_word`
+  and `full_cycles` when trace evaluation is enabled, contract embeddings, and project the
+  Levi-Civita tensor when epsilon identities are enabled. `BmhvSpaces::physical_projection`,
+  `BmhvSpaces::declare_four_dimensional`, and `BmhvSpaces::embed_in_full_space` are separate
+  explicit operations;
 - `ColorSimplifier` collects fundamental color lines, closes traces, applies generator,
   structure-constant, Fierz, and Casimir rules, prunes antisymmetric zero terms, and iterates to a
   fixed point;
-- the epsilon kernel owns epsilon contractions and reductions;
+- the epsilon kernel owns epsilon contractions and reductions; `AlgebraSettings::epsilon_convention`
+  (`EpsilonConvention`) selects the four-dimensional Minkowski Levi-Civita normalization
+  (`ImaginaryMinus` default, `ImaginaryPlus`, `RealPlus`, `RealMinus`) consistently across
+  Dirac, Larin, BMHV, and epsilon passes while keeping Euclidean and colour epsilons at `+det g`;
 - `Cookable` replaces selected functions or representation-index payloads with compact symbols,
   either as readable flattened names or reversible Symbolica `UserData::Atom` encodings.
   Repeated representation-index payloads share one cooked symbol within an expression,
   preserving their identity across tensor ports and leaving unselected spectators alone.
+
+Under NDR, the Dirac pass moves chiral factors along an open word using
+anticommutation in its Lorentz dimension. The same chiral-letter multiplication
+rules combine projectors and gamma fives. The ordinary trace path can reduce an
+even pair while retaining a dimensionally ambiguous odd axial trace.
+
+For Larin, the constructors retain the operator type and dimension in a matrix
+leaf through composition. Lowering each occurrence allocates fresh dummy
+indices. An axial current introduces three gamma matrices contracted with an
+epsilon tensor in the caller's Lorentz dimension. The pseudoscalar uses four.
+Raw gamma-five words can be lowered when their matrices determine one Lorentz
+dimension. The Dirac and epsilon rules then reduce the explicit operators.
+The algebra does not attach a perturbative finite renormalization to an operator.
+#link("https://arxiv.org/abs/hep-ph/9302240")[Larin, equations 2–9.]
+
+For the Körner–Kreimer–Schilcher (KKS) prescription, fermion-line closure preserves
+the reading cut through the non-cyclic container `trace(rep, ordered(factors...))`
+(`shadowing::trace_ordered`, `SymbolicTensor::trace_ordered`, or
+`SymbolicTensor::trace_ports_ordered`), rather than the cyclic `trace(rep, cyclic(factors...))`
+which identifies rotations. Because `spenso::ordered` carries no symmetry attributes,
+canonicalization and symbolic composition preserve the reading point while keeping the
+trace algebraic inside sums and products. Under `GammaScheme::Kks`, `simplify_algebra`
+dispatches ordered traces to `KksTrace::evaluate_with_epsilon_convention` at position zero
+(which moves gamma five to the reading cut and projects its odd part onto the physical
+four-form), while leaving cyclic odd-axial traces unevaluated. A caller implementing an
+average can combine ordered traces directly before calling `simplify_algebra`.
+#link("https://arxiv.org/abs/hep-ph/9401354")[Kreimer, section 2 and appendix C.]
 
 Collection gives parser-lowered power arms independent internal labels in both
 monomial and factored modes before tape coalescence. Public boundary labels still
@@ -1107,7 +1155,12 @@ representation-bearing factors when completeness matters.
 - Dummy indices introduced by parsing or shorthand expansion are fresh only within that parse
   state. Cross-expression hygiene remains explicit through wrapping or canonicalization.
 - Dimension-specific identities fire only when the required representation dimension can be
-  established; four-dimensional gamma/epsilon rules are not generic-dimensional rules.
+  established; four-dimensional gamma/epsilon rules are not generic-dimensional rules. They
+  act on the physical four-space: the native `mink(4)` or the first four coordinates of a larger
+  space, such as the BMHV barred `mink(slice(d, 0, 4))`. Another four-coordinate slice is not
+  physical, and one word or trace never mixes two spellings of the physical space.
+- The BMHV scheme (`GammaScheme::Bmhv`) is the only place where words of different Lorentz
+  dimensions interact.
 - Fixed-point simplifiers compare whole Symbolica atoms, so canonical ordering and normalization
   are part of their termination contract.
 - A reversible cooked symbol is meaningful only with its Symbolica user data and matching tag

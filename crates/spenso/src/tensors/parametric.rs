@@ -42,7 +42,8 @@ use crate::{
         FallibleAddAssign, FallibleMul, FallibleSubAssign, TrySmallestUpgrade,
     },
     contraction::{
-        Contract, ContractableWith, ContractionError, Trace, multicontract::matched_left_fibers,
+        Contract, ContractableWith, ContractionError, Trace, check_matched_slots,
+        multicontract::matched_left_fibers,
     },
     iterators::{IteratableTensor, IteratorEnum},
     shadowing::{ShadowMapping, Shadowable},
@@ -2032,6 +2033,7 @@ where
 
     let (resulting_structure, pos_left, pos_right, merge_info) =
         left.structure().merge(right.structure())?;
+    check_matched_slots(left.structure(), pos_left.included_iter())?;
     let common_count = pos_left.n_included();
 
     match (common_count, merge_info) {

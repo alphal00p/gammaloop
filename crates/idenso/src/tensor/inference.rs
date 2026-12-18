@@ -10,7 +10,7 @@ use super::regions::AdmittedInterfaces;
 use super::simplification::observation::DomainObservations;
 use super::{PrivateIndexOwners, SymbolicTensor, TensorProofs, composition};
 use crate::color::CS;
-use crate::dirac::AGS;
+use crate::dirac::{AGS, Larin};
 use crate::epsilon::EPSILON_SYMBOL;
 #[cfg(feature = "reference-cases")]
 use crate::reference_cases::timing;
@@ -28,11 +28,11 @@ use spenso::network::parsing::{
 };
 use spenso::network::tags::SPENSO_TAG;
 use spenso::shadowing;
-use spenso::shadowing::{ANTISYM, CYCLIC, SYM};
+use spenso::shadowing::{CYCLIC, ORDERED};
 #[cfg(debug_assertions)]
 use spenso::structure::StructureContract;
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
-use spenso::structure::dimension::Dimension;
+use spenso::structure::dimension::{DIMENSION_SYMBOLS, Dimension};
 use spenso::structure::partial::{
     PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
 };
@@ -2519,8 +2519,9 @@ impl SymbolicTensor<PartialStructure> {
     /// Map representation dimensions in both the payload and its logical ports.
     /// Portable encoded dimensions are presented to the mapper in source notation,
     /// and a composite result is encoded again unless its source is a native
-    /// [`Dimension::Expr`]: native composite dimensions are presented and read
-    /// natively, so an identity map leaves them unchanged. Index identities are untouched.
+    /// [`Dimension::Expr`] or [`Dimension::Slice`]: native composite dimensions are
+    /// presented and read natively, so an identity map leaves them unchanged. A
+    /// slice result is always read natively. Index identities are untouched.
     /// Each distinct representation/dimension pair is mapped once, including ports
     /// carried only by a ranked zero. Scalar coefficients outside representations
     /// are not substituted by this operation.
@@ -2543,10 +2544,12 @@ impl SymbolicTensor<PartialStructure> {
                 .get_symbol()
                 .and_then(CookSettings::dimension_payload)
                 .unwrap_or(encoded);
-            let mapped = representation
-                .rep
-                .to_symbolic([map(representation.rep, source.as_view())]);
-            let mapped = if matches!(representation.dim, Dimension::Expr(_)) {
+            let dimension = map(representation.rep, source.as_view());
+            let native = matches!(representation.dim, Dimension::Expr(_) | Dimension::Slice(_))
+                || matches!(dimension.as_view(), AtomView::Fun(function)
+                if function.get_symbol() == DIMENSION_SYMBOLS.slice);
+            let mapped = representation.rep.to_symbolic([dimension]);
+            let mapped = if native {
                 mapped
             } else {
                 cooking
@@ -2665,7 +2668,9 @@ impl SymbolicTensor<PartialStructure> {
                     .get(&bispinor_four)
                     .is_some_and(|&dim| dim != Dimension::Concrete(4))
                     && (expression.contains_symbol(AGS.gamma)
-                        || expression.contains_symbol(AGS.sigma))));
+                        || expression.contains_symbol(AGS.sigma)
+                        || expression.contains_symbol(Larin::axial_symbol())
+                        || expression.contains_symbol(Larin::pseudoscalar_symbol()))));
         let mut rebuilt_root = None;
         if needs_interface_rebuild {
             let mapped_root = InterfaceInference::merge_explicit_interface_sequence(
@@ -2770,6 +2775,7 @@ impl SymbolicTensor<PartialStructure> {
                                     &SPENSO_TAG,
                                 ) || [
                                     ETS.metric,
+                                    ETS.proj,
                                     SPENSO_TAG.dot,
                                     SPENSO_TAG.chain,
                                     SPENSO_TAG.trace,
@@ -3078,13 +3084,22 @@ impl SymbolicTensor<PartialStructure> {
         }
 
         fn resolve_builtin_args<'a>(
+            symbol: Symbol,
             arguments: &[AtomView<'a>],
             matcher: &mut SlotMatcher,
             root_bytes: &[u8],
             evals: &AHashMap<NodeSpan<'_>, NodeEval>,
         ) -> InferenceResult<Vec<AtomOrView<'a>>> {
             let mut resolved = Vec::with_capacity(arguments.len());
-            for &arg in arguments {
+            let port_arguments = if symbol == Larin::pseudoscalar_symbol()
+                && let [dimension_arg, rest @ ..] = arguments
+            {
+                resolved.push(AtomOrView::View(*dimension_arg));
+                rest
+            } else {
+                arguments
+            };
+            for &arg in port_arguments {
                 if InterfaceInference::is_chain_placeholder(arg)
                     || matcher.parse::<LibraryRep, AbstractIndex>(arg).is_ok()
                     || matcher.parse_representation::<LibraryRep>(arg).is_ok()
@@ -3178,7 +3193,7 @@ impl SymbolicTensor<PartialStructure> {
                             .map(AtomCore::as_atom_view)
                             .collect::<Vec<_>>();
                         let resolved =
-                            resolve_builtin_args(&sub_views, matcher, root_bytes, evals)?;
+                            resolve_builtin_args(symbol, &sub_views, matcher, root_bytes, evals)?;
                         let resolved_views = resolved
                             .iter()
                             .map(AtomCore::as_atom_view)
@@ -3419,9 +3434,7 @@ impl SymbolicTensor<PartialStructure> {
                             || symbol == SPENSO_TAG.trace
                             || arg_evals.iter().any(|ev| ev.has_tensor_symbol);
                         let has_structured_syntax = if symbol == SPENSO_TAG.bracket
-                            || symbol == *SYM
-                            || symbol == *ANTISYM
-                            || symbol == *CYCLIC
+                            || shadowing::is_factor_container(symbol)
                         {
                             arg_evals.iter().any(|ev| ev.has_structured_syntax)
                         } else if symbol == SPENSO_TAG.chain
@@ -3429,7 +3442,7 @@ impl SymbolicTensor<PartialStructure> {
                             || symbol == SPENSO_TAG.dot
                         {
                             true
-                        } else if symbol == ETS.metric {
+                        } else if InterfaceInference::is_pairing_head(symbol) {
                             arguments.len() == 2
                                 && arg_evals.iter().all(|ev| ev.has_structured_syntax)
                         } else if symbol.has_tag(&SPENSO_TAG.broadcast) {
@@ -3445,7 +3458,7 @@ impl SymbolicTensor<PartialStructure> {
                             check_vector_metadata(vec_fn, &mut matcher, root_bytes, &evals)?;
                             PartialStructure::from_logical_slots([rep.slot(PartialIndex::open(0))])
                         } else {
-                            let compact_metric = symbol == ETS.metric
+                            let compact_metric = InterfaceInference::is_pairing_head(symbol)
                                 && arguments.len() == 2
                                 && arguments.iter().zip(&arg_evals).all(|(&arg, ev)| {
                                     matcher.parse::<LibraryRep, AbstractIndex>(arg).is_err()
@@ -3502,7 +3515,11 @@ impl SymbolicTensor<PartialStructure> {
                                         &right_iface,
                                         compact_reps.map(|r| r[1]),
                                     )?;
-                                if !l_axis.rep().matches(&r_axis.rep()) {
+                                if !InterfaceInference::ports_pair(
+                                    symbol,
+                                    &l_axis.rep(),
+                                    &r_axis.rep(),
+                                ) {
                                     return Err(TensorInferenceError::invalid(
                                         "inner-product operands carry incompatible representations",
                                     ));
@@ -3641,7 +3658,7 @@ impl SymbolicTensor<PartialStructure> {
                                         slice::from_ref(&arg_evals[0].interface),
                                     )?
                                 } else {
-                                    if (symbol == *SYM || symbol == *ANTISYM || symbol == *CYCLIC)
+                                    if shadowing::is_factor_container(symbol)
                                         && !arg_evals.iter().any(|ev| ev.has_structured_syntax)
                                     {
                                         return Err(TensorInferenceError::invalid(
@@ -3661,6 +3678,7 @@ impl SymbolicTensor<PartialStructure> {
                                     .any(InterfaceInference::is_chain_placeholder);
                                 if !has_placeholders {
                                     let resolved = resolve_builtin_args(
+                                        symbol,
                                         &arguments,
                                         &mut matcher,
                                         root_bytes,
@@ -3678,7 +3696,9 @@ impl SymbolicTensor<PartialStructure> {
                                 }
                                 if is_unmat_leaf {
                                     PartialStructure::from_logical_slots([])
-                                } else if symbol == ETS.metric && arguments.len() == 2 {
+                                } else if InterfaceInference::is_pairing_head(symbol)
+                                    && arguments.len() == 2
+                                {
                                     let mut logical = Vec::new();
                                     for (&arg, ev) in arguments.iter().zip(&arg_evals) {
                                         if let Ok(slot) =
@@ -4245,7 +4265,7 @@ impl SymbolicTensor<PartialStructure> {
                             .iter()
                             .filter(|argument| {
                                 InterfaceInference::explicit_index_argument(
-                                    ETS.metric,
+                                    fun.get_symbol(),
                                     *argument,
                                     &mut matcher,
                                 )
@@ -5689,7 +5709,25 @@ impl InterfaceInference {
                 || symbol == SPENSO_TAG.dot
                 || symbol.get_normalization_function().is_none()
                 || symbol == AIND_SYMBOLS.dind
-                || symbol == *shadowing::CYCLIC)
+                || symbol == *CYCLIC
+                || symbol == *ORDERED
+                || symbol == ETS.proj
+                || symbol == DIMENSION_SYMBOLS.slice)
+    }
+
+    /// Whether a dimension is a number or variable, or a slice with such bounds.
+    /// It then contains neither tensor syntax nor an index.
+    pub(crate) fn is_plain_dimension(dimension: AtomView<'_>) -> bool {
+        match dimension {
+            AtomView::Num(_) | AtomView::Var(_) => true,
+            AtomView::Fun(slice) => {
+                slice.get_symbol() == DIMENSION_SYMBOLS.slice
+                    && slice
+                        .iter()
+                        .all(|bound| matches!(bound, AtomView::Num(_) | AtomView::Var(_)))
+            }
+            _ => false,
+        }
     }
 
     /// Index substitution can retain a planned interface when reconstruction
@@ -5829,7 +5867,10 @@ impl InterfaceInference {
                 || symbol == SPENSO_TAG.dot
                 || symbol.get_normalization_function().is_none()
                 || symbol == AIND_SYMBOLS.dind
-                || symbol == *shadowing::CYCLIC)
+                || symbol == *CYCLIC
+                || symbol == *ORDERED
+                || symbol == ETS.proj
+                || symbol == DIMENSION_SYMBOLS.slice)
     }
 
     fn normalization_is_intrinsic_with_metric(
@@ -5892,8 +5933,8 @@ impl InterfaceInference {
     }
 
     /// Certify that index rewriting cannot invoke a user callback through tensor
-    /// leaves or scalar metadata. Only intrinsic metric, delta, dual and cyclic
-    /// normalizers are admitted; their descendants remain checked.
+    /// leaves or scalar metadata. Only intrinsic metric, projection, slice, delta, dual and
+    /// cyclic normalizers are admitted; their descendants remain checked.
     pub fn rewrites_preserve_leaf_interfaces(&mut self, value: AtomView<'_>) -> bool {
         self.normalization_is_intrinsic_cached(value)
             && self.algebra_preserves_leaf_interfaces_impl(value, true)
@@ -6054,8 +6095,8 @@ impl InterfaceInference {
         &mut self,
         function: symbolica::atom::representation::FunView<'_>,
     ) -> Option<[PartialSlot; 2]> {
-        if !(function.get_symbol() == ETS.metric || function.get_symbol() == SPENSO_TAG.dot)
-            || function.get_nargs() != 2
+        let symbol = function.get_symbol();
+        if !(Self::is_pairing_head(symbol) || symbol == SPENSO_TAG.dot) || function.get_nargs() != 2
         {
             return None;
         }
@@ -6080,15 +6121,38 @@ impl InterfaceInference {
         ports.try_into().ok()
     }
 
+    /// Whether a tensor pairs two ports, each of which may also be bound to a
+    /// compact vector or to one axis of a tensor: a metric or a projection.
+    pub(crate) fn is_pairing_head(symbol: Symbol) -> bool {
+        symbol == ETS.metric || symbol == ETS.proj
+    }
+
+    /// Whether two operand axes can be paired. An inner product or metric needs
+    /// equal spaces, a projection only subspaces of one root.
+    fn ports_pair(
+        symbol: Symbol,
+        left: &Representation<LibraryRep>,
+        right: &Representation<LibraryRep>,
+    ) -> bool {
+        if symbol == ETS.proj {
+            left.rep.matches(&right.rep) && left.dim.root() == right.dim.root()
+        } else {
+            left.matches(right)
+        }
+    }
+
     fn is_builtin_tensor(symbol: Symbol) -> bool {
         symbol == *EPSILON_SYMBOL
             || symbol == ETS.metric
+            || symbol == ETS.proj
             || symbol == ETS.flat
             || symbol == AGS.gamma
             || symbol == AGS.gamma5
             || symbol == AGS.projm
             || symbol == AGS.projp
             || symbol == AGS.sigma
+            || symbol == Larin::axial_symbol()
+            || symbol == Larin::pseudoscalar_symbol()
             || symbol == CS.f
             || symbol == CS.t
     }
@@ -6103,7 +6167,7 @@ impl InterfaceInference {
             return Ok(None);
         }
 
-        let compact_metric = symbol == ETS.metric
+        let compact_metric = InterfaceInference::is_pairing_head(symbol)
             && arguments.len() == 2
             && arguments.iter().all(|argument| {
                 self.slots
@@ -6120,7 +6184,37 @@ impl InterfaceInference {
             return Ok(None);
         }
 
-        let ports = arguments
+        let invalid = |factory: &'static str, signature: &'static str| {
+            TensorInferenceError::InvalidBuiltinSignature { factory, signature }
+        };
+        // `larin_pseudoscalar(dim, i, j)` carries its continuation dimension as
+        // a leading scalar metadata argument before the two spinor ports.
+        let (pseudoscalar_dimension, port_arguments) = if symbol == Larin::pseudoscalar_symbol() {
+            let signature = "one dimension and two four-dimensional bispinor ports";
+            let [dimension_arg, spinor_ports @ ..] = arguments else {
+                return Err(invalid("larin_pseudoscalar", signature));
+            };
+            if spinor_ports.len() != 2
+                || Self::is_chain_placeholder(*dimension_arg)
+                || self
+                    .slots
+                    .parse::<LibraryRep, AbstractIndex>(*dimension_arg)
+                    .is_ok()
+                || self
+                    .slots
+                    .parse_representation::<LibraryRep>(*dimension_arg)
+                    .is_ok()
+            {
+                return Err(invalid("larin_pseudoscalar", signature));
+            }
+            let dimension = Dimension::try_from(*dimension_arg)
+                .map_err(|_| invalid("larin_pseudoscalar", signature))?;
+            (Some(dimension), spinor_ports)
+        } else {
+            (None, arguments)
+        };
+
+        let ports = port_arguments
             .iter()
             .map(|argument| {
                 if Self::is_chain_placeholder(*argument) {
@@ -6185,9 +6279,6 @@ impl InterfaceInference {
                 })
                 .map(|port| port.dim)
         };
-        let invalid = |factory: &'static str, signature: &'static str| {
-            TensorInferenceError::InvalidBuiltinSignature { factory, signature }
-        };
 
         let (factory, signature, expected): (
             _,
@@ -6216,6 +6307,20 @@ impl InterfaceInference {
                 _ => None,
             };
             (factory, "two compatible representation ports", expected)
+        } else if symbol == ETS.proj {
+            let signature = "two compatible representation ports with one root dimension";
+            let ports = ports.as_ref().map_err(|_| invalid("Π", signature))?;
+            let [Some(left), Some(right)] = ports.as_slice() else {
+                return Err(invalid("Π", signature));
+            };
+            if !Self::ports_pair(symbol, left, right) {
+                return Err(invalid("Π", signature));
+            }
+            (
+                "Π",
+                signature,
+                Some(ExplicitKey::from_iter([*left, *right], symbol, None)),
+            )
         } else if symbol == *EPSILON_SYMBOL {
             let signature = "equal representation ports or contracted vectors";
             let ports = ports.as_ref().map_err(|_| invalid("epsilon", signature))?;
@@ -6270,6 +6375,22 @@ impl InterfaceInference {
                     ),
                 ),
             )
+        } else if symbol == Larin::axial_symbol() {
+            (
+                "larin_axial_current",
+                "one Minkowski and two four-dimensional bispinor ports",
+                Some(Larin::axial_structure(
+                    dimension(Minkowski {}.into()).unwrap_or(Dimension::Concrete(1)),
+                )),
+            )
+        } else if symbol == Larin::pseudoscalar_symbol() {
+            (
+                "larin_pseudoscalar",
+                "one dimension and two four-dimensional bispinor ports",
+                Some(Larin::pseudoscalar_structure(
+                    pseudoscalar_dimension.expect("pseudoscalar dimension was validated"),
+                )),
+            )
         } else if symbol == CS.f {
             (
                 "f",
@@ -6294,7 +6415,7 @@ impl InterfaceInference {
         };
 
         let ports = ports.map_err(|_| invalid(factory, signature))?;
-        let placeholders = arguments
+        let placeholders = port_arguments
             .iter()
             .enumerate()
             .filter_map(|(position, argument)| {
@@ -6323,12 +6444,12 @@ impl InterfaceInference {
             .canonical()
             .external_reps_iter()
             .collect::<Vec<_>>();
-        // A metric signature is built from its observed ports; its symmetric
-        // Atom argument order need not match representation storage order.
+        // A metric or projection signature is built from its observed ports; its
+        // symmetric Atom argument order need not match representation storage order.
         // Standalone factory atoms still spell canonical storage ports, while
         // chain/trace words retain the factory's logical order around in/out.
         let mut expected_ports =
-            if symbol == ETS.metric || logical_arguments || !placeholders.is_empty() {
+            if Self::is_pairing_head(symbol) || logical_arguments || !placeholders.is_empty() {
                 expected.layout().canonical_to_logical(&expected_ports)
             } else {
                 expected_ports
@@ -6613,7 +6734,7 @@ impl InterfaceInference {
                     return true;
                 }
 
-                let compact_metric = symbol == ETS.metric
+                let compact_metric = InterfaceInference::is_pairing_head(symbol)
                     && arguments.len() == 2
                     && arguments.iter().all(|argument| {
                         self.slots.parse::<LibraryRep, AbstractIndex>(*argument).is_err()
@@ -6630,8 +6751,16 @@ impl InterfaceInference {
 
                 if let Some(structure) = &builtin
                     && !symbol.has_tag(&SPENSO_TAG.rank1)
-                    && arguments.iter().all(|argument| self.slots.parse::<LibraryRep, AbstractIndex>(*argument)
-                        .is_ok_and(|slot| !matches!(slot.aind(), AbstractIndex::Open { .. })))
+                    && let prefix = structure
+                        .canonical()
+                        .additional_args
+                        .as_ref()
+                        .map_or(0, Vec::len)
+                    && arguments[prefix..].iter().all(|argument| {
+                        self.slots
+                            .parse::<LibraryRep, AbstractIndex>(*argument)
+                            .is_ok_and(|slot| !matches!(slot.aind(), AbstractIndex::Open { .. }))
+                    })
                 {
                     // The builtin signature established every explicit port.
                     // Slots own their metadata, so neither generic leaf ordering
@@ -7022,7 +7151,13 @@ impl InterfaceInference {
         arguments: &[AtomView<'_>],
         structure: &Canonicalized<ExplicitKey<AbstractIndex>>,
     ) -> PartialStructure {
-        let canonical_ports = arguments
+        let prefix = structure
+            .canonical()
+            .additional_args
+            .as_ref()
+            .map_or(0, Vec::len);
+        let port_arguments = &arguments[prefix..];
+        let canonical_ports = port_arguments
             .iter()
             .enumerate()
             .map(|(position, argument)| {
@@ -7044,7 +7179,7 @@ impl InterfaceInference {
         );
         // Compact arguments are contracted vectors, and chain placeholders
         // are wiring labels. Neither exposes an external tensor port.
-        let logical_ports = if arguments
+        let logical_ports = if port_arguments
             .iter()
             .any(|argument| Self::is_chain_placeholder(*argument))
         {
@@ -7054,7 +7189,7 @@ impl InterfaceInference {
         };
         let interface = PartialStructure::from_logical_slots(logical_ports.into_iter().flatten());
         if self.purpose == ObservationPurpose::Publish {
-            let written = arguments
+            let written = port_arguments
                 .iter()
                 .filter_map(|argument| {
                     if Self::is_chain_placeholder(*argument)
@@ -7312,7 +7447,7 @@ impl InterfaceInference {
             let symbol = function.get_symbol();
             let arguments = function.iter().collect::<Vec<_>>();
             let unmaterialized_tensor_leaf = Self::is_unmaterialized_tensor_leaf(atom);
-            if symbol == *SYM || symbol == *ANTISYM || symbol == *CYCLIC {
+            if shadowing::is_factor_container(symbol) {
                 let mut interfaces = Vec::new();
                 for argument in arguments {
                     if !Self::has_structured_syntax(argument) {
@@ -7343,7 +7478,7 @@ impl InterfaceInference {
                     .map(TensorInterface::into_algebra_result);
             }
 
-            let compact_metric = symbol == ETS.metric
+            let compact_metric = InterfaceInference::is_pairing_head(symbol)
                 && arguments.len() == 2
                 && arguments.iter().all(|argument| {
                     self.slots
@@ -7425,7 +7560,7 @@ impl InterfaceInference {
                     &right,
                     compact_representations.map(|reps| reps[1]),
                 )?;
-                if !left.rep().matches(&right.rep()) {
+                if !Self::ports_pair(symbol, &left.rep(), &right.rep()) {
                     return Err(TensorInferenceError::invalid(
                         "inner-product operands carry incompatible representations",
                     ));
@@ -7658,9 +7793,7 @@ impl InterfaceInference {
             || matches!(
                 value,
                 AtomView::Fun(projector)
-                    if projector.get_symbol() == *shadowing::SYM
-                        || projector.get_symbol() == *shadowing::ANTISYM
-                        || projector.get_symbol() == *shadowing::CYCLIC
+                    if shadowing::is_factor_container(projector.get_symbol())
             )
     }
 
@@ -8113,6 +8246,7 @@ pub(crate) mod tests {
     mod auto_axis;
     mod builtin_words;
     mod polynomial_expansion;
+    mod projection;
     mod replacement_observer;
     mod scalar_admission;
 

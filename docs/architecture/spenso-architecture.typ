@@ -45,6 +45,16 @@ implementation owns duality, matching, ordering, and any negative-metric convent
 contract only when their dimensions and representation orientations match and their abstract
 indices are equal after dualization.
 
+A `Dimension` is concrete, a symbol, a composite algebraic expression, or a slice
+`slice(root, offset, len)`: an orthogonal coordinate subspace of a non-slice root. Equality is
+identity, not cardinality, so `mink(slice(d, 0, 4))` and the native `mink(4)` never contract
+although both have four coordinates. Slicing a slice composes offsets onto the root, and metric
+signs follow root coordinates. Slots of different slices of one space are related only by the
+projection `ETS.proj`, printed `Π`: the identity on shared coordinates, normalizing to the
+metric for equal spaces and to zero for disjoint ones, and restricting compact vectors of a
+containing space. Its explicit components come from the library factory
+`TensorLibrary::try_slice_projection`.
+
 `TensorStructure` exposes an ordered external slot sequence and the conversions derived from it:
 shape, size, flat and expanded indices, duality, permutations, and repeated-index traces.
 Concrete implementations choose different ownership policies: `OrderedStructure` owns an
@@ -110,7 +120,12 @@ promotion traits. Representation-specific negative entries can therefore change 
 signs without changing the structural matching rule. Dense–dense, dense–sparse, and
 sparse–dense `DataTensor` contractions produce dense output; sparse–sparse preserves sparse
 output. Internal pairs on one tensor use `Trace::internal_contract` instead of the two-operand
-path.
+path. Before contracting, both paths check every matched slot: a zero-length space reports
+`ContractionError::NoComponents`, and a slice with a symbolic offset of a representation with
+coordinate-dependent metric signs reports its unresolved signature. Network execution uses the
+same checked trace for library and stored leaves. Components of a symbolic tensor on a slice with
+a concrete offset are labelled by root coordinates (`TensorStructure::component_label`), so a
+restriction keeps the labels of the original components.
 
 == Network representation and execution
 
