@@ -440,7 +440,34 @@ impl ThresholdSocpMemo {
         )
         .map(|coordinates| {
             coordinates.map(|coordinates| {
-                extract_center(global_loop_number, overlap_input.subspace, &coordinates)
+                let center =
+                    extract_center(global_loop_number, overlap_input.subspace, &coordinates);
+                // The deepest point of a surface can be a massless focus, as for `2|k| < E`.
+                if !center_is_on_massless_focus(
+                    overlap_input,
+                    &surfaces,
+                    &center,
+                    data.loop_moms,
+                    data.external_momenta,
+                ) {
+                    return center;
+                }
+                center_off_massless_focus(
+                    overlap_input,
+                    &surfaces,
+                    &center,
+                    data.loop_moms,
+                    data.external_momenta,
+                )
+                .unwrap_or_else(|| {
+                    tracing::warn!(
+                        graph = %overlap_input.graph.name,
+                        surfaces = ?surfaces,
+                        center = %center,
+                        "threshold overlap center stays on a massless focus"
+                    );
+                    center
+                })
             })
         })
     }
@@ -1304,6 +1331,97 @@ fn two_body_focal_midpoint(
         .collect();
     center[loop_index] = midpoint;
     Some(center)
+}
+
+/// `center` moved off the massless foci it lies on. The step has length `δ` and goes along one
+/// active loop momentum, in the direction `±d` of a momentum of the surfaces at `center`: first
+/// their energies' momenta, then their external momenta. The first step that
+/// [`check_global_center`] accepts off every focus is used. `None` if no step qualifies.
+///
+/// The directions are momenta of the kinematics, so the moved center rotates with the stability
+/// rotations, as the SOCP center does. A step of length `δ` changes each energy, and so each
+/// surface value by at most `δ` times its number of energies. `δ` is half the smallest interior
+/// margin `-η` of the surfaces at `center`, divided by their largest number of energies, so every
+/// surface keeps more than half its margin.
+fn center_off_massless_focus(
+    overlap_input: &OverlapInput,
+    existing_esurfaces: &ExistingThresholds,
+    center: &LoopMomenta<F<f64>>,
+    loop_moms: &LoopMomenta<F<f64>>,
+    external_momenta: &ExternalFourMomenta<F<f64>>,
+) -> Option<LoopMomenta<F<f64>>> {
+    let e_cm = F(overlap_input.settings.kinematics.e_cm);
+    let mut margin = F(f64::INFINITY);
+    let mut energies = 1;
+    let mut energy_momenta = Vec::new();
+    let mut external_spatial_momenta = Vec::new();
+    for &esurface_id in existing_esurfaces.iter() {
+        let esurface = &overlap_input.thresholds[esurface_id];
+        let (surface_loop_moms, surface_external_momenta, edge_masses) =
+            overlap_input.surface_kinematics_of(esurface_id, loop_moms, external_momenta);
+        let center_with_fixed_complement =
+            overlap_input.center_with_fixed_complement(esurface_id, center, surface_loop_moms);
+        let lmb = overlap_input
+            .threshold_subspace(esurface_id)
+            .get_lmb(overlap_input.lmbs);
+        let surface_margin = -esurface.compute_from_momenta(
+            lmb,
+            edge_masses,
+            &center_with_fixed_complement,
+            surface_external_momenta,
+        );
+        if surface_margin < margin {
+            margin = surface_margin;
+        }
+        energies = energies.max(esurface.energies.len());
+        let spatial_externals = surface_external_momenta
+            .iter()
+            .map(|momentum| momentum.spatial)
+            .collect::<TiVec<ExternalIndex, _>>();
+        energy_momenta.extend(esurface.energies.iter().map(|&edge| {
+            lmb.edge_signatures[edge]
+                .compute_momentum(&center_with_fixed_complement, &spatial_externals)
+        }));
+        external_spatial_momenta.extend(spatial_externals);
+    }
+    let step = margin / F(2.0 * energies as f64);
+    if !(step.0.is_finite() && step.0 > 0.0) {
+        return None;
+    }
+    // Shorter momenta are rounding residues whose directions would not rotate with the frame.
+    let resolution = F(f64::EPSILON.sqrt()) * e_cm;
+    let directions = energy_momenta
+        .into_iter()
+        .chain(external_spatial_momenta)
+        .filter_map(|momentum: ThreeMomentum<F<f64>>| {
+            let norm = momentum.norm();
+            (norm.0.is_finite() && norm > resolution).then(|| momentum * (step / norm))
+        })
+        .collect_vec();
+    directions
+        .iter()
+        .cartesian_product(overlap_input.subspace.iter_lmb_indices().collect_vec())
+        .cartesian_product([F(1.0), F(-1.0)])
+        .map(|((direction, loop_index), sign)| {
+            let mut moved = center.clone();
+            moved[loop_index] += *direction * sign;
+            moved
+        })
+        .find(|moved| {
+            check_global_center(
+                overlap_input,
+                existing_esurfaces,
+                moved,
+                loop_moms,
+                external_momenta,
+            ) && !center_is_on_massless_focus(
+                overlap_input,
+                existing_esurfaces,
+                moved,
+                loop_moms,
+                external_momenta,
+            )
+        })
 }
 
 /// Runtime overlap failures are returned to the stability machinery. An unresolved
@@ -2673,6 +2791,11 @@ mod tests {
         const FOCAL_HALF_DISTANCE: f64 = 0.05;
 
         fn new(centers: &[[f64; 3]]) -> Self {
+            Self::with_focal_half_distance(centers, Self::FOCAL_HALF_DISTANCE)
+        }
+
+        /// Threshold instances with foci `center ∓ (half, 0, 0)` and bound `2`.
+        fn with_focal_half_distance(centers: &[[f64; 3]], half: f64) -> Self {
             test_initialise().unwrap();
             let graph = triangle_graph();
             let lmbs = ti_vec![graph.loop_momentum_basis.clone()];
@@ -2687,7 +2810,7 @@ mod tests {
             let kinematics = centers
                 .iter()
                 .map(|&[x, y, z]| {
-                    let (half, bound) = (Self::FOCAL_HALF_DISTANCE, 2.0);
+                    let bound = 2.0;
                     // p_a and -p_b are the foci; p_c balances them.
                     let p_a = [x + half, y, z];
                     let p_b = [half - x, -y, -z];
@@ -4234,5 +4357,95 @@ mod tests {
         // The origin strictly between two massless foci is accepted as before.
         let between_foci = SpheroidThresholds::new(&[[0.25 * half, 0.0, 0.0]]);
         assert_eq!(spheroid_center(&between_foci, 0.0)[LoopIndex(0)], origin);
+    }
+
+    /// The coincident massless foci of `2|k - c| < E` are the deepest point of the surface, where
+    /// the SOCP lands. The search must move its center off the focus, keep it strictly inside, and
+    /// still rotate it with the kinematics.
+    #[test]
+    fn socp_center_on_coincident_massless_foci_moves_inside() {
+        let focus = [0.3, 0.0, 0.0];
+        let fixture = SpheroidThresholds::with_focal_half_distance(&[focus], 0.0);
+        let input = fixture.input();
+        let existing = fixture.existing();
+        let members = existing.iter_enumerated().map(|(id, _)| id).collect_vec();
+        let kinematics = &fixture.kinematics[0];
+        let focus = ThreeMomentum::new(F(focus[0]), F(focus[1]), F(focus[2]));
+        let on_focus = |center: &LoopMomenta<F<f64>>, kinematics: &OverlapKinematics| {
+            center_is_on_massless_focus(
+                &input,
+                &existing,
+                center,
+                &kinematics.loop_moms,
+                &kinematics.external_momenta,
+            )
+        };
+        assert!(on_focus(&LoopMomenta::from_iter([focus]), kinematics));
+        let search = |kinematics: &OverlapKinematics| {
+            let center = find_center(
+                &input,
+                &members,
+                &existing,
+                &kinematics.loop_moms,
+                &kinematics.external_momenta,
+                false,
+            )
+            .unwrap()
+            .expect("2|k - c| < 2 has an interior");
+            assert!(check_global_center(
+                &input,
+                &existing,
+                &center,
+                &kinematics.loop_moms,
+                &kinematics.external_momenta,
+            ));
+            assert!(!on_focus(&center, kinematics), "{center}");
+            center
+        };
+        let center = search(kinematics);
+        // Half the margin 2 over the two energies, away from the focus.
+        assert!(
+            ((center[LoopIndex(0)] - focus).norm().0 - 0.5).abs() < 1.0e-12,
+            "{center}"
+        );
+
+        for rotation_method in [
+            RotationMethod::Pi2Y,
+            RotationMethod::EulerAngles(0.1, 0.2, 0.3),
+        ] {
+            let rotation = Rotation::new(rotation_method);
+            let rotated = OverlapKinematics {
+                loop_moms: kinematics.loop_moms.rotate(&rotation),
+                external_momenta: kinematics
+                    .external_momenta
+                    .iter()
+                    .map(|momentum| FourMomentum {
+                        temporal: momentum.temporal,
+                        spatial: momentum.spatial.rotate(&rotation),
+                    })
+                    .collect(),
+                edge_masses: None,
+            };
+            let rotated_fixture = SpheroidThresholds {
+                kinematics: vec![rotated.clone()],
+                ..SpheroidThresholds::with_focal_half_distance(&[[0.0; 3]], 0.0)
+            };
+            let rotated_input = rotated_fixture.input();
+            let rotated_center = find_center(
+                &rotated_input,
+                &members,
+                &existing,
+                &rotated.loop_moms,
+                &rotated.external_momenta,
+                false,
+            )
+            .unwrap()
+            .unwrap();
+            let expected = center[LoopIndex(0)].rotate(&rotation);
+            assert!(
+                (rotated_center[LoopIndex(0)] - expected).norm().0 < 1.0e-8,
+                "{rotation_method}: {rotated_center} != {expected}"
+            );
+        }
     }
 }
