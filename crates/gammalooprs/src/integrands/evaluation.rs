@@ -188,8 +188,12 @@ impl<T: FloatLike> GenericEvaluationResult<T> {
         // Ordinary final rounding may yield zero. A small intermediate must still
         // be retained if any unapplied factor can promote its contribution.
         // None keeps the strict policy for separately stored factors and auxiliary
-        // entries whose complete remaining multiplier is unavailable.
-        let check = |value: &F<T>, remaining: Option<&F<T>>| -> eyre::Result<()> {
+        // entries whose complete remaining multiplier is unavailable. A component
+        // of a complex weight also names its sibling component.
+        let check = |value: &F<T>,
+                     remaining: Option<&F<T>>,
+                     sibling: Option<&F<T>>|
+         -> eyre::Result<()> {
             let reported = value.into_f64();
             if value.0.is_finite() {
                 if !reported.is_finite() {
@@ -197,7 +201,10 @@ impl<T: FloatLike> GenericEvaluationResult<T> {
                         "native value {value} overflows the f64 integration/reporting boundary"
                     ));
                 }
-                if reported == 0.0 && value != &value.zero() {
+                // Test the bits: under denormals-are-zero, a subnormal compares
+                // equal to zero although it is reported unchanged.
+                let rounds_to_zero = reported.to_bits() & !(1 << 63) == 0;
+                if rounds_to_zero && value != &value.zero() {
                     let complete = remaining.map(|factor| value * factor);
                     if complete.as_ref().is_none_or(|weighted| {
                         // A completed contribution below binary64's normal
@@ -205,8 +212,17 @@ impl<T: FloatLike> GenericEvaluationResult<T> {
                         // be rounded to zero at the reporting boundary.  A
                         // remaining factor that promotes it into the normal
                         // range must still be preserved and therefore fails.
-                        !weighted.0.is_finite()
-                            || weighted.abs() >= F::<T>::from_f64(f64::MIN_POSITIVE)
+                        let underflows = weighted.abs() < F::<T>::from_f64(f64::MIN_POSITIVE);
+                        // A component within a million working-precision ulps
+                        // of its representable sibling is roundoff of the
+                        // complex weight, whatever factor scales both.
+                        let roundoff = sibling.is_some_and(|other| {
+                            other.0.is_finite()
+                                && other.into_f64().is_finite()
+                                && value.abs()
+                                    <= other.abs() * value.epsilon() * value.from_usize(1_000_000)
+                        });
+                        !weighted.0.is_finite() || !(underflows || roundoff)
                     }) {
                         return Err(eyre::eyre!(
                             "native value {value} rounds to zero before remaining factor {}; complete contribution {} cannot be preserved at the f64 integration/reporting boundary",
@@ -223,30 +239,34 @@ impl<T: FloatLike> GenericEvaluationResult<T> {
             }
             Ok(())
         };
+        let check_complex = |weight: &Complex<F<T>>,
+                             remaining: Option<&F<T>>,
+                             field: &dyn Fn() -> String|
+         -> eyre::Result<()> {
+            check(&weight.re, remaining, Some(&weight.im))
+                .wrap_err_with(|| format!("{}.re", field()))?;
+            check(&weight.im, remaining, Some(&weight.re))
+                .wrap_err_with(|| format!("{}.im", field()))
+        };
         // These factors remain separate in ordinary output. Each must survive
         // conversion even when their complete native product rounds to zero.
-        check(&self.integrator_weight, None).wrap_err("integrator_weight")?;
+        check(&self.integrator_weight, None, None).wrap_err("integrator_weight")?;
         if let Some(jacobian) = &self.parameterization_jacobian {
-            check(jacobian, None).wrap_err("parameterization_jacobian")?;
+            check(jacobian, None, None).wrap_err("parameterization_jacobian")?;
         }
         for (field, weight) in std::iter::once(("integrand_result", &self.integrand_result)).chain(
             self.absolute_integrand_result
                 .iter()
                 .map(|weight| ("absolute_integrand_result", weight)),
         ) {
-            for (component, value) in [("re", &weight.re), ("im", &weight.im)] {
-                check(value, Some(&remaining_factor))
-                    .wrap_err_with(|| format!("{field}.{component}"))?;
-            }
+            check_complex(weight, Some(&remaining_factor), &|| field.to_owned())?;
         }
         for (group_index, group) in self.event_groups.iter().enumerate() {
             for (event_index, event) in group.iter().enumerate() {
                 // Event totals retain native factors; the outer sampler weight is still unapplied.
-                for (component, value) in [("re", &event.weight.re), ("im", &event.weight.im)] {
-                    check(value, Some(&self.integrator_weight)).wrap_err_with(|| {
-                        format!("event_groups[{group_index}][{event_index}].weight.{component}")
-                    })?;
-                }
+                check_complex(&event.weight, Some(&self.integrator_weight), &|| {
+                    format!("event_groups[{group_index}][{event_index}].weight")
+                })?;
                 // Auxiliary components remain factorized, but their complete
                 // multiplier is known. Bound each component's possible contribution
                 // to BOTH final phases before allowing an underflowed tail to round
@@ -263,15 +283,19 @@ impl<T: FloatLike> GenericEvaluationResult<T> {
                         magnitude * self.integrator_weight.abs()
                     });
                 for (key, weight) in &event.additional_weights.weights {
-                    let remaining = if *key == AdditionalWeightKey::FullMultiplicativeFactor {
-                        None
-                    } else {
-                        component_factor.as_ref()
+                    let field = || {
+                        format!(
+                            "event_groups[{group_index}][{event_index}].additional_weights[{key:?}]"
+                        )
                     };
-                    for (component, value) in [("re", &weight.re), ("im", &weight.im)] {
-                        check(value, remaining).wrap_err_with(|| {
-                            format!("event_groups[{group_index}][{event_index}].additional_weights[{key:?}].{component}")
-                        })?;
+                    if *key == AdditionalWeightKey::FullMultiplicativeFactor {
+                        // The multiplier itself is a standalone factor.
+                        for (component, value) in [("re", &weight.re), ("im", &weight.im)] {
+                            check(value, None, None)
+                                .wrap_err_with(|| format!("{}.{component}", field()))?;
+                        }
+                    } else {
+                        check_complex(weight, component_factor.as_ref(), &field)?;
                     }
                 }
             }

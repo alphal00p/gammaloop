@@ -9367,6 +9367,47 @@ pub(crate) mod tests {
                 .contains("additional_weights[Original].re")
         );
 
+        // A component far below working precision relative to its representable
+        // sibling is roundoff of the complex weight. It rounds to zero even when
+        // the remaining factor would promote it into binary64's normal range.
+        let tiny = one.from_usize(10).powi(325).inv();
+        let mut roundoff = result.clone();
+        roundoff.integrator_weight = one.from_usize(10).powi(30);
+        roundoff.parameterization_jacobian = Some(one.clone());
+        roundoff.absolute_integrand_result = None;
+        let sibling = one.from_usize(10).powi(5).inv();
+        roundoff.integrand_result = Complex::new(sibling.clone(), -tiny.clone());
+        roundoff.event_groups[0][0].weight = roundoff.integrand_result.clone();
+        roundoff.event_groups[0][0]
+            .additional_weights
+            .weights
+            .insert(
+                crate::observables::AdditionalWeightKey::Original,
+                roundoff.integrand_result.clone(),
+            );
+        roundoff.event_groups[0][0]
+            .additional_weights
+            .weights
+            .insert(full_factor_key, Complex::new_re(one.clone()));
+        let rounded = roundoff.clone().try_into_f64().unwrap();
+        let reported = Complex::new(sibling.into_ff64(), F(0.0));
+        assert_eq!(rounded.integrand_result, reported);
+        assert_eq!(rounded.event_groups[0][0].weight, reported);
+        assert_eq!(
+            rounded.event_groups[0][0].additional_weights.weights
+                [&crate::observables::AdditionalWeightKey::Original],
+            reported
+        );
+        // Without a representable sibling, or with one too small for the
+        // component to be its roundoff, the promoted contribution is lost.
+        for sibling in [one.zero(), one.from_usize(10).powi(290).inv()] {
+            let mut lost = roundoff.clone();
+            lost.integrand_result = Complex::new(sibling, -tiny.clone());
+            assert!(
+                format!("{:#}", lost.try_into_f64().unwrap_err()).contains("integrand_result.im")
+            );
+        }
+
         // A cancelling total does not make individually unrepresentable event
         // weights representable. Native APIs retain them; ordinary output errors.
         let mut cancelling_events = result;

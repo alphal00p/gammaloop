@@ -60,6 +60,7 @@ use symbolica::evaluate::{CompiledCode, EvaluatorLoader};
 
 use super::axis_program::HAS_ELF_SYSV_X64;
 pub(crate) use super::axis_program::LANES;
+use super::floating_point_environment::FloatingPointEnvironment;
 
 /// Suffix of the name of the four-point entry point.
 pub(crate) const BATCH_SUFFIX: &str = "_batch4";
@@ -496,14 +497,16 @@ impl BatchKernel {
         }
         let (path, function_name) = library_location(code)?;
         let name = format!("{function_name}{BATCH_SUFFIX}");
-        let evaluator = CompiledComplexEvaluatorSpenso::load_with_settings(&path, &name, ())
-            .inspect_err(|reason| {
-                crate::debug_tags!(#integration, #inspect;
-                    reason = %reason,
-                    "Compiled program evaluates one point per call"
-                );
-            })
-            .ok()?;
+        let evaluator = FloatingPointEnvironment::preserve_across(|| {
+            CompiledComplexEvaluatorSpenso::load_with_settings(&path, &name, ())
+        })
+        .inspect_err(|reason| {
+            crate::debug_tags!(#integration, #inspect;
+                reason = %reason,
+                "Compiled program evaluates one point per call"
+            );
+        })
+        .ok()?;
         let (lane_inputs, lane_outputs) = (evaluator.get_input_len(), evaluator.get_output_len());
         if !lane_inputs.is_multiple_of(LANES) || lane_outputs != LANES * output_len {
             crate::debug_tags!(#integration, #inspect;

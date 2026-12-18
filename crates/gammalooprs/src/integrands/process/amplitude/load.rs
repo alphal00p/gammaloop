@@ -34,6 +34,7 @@ use crate::integrands::process::cross_section::load::{
     LoadedStandaloneThresholdMultiplierCollection, StandaloneThresholdMultiplierCollectionArchive,
     build_threshold_multiplier_collection, validate_threshold_multiplier_archive,
 };
+use crate::integrands::process::evaluators::floating_point_environment::FloatingPointEnvironment;
 use crate::integrands::process::standalone;
 use crate::processes::{
     StandaloneNumericTarget, ThresholdCountertermComponentKind,
@@ -1050,10 +1051,10 @@ impl<'a> StandaloneRuntimeEvaluator<'a> {
                     )
                     .map_err(|err| eyre!(err))?
                     .compile(&library_path, CompileOptions::default())
-                    .map_err(|err| eyre!(err))?
-                    .load()
                     .map_err(|err| eyre!(err))?;
-                Ok(Self::Compiled(compiled))
+                let loaded = FloatingPointEnvironment::preserve_across(|| compiled.load())
+                    .map_err(|err| eyre!(err))?;
+                Ok(Self::Compiled(loaded))
             }
             StandaloneBackend::Symjit => Ok(Self::Symjit(Box::new(
                 evaluator

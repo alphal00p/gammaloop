@@ -92,6 +92,7 @@ use tracing::{debug, info, instrument};
 use typed_index_collections::TiSlice;
 
 use self::axis_program::{AxisProgram, CPP_PRELUDE, ExportError, HAS_ELF_SYSV_X64, InputPhase};
+use self::floating_point_environment::FloatingPointEnvironment;
 use self::lane_batch::{BATCH_SUFFIX, BatchKernel, LANES, MIN_INSTRUCTIONS};
 use self::monomial_basis::{compute_dag_monomial_decomp, dag_monomial_budget};
 use crate::{
@@ -6775,7 +6776,8 @@ impl GenericEvaluator {
         let compiled = exported
             .compile(lib_path.as_ref(), compile_options)
             .map_err(|err| eyre!(err))?;
-        let loaded = compiled.load().map_err(|err| eyre!(err))?;
+        let loaded = FloatingPointEnvironment::preserve_across(|| compiled.load())
+            .map_err(|err| eyre!(err))?;
 
         self.f64_compiled = Some(compiled);
         self.loaded_f64_compiled.set(loaded);
@@ -6920,7 +6922,8 @@ impl GenericEvaluator {
             .f64_compiled
             .as_ref()
             .ok_or_else(|| eyre!("No external compiled artifact is stored for this evaluator"))?;
-        let loaded = compiled.load().map_err(|err| eyre!(err))?;
+        let loaded = FloatingPointEnvironment::preserve_across(|| compiled.load())
+            .map_err(|err| eyre!(err))?;
         self.symjit_f64.invalidate();
         self.loaded_f64_compiled.set(loaded);
         self.load_batch_kernel(backend);
@@ -7787,6 +7790,7 @@ impl_eager_evaluator_float!(SamplingFloat, evaluator => evaluator.sampling_fixed
     .expect("fixed256 sampling evaluator must be prepared during warmup"));
 
 pub(crate) mod axis_program;
+pub(crate) mod floating_point_environment;
 pub(crate) mod lane_batch;
 mod monomial_basis;
 

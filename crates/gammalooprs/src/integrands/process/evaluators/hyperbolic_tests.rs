@@ -10,6 +10,9 @@
 //! Float. Derivative accuracy is reported separately: cancellation in a composed
 //! expression can lose significant bits even when its built-in functions are accurate.
 use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::process;
 
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use rug::{Complex as Mpc, Float, float::Constant};
@@ -22,7 +25,8 @@ use symbolica::{
     transcendental::{cosh, coth, csch, sech, sinh, tanh},
 };
 
-use super::{ActiveF64Backend, GenericEvaluator};
+use super::floating_point_environment::FloatingPointEnvironment;
+use super::{ActiveF64Backend, GenericEvaluator, GenericEvaluatorFloat};
 use crate::{
     initialisation::test_initialise,
     processes::EvaluatorSettings,
@@ -599,6 +603,55 @@ fn hyperbolic_real_eager_arb() {
         1000,
         |x| F(ArbPrec::from(x.clone())),
     );
+}
+
+/// Loading a fast-math library must not leak flush-to-zero or
+/// denormals-are-zero into the host: conversions of precise results to `f64`
+/// keep their subnormals. On x86-64, `-mdaz-ftz` links `crtfastmath.o`, whose
+/// constructor sets both modes, as `-ffast-math` alone did before GCC 13.
+#[test]
+fn fast_math_library_keeps_host_subnormals() {
+    test_initialise().unwrap();
+    let parameter = symbol!("hyperbolic_test::fast_math_x");
+    let mut evaluator = GenericEvaluator::new_from_raw_params(
+        [Atom::var(parameter) * 2],
+        &[Atom::var(parameter)],
+        &FunctionMap::default(),
+        vec![],
+        OptimizationSettings::default(),
+        None,
+        &EvaluatorSettings::default(),
+    )
+    .unwrap();
+    let options = GammaloopCompileOptions {
+        fast_math: true,
+        unsafe_math: true,
+        custom: if cfg!(target_arch = "x86_64") {
+            vec!["-mdaz-ftz".to_owned()]
+        } else {
+            Vec::new()
+        },
+        ..Default::default()
+    };
+    let directory =
+        env::temp_dir().join(format!("gammaloop-fast-math-environment-{}", process::id()));
+    fs::create_dir_all(&directory).unwrap();
+    let environment = FloatingPointEnvironment::current();
+    let compiled = evaluator.compile_external(
+        directory.join("fast_math.cpp"),
+        "fast_math",
+        directory.join("fast_math.so"),
+        &FrozenCompilationMode::Cpp(options.options_snapshot()),
+    );
+    fs::remove_dir_all(&directory).unwrap();
+    compiled.unwrap();
+    assert_eq!(evaluator.active_f64_backend(), ActiveF64Backend::Cpp);
+    assert_eq!(FloatingPointEnvironment::current(), environment);
+    let subnormal = F::<ArbPrec>::from_f64(-1.09e-308).into_f64();
+    assert_ne!(subnormal.to_bits() & !(1 << 63), 0);
+    assert!(subnormal != 0.0 && subnormal * 0.5 < 0.0);
+    let doubled = f64::get_evaluator_single(&mut evaluator)(&[Complex::new_re(F(1.5))]);
+    assert_eq!(doubled.re, F(3.0));
 }
 
 mod failing {
