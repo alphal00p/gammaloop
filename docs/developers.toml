@@ -231,7 +231,8 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-06: metadata shares catalogue inputs, labels and dimension rules; backend-path inspection never activates evaluators.
 # Reviewed 2026-12-08: read-only warm-up validation preserves compatible observable runtime statistics.
 # Reviewed 2026-12-09: fresh integrations reset observable draws and draining pending draws returns the typed ObservableError; warm-up validation is unchanged.
-digest = "46b3bd3cd1c076b8c87bd7c0b21a6ff19298fbb3"
+# No-impact attestation 2026-12-17: LmbMultiChannelingSetup warm-up mass helper calls initialize_model_values on its scratch parameter copy; ProcessIntegrand runtime and warm-up contracts are unchanged.
+digest = "0c330c04cc60b1e75ba39f5df2f2da2165330d15"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -2419,7 +2420,7 @@ review_ref = "ac2c553c36309e02529574812e70d4bdaa37eba8"
 evidence_revision = "ac2c553c36309e02529574812e70d4bdaa37eba8"
 products = ["gammaloop"]
 topics = ["cff", "uv", "factorization", "performance"]
-review_triggers = ["crates/gammalooprs/src/numerator/**", "crates/gammalooprs/src/uv/**", "crates/gammalooprs/src/integrands/process/evaluators.rs", "crates/spenso/src/network/**"]
+review_triggers = ["crates/gammalooprs/src/numerator/**", "crates/gammalooprs/src/uv/**", "crates/gammalooprs/src/integrands/process/evaluators/**", "crates/spenso/src/network/**"]
 
 [[section]]
 id = "build-system"

@@ -1,0 +1,734 @@
+//! Exact monomial-basis decomposition of repeated polynomial families.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+use spenso::network::parsing::{AtomStructureExt, StrictTensorFilter};
+use symbolica::prelude::*;
+
+use super::CacheFormals;
+use super::family_cache;
+use super::lowering::ComponentFamilyId;
+
+/// Minimum distinct call-site argument tuples before attempting exact
+/// monomial-basis decomposition of a polynomial numerator family.
+pub(super) const MONOMIAL_BASIS_MIN_UNIQUE_CALLS: usize = 3;
+/// Maximum single collected component body size in bytes considered for
+/// exact monomial-basis decomposition of an open-index tensor family.
+pub(crate) const MONOMIAL_BASIS_MAX_COMPONENT_BYTES: usize = 64 * 1024;
+/// Maximum raw body size in bytes considered for exact monomial-basis
+/// decomposition of a scalar (0-open-port) numerator family such as a global
+/// 2-loop numerator with 3-gluon vertices.
+pub(super) const MONOMIAL_BASIS_MAX_SCALAR_BYTES: usize = 4 * 1024 * 1024;
+/// Largest total degree of a collected monomial.
+const MAX_MONOMIAL_DEGREE: u32 = 64;
+/// Largest power of a non-variable polynomial base that is expanded.
+const MAX_EXPANDED_POWER: i64 = 8;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum FormalArgDomain {
+    Const(Atom),
+    UnitSign,
+    TernarySign,
+    General,
+}
+
+impl FormalArgDomain {
+    /// Smallest exponent equal to `exponent` over this domain.
+    fn reduce_exponent(&self, exponent: u32) -> u32 {
+        if exponent == 0 {
+            return 0;
+        }
+        match self {
+            Self::UnitSign => exponent % 2,
+            Self::TernarySign => {
+                if exponent % 2 == 1 {
+                    1
+                } else {
+                    2
+                }
+            }
+            Self::Const(_) => 0,
+            Self::General => exponent,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct CachedMonomialSlice {
+    pub(super) monomial: Atom,
+    /// Sorted `(logical_index, collected_coeff)` with canonical formal vars.
+    pub(super) comp_coeffs: Vec<(Atom, Atom)>,
+}
+
+#[derive(Clone)]
+pub(super) struct CachedMonomialDecomp {
+    pub(super) raw_unique_bytes: usize,
+    pub(super) total_coeff_bytes: usize,
+    pub(super) slices: Vec<CachedMonomialSlice>,
+}
+
+#[derive(Clone)]
+pub(super) enum CachedMonomialEntry {
+    NotPolynomial,
+    TooManyMonomials(usize),
+    Ready(CachedMonomialDecomp),
+}
+
+impl CachedMonomialEntry {
+    /// Whether this outcome still holds for `unique_calls` distinct calls. A
+    /// monomial count that exceeded a smaller call count may fit a larger one.
+    pub(super) fn covers(&self, unique_calls: usize) -> bool {
+        match self {
+            Self::NotPolynomial | Self::Ready(_) => true,
+            Self::TooManyMonomials(monomials) => unique_calls <= *monomials,
+        }
+    }
+}
+
+#[derive(Debug)]
+enum MonomialCollectError {
+    NotPolynomial,
+    TooManyTerms(usize),
+}
+
+/// Polynomial over the active formals, keyed by exponent vectors.
+type ExponentPolynomial = BTreeMap<Vec<u32>, Atom>;
+
+/// Product of `factors`, or one when there are none.
+fn product_or_one(factors: Vec<Atom>) -> Atom {
+    if factors.is_empty() {
+        Atom::num(1)
+    } else {
+        Atom::product(factors)
+    }
+}
+
+/// Sum the terms of every exponent vector, dropping cancelled monomials.
+fn collapse(terms: BTreeMap<Vec<u32>, Vec<Atom>>) -> ExponentPolynomial {
+    let mut polynomial = BTreeMap::new();
+    for (exponents, terms) in terms {
+        let sum = Atom::sum(terms);
+        if !sum.is_zero() {
+            polynomial.insert(exponents, sum);
+        }
+    }
+    polynomial
+}
+
+/// Exact expansion of a body over the monomials of its active formals, with
+/// exponents reduced by the value domain of each formal.
+struct DomainMonomialCollector<'a> {
+    active_positions: &'a HashMap<Symbol, usize>,
+    active_domains: &'a [FormalArgDomain],
+    max_terms: usize,
+}
+
+impl DomainMonomialCollector<'_> {
+    fn constant_exponents(&self) -> Vec<u32> {
+        vec![0; self.active_domains.len()]
+    }
+
+    /// `coefficient` times the constant monomial, empty when it vanishes.
+    fn constant(&self, coefficient: Atom) -> ExponentPolynomial {
+        let mut polynomial = BTreeMap::new();
+        if !coefficient.is_zero() {
+            polynomial.insert(self.constant_exponents(), coefficient);
+        }
+        polynomial
+    }
+
+    /// The monomial of the active formal at `position` raised to `exponent`.
+    fn power_of_active(&self, position: usize, exponent: u32) -> ExponentPolynomial {
+        let mut exponents = self.constant_exponents();
+        exponents[position] = self.active_domains[position].reduce_exponent(exponent);
+        BTreeMap::from([(exponents, Atom::num(1))])
+    }
+
+    fn active_position(&self, view: AtomView<'_>) -> Option<usize> {
+        let AtomView::Var(var) = view else {
+            return None;
+        };
+        self.active_positions.get(&var.get_symbol()).copied()
+    }
+
+    fn has_active(&self, view: AtomView<'_>) -> bool {
+        let mut found = false;
+        view.visitor(&mut |part| {
+            if let AtomView::Var(var) = part
+                && self.active_positions.contains_key(&var.get_symbol())
+            {
+                found = true;
+                return false;
+            }
+            !found
+        });
+        found
+    }
+
+    fn check_term_count(&self, terms: usize) -> Result<(), MonomialCollectError> {
+        if terms > self.max_terms {
+            Err(MonomialCollectError::TooManyTerms(terms))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn collect(&self, view: AtomView<'_>) -> Result<ExponentPolynomial, MonomialCollectError> {
+        if let Some(position) = self.active_position(view) {
+            return Ok(self.power_of_active(position, 1));
+        }
+        if !self.has_active(view) {
+            return Ok(self.constant(view.to_owned()));
+        }
+        match view {
+            AtomView::Add(sum) => self.collect_sum(sum),
+            AtomView::Mul(product) => self.collect_product(product),
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                self.collect_power(base, exponent)
+            }
+            _ => Err(MonomialCollectError::NotPolynomial),
+        }
+    }
+
+    fn collect_sum<'v>(
+        &self,
+        terms: impl IntoIterator<Item = AtomView<'v>>,
+    ) -> Result<ExponentPolynomial, MonomialCollectError> {
+        let mut accumulated = BTreeMap::<Vec<u32>, Vec<Atom>>::new();
+        for term in terms {
+            for (exponents, coefficient) in self.collect(term)? {
+                accumulated.entry(exponents).or_default().push(coefficient);
+                self.check_term_count(accumulated.len())?;
+            }
+        }
+        Ok(collapse(accumulated))
+    }
+
+    fn collect_product<'v>(
+        &self,
+        factors: impl IntoIterator<Item = AtomView<'v>>,
+    ) -> Result<ExponentPolynomial, MonomialCollectError> {
+        let mut constant_factors = Vec::new();
+        let mut polynomial_factors = Vec::new();
+        for factor in factors {
+            if self.has_active(factor) {
+                polynomial_factors.push(self.collect(factor)?);
+            } else {
+                constant_factors.push(factor.to_owned());
+            }
+        }
+        let mut product = self.constant(product_or_one(constant_factors));
+        if product.is_empty() {
+            return Ok(product);
+        }
+        for factor in polynomial_factors {
+            product = self.multiply(&product, &factor)?;
+        }
+        Ok(product)
+    }
+
+    fn collect_power(
+        &self,
+        base: AtomView<'_>,
+        exponent: AtomView<'_>,
+    ) -> Result<ExponentPolynomial, MonomialCollectError> {
+        let exponent = i64::try_from(exponent).map_err(|_| MonomialCollectError::NotPolynomial)?;
+        if exponent < 0 {
+            return Err(MonomialCollectError::NotPolynomial);
+        }
+        if exponent == 0 {
+            return Ok(BTreeMap::from([(self.constant_exponents(), Atom::num(1))]));
+        }
+        if let Some(position) = self.active_position(base) {
+            let exponent = u32::try_from(exponent)
+                .ok()
+                .filter(|&exponent| exponent <= MAX_MONOMIAL_DEGREE)
+                .ok_or(MonomialCollectError::NotPolynomial)?;
+            return Ok(self.power_of_active(position, exponent));
+        }
+        if exponent > MAX_EXPANDED_POWER {
+            return Err(MonomialCollectError::NotPolynomial);
+        }
+        let base = self.collect(base)?;
+        let mut power = base.clone();
+        for _ in 1..exponent {
+            power = self.multiply(&power, &base)?;
+        }
+        Ok(power)
+    }
+
+    fn multiply(
+        &self,
+        lhs: &ExponentPolynomial,
+        rhs: &ExponentPolynomial,
+    ) -> Result<ExponentPolynomial, MonomialCollectError> {
+        let mut accumulated = BTreeMap::<Vec<u32>, Vec<Atom>>::new();
+        for (lhs_exponents, lhs_coefficient) in lhs {
+            for (rhs_exponents, rhs_coefficient) in rhs {
+                let exponents = self.multiply_exponents(lhs_exponents, rhs_exponents)?;
+                accumulated
+                    .entry(exponents)
+                    .or_default()
+                    .push(lhs_coefficient * rhs_coefficient);
+                self.check_term_count(accumulated.len())?;
+            }
+        }
+        Ok(collapse(accumulated))
+    }
+
+    /// Domain-reduced exponents of the product of two monomials.
+    fn multiply_exponents(
+        &self,
+        lhs: &[u32],
+        rhs: &[u32],
+    ) -> Result<Vec<u32>, MonomialCollectError> {
+        let mut exponents = Vec::with_capacity(lhs.len());
+        let mut total_degree = 0u32;
+        for ((&left, &right), domain) in lhs.iter().zip(rhs).zip(self.active_domains) {
+            let sum = left
+                .checked_add(right)
+                .ok_or(MonomialCollectError::NotPolynomial)?;
+            let reduced = domain.reduce_exponent(sum);
+            total_degree = total_degree
+                .checked_add(reduced)
+                .ok_or(MonomialCollectError::NotPolynomial)?;
+            if total_degree > MAX_MONOMIAL_DEGREE {
+                return Err(MonomialCollectError::NotPolynomial);
+            }
+            exponents.push(reduced);
+        }
+        Ok(exponents)
+    }
+}
+
+/// Value domain of every formal argument over the distinct call tuples.
+pub(super) fn infer_formal_domains(
+    formal_count: usize,
+    call_tuples: Option<&HashSet<Vec<Atom>>>,
+) -> Vec<FormalArgDomain> {
+    if formal_count == 0 {
+        Vec::new()
+    } else if let Some(call_tuples) = call_tuples
+        && !call_tuples.is_empty()
+    {
+        (0..formal_count)
+            .map(|pos| {
+                let mut first: Option<&Atom> = None;
+                let mut all_same = true;
+                let mut all_unit_sign = true;
+                let mut all_ternary_sign = true;
+                for tuple in call_tuples {
+                    let val = &tuple[pos];
+                    if let Some(prev) = first {
+                        all_same &= prev == val;
+                    } else {
+                        first = Some(val);
+                    }
+                    let is_int = i64::try_from(val.as_view()).ok();
+                    all_unit_sign &= matches!(is_int, Some(-1 | 1));
+                    all_ternary_sign &= matches!(is_int, Some(-1..=1));
+                }
+                if all_same
+                    && let Some(val) = first
+                    && matches!(val.as_view(), AtomView::Num(_))
+                {
+                    FormalArgDomain::Const(val.clone())
+                } else if all_unit_sign {
+                    FormalArgDomain::UnitSign
+                } else if all_ternary_sign {
+                    FormalArgDomain::TernarySign
+                } else {
+                    FormalArgDomain::General
+                }
+            })
+            .collect::<Vec<_>>()
+    } else {
+        vec![FormalArgDomain::General; formal_count]
+    }
+}
+
+/// Successful decompositions, or the cached outcome of the first failure kind:
+/// any non-polynomial body wins over the largest monomial overflow.
+fn settle_decompositions(
+    decomposed: Vec<Result<Vec<(Atom, Atom)>, MonomialCollectError>>,
+) -> Result<Vec<Vec<(Atom, Atom)>>, CachedMonomialEntry> {
+    let mut max_overflow: Option<usize> = None;
+    for outcome in &decomposed {
+        match outcome {
+            Err(MonomialCollectError::NotPolynomial) => {
+                return Err(CachedMonomialEntry::NotPolynomial);
+            }
+            Err(MonomialCollectError::TooManyTerms(terms)) => {
+                max_overflow = Some(max_overflow.map_or(*terms, |prev| prev.max(*terms)));
+            }
+            Ok(_) => {}
+        }
+    }
+    if let Some(terms) = max_overflow {
+        return Err(CachedMonomialEntry::TooManyMonomials(terms));
+    }
+    Ok(decomposed.into_iter().flatten().collect())
+}
+
+/// Decompose raw component bodies over monomials of their active formals.
+/// `cache_formals` must cover `formal_count` positions.
+pub(super) fn compute_cached_monomial_decomp(
+    raw_entries: &[(Atom, Atom)],
+    formal_count: usize,
+    arg_domains: &[FormalArgDomain],
+    unique_calls: usize,
+    compact_budget: usize,
+    cache_formals: &CacheFormals,
+) -> CachedMonomialEntry {
+    let formal_vars = (0..formal_count)
+        .map(|pos| Atom::var(cache_formals.var(pos)))
+        .collect::<Vec<_>>();
+    let const_replacements = formal_vars
+        .iter()
+        .zip(arg_domains)
+        .filter_map(|(formal, domain)| match domain {
+            FormalArgDomain::Const(val) => Some(Replacement::new(formal.to_pattern(), val.clone())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let mut active_vars = Vec::new();
+    let mut active_domains = Vec::new();
+    let mut active_positions = HashMap::new();
+    for (pos, (formal, domain)) in formal_vars.iter().zip(arg_domains).enumerate() {
+        if !matches!(domain, FormalArgDomain::Const(_)) {
+            active_positions.insert(cache_formals.var(pos), active_vars.len());
+            active_vars.push(formal.clone());
+            active_domains.push(domain.clone());
+        }
+    }
+    let collector = DomainMonomialCollector {
+        active_positions: &active_positions,
+        active_domains: &active_domains,
+        max_terms: unique_calls.saturating_mul(2).max(256),
+    };
+
+    let exps_to_monomial = |exps: &[u32]| -> Atom {
+        let mut factors = Vec::new();
+        for (var, &e) in active_vars.iter().zip(exps) {
+            if e == 1 {
+                factors.push(var.clone());
+            } else if e > 1 {
+                factors.push(var.pow(Atom::num(i64::from(e))));
+            }
+        }
+        product_or_one(factors)
+    };
+
+    let mut unique_map = HashMap::<AtomView<'_>, usize>::new();
+    let mut unique_raw = Vec::new();
+    let mut entry_uid = Vec::with_capacity(raw_entries.len());
+    let mut raw_unique_bytes = 0usize;
+    for (_, body) in raw_entries {
+        if let Some(&uid) = unique_map.get(&body.as_view()) {
+            entry_uid.push(uid);
+        } else {
+            let uid = unique_raw.len();
+            unique_map.insert(body.as_view(), uid);
+            raw_unique_bytes = raw_unique_bytes.saturating_add(body.as_view().get_byte_size());
+            unique_raw.push(body);
+            entry_uid.push(uid);
+        }
+    }
+
+    let decompose_one = |body: &&Atom| -> Result<Vec<(Atom, Atom)>, MonomialCollectError> {
+        let specialized = if const_replacements.is_empty() {
+            (*body).clone()
+        } else {
+            body.replace_multiple(&const_replacements)
+        };
+        if active_vars.is_empty() {
+            return Ok(if specialized.is_zero() {
+                Vec::new()
+            } else {
+                vec![(Atom::num(1), specialized)]
+            });
+        }
+        let polynomial = collector.collect(specialized.as_view())?;
+        Ok(polynomial
+            .into_iter()
+            .map(|(exps, coeff)| (exps_to_monomial(&exps), coeff))
+            .collect())
+    };
+
+    let decomposed: Vec<Result<Vec<(Atom, Atom)>, MonomialCollectError>> = if unique_raw.len() > 1 {
+        unique_raw.par_iter().map(decompose_one).collect()
+    } else {
+        unique_raw.iter().map(decompose_one).collect()
+    };
+    let decomposed = match settle_decompositions(decomposed) {
+        Ok(decomposed) => decomposed,
+        Err(outcome) => return outcome,
+    };
+
+    let mut monomial_map = BTreeMap::<Atom, Vec<(Atom, Atom)>>::new();
+    for ((index, _), uid) in raw_entries.iter().zip(entry_uid) {
+        for (monomial, coeff) in &decomposed[uid] {
+            if !coeff.is_zero() {
+                monomial_map
+                    .entry(monomial.clone())
+                    .or_default()
+                    .push((index.clone(), coeff.clone()));
+            }
+        }
+    }
+    if monomial_map.is_empty() {
+        return CachedMonomialEntry::NotPolynomial;
+    }
+    if monomial_map.len() >= unique_calls {
+        return CachedMonomialEntry::TooManyMonomials(monomial_map.len());
+    }
+
+    // Deduplicate raw monomial coefficients across all slices and collect them in parallel.
+    let mut unique_coeff_map = HashMap::<Atom, usize>::new();
+    let mut unique_coeffs_raw = Vec::new();
+    let mut slice_plans = Vec::with_capacity(monomial_map.len());
+    for (monomial, comp_coeffs) in monomial_map {
+        let mut mapped = Vec::with_capacity(comp_coeffs.len());
+        for (index, coeff) in comp_coeffs {
+            let cid = match unique_coeff_map.get(&coeff) {
+                Some(&id) => id,
+                None => {
+                    let id = unique_coeffs_raw.len();
+                    unique_coeff_map.insert(coeff.clone(), id);
+                    unique_coeffs_raw.push(coeff);
+                    id
+                }
+            };
+            mapped.push((index, cid));
+        }
+        slice_plans.push((monomial, mapped));
+    }
+
+    let collect_within = |coeff: &Atom| -> Atom {
+        family_cache::collect_compact_factors_up_to(coeff, compact_budget)
+    };
+    let unique_coeffs_collected: Vec<Atom> = if unique_coeffs_raw.len() > 1 {
+        unique_coeffs_raw.par_iter().map(collect_within).collect()
+    } else {
+        unique_coeffs_raw.iter().map(collect_within).collect()
+    };
+
+    let mut total_coeff_bytes = 0usize;
+    let mut slices = Vec::with_capacity(slice_plans.len());
+    for (monomial, mapped) in slice_plans {
+        let mut seen = HashSet::<AtomView<'_>>::new();
+        let mut comp_coeffs = Vec::with_capacity(mapped.len());
+        for (index, cid) in mapped {
+            let coeff = &unique_coeffs_collected[cid];
+            if seen.insert(coeff.as_view()) {
+                total_coeff_bytes =
+                    total_coeff_bytes.saturating_add(coeff.as_view().get_byte_size());
+            }
+            comp_coeffs.push((index, coeff.clone()));
+        }
+        slices.push(CachedMonomialSlice {
+            monomial,
+            comp_coeffs,
+        });
+    }
+
+    CachedMonomialEntry::Ready(CachedMonomialDecomp {
+        raw_unique_bytes,
+        total_coeff_bytes,
+        slices,
+    })
+}
+
+/// A sum term linear in monomial-basis calls.
+struct BasisTerm {
+    /// `(coefficient, basis_call)` of the linear basis factor.
+    pairs: Vec<(Atom, Atom)>,
+    /// Sorted remaining tensor factors.
+    cofactors: Vec<Atom>,
+    /// Product of the remaining pure scalar factors.
+    weight: Atom,
+}
+
+/// Groups linear combinations of monomial-basis slice calls by their tensor
+/// co-factors.
+struct MonomialBasisCollector<'a> {
+    monomial_slices: &'a HashSet<ComponentFamilyId>,
+    shadow_symbol: Symbol,
+    component_symbol: Symbol,
+}
+
+impl MonomialBasisCollector<'_> {
+    fn mentions_components(&self, view: AtomView<'_>) -> bool {
+        view.contains_symbol(self.shadow_symbol) || view.contains_symbol(self.component_symbol)
+    }
+
+    fn is_pure_scalar(&self, view: AtomView<'_>) -> bool {
+        !self.mentions_components(view) && !view.is_tensorial(StrictTensorFilter::Tagged)
+    }
+
+    /// Whether `view` calls a monomial-basis slice.
+    fn is_basis_call(&self, view: AtomView<'_>) -> bool {
+        let AtomView::Fun(call) = view else {
+            return false;
+        };
+        if call.get_symbol() != self.shadow_symbol && call.get_symbol() != self.component_symbol {
+            return false;
+        }
+        if call.get_nargs() < 2 {
+            return false;
+        }
+        let (Ok(family), Ok(term)) = (usize::try_from(call.get(0)), usize::try_from(call.get(1)))
+        else {
+            return false;
+        };
+        self.monomial_slices
+            .contains(&ComponentFamilyId { family, term })
+    }
+
+    /// `(scalar_coefficient, basis_call)` of a single scaled basis call.
+    fn single_basis(&self, view: AtomView<'_>) -> Option<(Atom, Atom)> {
+        if self.is_basis_call(view) {
+            return Some((Atom::num(1), view.to_owned()));
+        }
+        let AtomView::Mul(product) = view else {
+            return None;
+        };
+        let mut basis: Option<Atom> = None;
+        let mut scalars = Vec::new();
+        for factor in product {
+            if self.is_basis_call(factor) {
+                if basis.is_some() {
+                    return None;
+                }
+                basis = Some(factor.to_owned());
+            } else if self.is_pure_scalar(factor) {
+                scalars.push(factor.to_owned());
+            } else {
+                return None;
+            }
+        }
+        Some((product_or_one(scalars), basis?))
+    }
+
+    /// Scaled basis calls of a linear combination of them.
+    fn linear_basis(&self, view: AtomView<'_>) -> Option<Vec<(Atom, Atom)>> {
+        if let Some(single) = self.single_basis(view) {
+            return Some(vec![single]);
+        }
+        let AtomView::Add(sum) = view else {
+            return None;
+        };
+        let mut pairs = Vec::new();
+        for term in sum {
+            pairs.push(self.single_basis(term)?);
+        }
+        (!pairs.is_empty()).then_some(pairs)
+    }
+
+    /// Split a sum term at its first linear basis factor.
+    fn basis_term(&self, term: AtomView<'_>) -> Option<BasisTerm> {
+        let factors = match term {
+            AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+            _ => vec![term],
+        };
+        let (basis_position, pairs) =
+            factors.iter().enumerate().find_map(|(position, factor)| {
+                self.linear_basis(*factor).map(|pairs| (position, pairs))
+            })?;
+        let mut cofactors = Vec::new();
+        let mut scalars = Vec::new();
+        for (position, factor) in factors.into_iter().enumerate() {
+            if position == basis_position {
+                continue;
+            }
+            if self.is_pure_scalar(factor) {
+                scalars.push(factor.to_owned());
+            } else {
+                cofactors.push(factor.to_owned());
+            }
+        }
+        cofactors.sort();
+        Some(BasisTerm {
+            pairs,
+            cofactors,
+            weight: product_or_one(scalars),
+        })
+    }
+
+    fn collect(&self, view: AtomView<'_>) -> Atom {
+        if !self.mentions_components(view) {
+            return view.to_owned();
+        }
+        match view {
+            AtomView::Add(sum) => self.collect_sum(sum),
+            AtomView::Mul(product) => Atom::product(
+                product
+                    .iter()
+                    .map(|factor| self.collect(factor))
+                    .collect::<Vec<_>>(),
+            ),
+            AtomView::Fun(call) if call.get_symbol() == Symbol::IF => Symbol::IF.call_args(
+                call.iter()
+                    .map(|argument| self.collect(argument))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => view.to_owned(),
+        }
+    }
+
+    fn collect_sum<'v>(&self, terms: impl IntoIterator<Item = AtomView<'v>>) -> Atom {
+        let mut grouped = BTreeMap::<(Atom, Vec<Atom>), Vec<Atom>>::new();
+        let mut passthrough = Vec::new();
+        for term in terms {
+            let term = self.collect(term);
+            let basis_term = self.basis_term(term.as_view());
+            match basis_term {
+                Some(BasisTerm {
+                    pairs,
+                    cofactors,
+                    weight,
+                }) => {
+                    for (coeff, basis) in pairs {
+                        grouped
+                            .entry((basis, cofactors.clone()))
+                            .or_default()
+                            .push(&weight * &coeff);
+                    }
+                }
+                None => passthrough.push(term),
+            }
+        }
+        for ((basis, cofactors), weight_terms) in grouped {
+            let weight = Atom::sum(weight_terms);
+            if !weight.is_zero() {
+                let mut product = Vec::with_capacity(2 + cofactors.len());
+                product.push(weight);
+                product.push(basis);
+                product.extend(cofactors);
+                passthrough.push(Atom::product(product));
+            }
+        }
+        Atom::sum(passthrough)
+    }
+}
+
+/// Group linear combinations of monomial-basis slice calls by their tensor
+/// co-factors, so each slice basis appears once per distinct co-factor.
+pub(super) fn collect_monomial_basis_sums(
+    root: AtomView<'_>,
+    monomial_slices: &HashSet<ComponentFamilyId>,
+    shadow_symbol: Symbol,
+    component_symbol: Symbol,
+) -> Atom {
+    if monomial_slices.is_empty() {
+        return root.to_owned();
+    }
+    MonomialBasisCollector {
+        monomial_slices,
+        shadow_symbol,
+        component_symbol,
+    }
+    .collect(root)
+}

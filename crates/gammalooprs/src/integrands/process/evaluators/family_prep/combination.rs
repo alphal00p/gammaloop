@@ -1,0 +1,471 @@
+//! Combination of shared tensor family products into closed joint families.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use color_eyre::Result;
+use eyre::eyre;
+use idenso::IndexTooling;
+use idenso::tensor::SymbolicTensor;
+use spenso::network::parsing::{AtomStructureExt, StrictTensorFilter};
+use spenso::shadowing::Collectable;
+use spenso::structure::representation::LibraryRep;
+use spenso::structure::slot::{IsAbstractSlot, Slot};
+use spenso::structure::{IndexedStructure, OrderedStructure, ScalarStructure};
+use symbolica::evaluate::InliningPolicy;
+use symbolica::prelude::*;
+
+use crate::cff::expression::OrientationID;
+use crate::integrands::process::ParamBuilder;
+use crate::integrands::process::param_builder::{FnMapEntry, NumeratorDefinition};
+use crate::numerator::aind::Aind;
+use crate::utils::GS;
+
+use super::catalog::{FamilyCatalog, PrivateIndexAllocator};
+use super::{
+    FamilySymbols, MAX_OPEN_FAMILY_INTERFACE_COMPONENTS, OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES,
+    is_structural_function,
+};
+
+/// Outer atoms over joint family calls, and the joint families they call.
+pub(crate) struct CombinedFamilies {
+    pub(crate) atoms: Vec<Atom>,
+    /// New joint families, numbered by their single tag in emission order.
+    pub(crate) joints: Vec<Arc<NumeratorDefinition>>,
+}
+
+/// One family call inside a product joined into a joint family.
+struct FamilyCallOccurrence {
+    family: usize,
+    /// Physical arguments of the call, passed on to the joint call.
+    arguments: Vec<Atom>,
+    /// Position of the call in the literal traversal of the product.
+    literal_position: usize,
+}
+
+/// Close products of shared tensor bodies before enumerating their components.
+/// Each joint body keeps fresh formals per call occurrence and is reused across
+/// physical argument rows. Only residue sums over opaque calls are collected;
+/// scalar weights and factorized numerator sums retain their boundaries.
+pub(crate) fn combine_numerator_families(
+    atoms: &[Atom],
+    catalog: &FamilyCatalog,
+    param_builder: &ParamBuilder,
+    symbols: &FamilySymbols,
+) -> Result<CombinedFamilies> {
+    let joint_symbol = symbols.joint;
+    let argument_symbol = symbols.joint_argument;
+    let shadow_symbol = symbols.shadow;
+    let definitions = catalog.definitions();
+    // Renaming a formal hidden inside a parameter alias would lose its
+    // lexical binding. Leave those families at the existing open interface.
+    let interfaces = definitions
+        .iter()
+        .map(|definition| {
+            let captured = definition.args.iter().any(|formal| {
+                let formal = Atom::from(formal.clone());
+                param_builder
+                    .reps
+                    .iter()
+                    .any(|entry| entry.rhs.contains(&formal))
+            });
+            // Strict admission gives every retained external axis an index,
+            // including a zero body. Keep the declared logical order here.
+            let slots = definition
+                .rhs
+                .structure()
+                .logical_slots()
+                .into_iter()
+                .map(|slot| slot.to_atom())
+                .collect::<Vec<_>>();
+            let mut parameterized_slot = slots.iter().any(|slot| {
+                definition
+                    .args
+                    .iter()
+                    .any(|formal| slot.contains(Atom::from(formal.clone())))
+            });
+            definition.rhs.expression().visitor(&mut |part| {
+                if Slot::<LibraryRep, Aind>::try_from(part).is_ok() {
+                    parameterized_slot |= definition
+                        .args
+                        .iter()
+                        .any(|formal| part.contains(Atom::from(formal.clone())));
+                }
+                !parameterized_slot
+            });
+            // Row-dependent ports must be bound before contracting families.
+            // Joint formals describe scalar energies, not tensor interfaces.
+            if captured || parameterized_slot {
+                return None;
+            }
+            Some(slots)
+        })
+        .collect::<Vec<_>>();
+    let open_interface_components = definitions
+        .iter()
+        .map(|definition| {
+            definition
+                .rhs
+                .structure()
+                .logical_slots()
+                .into_iter()
+                .try_fold(1usize, |product, slot| {
+                    usize::try_from(slot.dim())
+                        .ok()
+                        .and_then(|dim| product.checked_mul(dim))
+                })
+        })
+        .collect::<Vec<_>>();
+    let family_call = |view: AtomView<'_>| {
+        let AtomView::Fun(call) = view else {
+            return None;
+        };
+        let family = catalog.lookup(call)?;
+        let tag_count = catalog.tag_count(call.get_symbol())?;
+        (interfaces[family].is_some()
+            && call.get_nargs() == tag_count + definitions[family].args.len())
+        .then(|| (family, catalog.call_args(call)))
+    };
+    let has_family = |view: AtomView<'_>| catalog.heads().any(|head| view.contains_symbol(head));
+    // Infer closure from small interface shadows, never by copying a body
+    // into every physical residue row. Functions keep their argument scope.
+    let dangling = |view: AtomView<'_>| {
+        let mut valid = true;
+        let shadow = view.replace_map(|part, _, out| {
+            if let Some((family, _)) = family_call(part) {
+                **out = FunctionBuilder::new(shadow_symbol)
+                    .add_arg(family)
+                    .add_args(interfaces[family].as_ref().unwrap())
+                    .finish();
+            } else if matches!(part, AtomView::Fun(_) | AtomView::Pow(_))
+                && !is_structural_function(part)
+            {
+                valid &= !has_family(part);
+                out.set_from_view(&part);
+            }
+        });
+        valid.then(|| shadow.list_dangling::<Aind>().ok()).flatten()
+    };
+    let mut private_indices = PrivateIndexAllocator::new(argument_symbol.get_name());
+    let mut combined = Vec::<Arc<NumeratorDefinition>>::new();
+    let mut cached = HashMap::<Atom, Option<usize>>::new();
+    let mut combination_error = None;
+    let mut join = |core: AtomView<'_>| -> Atom {
+        let mut calls = Vec::new();
+        core.visitor(&mut |part| {
+            if let Some((family, arguments)) = family_call(part) {
+                calls.push(FamilyCallOccurrence {
+                    family,
+                    arguments,
+                    literal_position: calls.len(),
+                });
+                false
+            } else {
+                !matches!(part, AtomView::Fun(_) | AtomView::Pow(_)) || is_structural_function(part)
+            }
+        });
+        if calls.is_empty() {
+            return core.to_owned();
+        }
+        // Physical arguments can reorder a commutative product. Bind in
+        // family order, while retaining each occurrence's literal context.
+        calls.sort_by_key(|call| call.family);
+        let mut positions = vec![0; calls.len()];
+        for (position, call) in calls.iter().enumerate() {
+            positions[call.literal_position] = position;
+        }
+        let mut occurrence = 0;
+        let skeleton = core.replace_map(|part, _, out| {
+            if let Some((family, _)) = family_call(part) {
+                **out = function!(joint_symbol, family, positions[occurrence]);
+                occurrence += 1;
+            } else if matches!(part, AtomView::Fun(_) | AtomView::Pow(_))
+                && !is_structural_function(part)
+            {
+                out.set_from_view(&part);
+            }
+        });
+        let index = *cached.entry(skeleton.clone()).or_insert_with(|| {
+            // Do not materialize disconnected open outer products: a joint
+            // body must remove the entire finite component interface.
+            if !dangling(core).is_some_and(|slots| slots.is_empty()) {
+                return None;
+            }
+            // Avoid eagerly fusing distinct non-trivial families whose open
+            // interfaces have bounded concrete size: keeping them separate
+            // lets each family contract once in Spenso, share components
+            // across independent argument rows, and avoid Cartesian call blowups.
+            // Also allow at most one oversized tensor network (e.g. a disjoint
+            // wood cograph `resnum`) to stay separate so it can be raw-inlined
+            // into the outer Spenso contraction alongside bounded UV families.
+            let distinct_families = calls
+                .windows(2)
+                .any(|pair| pair[0].family != pair[1].family);
+            let has_nontrivial_body = calls.iter().any(|call| {
+                definitions[call.family]
+                    .rhs
+                    .expression()
+                    .as_view()
+                    .get_byte_size()
+                    >= OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES
+            });
+            let mut bounded_count = 0usize;
+            let mut oversized_inlinable_count = 0usize;
+            let mut oversized_non_inlinable = false;
+            for &FamilyCallOccurrence { family, .. } in &calls {
+                if open_interface_components[family]
+                    .is_some_and(|components| components <= MAX_OPEN_FAMILY_INTERFACE_COMPONENTS)
+                {
+                    bounded_count += 1;
+                } else if interfaces[family].is_some()
+                    && definitions[family]
+                        .rhs
+                        .expression()
+                        .validate_chain_like_nesting()
+                        .is_ok()
+                {
+                    oversized_inlinable_count += 1;
+                } else {
+                    oversized_non_inlinable = true;
+                }
+            }
+            let interfaces_allow_separate =
+                !oversized_non_inlinable && bounded_count > 0 && oversized_inlinable_count <= 1;
+            if distinct_families && has_nontrivial_body && interfaces_allow_separate {
+                return None;
+            }
+            let index = combined.len();
+            let mut formals = Vec::new();
+            let mut bodies = Vec::new();
+            for (occurrence, &FamilyCallOccurrence { family, .. }) in calls.iter().enumerate() {
+                let definition = &definitions[family];
+                let arguments = (0..definition.args.len())
+                    .map(|position| function!(argument_symbol, index, occurrence, position))
+                    .collect::<Vec<_>>();
+                // Each occurrence owns private contractions; only its free
+                // ports can connect it to other factors in this template.
+                let interface = interfaces[family].as_ref().unwrap();
+                let body = private_indices.freshen(definition.rhs.expression(), interface);
+                bodies.push(
+                    body.replace_multiple(
+                        definition
+                            .args
+                            .iter()
+                            .cloned()
+                            .map(Atom::from)
+                            .zip(&arguments)
+                            .map(|(formal, argument)| {
+                                Replacement::new(formal.to_pattern(), argument.clone())
+                            }),
+                    ),
+                );
+                formals.extend(arguments);
+            }
+            let rhs = skeleton.replace_map(|part, _, out| {
+                if let AtomView::Fun(call) = part
+                    && call.get_symbol() == joint_symbol
+                {
+                    let position = usize::try_from(call.iter().nth(1).unwrap()).unwrap();
+                    **out = bodies[position].clone();
+                }
+            });
+            // A body may already own a chain/trace binder. Inserting that
+            // body inside another binder would change the shared in/out scope;
+            // leave such calls at their existing tensor interface instead.
+            if rhs.validate_chain_like_nesting().is_err() {
+                return None;
+            }
+            // The endpoint plan above established a closed joint body;
+            // its private index allocation cannot create a free port.
+            let rhs = match SymbolicTensor::from_produced_indexed_parts(
+                rhs,
+                IndexedStructure::identity(OrderedStructure::scalar_structure()),
+            ) {
+                Ok(tensor) => tensor,
+                Err(error) => {
+                    combination_error = Some(error);
+                    return None;
+                }
+            };
+            combined.push(Arc::new(FnMapEntry {
+                inlining: InliningPolicy::Always,
+                is_alias: false,
+                lhs: FunctionBuilder::new(joint_symbol)
+                    .add_arg(index)
+                    .add_args(&formals)
+                    .finish(),
+                rhs,
+                args: formals
+                    .into_iter()
+                    .map(|arg| Indeterminate::try_from(arg).unwrap())
+                    .collect(),
+                tags: vec![Atom::num(index)],
+            }));
+            Some(index)
+        });
+        match index {
+            Some(index) => FunctionBuilder::new(joint_symbol)
+                .add_arg(index)
+                .add_args(calls.into_iter().flat_map(|call| call.arguments))
+                .finish(),
+            None => core.to_owned(),
+        }
+    };
+    let is_bounded_nontrivial_open_sum = |part: AtomView<'_>| -> bool {
+        if !matches!(part, AtomView::Add(_)) {
+            return false;
+        }
+        let mut has_nontrivial = false;
+        let mut all_bounded = true;
+        part.visitor(&mut |view| {
+            if !all_bounded {
+                return false;
+            }
+            if let Some((family, _)) = family_call(view) {
+                if open_interface_components[family]
+                    .is_some_and(|components| components <= MAX_OPEN_FAMILY_INTERFACE_COMPONENTS)
+                {
+                    if definitions[family]
+                        .rhs
+                        .expression()
+                        .as_view()
+                        .get_byte_size()
+                        >= OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES
+                    {
+                        has_nontrivial = true;
+                    }
+                } else {
+                    all_bounded = false;
+                }
+                return false;
+            }
+            if let AtomView::Fun(fun) = view
+                && catalog.is_family_head(fun.get_symbol())
+            {
+                all_bounded = false;
+                return false;
+            }
+            !matches!(view, AtomView::Fun(_) | AtomView::Pow(_)) || is_structural_function(view)
+        });
+        all_bounded && has_nontrivial && dangling(part).is_some_and(|slots| !slots.is_empty())
+    };
+    let mut prepare_scope = |root: AtomView<'_>| {
+        // Collect only the explicit sum over family calls. Complete tensor
+        // numerator sums and bounded non-trivial open-index family sums stay
+        // opaque (preserving factored disjoint-wood products), as do
+        // independent scalar sums and all function/power scopes.
+        let collected = root.collect_with_map(|part| match part {
+            AtomView::Fun(_) | AtomView::Pow(_) => true,
+            AtomView::Add(_) => {
+                !has_family(part)
+                    || (part != root
+                        && (dangling(part).is_none_or(|slots| slots.is_empty())
+                            || is_bounded_nontrivial_open_sum(part)))
+            }
+            _ => false,
+        });
+        collected
+            .into_inner()
+            .map_collects(|wrapped, _, out| {
+                let core = wrapped.as_fun_view().unwrap().iter().next().unwrap();
+                let factors = match core {
+                    AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                    _ => vec![core],
+                };
+                let mut open = Vec::new();
+                let mut remaining = Vec::new();
+                for factor in factors {
+                    let mut eligible = !matches!(factor, AtomView::Pow(_))
+                        && (family_call(factor).is_some()
+                            || factor.is_tensorial(StrictTensorFilter::Tagged));
+                    factor.visitor(&mut |part| {
+                        eligible &= match part {
+                            AtomView::Pow(power) => {
+                                i64::try_from(power.get_base_exp().1)
+                                    .is_ok_and(|exponent| exponent >= 0)
+                                    && !has_family(part)
+                            }
+                            AtomView::Fun(fun) => {
+                                ![
+                                    OrientationID::symbol(),
+                                    GS.theta,
+                                    GS.orientation_delta,
+                                    Symbol::IF,
+                                ]
+                                .contains(&fun.get_symbol())
+                                    && (!catalog.is_family_head(fun.get_symbol())
+                                        || family_call(part).is_some())
+                            }
+                            _ => true,
+                        };
+                        eligible && family_call(part).is_none()
+                    });
+                    // Keep an already closed family sum separate from
+                    // the surrounding tensor contractions.
+                    eligible &= !matches!(factor, AtomView::Add(_)) || !has_family(factor);
+                    if !eligible {
+                        remaining.push(factor.to_owned());
+                    } else if dangling(factor).is_some_and(|slots| slots.is_empty()) {
+                        remaining.push(if family_call(factor).is_some() {
+                            factor.to_owned()
+                        } else {
+                            join(factor)
+                        });
+                    } else {
+                        open.push(factor);
+                    }
+                }
+                if !open.is_empty() {
+                    remaining.push(join(Atom::product(open).as_view()));
+                }
+                **out = Atom::product(remaining);
+            })
+            .unwrap_collect()
+    };
+    let atoms = atoms
+        .iter()
+        .map(|atom| {
+            let root = atom.as_view();
+            let mut scopes = vec![root.to_owned()];
+            root.visitor(&mut |part| {
+                if matches!(part, AtomView::Fun(_) | AtomView::Pow(_)) {
+                    return false;
+                }
+                if part != root
+                    && matches!(part, AtomView::Add(_))
+                    && has_family(part)
+                    && dangling(part).is_some_and(|slots| slots.is_empty())
+                {
+                    scopes.push(part.to_owned());
+                }
+                true
+            });
+            // Prepare closed sums independently, from the inside out. They stay
+            // opaque in their parent product, but their own residue rows still
+            // reuse closed bodies. A scoped worklist preserves function/power
+            // barriers that an unrestricted bottom-up traversal would cross.
+            let mut prepared = HashMap::<Atom, Atom>::new();
+            for scope in scopes.into_iter().rev() {
+                if prepared.contains_key(&scope) {
+                    continue;
+                }
+                let inner = scope.replace_map(|part, _, out| {
+                    if matches!(part, AtomView::Fun(_) | AtomView::Pow(_)) {
+                        out.set_from_view(&part);
+                    } else if let Some(replacement) = prepared.get(part.get_data()) {
+                        **out = replacement.clone();
+                    }
+                });
+                prepared.insert(scope, prepare_scope(inner.as_view()));
+            }
+            prepared.remove(root.get_data()).unwrap()
+        })
+        .collect();
+    if let Some(error) = combination_error {
+        return Err(eyre!(error).wrap_err("while composing shared numerator tensors"));
+    }
+    Ok(CombinedFamilies {
+        atoms,
+        joints: combined,
+    })
+}
