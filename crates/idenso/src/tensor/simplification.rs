@@ -9,7 +9,9 @@ use super::inference::{
 use super::planning::PlanningNetwork;
 use super::{ContractSettings, SymbolicTensor};
 use crate::color::ColorSimplifySettings;
-use crate::dirac::{BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings};
+#[cfg(test)]
+use crate::dirac::word_memo_test_switch;
+use crate::dirac::{BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings, WordMemo};
 use crate::epsilon::{EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifierPass};
 use crate::representations::Bispinor;
 use spenso::shadowing::TensorCollectFilter;
@@ -40,7 +42,7 @@ pub enum ReductionStatus {
 }
 
 /// Structural work permitted in addition to identity prerequisites.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AlgebraContraction {
     /// All structural contractions, including chain and trace collection.
     #[default]
@@ -58,7 +60,7 @@ pub enum AlgebraContraction {
 
 /// Independent identity and output capabilities for the shared domain planner.
 /// Enabling a family always authorizes its structural prerequisites.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AlgebraSettings {
     pub gamma: Option<GammaSimplifySettings>,
     pub color: Option<ColorSimplifySettings>,
@@ -375,19 +377,33 @@ impl SymbolicTensor<PartialStructure> {
         &self,
         request: ReductionRequest<'_>,
     ) -> Result<Self, TensorInferenceError> {
-        Self::plan_reduction_source(std::borrow::Cow::Borrowed(self), request)
+        Self::plan_reduction_source(std::borrow::Cow::Borrowed(self), request, true)
     }
 
     pub(crate) fn into_plan_reduction(
         self,
         request: ReductionRequest<'_>,
     ) -> Result<Self, TensorInferenceError> {
-        Self::plan_reduction_source(std::borrow::Cow::Owned(self), request)
+        Self::plan_reduction_source(std::borrow::Cow::Owned(self), request, true)
+    }
+
+    /// Evaluate a single isolated Dirac word under `settings` without re-entering
+    /// BMHV separate-word memoization.
+    pub(crate) fn simplify_algebra_isolated(
+        &self,
+        settings: &AlgebraSettings,
+    ) -> Result<Self, TensorInferenceError> {
+        Self::plan_reduction_source(
+            std::borrow::Cow::Borrowed(self),
+            ReductionRequest::Algebra(settings),
+            false,
+        )
     }
 
     fn plan_reduction_source(
         source: std::borrow::Cow<'_, Self>,
         request: ReductionRequest<'_>,
+        allow_bmhv_word_memo: bool,
     ) -> Result<Self, TensorInferenceError> {
         #[cfg(feature = "reference-cases")]
         let _phase =
@@ -414,6 +430,23 @@ impl SymbolicTensor<PartialStructure> {
         let bmhv = match request {
             ReductionRequest::Algebra(settings) => BmhvSpaces::of(settings),
             ReductionRequest::Contract(_) => None,
+        };
+        #[cfg(test)]
+        let word_memo_enabled = !word_memo_test_switch::is_disabled();
+        #[cfg(not(test))]
+        let word_memo_enabled = true;
+        let bmhv_memo = match (bmhv, request) {
+            (Some(_), ReductionRequest::Algebra(settings))
+                if allow_bmhv_word_memo
+                    && word_memo_enabled
+                    && settings.max_passes.is_none()
+                    && settings
+                        .gamma
+                        .is_some_and(|gamma| gamma.output == GammaOutput::Reduced) =>
+            {
+                Some(WordMemo::new(settings))
+            }
+            _ => None,
         };
         let larin_powers = matches!(request, ReductionRequest::Algebra(settings)
             if settings.gamma.is_some_and(|gamma| gamma.scheme == GammaScheme::Larin
@@ -487,7 +520,7 @@ impl SymbolicTensor<PartialStructure> {
                 && eligible & BMHV != 0
                 && eligible & !(BMHV | DOTS) == 0
                 && let (Some(spaces), ReductionRequest::Algebra(settings)) = (bmhv, request)
-                && spaces.tensor_step(&plan.value, settings)? == plan.value
+                && spaces.tensor_step(&plan.value, settings, None)? == plan.value
             {
                 plan.pending &= !BMHV;
                 eligible &= !BMHV;
@@ -567,7 +600,7 @@ impl SymbolicTensor<PartialStructure> {
                     if operation == BMHV {
                         let spaces = bmhv.expect("only the BMHV scheme enables this domain");
                         (
-                            spaces.tensor_step(&before, settings)?,
+                            spaces.tensor_step(&before, settings, bmhv_memo.as_ref())?,
                             ReductionStatus::Complete,
                         )
                     } else if operation == LARIN_POWER {

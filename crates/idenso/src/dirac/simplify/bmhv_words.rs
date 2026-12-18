@@ -5,19 +5,31 @@
 //! existing kernels then reduce the barred and hatted blocks, which no rule of
 //! one space ever crosses.
 
-use spenso::{
-    network::{library::symbolic::ETS, parsing::ParseState, tags::SPENSO_TAG},
-    shadowing,
-    structure::abstract_index::{AIND_SYMBOLS, AbstractIndex},
-};
-use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::env;
+use std::env::VarError;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+
+use spenso::network::library::symbolic::ETS;
+use spenso::network::parsing::ParseState;
+use spenso::network::tags::SPENSO_TAG;
+use spenso::shadowing;
+use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
+use spenso::structure::representation::RepName;
+use spenso::structure::slot::{SlotMatch, SlotMatcher};
+use spenso::symbolica_init_lazy_static;
+use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 
 use super::chirality::Chirality;
 use super::{
     DiracFactor, DiracWord, endpoint_factor, gamma_factor, has_four_dimensional_spin_endpoints,
     has_four_dimensional_trace_rep, is_minkowski_slot,
 };
-use crate::dirac::{AGS, BmhvSpaces, LorentzSpace, SplitLabels};
+use crate::dirac::{AGS, BmhvSpaces, LorentzSpace, SharedLabelKey, SplitLabels};
+use crate::representations::Bispinor;
+use crate::tensor::{AlgebraSettings, ReductionStatus, SymbolicTensor};
 
 /// One matrix of a word.
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +159,218 @@ struct Term {
     coefficient: Atom,
     tensors: Atom,
     letters: Vec<Letter>,
+}
+
+/// First canonical numeric label for indices summed inside a memoised word.
+/// Numeric abstract indices avoid allocating runtime symbols, whose ids affect
+/// Symbolica's canonical term order.
+const CANONICAL_LABEL: i64 = 1 << 40;
+
+/// First canonical numeric label for free slot indices and spinor endpoints
+/// inside the process-wide `GLOBAL_WORD_MEMO` (disjoint from `CANONICAL_LABEL`).
+const CANONICAL_FREE_LABEL: i64 = (1 << 40) + (1 << 30);
+
+/// Approximate memory cap for `GLOBAL_WORD_MEMO` (64 MiB).
+const GLOBAL_WORD_MEMO_CAP: usize = 64 << 20;
+
+symbolica_init_lazy_static! {
+    static CANON_VEC_SYM, CANON_VEC_SYM_INNER: Symbol = || {
+        SPENSO_TAG
+            .force_in_initializer()
+            .rank_one_tensor_symbol("idenso::bmhv_word_memo_vec")
+    };
+}
+
+/// Register the canonical rank-one vector symbol used by the BMHV word memo.
+pub(crate) fn initialize_word_memo() {
+    let _ = CANON_VEC_SYM.force_in_initializer();
+}
+
+/// Whether a memoised BMHV Dirac word is a closed trace or an open chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum WordKind {
+    Trace,
+    Chain,
+}
+
+/// Output form of a memoised BMHV Dirac word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum WordOutput {
+    Raw,
+    #[allow(dead_code)] // Used by pre-expansion single-trace evaluation.
+    Dots,
+}
+
+/// Key for the process-wide canonicalized BMHV Dirac word memo.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct GlobalWordKey {
+    full: Symbol,
+    hat: Symbol,
+    kind: WordKind,
+    output: WordOutput,
+    settings: AlgebraSettings,
+    word: Atom,
+}
+
+static GLOBAL_WORD_MEMO: LazyLock<Mutex<HashMap<GlobalWordKey, Arc<Option<Atom>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static GLOBAL_WORD_MEMO_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether the process-wide canonicalized BMHV Dirac word memo is enabled.
+///
+/// Controlled by the `IDENSO_BMHV_WORD_MEMO` environment variable: unset or
+/// one of `1`, `on`, `true`, `yes` enables the memo (the default); `0`, `off`,
+/// `false`, `no` disables it for reference runs.
+///
+/// # Panics
+///
+/// Panics if `IDENSO_BMHV_WORD_MEMO` is set to a non-UTF-8 string or an
+/// unrecognized value.
+///
+/// # Examples
+///
+/// ```
+/// // Enabled by default when `IDENSO_BMHV_WORD_MEMO` is unset.
+/// let _enabled: bool = idenso::dirac::global_word_memo_enabled();
+/// ```
+pub fn global_word_memo_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| match env::var("IDENSO_BMHV_WORD_MEMO") {
+        Err(VarError::NotPresent) => true,
+        Err(VarError::NotUnicode(_)) => {
+            panic!("invalid non-UTF-8 value for IDENSO_BMHV_WORD_MEMO")
+        }
+        Ok(raw) => match raw.trim().to_ascii_lowercase().as_str() {
+            "1" | "on" | "true" | "yes" => true,
+            "0" | "off" | "false" | "no" => false,
+            other => panic!(
+                "invalid IDENSO_BMHV_WORD_MEMO={other:?}: expected on/off/1/0/true/false/yes/no"
+            ),
+        },
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod word_memo_test_switch {
+    use std::cell::Cell;
+
+    thread_local! {
+        static WORD_MEMO_DISABLED: Cell<bool> = const { Cell::new(false) };
+        static GLOBAL_MEMO_DISABLED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) struct Guard {
+        previous_word: bool,
+        previous_global: bool,
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            WORD_MEMO_DISABLED.with(|flag| flag.set(self.previous_word));
+            GLOBAL_MEMO_DISABLED.with(|flag| flag.set(self.previous_global));
+        }
+    }
+
+    pub(crate) fn disable_word_memo() -> Guard {
+        let previous_word = WORD_MEMO_DISABLED.with(|flag| flag.replace(true));
+        let previous_global = GLOBAL_MEMO_DISABLED.with(Cell::get);
+        Guard {
+            previous_word,
+            previous_global,
+        }
+    }
+
+    pub(crate) fn disable_global_memo() -> Guard {
+        let previous_word = WORD_MEMO_DISABLED.with(Cell::get);
+        let previous_global = GLOBAL_MEMO_DISABLED.with(|flag| flag.replace(true));
+        Guard {
+            previous_word,
+            previous_global,
+        }
+    }
+
+    pub(crate) fn is_disabled() -> bool {
+        WORD_MEMO_DISABLED.with(Cell::get)
+    }
+
+    pub(crate) fn is_global_disabled() -> bool {
+        GLOBAL_MEMO_DISABLED.with(Cell::get)
+    }
+}
+
+/// What a slot of a matrix becomes through its partner outside its word.
+enum Resolved {
+    /// Another explicit slot (through a metric or projections).
+    Slot(Atom),
+    /// The slash of a compact rank-one vector.
+    Slash(Atom),
+}
+
+/// Canonicalized form of a BMHV word for lookup in `GLOBAL_WORD_MEMO`.
+pub(crate) struct CanonicalWord {
+    word: Atom,
+    free: Vec<Atom>,
+    label_restore: Vec<Atom>,
+    vec_restore: Vec<(Symbol, Vec<Atom>)>,
+}
+
+/// Internal index inside a memoised word value that must be renamed to a fresh
+/// dummy before each reuse.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum InternalIndex {
+    Var(Atom),
+    Canon(i64),
+}
+
+/// Projection links observed for one internal dummy inside a memoised value.
+#[derive(Default)]
+struct DummyLinkInfo {
+    /// The unique subspace of explicit slots carrying this dummy, or `None` if
+    /// it appeared in a non-subspace slot or in more than one subspace.
+    slot_space: Option<Option<LorentzSpace>>,
+    /// Restored free full slots joined to this dummy by `Π`.
+    proj_full_slots: Vec<Atom>,
+    /// Set to `false` if any `Π` involving this dummy cannot be mapped to a
+    /// shared split label.
+    shareable: bool,
+}
+
+/// The Dirac words met by one call of the BMHV algebra, each evaluated once:
+/// the key is the word with its summed labels renamed in the order of their
+/// first occurrence, the value its reduced form (`None` if the word alone
+/// could not be reduced to a usable value).
+pub(crate) struct WordMemo<'s> {
+    settings: &'s AlgebraSettings,
+    words: RefCell<HashMap<Atom, Option<Atom>>>,
+}
+
+impl<'s> WordMemo<'s> {
+    pub(crate) fn new(settings: &'s AlgebraSettings) -> Self {
+        Self {
+            settings,
+            words: RefCell::new(HashMap::new()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.words.borrow().len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.words.borrow().is_empty()
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn global_word_memo_count_for(spaces: BmhvSpaces) -> usize {
+    GLOBAL_WORD_MEMO
+        .lock()
+        .expect("global BMHV word memo lock poisoned")
+        .keys()
+        .filter(|key| key.full == spaces.full() && key.hat == spaces.hat())
+        .count()
 }
 
 impl BmhvSpaces {
@@ -820,6 +1044,1038 @@ impl BmhvSpaces {
             * word.build(barred.into_iter().map(Letter::atom).collect())
             * word.build(hats.into_iter().map(Letter::atom).collect())
             / Atom::num(4)
+    }
+
+    /// Evaluate every Dirac word of separate matrices in one product (a closed
+    /// fermion loop or an open fermion line of two or more matrices with
+    /// explicit four-dimensional spinor slots: gamma matrices of any of the
+    /// three spaces, `gamma5`, projectors), computing each distinct word once
+    /// per call (`memo`) and sharing canonicalized templates across calls via
+    /// `GLOBAL_WORD_MEMO`.
+    ///
+    /// Before forming a word, each matrix slot is carried through its partner
+    /// outside the word: a metric of its space, a projection `Π` whose full
+    /// port it is (`gamma^mu Π(mu, x) = gammabar^x`), a pair of projections of
+    /// one space joined at their full port (`Π(mu, x) Π(mu, y) = gbar^xy`), or
+    /// a non-basis rank-one vector (which forms a slash). Summed labels inside
+    /// the word are renamed canonically (`CANONICAL_LABEL`) for the per-call
+    /// memo key, and every internal index of a cached value gets a fresh dummy
+    /// at each use while preserving `SplitLabels` sharing for free full slots.
+    /// Returns `None` if no word of the product yields a usable value.
+    pub(crate) fn evaluate_dirac_words(
+        &self,
+        factors: &[AtomView<'_>],
+        labels: &SplitLabels<'_>,
+        evaluate_traces: bool,
+        memo: &WordMemo<'_>,
+    ) -> Option<Atom> {
+        let matrices: Vec<_> = factors
+            .iter()
+            .enumerate()
+            .filter_map(|(position, factor)| {
+                Self::separate_matrix(*factor)
+                    .map(|(start, end, head, argument)| (position, start, end, head, argument))
+            })
+            .collect();
+        if matrices.is_empty() {
+            return None;
+        }
+        let mut slot_counts: Vec<(AtomView<'_>, usize)> = Vec::with_capacity(factors.len() * 2);
+        for factor in factors {
+            Self::count_representation_slots(*factor, 1, &mut slot_counts);
+        }
+        let occurrences = |needle: AtomView<'_>| {
+            slot_counts
+                .iter()
+                .find(|(slot, _)| *slot == needle)
+                .map_or(0, |(_, count)| *count)
+        };
+        // The matrix following each matrix: the unique one whose start equals
+        // its end when that spinor slot occurs nowhere else in the product.
+        let next: Vec<Option<usize>> = matrices
+            .iter()
+            .map(|matrix| {
+                if occurrences(matrix.2) != 2 {
+                    return None;
+                }
+                let mut after = matrices
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, other)| other.1 == matrix.2)
+                    .map(|(at, _)| at);
+                let first = after.next()?;
+                after.next().is_none().then_some(first)
+            })
+            .collect();
+        let mut has_previous = vec![false; matrices.len()];
+        for &after in next.iter().flatten() {
+            has_previous[after] = true;
+        }
+        // Open lines from their starting matrix, then the remaining closed loops.
+        let mut used = vec![false; matrices.len()];
+        let mut words: Vec<(Vec<usize>, WordKind)> = Vec::new();
+        for first in 0..matrices.len() {
+            if has_previous[first] {
+                continue;
+            }
+            let mut line = vec![first];
+            used[first] = true;
+            let mut current = first;
+            while let Some(after) = next[current].filter(|after| !used[*after]) {
+                line.push(after);
+                used[after] = true;
+                current = after;
+            }
+            words.push((line, WordKind::Chain));
+        }
+        for first in 0..matrices.len() {
+            if used[first] {
+                continue;
+            }
+            let mut cycle = vec![first];
+            used[first] = true;
+            let mut current = first;
+            let closed = loop {
+                match next[current] {
+                    Some(after) if after == first => break true,
+                    Some(after) if !used[after] => {
+                        cycle.push(after);
+                        used[after] = true;
+                        current = after;
+                    }
+                    _ => break false,
+                }
+            };
+            if closed {
+                words.push((cycle, WordKind::Trace));
+            }
+        }
+        let mut consumed = vec![false; factors.len()];
+        let mut values = Atom::one();
+        let mut evaluated = false;
+        for (word, kind) in words {
+            match kind {
+                WordKind::Trace if !evaluate_traces => continue,
+                WordKind::Chain if word.len() < 2 => continue,
+                _ => {}
+            }
+            let in_word = |position: usize| word.iter().any(|&at| matrices[at].0 == position);
+            // Resolve Lorentz partners outside the word before building it.
+            let mut partners: Vec<usize> = Vec::new();
+            let mut arguments: Vec<Option<Atom>> = Vec::with_capacity(word.len());
+            let mut admissible = true;
+            for &at in &word {
+                let (_, _, _, head, argument) = matrices[at];
+                if head != AGS.gamma {
+                    arguments.push(None);
+                    continue;
+                }
+                let mut argument = argument
+                    .expect("gamma matrices have a Lorentz argument")
+                    .to_owned();
+                while let Some(space) = self
+                    .slot_parts(argument.as_view())
+                    .and_then(|(space, _)| space)
+                {
+                    if occurrences(argument.as_view()) != 2
+                        || word.iter().any(|&other| {
+                            other != at && matrices[other].4 == Some(argument.as_view())
+                        })
+                    {
+                        break;
+                    }
+                    let free_factor = |position: usize| {
+                        !consumed[position] && !partners.contains(&position) && !in_word(position)
+                    };
+                    let Some((through, resolved)) = (0..factors.len())
+                        .filter(|&position| free_factor(position))
+                        .find_map(|position| {
+                            self.slot_partner(factors, position, argument.as_view(), space)
+                                .filter(|(through, _)| {
+                                    through.iter().all(|&other| free_factor(other))
+                                })
+                        })
+                    else {
+                        break;
+                    };
+                    partners.extend(through);
+                    match resolved {
+                        Resolved::Slot(slot) => argument = slot,
+                        Resolved::Slash(slash) => {
+                            argument = slash;
+                            break;
+                        }
+                    }
+                }
+                if let Some((space, index)) = self.slot_parts(argument.as_view()) {
+                    let concrete = matches!(index, AtomView::Fun(function)
+                        if [AIND_SYMBOLS.cind, AIND_SYMBOLS.find].contains(&function.get_symbol()));
+                    admissible &= space.is_some() && !concrete && !Self::is_open_index(index);
+                } else {
+                    admissible &= !Self::is_basis_vector(argument.as_view())
+                        && self.vector_space(argument.as_view()).is_some();
+                }
+                arguments.push(Some(argument));
+            }
+            if !admissible {
+                continue;
+            }
+            // Rename summed labels (the same slot twice in the word, nowhere
+            // else) in order of first occurrence; keep free labels verbatim.
+            let slot_of = |argument: &Option<Atom>| {
+                argument
+                    .as_ref()
+                    .and_then(|argument| self.slot_parts(argument.as_view()))
+                    .map(|(_, index)| index.to_owned())
+            };
+            let mut summed: Vec<Atom> = Vec::new();
+            let mut free: Vec<Atom> = Vec::new();
+            for argument in &arguments {
+                let Some(index) = slot_of(argument) else {
+                    continue;
+                };
+                if i64::try_from(index.as_view()).is_ok_and(|label| label >= CANONICAL_LABEL) {
+                    admissible = false;
+                }
+                let same: Vec<_> = arguments
+                    .iter()
+                    .filter(|other| slot_of(other).as_ref() == Some(&index))
+                    .collect();
+                match same.as_slice() {
+                    [_] => free.push(index),
+                    [first, second]
+                        if first == second
+                            && occurrences(first.as_ref().unwrap().as_view()) == 2 =>
+                    {
+                        if !summed.contains(&index) {
+                            summed.push(index);
+                        }
+                    }
+                    _ => admissible = false,
+                }
+            }
+            if !admissible {
+                continue;
+            }
+            let letters: Vec<Atom> = word
+                .iter()
+                .zip(&arguments)
+                .map(|(&at, argument)| match argument {
+                    None => endpoint_factor(matrices[at].3),
+                    Some(argument) => gamma_factor(match self.slot_parts(argument.as_view()) {
+                        Some((Some(space), index)) => {
+                            match summed.iter().position(|label| label.as_view() == index) {
+                                Some(label) => {
+                                    self.slot(space, Atom::num(CANONICAL_LABEL + label as i64))
+                                }
+                                None => argument.clone(),
+                            }
+                        }
+                        _ => argument.clone(),
+                    }),
+                })
+                .collect();
+            let rep = Bispinor {}.new_rep(4).to_symbolic([]);
+            let key = match kind {
+                WordKind::Trace => DiracWord::Trace(rep.as_view()).build(letters),
+                WordKind::Chain => {
+                    let (start, end) = (matrices[word[0]].1, matrices[*word.last().unwrap()].2);
+                    for endpoint in [start, end] {
+                        let Some(index) = Self::spinor_index(endpoint) else {
+                            admissible = false;
+                            break;
+                        };
+                        free.push(index);
+                    }
+                    if !admissible {
+                        continue;
+                    }
+                    DiracWord::Chain(start, end).build(letters)
+                }
+            };
+            let known = memo.words.borrow().get(&key).cloned();
+            let value = match known {
+                Some(Some(cached)) => self.fresh_internal_indices(&cached, &free, &[], labels),
+                Some(None) => None,
+                None => {
+                    let computed = self.evaluate_word_global(
+                        &key,
+                        &free,
+                        labels,
+                        memo.settings,
+                        kind,
+                        WordOutput::Raw,
+                    );
+                    memo.words.borrow_mut().insert(key, computed.clone());
+                    computed
+                }
+            };
+            let Some(value) = value else {
+                continue;
+            };
+            for &at in &word {
+                consumed[matrices[at].0] = true;
+            }
+            for &position in &partners {
+                consumed[position] = true;
+            }
+            values *= value;
+            evaluated = true;
+        }
+        if !evaluated {
+            return None;
+        }
+        let product = factors
+            .iter()
+            .zip(&consumed)
+            .filter(|(_, consumed)| !**consumed)
+            .fold(values, |product, (factor, _)| product * *factor);
+        // Equal values with the same free labels (two copies of a word joined
+        // by a free index) would merge into a power of an indexed factor,
+        // which the scheduler does not contract: leave such a product to the
+        // rules below.
+        (Self::indexed_powers(product.as_view())
+            <= factors
+                .iter()
+                .map(|factor| Self::indexed_powers(*factor))
+                .sum::<usize>())
+        .then_some(product)
+    }
+
+    /// Count explicit representation-tagged slots in `node`, scaling through
+    /// positive integral powers so a slot inside `V(mink(D, a))^2` is never
+    /// undercounted as occurring once.
+    fn count_representation_slots<'a>(
+        node: AtomView<'a>,
+        multiplicity: usize,
+        counts: &mut Vec<(AtomView<'a>, usize)>,
+    ) {
+        match node {
+            AtomView::Fun(function) => {
+                if function.get_symbol().has_tag(&SPENSO_TAG.representation) {
+                    if let Some((_, count)) = counts.iter_mut().find(|(slot, _)| *slot == node) {
+                        *count = count.saturating_add(multiplicity);
+                    } else {
+                        counts.push((node, multiplicity));
+                    }
+                    return;
+                }
+                for child in function.iter() {
+                    Self::count_representation_slots(child, multiplicity, counts);
+                }
+            }
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let base_mult = i64::try_from(exponent)
+                    .ok()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .filter(|&value| value > 0)
+                    .map_or_else(
+                        || multiplicity.saturating_mul(2),
+                        |value| multiplicity.saturating_mul(value),
+                    );
+                Self::count_representation_slots(base, base_mult, counts);
+                Self::count_representation_slots(exponent, 1, counts);
+            }
+            AtomView::Mul(product) => {
+                for child in product.iter() {
+                    Self::count_representation_slots(child, multiplicity, counts);
+                }
+            }
+            AtomView::Add(sum) => {
+                for child in sum.iter() {
+                    Self::count_representation_slots(child, multiplicity, counts);
+                }
+            }
+            AtomView::Num(_) | AtomView::Var(_) => {}
+        }
+    }
+
+    /// What a slot of a matrix becomes through the factor at `position` (and
+    /// any partner factor it consumes): the other slot of a metric of its
+    /// space; the subspace port of a projection `Π` whose full port the slot
+    /// is; the other subspace slot of a pair of projections of one space whose
+    /// full ports meet (the full port occurring nowhere else); or the slash of
+    /// a non-basis rank-one vector. `None` if the factor is no such partner.
+    fn slot_partner(
+        &self,
+        factors: &[AtomView<'_>],
+        position: usize,
+        slot: AtomView<'_>,
+        space: LorentzSpace,
+    ) -> Option<(Vec<usize>, Resolved)> {
+        let factor = factors[position];
+        if let Some(other) = self.metric_partner(factor, slot, space) {
+            return Some((vec![position], Resolved::Slot(other)));
+        }
+        if Self::vector_partner(factor, slot) && !Self::is_basis_vector(factor) {
+            let slash = self.compact_vector_in(factor, space)?;
+            if !slash.is_zero() {
+                return Some((vec![position], Resolved::Slash(slash)));
+            }
+            return None;
+        }
+        let (embedded, full, sub) = self.embedding_parts(factor)?;
+        if full == slot && space == LorentzSpace::Full {
+            if self.slot_parts(sub).is_some() {
+                return Some((vec![position], Resolved::Slot(sub.to_owned())));
+            }
+            if !Self::is_basis_vector(sub) && self.vector_space(sub) == Some(embedded) {
+                return Some((vec![position], Resolved::Slash(sub.to_owned())));
+            }
+            return None;
+        }
+        if sub != slot || !matches!(self.slot_parts(full), Some((Some(LorentzSpace::Full), _))) {
+            return None;
+        }
+        let mut count = 0usize;
+        let mut pair = None;
+        for (other, candidate) in factors.iter().enumerate() {
+            let mut local = Vec::new();
+            Self::count_representation_slots(*candidate, 1, &mut local);
+            if let Some((_, c)) = local.iter().find(|(s, _)| *s == full) {
+                count = count.saturating_add(*c);
+            }
+            if other != position
+                && let Some((other_space, other_full, other_sub)) = self.embedding_parts(*candidate)
+                && other_full == full
+            {
+                pair = Some((other, other_space, other_sub));
+            }
+        }
+        let (other, other_space, other_sub) = pair?;
+        (count == 2
+            && other_space == embedded
+            && other_sub != slot
+            && self.slot_parts(other_sub).is_some())
+        .then(|| (vec![position, other], Resolved::Slot(other_sub.to_owned())))
+    }
+
+    /// Whether `index` is a bare or scoped `AbstractIndex::Open` port.
+    fn is_open_index(index: AtomView<'_>) -> bool {
+        let Ok(mut label) = AbstractIndex::try_from(index) else {
+            return false;
+        };
+        while let AbstractIndex::Scoped(scope) = label {
+            label = scope.index();
+        }
+        matches!(label, AbstractIndex::Open { .. })
+    }
+
+    /// The index of an unwrapped explicit spinor slot.
+    fn spinor_index(slot: AtomView<'_>) -> Option<Atom> {
+        let SlotMatch::Explicit(slot) = SlotMatcher::default().classify(slot) else {
+            return None;
+        };
+        if slot.is_concrete_index()
+            || slot.representation().wrapper().is_some()
+            || Self::is_open_index(slot.index())
+        {
+            return None;
+        }
+        Some(slot.index().to_owned())
+    }
+
+    /// The number of powers with an explicit slot in their base among the
+    /// factors of `atom` (`atom` itself if it is not a product).
+    fn indexed_powers(atom: AtomView<'_>) -> usize {
+        let indexed_power = |factor: AtomView<'_>| {
+            let AtomView::Pow(power) = factor else {
+                return false;
+            };
+            let mut matcher = SlotMatcher::default();
+            let mut slot = false;
+            power.get_base_exp().0.visitor(&mut |node| {
+                slot |= matches!(matcher.classify(node), SlotMatch::Explicit(_));
+                !slot
+            });
+            slot
+        };
+        match atom {
+            AtomView::Mul(product) => product
+                .iter()
+                .filter(|factor| indexed_power(*factor))
+                .count(),
+            factor => usize::from(indexed_power(factor)),
+        }
+    }
+
+    /// Canonicalize all non-concrete unwrapped slot indices `< CANONICAL_LABEL`
+    /// (free Lorentz indices, spinor endpoints, and un-canonicalized summed
+    /// indices) to `CANONICAL_FREE_LABEL + k` and all distinct compact
+    /// non-basis rank-one vectors to `CANON_VEC_SYM(k, mink(space))`.
+    ///
+    /// Returns `None` if any concrete component (`cind`/`find`), wrapped
+    /// representation, fixed coordinate basis vector (`δ(cind(i), ..)`),
+    /// reserved canonical-free label, `CANON_VEC_SYM` collision, or
+    /// linear/symmetric/antisymmetric/slot-bearing rank-one vector is present.
+    pub(crate) fn canonicalize_word_for_global_memo(
+        &self,
+        word: &Atom,
+        free: &[Atom],
+    ) -> Option<CanonicalWord> {
+        let mut admissible = true;
+        let mut matcher = SlotMatcher::default();
+        let mut label_map: HashMap<Atom, i64> = HashMap::new();
+        let mut label_restore: Vec<Atom> = Vec::new();
+        let mut vec_map: HashMap<(Symbol, Vec<Atom>), i64> = HashMap::new();
+        let mut vec_restore: Vec<(Symbol, Vec<Atom>)> = Vec::new();
+        let canon_vec = *CANON_VEC_SYM;
+
+        word.as_view().visitor(&mut |node| {
+            if !admissible {
+                return false;
+            }
+            if let AtomView::Fun(function) = node {
+                let symbol = function.get_symbol();
+                if symbol == canon_vec || Self::is_basis_vector(node) {
+                    admissible = false;
+                    return false;
+                }
+            }
+            if let SlotMatch::Explicit(slot) = matcher.classify(node) {
+                let is_plain_slot = matches!(node, AtomView::Fun(f) if f.get_nargs() == 2);
+                if !is_plain_slot
+                    || slot.is_concrete_index()
+                    || slot.representation().wrapper().is_some()
+                    || Self::is_open_index(slot.index())
+                {
+                    admissible = false;
+                    return false;
+                }
+                let index = slot.index();
+                if let Ok(value) = i64::try_from(index) {
+                    if value >= CANONICAL_FREE_LABEL {
+                        admissible = false;
+                        return false;
+                    }
+                    if value >= CANONICAL_LABEL {
+                        return false;
+                    }
+                }
+                let owned = index.to_owned();
+                if !label_map.contains_key(&owned) {
+                    let canonical_id = CANONICAL_FREE_LABEL + label_restore.len() as i64;
+                    label_map.insert(owned.clone(), canonical_id);
+                    label_restore.push(owned);
+                }
+                return false;
+            }
+            if let AtomView::Fun(function) = node {
+                let symbol = function.get_symbol();
+                if symbol.has_tag(&SPENSO_TAG.rank1)
+                    && function.get_nargs() >= 1
+                    && self.vector_space(node).is_some()
+                {
+                    if symbol.is_linear() || symbol.is_symmetric() || symbol.is_antisymmetric() {
+                        admissible = false;
+                        return false;
+                    }
+                    let count = function.get_nargs();
+                    let mut prefix_ok = true;
+                    let mut prefix = Vec::with_capacity(count - 1);
+                    for arg in function.iter().take(count - 1) {
+                        let mut nested_matcher = SlotMatcher::default();
+                        arg.visitor(&mut |sub| {
+                            if matches!(nested_matcher.classify(sub), SlotMatch::Explicit(_)) {
+                                prefix_ok = false;
+                            }
+                            if let AtomView::Fun(sub_fn) = sub
+                                && sub_fn.get_symbol().has_tag(&SPENSO_TAG.rank1)
+                            {
+                                prefix_ok = false;
+                            }
+                            prefix_ok
+                        });
+                        if !prefix_ok {
+                            admissible = false;
+                            return false;
+                        }
+                        prefix.push(arg.to_owned());
+                    }
+                    let key = (symbol, prefix);
+                    if !vec_map.contains_key(&key) {
+                        let vec_id = vec_restore.len() as i64;
+                        vec_map.insert(key.clone(), vec_id);
+                        vec_restore.push(key);
+                    }
+                    return false;
+                }
+            }
+            true
+        });
+        if !admissible {
+            return None;
+        }
+        let canon_word = if label_map.is_empty() && vec_map.is_empty() {
+            word.clone()
+        } else {
+            word.replace_map(|node, _, out| {
+                let AtomView::Fun(function) = node else {
+                    return;
+                };
+                let symbol = function.get_symbol();
+                if function.get_nargs() == 2 && symbol.has_tag(&SPENSO_TAG.representation) {
+                    if let Some(&canonical_id) = label_map.get(&function.get(1).to_owned()) {
+                        **out = FunctionBuilder::new(symbol)
+                            .add_arg(function.get(0))
+                            .add_arg(Atom::num(canonical_id))
+                            .finish();
+                    }
+                    return;
+                }
+                if symbol.has_tag(&SPENSO_TAG.rank1)
+                    && function.get_nargs() >= 1
+                    && self.vector_space(node).is_some()
+                {
+                    let count = function.get_nargs();
+                    let prefix: Vec<Atom> = function
+                        .iter()
+                        .take(count - 1)
+                        .map(|arg| arg.to_owned())
+                        .collect();
+                    if let Some(&vec_id) = vec_map.get(&(symbol, prefix)) {
+                        **out = FunctionBuilder::new(canon_vec)
+                            .add_arg(Atom::num(vec_id))
+                            .add_arg(function.get(count - 1))
+                            .finish();
+                    }
+                }
+            })
+        };
+        let canon_free: Vec<Atom> = free
+            .iter()
+            .map(|label| {
+                label_map
+                    .get(label)
+                    .map_or_else(|| label.clone(), |&canonical_id| Atom::num(canonical_id))
+            })
+            .collect();
+        Some(CanonicalWord {
+            word: canon_word,
+            free: canon_free,
+            label_restore,
+            vec_restore,
+        })
+    }
+
+    fn restore_global_memo_value(
+        value: &Atom,
+        label_restore: &[Atom],
+        vec_restore: &[(Symbol, Vec<Atom>)],
+    ) -> Atom {
+        if label_restore.is_empty() && vec_restore.is_empty() {
+            return value.clone();
+        }
+        let canon_vec = *CANON_VEC_SYM;
+        value.replace_map_bottom_up(|node, _, out| {
+            let AtomView::Fun(function) = node else {
+                return;
+            };
+            let symbol = function.get_symbol();
+            if function.get_nargs() == 2 && symbol.has_tag(&SPENSO_TAG.representation) {
+                if let Ok(value) = i64::try_from(function.get(1))
+                    && value >= CANONICAL_FREE_LABEL
+                    && let Some(original) =
+                        label_restore.get((value - CANONICAL_FREE_LABEL) as usize)
+                {
+                    **out = FunctionBuilder::new(symbol)
+                        .add_arg(function.get(0))
+                        .add_arg(original.as_view())
+                        .finish();
+                }
+                return;
+            }
+            if symbol == canon_vec
+                && function.get_nargs() == 2
+                && let Ok(value) = i64::try_from(function.get(0))
+                && value >= 0
+                && let Some((orig_sym, orig_prefix)) = vec_restore.get(value as usize)
+            {
+                let mut builder = FunctionBuilder::new(*orig_sym);
+                for arg in orig_prefix {
+                    builder = builder.add_arg(arg.as_view());
+                }
+                builder = builder.add_arg(function.get(1));
+                **out = builder.finish();
+            }
+        })
+    }
+
+    /// Evaluate a word through the process-wide canonicalized `GLOBAL_WORD_MEMO`,
+    /// allocating fresh internal dummies before restoring free labels so no
+    /// internal dummy can collide with a caller's free label.
+    pub(crate) fn evaluate_word_global(
+        &self,
+        word: &Atom,
+        free: &[Atom],
+        labels: &SplitLabels<'_>,
+        settings: &AlgebraSettings,
+        kind: WordKind,
+        output: WordOutput,
+    ) -> Option<Atom> {
+        #[cfg(test)]
+        let use_global = global_word_memo_enabled() && !word_memo_test_switch::is_global_disabled();
+        #[cfg(not(test))]
+        let use_global = global_word_memo_enabled();
+        if !use_global {
+            let raw = self.evaluate_word_raw(word, settings, kind, output)?;
+            return self.fresh_internal_indices(&raw, free, &[], labels);
+        }
+        let Some(canonical) = self.canonicalize_word_for_global_memo(word, free) else {
+            let raw = self.evaluate_word_raw(word, settings, kind, output)?;
+            return self.fresh_internal_indices(&raw, free, &[], labels);
+        };
+        let key = GlobalWordKey {
+            full: self.full(),
+            hat: self.hat(),
+            kind,
+            output,
+            settings: settings.clone(),
+            word: canonical.word.clone(),
+        };
+        let cached = GLOBAL_WORD_MEMO
+            .lock()
+            .expect("global BMHV word memo lock poisoned")
+            .get(&key)
+            .cloned();
+        let entry = match cached {
+            Some(hit) => hit,
+            None => {
+                let evaluated = self.evaluate_word_raw(&canonical.word, settings, kind, output);
+                let bytes = canonical.word.as_view().get_byte_size()
+                    + evaluated
+                        .as_ref()
+                        .map_or(16, |atom| atom.as_view().get_byte_size())
+                    + 128;
+                let arc = Arc::new(evaluated);
+                // Skip oversized entries and recheck occupancy under lock so
+                // concurrent misses never double-charge bytes.
+                if bytes <= GLOBAL_WORD_MEMO_CAP {
+                    let mut guard = GLOBAL_WORD_MEMO
+                        .lock()
+                        .expect("global BMHV word memo lock poisoned");
+                    if let Some(existing) = guard.get(&key) {
+                        return self.finish_global_memo_hit(
+                            existing.as_ref().as_ref()?,
+                            &canonical,
+                            labels,
+                        );
+                    }
+                    if GLOBAL_WORD_MEMO_BYTES.load(Ordering::Relaxed) + bytes > GLOBAL_WORD_MEMO_CAP
+                    {
+                        guard.clear();
+                        GLOBAL_WORD_MEMO_BYTES.store(0, Ordering::Relaxed);
+                    }
+                    GLOBAL_WORD_MEMO_BYTES.fetch_add(bytes, Ordering::Relaxed);
+                    guard.insert(key, arc.clone());
+                }
+                arc
+            }
+        };
+        self.finish_global_memo_hit(entry.as_ref().as_ref()?, &canonical, labels)
+    }
+
+    fn finish_global_memo_hit(
+        &self,
+        canon_val: &Atom,
+        canonical: &CanonicalWord,
+        labels: &SplitLabels<'_>,
+    ) -> Option<Atom> {
+        let fresh = self.fresh_internal_indices(
+            canon_val,
+            &canonical.free,
+            &canonical.label_restore,
+            labels,
+        )?;
+        Some(Self::restore_global_memo_value(
+            &fresh,
+            &canonical.label_restore,
+            &canonical.vec_restore,
+        ))
+    }
+
+    /// Evaluate a single isolated Dirac word, returning `None` if reduction is
+    /// incomplete (`Capped` or `Deferred`) or leaves a residual Dirac object
+    /// (outside a `chain` when `kind == WordKind::Chain`).
+    fn evaluate_word_raw(
+        &self,
+        word: &Atom,
+        settings: &AlgebraSettings,
+        kind: WordKind,
+        output: WordOutput,
+    ) -> Option<Atom> {
+        let tensor = SymbolicTensor::infer(word.clone()).ok()?;
+        let reduced = tensor.simplify_algebra_isolated(settings).ok()?;
+        if reduced.reduction_status() != ReductionStatus::Complete {
+            return None;
+        }
+        let reduced = match output {
+            WordOutput::Raw => reduced,
+            WordOutput::Dots => reduced.to_dots().ok().unwrap_or(reduced),
+        };
+        let value = reduced.into_expression();
+        let mut dirac = false;
+        value.visitor(&mut |node| {
+            if let AtomView::Fun(function) = node {
+                let symbol = function.get_symbol();
+                if kind == WordKind::Chain && symbol == SPENSO_TAG.chain {
+                    return false;
+                }
+                dirac |= [
+                    AGS.gamma,
+                    AGS.gammaconj,
+                    AGS.gammaadj,
+                    AGS.gamma5,
+                    AGS.projp,
+                    AGS.projm,
+                    AGS.gamma0,
+                    AGS.charge_conjugation,
+                    AGS.sigma,
+                ]
+                .contains(&symbol)
+                    || crate::dirac::Larin::matrix_heads().contains(&symbol)
+                    || symbol == SPENSO_TAG.chain
+                    || symbol == SPENSO_TAG.trace;
+            }
+            !dirac
+        });
+        (!dirac).then_some(value)
+    }
+
+    /// Rename every internal explicit-slot index of `value` (any slot index not
+    /// in `free`) to a fresh dummy from `labels`, or return `None` if an
+    /// internal slot is wrapped or carries an index that is neither a variable
+    /// nor a canonical label (`>= CANONICAL_LABEL`).
+    ///
+    /// When `labels` carries free full slots from an enclosing contraction
+    /// scope, an internal subspace dummy linked exclusively through `Π` to one
+    /// or two restored free full slots reuses the scope's shared split label so
+    /// identical reduced structures still merge across summands.
+    pub(crate) fn fresh_internal_indices(
+        &self,
+        value: &Atom,
+        free: &[Atom],
+        label_restore: &[Atom],
+        labels: &SplitLabels<'_>,
+    ) -> Option<Atom> {
+        let mut matcher = SlotMatcher::default();
+        let mut order: Vec<InternalIndex> = Vec::new();
+        let mut links: HashMap<InternalIndex, DummyLinkInfo> = HashMap::new();
+        let mut valid = true;
+
+        let classify_internal = |index: AtomView<'_>| -> Option<InternalIndex> {
+            if matches!(index, AtomView::Var(_)) {
+                Some(InternalIndex::Var(index.to_owned()))
+            } else if let Ok(numeric) = i64::try_from(index)
+                && numeric >= CANONICAL_LABEL
+            {
+                Some(InternalIndex::Canon(numeric))
+            } else {
+                None
+            }
+        };
+
+        value.visitor(&mut |node| {
+            if !valid {
+                return false;
+            }
+            if let SlotMatch::Explicit(slot) = matcher.classify(node) {
+                let index = slot.index();
+                if !free.iter().any(|label| label.as_view() == index) {
+                    let is_plain_slot = matches!(node, AtomView::Fun(f) if f.get_nargs() == 2);
+                    if !is_plain_slot || slot.representation().wrapper().is_some() {
+                        valid = false;
+                        return false;
+                    }
+                    let Some(internal) = classify_internal(index) else {
+                        valid = false;
+                        return false;
+                    };
+                    let space = self.slot_parts(node).and_then(|(space, _)| space);
+                    let entry = links.entry(internal.clone()).or_insert_with(|| {
+                        order.push(internal);
+                        DummyLinkInfo {
+                            slot_space: Some(space),
+                            proj_full_slots: Vec::new(),
+                            shareable: labels.has_free(),
+                        }
+                    });
+                    if entry.slot_space != Some(space) {
+                        entry.slot_space = None;
+                        entry.shareable = false;
+                    }
+                }
+                return false;
+            }
+            true
+        });
+        if !valid {
+            return None;
+        }
+        if order.is_empty() {
+            return Some(value.clone());
+        }
+
+        if labels.has_free() {
+            value.visitor(&mut |node| {
+                let Some((space, full, sub)) = self.embedding_parts(node) else {
+                    return true;
+                };
+                let Some((Some(sub_space), sub_index)) = self.slot_parts(sub) else {
+                    return true;
+                };
+                if free.iter().any(|label| label.as_view() == sub_index) {
+                    return true;
+                }
+                let Some(internal) = classify_internal(sub_index) else {
+                    return true;
+                };
+                let Some(info) = links.get_mut(&internal) else {
+                    return true;
+                };
+                if sub_space != space {
+                    info.shareable = false;
+                    return true;
+                }
+                let Some((Some(LorentzSpace::Full), full_index)) = self.slot_parts(full) else {
+                    info.shareable = false;
+                    return true;
+                };
+                let restored_index = if label_restore.is_empty() {
+                    full_index.to_owned()
+                } else if let Ok(numeric) = i64::try_from(full_index)
+                    && numeric >= CANONICAL_FREE_LABEL
+                    && let Some(orig) = label_restore.get((numeric - CANONICAL_FREE_LABEL) as usize)
+                {
+                    orig.clone()
+                } else {
+                    info.shareable = false;
+                    return true;
+                };
+                let restored_full = self.slot(LorentzSpace::Full, restored_index);
+                if !info.proj_full_slots.contains(&restored_full) {
+                    info.proj_full_slots.push(restored_full);
+                }
+                true
+            });
+        }
+
+        let mut renamed_vars: HashMap<Atom, Atom> = HashMap::new();
+        let mut renamed_canon: HashMap<i64, Atom> = HashMap::new();
+        let mut used_shared: HashSet<SharedLabelKey> = HashSet::new();
+        for internal in order {
+            let info = &links[&internal];
+            let replacement = if info.shareable
+                && let Some(Some(space @ (LorentzSpace::Bar | LorentzSpace::Hat))) = info.slot_space
+                && (1..=2).contains(&info.proj_full_slots.len())
+            {
+                let full_views: Vec<_> = info.proj_full_slots.iter().map(Atom::as_view).collect();
+                if let Some(shared_key) = labels.shared_key(space, &full_views)
+                    && used_shared.insert(shared_key)
+                {
+                    labels.joining(space, &full_views)
+                } else {
+                    labels.fresh()
+                }
+            } else {
+                labels.fresh()
+            };
+            match internal {
+                InternalIndex::Var(var) => {
+                    renamed_vars.insert(var, replacement);
+                }
+                InternalIndex::Canon(numeric) => {
+                    renamed_canon.insert(numeric, replacement);
+                }
+            }
+        }
+
+        Some(value.replace_map(|node, _, out| {
+            let AtomView::Fun(function) = node else {
+                return;
+            };
+            if function.get_nargs() != 2
+                || !function.get_symbol().has_tag(&SPENSO_TAG.representation)
+            {
+                return;
+            }
+            let index = function.get(1);
+            let replacement = if matches!(index, AtomView::Var(_)) {
+                renamed_vars.get(&index.to_owned())
+            } else if !renamed_canon.is_empty()
+                && let Ok(numeric) = i64::try_from(index)
+            {
+                renamed_canon.get(&numeric)
+            } else {
+                None
+            };
+            if let Some(new_index) = replacement {
+                **out = FunctionBuilder::new(function.get_symbol())
+                    .add_arg(function.get(0))
+                    .add_arg(new_index.as_view())
+                    .finish();
+            }
+        }))
+    }
+
+    /// The spinor slots, head, and Lorentz argument of a separate Dirac matrix
+    /// with four-dimensional spinor slots: a gamma matrix, `gamma5`, or a
+    /// chiral projector.
+    fn separate_matrix(
+        factor: AtomView<'_>,
+    ) -> Option<(AtomView<'_>, AtomView<'_>, Symbol, Option<AtomView<'_>>)> {
+        let AtomView::Fun(function) = factor else {
+            return None;
+        };
+        let head = function.get_symbol();
+        let mut arguments = function.iter();
+        let (start, end) = (arguments.next()?, arguments.next()?);
+        let argument = arguments.next();
+        if arguments.next().is_some() {
+            return None;
+        }
+        let known = if head == AGS.gamma {
+            argument.is_some()
+        } else {
+            [AGS.gamma5, AGS.projp, AGS.projm].contains(&head) && argument.is_none()
+        };
+        (known && has_four_dimensional_spin_endpoints(start, end))
+            .then_some((start, end, head, argument))
+    }
+
+    /// The other explicit slot of a metric `g(slot, other)` of the same space.
+    fn metric_partner(
+        &self,
+        factor: AtomView<'_>,
+        slot: AtomView<'_>,
+        space: LorentzSpace,
+    ) -> Option<Atom> {
+        let AtomView::Fun(function) = factor else {
+            return None;
+        };
+        if function.get_symbol() != ETS.metric || function.get_nargs() != 2 {
+            return None;
+        }
+        let mut arguments = function.iter();
+        let (first, second) = (arguments.next()?, arguments.next()?);
+        let other = if first == slot {
+            second
+        } else if second == slot {
+            first
+        } else {
+            return None;
+        };
+        (other != slot
+            && matches!(self.slot_parts(other), Some((Some(other_space), _)) if other_space == space))
+            .then(|| other.to_owned())
+    }
+
+    /// Whether `factor` is a rank-one vector whose last argument is `slot`.
+    fn vector_partner(factor: AtomView<'_>, slot: AtomView<'_>) -> bool {
+        matches!(factor, AtomView::Fun(function)
+            if function.get_symbol().has_tag(&SPENSO_TAG.rank1)
+                && function.iter().last() == Some(slot))
     }
 }
 

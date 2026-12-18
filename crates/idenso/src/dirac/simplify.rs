@@ -52,6 +52,10 @@ use super::id_atom;
 use super::{AGS, BmhvSpaces};
 
 mod bmhv_words;
+pub use bmhv_words::global_word_memo_enabled;
+pub(crate) use bmhv_words::{WordMemo, initialize_word_memo};
+#[cfg(test)]
+pub(crate) use bmhv_words::{global_word_memo_count_for, word_memo_test_switch};
 mod kks;
 pub use kks::{KksTrace, KksTraceError};
 mod larin;
@@ -183,7 +187,7 @@ static TRACE_TERMINALS: LazyLock<[Replacement; 1]> = LazyLock::new(|| {
 });
 
 /// Controls how open gamma chains are reordered during simplification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GammaChainOrdering {
     /// Only move a repeated gamma toward its mate, matching FORM's conservative
     /// strategy for avoiding unnecessary terms.
@@ -193,7 +197,7 @@ pub enum GammaChainOrdering {
 }
 
 /// Select reduced gamma algebra or collected spinor words.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum GammaOutput {
     /// Apply Clifford identities and the configured trace evaluation.
     #[default]
@@ -297,7 +301,7 @@ impl GammaScheme {
 }
 
 /// Settings for the chain-based Dirac simplifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GammaSimplifySettings {
     /// Select reduced gamma algebra or collected spinor chains.
     pub output: GammaOutput,

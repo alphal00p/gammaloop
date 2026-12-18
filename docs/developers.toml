@@ -1351,7 +1351,9 @@ anchor = "pub trait IndexTooling {"
 # (`spenso::ordered`) via `ordered_trace::canonize_atom`; other IndexTooling
 # operations and syntax ownership are unchanged.
 # Reviewed 2026-12-20: retired persisted `ExplicitIndexOccurrences` history in favor of live public/private bindings and transient multiplicity validation, and updated `multiply` calls to `try_mul`; documented in spenso-symbolica-syntax-and-rewrites.typ.
-digest = "91a79df724cbc3f03dda750bf6b0ab85bbae6b64"
+# No-impact attestation 2026-12-18: the private BMHV word-memo canonical vector
+# symbol registers after Larin; IndexTooling syntax and rewrites are unchanged.
+digest = "d1cbacacbc40f2ee104958169e8721ec35c34b57"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1542,7 +1544,9 @@ anchor = "pub trait IndexTooling {"
 # (`spenso::ordered`) via `ordered_trace::canonize_atom`; other IndexTooling
 # operations and ownership are unchanged.
 # Reviewed 2026-12-20: retired persisted `ExplicitIndexOccurrences` history in favor of live public/private bindings and transient multiplicity validation, and updated `multiply` calls to `try_mul`; documented in idenso-architecture.typ.
-digest = "91a79df724cbc3f03dda750bf6b0ab85bbae6b64"
+# No-impact attestation 2026-12-18: the private BMHV word-memo canonical vector
+# symbol registers after Larin; IndexTooling ownership and API are unchanged.
+digest = "d1cbacacbc40f2ee104958169e8721ec35c34b57"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1775,7 +1779,11 @@ anchor = "pub struct AlgebraSettings {"
 # Reviewed 2026-12-19: ReductionCache adds OnceLock slots for finished_spelling,
 # live IndexBindings, and ScopedPortSummary; AlgebraSettings and planner scheduling are unchanged.
 # Reviewed 2026-12-20: ReductionCache caches transient `OuterBindings` and `network_counts` in place of persisted `ExplicitIndexOccurrences`; AlgebraSettings and planner scheduling are unchanged.
-digest = "79e06644e2a075a620cbb7a7d37a76c9665cced1"
+# No-impact attestation 2026-12-18: AlgebraSettings derives Hash and the planner
+# threads a per-call BMHV WordMemo into unlimited BMHV tensor_step calls, with an
+# isolated non-reentrant entry point for individual words; scheduling, budgets,
+# and ReductionPolicy semantics are unchanged.
+digest = "0cf3e6533e085e8fe27051b828e9cbacbc461574"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
