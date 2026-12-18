@@ -63,6 +63,7 @@ use crate::{
         RightThresholdId, SingleThresholdPieces, ThresholdCountertermComponentKind,
         ThresholdCountertermMetadataRegistry, ThresholdCountertermSide,
         ThresholdCountertermVariantId,
+        cross_section::{LUThresholdHelperKind, LUThresholdHelperLayout},
     },
     settings::{
         GlobalSettings, RuntimeSettings,
@@ -740,7 +741,8 @@ fn evaluate_threshold_helper_single<
             .or(variable_indices.right_threshold),
     );
     side.extend_plain_helper_params(&mut helper_params, t_variable);
-    // The only inputs a helper may expect beyond these are the raised-pole inputs of its side.
+    // Helpers of the original layout end here; appended ones read the raised-pole inputs of their
+    // side next. Loading validates the layout of every helper, see `LUThresholdHelperLayout`.
     if helper.input_len() > helper_params.len() {
         side.extend_raised_helper_params(&mut helper_params, t_variable);
     }
@@ -835,7 +837,9 @@ fn evaluate_threshold_helper_iterated<
     );
     left.extend_plain_helper_params(&mut helper_params, t_variable);
     right.extend_plain_helper_params(&mut helper_params, t_variable);
-    // Helpers saved before the raised-pole inputs existed end here.
+    // Helpers of the original layout end here; appended ones read the raised-pole inputs of
+    // each side with raised poles next. Loading validates the layout of every helper, see
+    // `LUThresholdHelperLayout`.
     if helper.input_len() > helper_params.len() {
         for (order, side) in [
             (cut_cff_index.left_threshold_order, &left),
@@ -1122,6 +1126,61 @@ impl LUThresholdHelperEvaluators {
         }
 
         Ok(())
+    }
+
+    /// The helpers of one collection, each with its kind and [`CutCFFIndex`].
+    fn collection_entries(
+        kind: LUThresholdHelperKind,
+        helpers: &BTreeMap<CutCFFIndex, GenericEvaluator>,
+    ) -> impl Iterator<Item = (LUThresholdHelperKind, &CutCFFIndex, &GenericEvaluator)> {
+        helpers
+            .iter()
+            .map(move |(cut_cff_index, helper)| (kind, cut_cff_index, helper))
+    }
+
+    /// Every helper with its collection and [`CutCFFIndex`].
+    fn iter(
+        &self,
+    ) -> impl Iterator<Item = (LUThresholdHelperKind, &CutCFFIndex, &GenericEvaluator)> {
+        let left = self
+            .left_thresholds
+            .iter()
+            .flat_map(|helpers| Self::collection_entries(LUThresholdHelperKind::Left, helpers));
+        let right = self
+            .right_thresholds
+            .iter()
+            .flat_map(|helpers| Self::collection_entries(LUThresholdHelperKind::Right, helpers));
+        let iterated = self
+            .iterated
+            .iter()
+            .flat_map(|helpers| Self::collection_entries(LUThresholdHelperKind::Iterated, helpers));
+        left.chain(right).chain(iterated)
+    }
+
+    /// Whether a helper has a side with raised poles, whose inputs depend on the layout.
+    pub(crate) fn has_raised_poles(&self) -> bool {
+        self.iter().any(|(_, cut_cff_index, _)| {
+            [
+                cut_cff_index.left_threshold_order,
+                cut_cff_index.right_threshold_order,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|order| order >= 2)
+        })
+    }
+
+    /// Checks that every helper reads exactly the parameters of `layout`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error of [`LUThresholdHelperLayout::checked_helper_parameters`].
+    pub(crate) fn validate_layout(&self, layout: LUThresholdHelperLayout) -> Result<()> {
+        self.iter().try_for_each(|(kind, cut_cff_index, helper)| {
+            layout
+                .checked_helper_parameters(kind, cut_cff_index, helper)
+                .map(drop)
+        })
     }
 }
 
