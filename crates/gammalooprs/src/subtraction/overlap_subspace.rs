@@ -8,6 +8,7 @@ use crate::graph::LmbIndex;
 use crate::graph::LoopMomentumBasis;
 use crate::integrands::process::sampling::maps::SamplingEvaluationError;
 use crate::momentum::sample::ExternalFourMomenta;
+use crate::momentum::sample::ExternalIndex;
 use crate::momentum::sample::LoopIndex;
 use crate::momentum::sample::LoopMomenta;
 use crate::momentum::sample::SubspaceData;
@@ -32,7 +33,7 @@ use clarabel::solver::{
 use clarabel::solver::{ExponentialConeT, ZeroConeT};
 use eyre::{Result, eyre};
 use itertools::Itertools;
-use linnet::half_edge::involution::EdgeVec;
+use linnet::half_edge::involution::{EdgeIndex, EdgeVec};
 use spenso::algebra::algebraic_traits::IsZero;
 #[cfg(test)]
 use std::collections::BTreeMap;
@@ -894,6 +895,13 @@ pub(crate) struct OverlapInput<'a> {
     pub surface_kinematics: Option<&'a [OverlapKinematics]>,
 }
 
+/// The fixed loop momenta, external momenta and edge masses of one E-surface solve.
+type SurfaceKinematics<'k> = (
+    &'k LoopMomenta<F<f64>>,
+    &'k ExternalFourMomenta<F<f64>>,
+    &'k EdgeVec<F<f64>>,
+);
+
 impl OverlapInput<'_> {
     fn solve_with_rescaling(
         memo: &mut ThresholdSocpMemo,
@@ -1083,6 +1091,41 @@ impl OverlapInput<'_> {
             .map_or(self.subspace, |subspaces| &subspaces[esurface_id.0])
     }
 
+    /// The fixed loop momenta, external momenta and masses of `esurface_id`: its own
+    /// kinematics in a multi-cut solve, otherwise the shared sample.
+    fn surface_kinematics_of<'k>(
+        &'k self,
+        esurface_id: EsurfaceID,
+        loop_moms: &'k LoopMomenta<F<f64>>,
+        external_momenta: &'k ExternalFourMomenta<F<f64>>,
+    ) -> SurfaceKinematics<'k> {
+        self.surface_kinematics
+            .and_then(|kinematics| kinematics.get(esurface_id.0))
+            .map(|kinematics| {
+                (
+                    &kinematics.loop_moms,
+                    &kinematics.external_momenta,
+                    kinematics.edge_masses.as_ref().unwrap_or(&self.edge_masses),
+                )
+            })
+            .unwrap_or((loop_moms, external_momenta, &self.edge_masses))
+    }
+
+    /// The surface's fixed sample with the active coordinates of its own subspace replaced by
+    /// those of `center`.
+    fn center_with_fixed_complement(
+        &self,
+        esurface_id: EsurfaceID,
+        center: &LoopMomenta<F<f64>>,
+        surface_loop_moms: &LoopMomenta<F<f64>>,
+    ) -> LoopMomenta<F<f64>> {
+        let mut center_with_fixed_complement = surface_loop_moms.clone();
+        for loop_index in self.threshold_subspace(esurface_id).iter_lmb_indices() {
+            center_with_fixed_complement[loop_index] = center[loop_index];
+        }
+        center_with_fixed_complement
+    }
+
     fn validate_subspaces(&self) -> Result<()> {
         let Some(threshold_subspaces) = self.threshold_subspaces else {
             return Ok(());
@@ -1133,29 +1176,15 @@ pub(crate) fn check_global_center(
     loop_moms: &LoopMomenta<F<f64>>,
     external_momenta: &ExternalFourMomenta<F<f64>>,
 ) -> bool {
-    existing_esurfaces.iter().all(|esurface_id| {
-        let esurface = &overlap_input.thresholds[*esurface_id];
-        let threshold_subspace = overlap_input.threshold_subspace(*esurface_id);
-        let (surface_loop_moms, surface_external_momenta, edge_masses) = overlap_input
-            .surface_kinematics
-            .and_then(|kinematics| kinematics.get(esurface_id.0))
-            .map(|kinematics| {
-                (
-                    &kinematics.loop_moms,
-                    &kinematics.external_momenta,
-                    kinematics
-                        .edge_masses
-                        .as_ref()
-                        .unwrap_or(&overlap_input.edge_masses),
-                )
-            })
-            .unwrap_or((loop_moms, external_momenta, &overlap_input.edge_masses));
-        let mut center_with_fixed_complement = surface_loop_moms.clone();
-        for loop_index in threshold_subspace.iter_lmb_indices() {
-            center_with_fixed_complement[loop_index] = center[loop_index];
-        }
-
-        let lmb = threshold_subspace.get_lmb(overlap_input.lmbs);
+    existing_esurfaces.iter().all(|&esurface_id| {
+        let esurface = &overlap_input.thresholds[esurface_id];
+        let (surface_loop_moms, surface_external_momenta, edge_masses) =
+            overlap_input.surface_kinematics_of(esurface_id, loop_moms, external_momenta);
+        let center_with_fixed_complement =
+            overlap_input.center_with_fixed_complement(esurface_id, center, surface_loop_moms);
+        let lmb = overlap_input
+            .threshold_subspace(esurface_id)
+            .get_lmb(overlap_input.lmbs);
 
         esurface.is_inside_beyond_roundoff(
             lmb,
@@ -1165,6 +1194,116 @@ pub(crate) fn check_global_center(
             &F(overlap_input.settings.kinematics.e_cm),
         )
     })
+}
+
+/// Whether an active massless energy of an existing surface of two or more energies carries no
+/// momentum at `center`.
+///
+/// `center` is then a focus of that surface and a soft singularity of the integrand. A massless
+/// two-body threshold `|k| + |q - k| < E` has `|q| - E < 0` at its focus `k = 0`, so the origin
+/// passes [`check_global_center`] exactly there. The radial counterterm around a focus scans the
+/// soft region of the propagator and, for a thin surface, meets it at radii far below its own
+/// scale. A single-energy surface is a sphere about its focus, which is its natural center.
+fn center_is_on_massless_focus(
+    overlap_input: &OverlapInput,
+    existing_esurfaces: &ExistingThresholds,
+    center: &LoopMomenta<F<f64>>,
+    loop_moms: &LoopMomenta<F<f64>>,
+    external_momenta: &ExternalFourMomenta<F<f64>>,
+) -> bool {
+    existing_esurfaces.iter().any(|&esurface_id| {
+        let esurface = &overlap_input.thresholds[esurface_id];
+        if esurface.energies.len() < 2 {
+            return false;
+        }
+        let (surface_loop_moms, surface_external_momenta, edge_masses) =
+            overlap_input.surface_kinematics_of(esurface_id, loop_moms, external_momenta);
+        let center_with_fixed_complement =
+            overlap_input.center_with_fixed_complement(esurface_id, center, surface_loop_moms);
+        let threshold_subspace = overlap_input.threshold_subspace(esurface_id);
+        let lmb = threshold_subspace.get_lmb(overlap_input.lmbs);
+        let spatial_externals = surface_external_momenta
+            .iter()
+            .map(|momentum| momentum.spatial)
+            .collect::<TiVec<ExternalIndex, _>>();
+        // A structurally vanishing momentum is exactly zero. A fixed complement that cancels it
+        // is a focus up to the roundoff of the summed inputs.
+        let roundoff = F(f64::EPSILON)
+            * F(16.0)
+            * (F(overlap_input.settings.kinematics.e_cm)
+                + esurface.summed_magnitude(
+                    lmb,
+                    edge_masses,
+                    &center_with_fixed_complement,
+                    surface_external_momenta,
+                ));
+        threshold_subspace
+            .contains(&esurface.energies, overlap_input.graph)
+            .filter(|&edge| edge_masses[edge].is_zero())
+            .any(|edge| {
+                let momentum: ThreeMomentum<F<f64>> = lmb.edge_signatures[edge]
+                    .compute_momentum(&center_with_fixed_complement, &spatial_externals);
+                momentum.norm() <= roundoff
+            })
+    })
+}
+
+/// The midpoint of the foci of a single existing two-energy surface in a one-loop subspace.
+///
+/// A massless two-body surface `|k + a| + |k + b| < E` is deepest, at `|a - b| - E`, along the
+/// whole segment between its foci `-a` and `-b`. Its midpoint is the center farthest from both
+/// soft singularities. `None` for any other surface or subspace.
+fn two_body_focal_midpoint(
+    overlap_input: &OverlapInput,
+    existing_esurfaces: &ExistingThresholds,
+    loop_moms: &LoopMomenta<F<f64>>,
+    external_momenta: &ExternalFourMomenta<F<f64>>,
+) -> Option<LoopMomenta<F<f64>>> {
+    let [esurface_id] = existing_esurfaces.raw.as_slice() else {
+        return None;
+    };
+    let esurface = &overlap_input.thresholds[*esurface_id];
+    let threshold_subspace = overlap_input.threshold_subspace(*esurface_id);
+    if overlap_input.subspace.loopcount() != 1 {
+        return None;
+    }
+    let Ok(loop_index) = threshold_subspace.iter_lmb_indices().exactly_one() else {
+        return None;
+    };
+    let [first, second] = esurface.energies.as_slice() else {
+        return None;
+    };
+    if first == second {
+        return None;
+    }
+
+    let (surface_loop_moms, surface_external_momenta, _) =
+        overlap_input.surface_kinematics_of(*esurface_id, loop_moms, external_momenta);
+    let mut zero_active = surface_loop_moms.clone();
+    zero_active[loop_index] = ThreeMomentum::new(F(0.0), F(0.0), F(0.0));
+    let spatial_externals = surface_external_momenta
+        .iter()
+        .map(|momentum| momentum.spatial)
+        .collect::<TiVec<ExternalIndex, _>>();
+    let lmb = threshold_subspace.get_lmb(overlap_input.lmbs);
+    // The momentum of an energy is `s k + shift` with `s = ±1`, so its focus is `-s shift`.
+    let focus = |edge: EdgeIndex| -> Option<ThreeMomentum<F<f64>>> {
+        let signature = &lmb.edge_signatures[edge];
+        let sign = signature.internal[loop_index];
+        if !sign.is_sign() {
+            return None;
+        }
+        let shift: ThreeMomentum<F<f64>> =
+            signature.compute_momentum(&zero_active, &spatial_externals);
+        Some(if sign.is_positive() { -shift } else { shift })
+    };
+    let midpoint = (focus(*first)? + focus(*second)?) * F(0.5);
+
+    let mut center: LoopMomenta<F<f64>> = (0..surface_loop_moms.len())
+        .map(|_| ThreeMomentum::new(F(0.0), F(0.0), F(0.0)))
+        .collect();
+    center[loop_index] = midpoint;
+    Some(center)
 }
 
 /// Runtime overlap failures are returned to the stability machinery. An unresolved
@@ -1513,18 +1652,39 @@ fn find_maximal_overlap_single(
             (0..global_loop_count).map(|_| ThreeMomentum::new(F(0.0), F(0.0), F(0.0))),
         );
 
-        let is_valid = check_global_center(
-            overlap_input,
-            existing_esurfaces,
-            &origin,
-            loop_moms,
-            external_momenta,
-        );
+        let is_center = |center: &LoopMomenta<F<f64>>| {
+            check_global_center(
+                overlap_input,
+                existing_esurfaces,
+                center,
+                loop_moms,
+                external_momenta,
+            ) && !center_is_on_massless_focus(
+                overlap_input,
+                existing_esurfaces,
+                center,
+                loop_moms,
+                external_momenta,
+            )
+        };
+        // An origin on a massless focus falls back to the midpoint of a two-body surface, and
+        // otherwise to the general search.
+        let center = if is_center(&origin) {
+            Some(origin)
+        } else {
+            two_body_focal_midpoint(
+                overlap_input,
+                existing_esurfaces,
+                loop_moms,
+                external_momenta,
+            )
+            .filter(|midpoint| is_center(midpoint))
+        };
 
-        if is_valid {
+        if let Some(center) = center {
             let single_group = OverlapGroup {
                 existing_esurfaces: all_existing_esurfaces,
-                center: origin,
+                center,
                 complement: vec![],
             };
             res.overlap_groups.push(single_group);
@@ -1782,9 +1942,7 @@ mod tests {
     use crate::dot;
     use crate::graph::LMBext;
     use crate::initialisation::test_initialise;
-    use crate::momentum::sample::ExternalIndex;
     use crate::momentum::{FourMomentum, Rotatable, Rotation, RotationMethod};
-    use linnet::half_edge::involution::EdgeIndex;
     use linnet::half_edge::subgraph::{SuBitGraph, SubSetOps};
     use serde_json::Value;
     use std::iter;
@@ -3990,5 +4148,91 @@ mod tests {
                 "solver-derived center is not strictly interior after stability rotation {rotation_method}",
             );
         }
+    }
+
+    /// The single overlap group of `fixture` with `edge_masses` on the two threshold energies.
+    fn spheroid_center(fixture: &SpheroidThresholds, mass: f64) -> LoopMomenta<F<f64>> {
+        let input = OverlapInput {
+            edge_masses: fixture.graph.underlying.new_edgevec(|_, edge, _| {
+                if [4, 5].contains(&edge.0) {
+                    F(mass)
+                } else {
+                    F(0.0)
+                }
+            }),
+            ..fixture.input()
+        };
+        assert!(input.settings.subtraction.overlap_settings.try_origin);
+        let existing = fixture.existing();
+        let kinematics = &fixture.kinematics[0];
+        let overlap = find_maximal_overlap(
+            &input,
+            &existing,
+            &kinematics.loop_moms,
+            &kinematics.external_momenta,
+            &Rotation::new(RotationMethod::Identity),
+        )
+        .unwrap();
+        let [group] = overlap.overlap_groups.as_slice() else {
+            panic!("a single surface has one group: {overlap:?}");
+        };
+        assert!(check_global_center(
+            &input,
+            &existing,
+            &group.center,
+            &kinematics.loop_moms,
+            &kinematics.external_momenta,
+        ));
+        group.center.clone()
+    }
+
+    #[test]
+    fn origin_on_a_massless_focus_falls_back_to_the_focal_midpoint() {
+        let half = SpheroidThresholds::FOCAL_HALF_DISTANCE;
+        // Foci at the origin and at (2 half, 0, 0): the origin is inside, on a soft singularity.
+        let fixture = SpheroidThresholds::new(&[[half, 0.0, 0.0]]);
+        let existing = fixture.existing();
+        let kinematics = &fixture.kinematics[0];
+        let origin: LoopMomenta<F<f64>> =
+            LoopMomenta::from_iter([ThreeMomentum::new(F(0.0), F(0.0), F(0.0))]);
+        assert!(check_global_center(
+            &fixture.input(),
+            &existing,
+            &origin,
+            &kinematics.loop_moms,
+            &kinematics.external_momenta,
+        ));
+        assert!(center_is_on_massless_focus(
+            &fixture.input(),
+            &existing,
+            &origin,
+            &kinematics.loop_moms,
+            &kinematics.external_momenta,
+        ));
+
+        let center = spheroid_center(&fixture, 0.0);
+        assert_eq!(
+            center[LoopIndex(0)],
+            ThreeMomentum::new(F(half), F(0.0), F(0.0))
+        );
+        assert!(!center_is_on_massless_focus(
+            &fixture.input(),
+            &existing,
+            &center,
+            &kinematics.loop_moms,
+            &kinematics.external_momenta,
+        ));
+    }
+
+    #[test]
+    fn origin_away_from_massless_foci_or_on_a_massive_focus_stays_the_center() {
+        let half = SpheroidThresholds::FOCAL_HALF_DISTANCE;
+        let origin = ThreeMomentum::new(F(0.0), F(0.0), F(0.0));
+        // Massive energies have no soft singularity at their focus.
+        let on_focus = SpheroidThresholds::new(&[[half, 0.0, 0.0]]);
+        assert_eq!(spheroid_center(&on_focus, 0.5)[LoopIndex(0)], origin);
+        // The origin strictly between two massless foci is accepted as before.
+        let between_foci = SpheroidThresholds::new(&[[0.25 * half, 0.0, 0.0]]);
+        assert_eq!(spheroid_center(&between_foci, 0.0)[LoopIndex(0)], origin);
     }
 }
