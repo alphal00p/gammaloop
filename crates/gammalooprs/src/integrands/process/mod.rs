@@ -3716,6 +3716,11 @@ pub(crate) fn validate_process_runtime_settings(
     for rotation in &settings.stability.rotation_axis {
         rotation.validate()?;
     }
+    settings
+        .subtraction
+        .local_ct_settings
+        .uv_localisation
+        .validate()?;
     for velocity in fixed_on_shell_spatial_velocities {
         let velocity = velocity
             .iter()

@@ -1103,10 +1103,6 @@ pub struct ThresholdParams<T: FloatLike> {
     pub esurface_derivative: DualOrNot<F<T>>,
     pub uv_damp_plus: DualOrNot<F<T>>,
     pub uv_damp_minus: DualOrNot<F<T>>,
-    /// `Δ·∂_Δ` of `uv_damp_plus`, which localizes raised threshold poles.
-    pub uv_damp_slope_plus: DualOrNot<F<T>>,
-    /// `Δ·∂_Δ` of `uv_damp_minus`, which localizes raised threshold poles.
-    pub uv_damp_slope_minus: DualOrNot<F<T>>,
     pub h_function: DualOrNot<F<T>>,
 }
 

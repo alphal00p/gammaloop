@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 use color_eyre::Result;
 use eyre::{Context, eyre};
 use linnet::half_edge::involution::Orientation;
+use symbolica::atom::Atom;
 use symbolica::state::State;
 
 use super::{
@@ -57,7 +58,7 @@ fn make_script_executable(_: &Path) -> Result<()> {
 
 fn export_generic_evaluator<T: ExportAtomTo>(
     evaluator: &GenericEvaluator,
-    parameter_override: Option<&[symbolica::atom::Atom]>,
+    parameter_override: Option<&[Atom]>,
 ) -> Result<StandaloneGenericEvaluatorArchive<T>> {
     let exprs = evaluator
         .exprs
@@ -157,14 +158,47 @@ fn export_evaluator_map<T: ExportAtomTo>(
         .collect()
 }
 
+/// The parameters of the LU threshold helper `evaluator`, given those of the current layout.
+///
+/// A helper saved before the raised-pole inputs existed reads the same parameters without the
+/// trailing raised-pole inputs, see [`CrossSectionGraph::raised_pole_damper_symbols`].
+///
+/// # Errors
+///
+/// Returns an error when `evaluator` reads neither layout.
+fn threshold_helper_parameters(
+    evaluator: &GenericEvaluator,
+    mut parameters: Vec<Atom>,
+) -> Result<Vec<Atom>> {
+    let count = evaluator.parameter_count();
+    let raised_pole_inputs = [false, true]
+        .into_iter()
+        .flat_map(CrossSectionGraph::raised_pole_damper_symbols)
+        .map(Atom::var)
+        .collect::<Vec<_>>();
+    if count > parameters.len()
+        || !parameters[count..]
+            .iter()
+            .all(|parameter| raised_pole_inputs.contains(parameter))
+    {
+        return Err(eyre!(
+            "the helper reads {count} parameters, but its layout has {}",
+            parameters.len()
+        ));
+    }
+    parameters.truncate(count);
+    Ok(parameters)
+}
+
 fn export_generic_evaluator_map<T: ExportAtomTo>(
     evaluators: &BTreeMap<CutCFFIndex, GenericEvaluator>,
-    parameter_override: impl Fn(&CutCFFIndex) -> Result<Vec<symbolica::atom::Atom>>,
+    parameter_override: impl Fn(&CutCFFIndex) -> Result<Vec<Atom>>,
 ) -> Result<Vec<StandaloneIndexedGenericEvaluatorArchive<T>>> {
     evaluators
         .iter()
         .map(|(cut_cff_index, evaluator)| {
-            let params = parameter_override(cut_cff_index)?;
+            let params = threshold_helper_parameters(evaluator, parameter_override(cut_cff_index)?)
+                .with_context(|| format!("LU threshold helper {cut_cff_index:?}"))?;
             Ok(StandaloneIndexedGenericEvaluatorArchive {
                 cut_cff_index: export_cut_cff_index(cut_cff_index),
                 evaluator: export_generic_evaluator(evaluator, Some(&params))?,
@@ -617,5 +651,78 @@ impl CrossSectionIntegrand {
             symbolica_state,
             graph_terms,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use symbolica::atom::{Atom, AtomCore};
+    use symbolica::evaluate::{FunctionMap, OptimizationSettings};
+
+    use super::threshold_helper_parameters;
+    use crate::initialisation::test_initialise;
+    use crate::integrands::process::GenericEvaluator;
+    use crate::processes::EvaluatorSettings;
+    use crate::processes::cross_section::CrossSectionGraph;
+    use crate::utils::hyperdual_utils::simple_n_deriv_shape;
+
+    fn helper(
+        expression: Atom,
+        params: &[Atom],
+        dual_shape: Option<Vec<Vec<usize>>>,
+    ) -> GenericEvaluator {
+        GenericEvaluator::new_from_raw_params(
+            [expression],
+            params,
+            &FunctionMap::new(),
+            vec![],
+            OptimizationSettings::default(),
+            dual_shape.map(|shape| (shape, Vec::new())),
+            &EvaluatorSettings::default(),
+        )
+        .unwrap()
+        .into_eager_only()
+    }
+
+    /// Standalone archives list the parameters each LU threshold helper reads: an order-two
+    /// helper saved before the raised-pole inputs existed reads the layout without them.
+    #[test]
+    fn threshold_helper_parameters_follow_the_saved_helper_layout() {
+        test_initialise().unwrap();
+        let (pieces, _) = CrossSectionGraph::single_th_prefactor_helper_atoms(2, 1, false, false);
+        let params = CrossSectionGraph::single_th_prefactor_helper_params(2, false);
+        let raised = CrossSectionGraph::raised_pole_damper_symbols(false);
+        let legacy_params = params[..params.len() - raised.len()].to_vec();
+        let legacy_expression = raised
+            .iter()
+            .zip([1, 1, 0, 0])
+            .fold(pieces.local.clone(), |expression, (symbol, value)| {
+                expression.replace(*symbol).with(Atom::num(value))
+            });
+
+        for dual_shape in [None, Some(simple_n_deriv_shape(1))] {
+            let current = helper(pieces.local.clone(), &params, dual_shape.clone());
+            assert_eq!(current.parameter_count(), params.len());
+            assert_eq!(
+                threshold_helper_parameters(&current, params.clone()).unwrap(),
+                params
+            );
+            let legacy = helper(
+                legacy_expression.clone(),
+                &legacy_params,
+                dual_shape.clone(),
+            );
+            assert_eq!(legacy.parameter_count(), legacy_params.len());
+            assert_eq!(
+                threshold_helper_parameters(&legacy, params.clone()).unwrap(),
+                legacy_params
+            );
+        }
+
+        // Only trailing raised-pole inputs may be missing from a saved helper.
+        let truncated = helper(params[0].clone(), &params[..3], None);
+        assert!(threshold_helper_parameters(&truncated, params.clone()).is_err());
+        let wider = helper(pieces.local, &params, None);
+        assert!(threshold_helper_parameters(&wider, legacy_params).is_err());
     }
 }
