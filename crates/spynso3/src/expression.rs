@@ -3,6 +3,7 @@ use linnet_render_py::PyErrExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use idenso::CanonicalizationError as RustCanonicalizationError;
 use idenso::IndexTooling;
 use idenso::color::CS;
 use idenso::dirac;
@@ -49,6 +50,7 @@ use symbolica::api::python::{
 };
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 
+use crate::citations::Usage;
 use crate::library::SpensorLibrary;
 use crate::network::{ConvertibleToSpensoNet, ExecutionMode, SpensoNet};
 use crate::simplification::{
@@ -2974,7 +2976,7 @@ impl TensorExpression {
             .wrap_indices(header, dummies_only)
             .map_err(Self::inference_error)?;
         let result = Self::from_shared(py, Arc::new(value), self_.name, self_.name_args.clone())?;
-        crate::citations::Usage::Notation.record();
+        Usage::Notation.record();
         Ok(result)
     }
 
@@ -3042,12 +3044,65 @@ impl TensorExpression {
         let value = Self::structured(&self_)
             .canonize()
             .map_err(|error| match error {
-                idenso::CanonicalizationError::Tensor(error) => Self::inference_error(error),
+                RustCanonicalizationError::Tensor(error) => Self::inference_error(error),
                 error => CanonicalizationError::new_err(error.to_string()),
             })?;
         let (name, args) = Self::transformed_descriptor(&self_, value.expression());
         let result = Self::from_shared(py, Arc::new(value), name, args)?;
-        crate::citations::Usage::Canonicalization.record();
+        Usage::Canonicalization.record();
+        Ok(result)
+    }
+
+    /// Merge summands which are equal up to renaming their dummy indices.
+    ///
+    /// Returns
+    /// -------
+    /// TensorExpression
+    ///     An equivalent expression. Untouched summands and directly merged
+    ///     summands keep their written index labels; summands which fall back
+    ///     to canonicalization may be relabelled.
+    ///
+    /// Raises
+    /// ------
+    /// CanonicalizationError
+    ///     Summands which a renaming cannot merge directly cannot be
+    ///     canonicalized.
+    ///
+    /// Notes
+    /// -----
+    /// A summand which equals another one under a renaming of its contracted
+    /// indices is merged directly: the group keeps the labels of its first
+    /// summand, with the summed coefficient. Other candidates, and summands
+    /// which may vanish by antisymmetry, fall back to canonicalization as
+    /// with canonize(), which may relabel any summand it processes. Unlike
+    /// canonize(), the labels of the result therefore depend on the written
+    /// input, so use canonize() for labels which must agree across
+    /// independently constructed expressions. An expression with unresolved
+    /// positional ports is returned unchanged, as their identities depend on
+    /// the order of its factors.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica.community.tensor import Representation, TensorName
+    /// >>> space = Representation.euc(2)
+    /// >>> M = TensorName("M")(space, space)
+    /// >>> v = TensorName("v")(space)
+    /// >>> total = M("i", "j") * v("j") + M("i", "k") * v("k")
+    /// >>> collected = total.collect_dummies()
+    /// >>> collected.rank
+    /// 1
+    /// >>> collected.canonize() == total.canonize()
+    /// True
+    fn collect_dummies(self_: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<Self>> {
+        let value = Self::structured(&self_)
+            .collect_dummies()
+            .map_err(|error| match error {
+                RustCanonicalizationError::Tensor(error) => Self::inference_error(error),
+                error => CanonicalizationError::new_err(error.to_string()),
+            })?;
+        let (name, args) = Self::transformed_descriptor(&self_, value.expression());
+        let result = Self::from_shared(py, Arc::new(value), name, args)?;
+        Usage::Canonicalization.record();
         Ok(result)
     }
 
@@ -3094,7 +3149,7 @@ impl TensorExpression {
             .map_err(|error| DiracAdjointError::new_err(error.to_string()))?;
         let (name, args) = Self::transformed_descriptor(&self_, value.expression());
         let result = Self::from_shared(py, Arc::new(value), name, args)?;
-        crate::citations::Usage::DiracAdjoint.record();
+        Usage::DiracAdjoint.record();
         Ok(result)
     }
 
@@ -3120,7 +3175,7 @@ impl TensorExpression {
         let value = self_.value.to_dots().map_err(Self::inference_error)?;
         let (name, args) = Self::transformed_descriptor(&self_, value.expression());
         let result = Self::from_shared(py, Arc::new(value), name, args)?;
-        crate::citations::Usage::Notation.record();
+        Usage::Notation.record();
         Ok(result)
     }
 
@@ -3146,7 +3201,7 @@ impl TensorExpression {
         let value = self_.value.undo_dots().map_err(Self::inference_error)?;
         let (name, args) = Self::transformed_descriptor(&self_, value.expression());
         let result = Self::from_shared(py, Arc::new(value), name, args)?;
-        crate::citations::Usage::Notation.record();
+        Usage::Notation.record();
         Ok(result)
     }
 
@@ -3173,7 +3228,7 @@ impl TensorExpression {
         let value = self_.value.undo_chain().map_err(Self::inference_error)?;
         let (name, args) = Self::transformed_descriptor(&self_, value.expression());
         let result = Self::from_shared(py, Arc::new(value), name, args)?;
-        crate::citations::Usage::Notation.record();
+        Usage::Notation.record();
         Ok(result)
     }
 
@@ -3200,7 +3255,7 @@ impl TensorExpression {
         let value = self_.value.undo_trace().map_err(Self::inference_error)?;
         let (name, args) = Self::transformed_descriptor(&self_, value.expression());
         let result = Self::from_shared(py, Arc::new(value), name, args)?;
-        crate::citations::Usage::Notation.record();
+        Usage::Notation.record();
         Ok(result)
     }
 
@@ -4219,7 +4274,7 @@ impl TensorExpression {
             .contract(settings)
             .map_err(Self::inference_error)?;
         let result = Self::from_shared(py, Arc::new(value), self.name, self.name_args.clone())?;
-        crate::citations::Usage::Contraction.record();
+        Usage::Contraction.record();
         Ok(result)
     }
 
@@ -6367,6 +6422,7 @@ mod tests {
                 "wrap_indices",
                 "list_dangling",
                 "canonize",
+                "collect_dummies",
                 "dirac_adjoint",
                 "to_dots",
                 "undo_dots",
@@ -6788,56 +6844,71 @@ mod tests {
                     .finish()
             };
             let x = Atom::var(symbol!("python_cancelled_history_x"));
+            let pair =
+                leaf("python_cancelled_history_left") * leaf("python_cancelled_history_right");
+            // An algebra result keeps the pair which its payload erased, while an
+            // expansion cancelling to zero retires it with the payload.
+            let hidden = SymbolicTensor::<PartialStructure>::infer(pair.clone())
+                .and_then(|value| value.with_algebra_result(x.clone()))
+                .map_err(TensorExpression::inference_error)?;
             let polynomial = (&x + 1).pow(2) - &x * &x - Atom::num(2) * &x - 1;
-            let source = SymbolicTensor::<PartialStructure>::infer(
-                leaf("python_cancelled_history_left")
-                    * leaf("python_cancelled_history_right")
-                    * polynomial,
-            )
-            .and_then(|value| value.expanded(None, false))
-            .map_err(TensorExpression::inference_error)?;
-            assert!(source.is_zero());
+            let zero = SymbolicTensor::<PartialStructure>::infer(pair * polynomial)
+                .and_then(|value| value.expanded(None, false))
+                .map_err(TensorExpression::inference_error)?;
+            assert!(zero.is_zero());
             let extra =
                 SymbolicTensor::<PartialStructure>::infer(leaf("python_cancelled_history_extra"))
                     .map_err(TensorExpression::inference_error)?;
-            let expression = TensorExpression::from_structured(py, source)?;
-            let reindexed = TensorExpression::reindex(
-                expression.bind(py).borrow(),
-                py,
-                &PyTuple::empty(py),
-                None,
-            )?;
-            let permuted =
-                TensorExpression::permute_axes(expression.bind(py).borrow(), py, vec![])?;
-            let negated = TensorExpression::__neg__(expression.bind(py).borrow(), py)?;
-            let scaled = expression
-                .bind(py)
-                .call_method1("__mul__", (2,))?
-                .extract::<Py<TensorExpression>>()?;
-            let network = TensorExpression::to_network(expression.bind(py).borrow(), py, None)?;
-            let networks = [
-                network.clone(),
-                network.__neg__()?,
-                network
-                    .broadcast_function(broadcast_symbol!("python_cancelled_history_broadcast"))?,
-            ];
-            let restored = networks
-                .into_iter()
-                .map(|network| -> PyResult<Py<TensorExpression>> {
-                    Ok(Py::new(py, network)?
-                        .bind(py)
-                        .call_method0("expression")?
-                        .extract::<Py<TensorExpression>>()?)
-                })
-                .collect::<PyResult<Vec<_>>>()?;
-            for value in [expression, reindexed, permuted, negated, scaled]
-                .into_iter()
-                .chain(restored)
-            {
-                assert!(matches!(
-                    value.borrow(py).value.multiply(&extra),
-                    Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-                ));
+            for source in [hidden, zero] {
+                let retains_pair = !source.is_zero();
+                let expression = TensorExpression::from_structured(py, source)?;
+                let reindexed = TensorExpression::reindex(
+                    expression.bind(py).borrow(),
+                    py,
+                    &PyTuple::empty(py),
+                    None,
+                )?;
+                let permuted =
+                    TensorExpression::permute_axes(expression.bind(py).borrow(), py, vec![])?;
+                let negated = TensorExpression::__neg__(expression.bind(py).borrow(), py)?;
+                let scaled = expression
+                    .bind(py)
+                    .call_method1("__mul__", (2,))?
+                    .extract::<Py<TensorExpression>>()?;
+                let network = TensorExpression::to_network(expression.bind(py).borrow(), py, None)?;
+                let networks = [
+                    network.clone(),
+                    network.__neg__()?,
+                    network.broadcast_function(broadcast_symbol!(
+                        "python_cancelled_history_broadcast"
+                    ))?,
+                ];
+                let restored = networks
+                    .into_iter()
+                    .map(|network| -> PyResult<Py<TensorExpression>> {
+                        Ok(Py::new(py, network)?
+                            .bind(py)
+                            .call_method0("expression")?
+                            .extract::<Py<TensorExpression>>()?)
+                    })
+                    .collect::<PyResult<Vec<_>>>()?;
+                for value in [expression, reindexed, permuted, negated, scaled]
+                    .into_iter()
+                    .chain(restored)
+                {
+                    let product = value.borrow(py).value.multiply(&extra);
+                    if retains_pair {
+                        assert!(matches!(
+                            product,
+                            Err(TensorCompositionError::InvalidExplicitMultiplicity {
+                                occurrences: 3,
+                                ..
+                            })
+                        ));
+                    } else {
+                        assert_eq!(product.unwrap().rank(), 1);
+                    }
+                }
             }
             Ok(())
         })
@@ -8073,8 +8144,9 @@ mod tests {
                 .is_err()
             );
             // Typed expansion keeps closed pairs scoped: a pair repeated in
-            // another factor or another copy of a power is renamed, and each
-            // closed term of an expanded power stays one bracketed scalar.
+            // another factor or another copy of a power is renamed. The forms
+            // below write closed powers compactly; complete expansion writes
+            // each as freshened copies, which compare canonically.
             let renamed = rep
                 .slot::<AbstractIndex, _>(AbstractIndex::Normal(42))
                 .to_atom();
@@ -8085,9 +8157,8 @@ mod tests {
             ]
             .map(|name| vector(name, &renamed));
             let q2 = vector("expansion_error_q", &renamed);
-            // The cross term separates the colliding pair with one fresh dummy,
-            // while each squared summand compacts back to its non-colliding origin;
-            // accept both mirror assignments of the fresh dummy.
+            // The cross term separates the colliding pair with one fresh dummy;
+            // both mirror assignments of that dummy are equivalent.
             let binomial = |first: &Atom, second_origin: &Atom, second_fresh: &Atom| {
                 let first = spenso::bracket!(first.clone());
                 let second_origin = spenso::bracket!(second_origin.clone());
@@ -8173,28 +8244,20 @@ mod tests {
                                 // twice in one product scope.
                                 SymbolicTensor::<PartialStructure>::infer(actual.atom().clone())
                                     .unwrap();
-                                // Exactly one generated name, which renames
-                                // to one of the stated scoped forms.
-                                let generated = slots(actual.atom())
-                                    .difference(&slots(&atom))
-                                    .cloned()
-                                    .collect::<Vec<_>>();
-                                assert_eq!(generated.len(), 1, "{atom}: {}", actual.atom());
-                                let fixed = actual.atom().replace_map(|node, _, out| {
-                                    if node == generated[0].as_view() {
-                                        **out = renamed.clone();
-                                    }
-                                });
-                                assert!(
-                                    forms.contains(&fixed),
-                                    "{atom}: {fixed} is none of {forms:?}"
-                                );
-                                // Independently, the canonical forms agree.
-                                assert_eq!(
-                                    canonical(actual.structured()),
-                                    canonical(&SymbolicTensor::infer(forms[0].clone()).unwrap()),
-                                    "{atom}"
-                                );
+                                // Complete expansion also writes each closed
+                                // power as freshened copies, so the result agrees
+                                // canonically with every stated form expanded.
+                                for form in &forms {
+                                    let expected =
+                                        SymbolicTensor::<PartialStructure>::infer(form.clone())
+                                            .and_then(|form| form.expanded(None, false))
+                                            .unwrap();
+                                    assert_eq!(
+                                        canonical(actual.structured()),
+                                        canonical(&expected),
+                                        "{atom}: {form}"
+                                    );
+                                }
                                 // Syntactically, no slot occurs more than twice
                                 // in any product of the result.
                                 actual.atom().as_view().visitor(&mut |node| {
@@ -9132,16 +9195,20 @@ mod tests {
                 vec![endpoint(30)],
                 vec![2., 5., 7.],
             )?;
-            let error = result
-                .clone()
-                .multiply_network(probe)
-                .err()
-                .expect("a cancelled internal index must retain its two occurrences");
+            // The internal index died with the zero payload, so the probe adds
+            // it back as a new nominal port.
+            let extended = result.clone().multiply_network(probe)?;
+            assert!(extended.structure.expression().is_zero());
             assert!(
-                error
-                    .to_string()
-                    .contains("more than two compatible tensor ports"),
-                "{error}"
+                extended
+                    .structure
+                    .structure()
+                    .logical_slots()
+                    .contains(&endpoint(30))
+            );
+            assert_eq!(
+                extended.structure.structure().logical_slots().len(),
+                expected.len() + 1
             );
             result.execute(None, None, None, ExecutionMode::All)?;
             let result = Py::new(py, result.result_tensor(None)?)?;
@@ -9454,13 +9521,16 @@ mod tests {
                 assert_eq!(result.interface().canonical().order(), 0);
                 assert!(result.name.is_none());
                 assert!(result.name_args.is_empty());
-                assert!(matches!(
-                    result.value.multiply(&third),
-                    Err(TensorCompositionError::InvalidExplicitMultiplicity {
-                        index: AbstractIndex::Normal(73201),
-                        occurrences: 3,
-                    })
-                ));
+                // A live contracted pair is renamed apart from a third use,
+                // while a zero binds nothing, so its dead pair no longer
+                // collides.
+                let product = result.value.multiply(&third).unwrap();
+                assert_eq!(product.rank(), third.rank());
+                if atom.is_zero() {
+                    assert!(product.expression().is_zero());
+                } else {
+                    assert!(SymbolicTensor::infer(product.expression().clone()).is_ok());
+                }
             }
 
             // A scalar rewrite with no port contraction retains explicitly assigned identity.

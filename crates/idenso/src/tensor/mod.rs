@@ -1,4 +1,4 @@
-use self::composition::ExplicitIndexOccurrences;
+use self::composition::{ExplicitIndexOccurrences, WrapTarget};
 use self::inference::{InterfaceInference, LeafInference, TensorInferenceError, TensorInterface};
 use self::raw_leaves::RawLeafInterfaces;
 use self::regions::AdmittedInterfaces;
@@ -56,6 +56,7 @@ pub(crate) mod planning;
 pub(crate) use collection::SELECTED_OPENS;
 pub(crate) use collection::{CollectedOutput, CollectedPolynomial, CollectionMode};
 pub mod composition;
+mod dummy_collection;
 mod indexed;
 pub mod inference;
 mod network;
@@ -327,6 +328,85 @@ impl PrivateIndexOwners {
         self.slots.get(&base_key).copied().or(self.default_owner)
     }
 
+    /// The owners of a payload which keeps the owners `own` and assembles
+    /// regions owned by distinct `sources`.
+    ///
+    /// Without own owners, a single source shares its owners, and several
+    /// keep a default owner only when they all agree, with the first owner of
+    /// each slot. Own owners keep their default and every slot they name;
+    /// each source adds the slots they do not name, so the fresh dummies of a
+    /// renamed copy, such as one copy of a lowered closed power, keep the
+    /// producer of the binding they replaced.
+    ///
+    /// Owners alone do not list the keys a default claims, so disagreeing
+    /// defaults cannot become slot entries here. A producer assembling
+    /// independently claimed operands therefore assigns its owners from their
+    /// keys afterwards: products through hygienic preparation, see
+    /// [`SymbolicTensor::hygienic_product_factors`], and sums and scalar
+    /// powers through their operands' private keys.
+    pub(crate) fn merged(own: Option<Arc<Self>>, sources: &[&Arc<Self>]) -> Option<Arc<Self>> {
+        let Some(own) = own else {
+            if let [only] = sources {
+                return Some(Arc::clone(only));
+            }
+            let first_default = sources.first()?.default_owner;
+            let default_owner = sources
+                .iter()
+                .all(|owners| owners.default_owner == first_default)
+                .then_some(first_default)
+                .flatten();
+            let mut slots = AHashMap::new();
+            for owners in sources {
+                for (&slot, &owner) in &owners.slots {
+                    slots.entry(slot).or_insert(owner);
+                }
+            }
+            return (default_owner.is_some() || !slots.is_empty()).then(|| {
+                Arc::new(Self {
+                    default_owner,
+                    slots,
+                })
+            });
+        };
+        let mut added = None::<AHashMap<_, _>>;
+        for owners in sources {
+            for (&slot, &owner) in &owners.slots {
+                if !own.slots.contains_key(&slot) {
+                    added
+                        .get_or_insert_with(|| own.slots.clone())
+                        .entry(slot)
+                        .or_insert(owner);
+                }
+            }
+        }
+        Some(match added {
+            Some(slots) => Arc::new(Self {
+                default_owner: own.default_owner,
+                slots,
+            }),
+            None => own,
+        })
+    }
+
+    /// These owners without the slot entries of keys which `bound` rejects,
+    /// such as the keys of a summand merged into a renamed copy, or `None`
+    /// when nothing remains. The default owner is kept.
+    pub(crate) fn restricted_to(
+        &self,
+        bound: impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
+    ) -> Option<Self> {
+        let slots = self
+            .slots
+            .iter()
+            .filter(|&(&slot, _)| bound(slot))
+            .map(|(&slot, &owner)| (slot, owner))
+            .collect::<AHashMap<_, _>>();
+        (self.default_owner.is_some() || !slots.is_empty()).then_some(Self {
+            default_owner: self.default_owner,
+            slots,
+        })
+    }
+
     pub(crate) fn try_map_slots<E>(
         &self,
         mut map: impl FnMut(
@@ -365,7 +445,7 @@ impl PrivateIndexOwners {
 
     pub(crate) fn after_wrapping(
         &self,
-        scope: Symbol,
+        target: WrapTarget<'_>,
         dummies_only: bool,
         wrap_all: bool,
         select: &impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
@@ -377,15 +457,12 @@ impl PrivateIndexOwners {
         for (&slot_key, &owner) in &self.slots {
             if !select(slot_key) {
                 slots.insert(slot_key, owner);
-            } else if owner != scope {
-                slots.insert(
-                    slot_key.rep().base().slot(slot_key.aind().scoped(scope)),
-                    owner,
-                );
+            } else if !target.discharges(owner) {
+                slots.insert(slot_key.rep().base().slot(target.index(slot_key)), owner);
             }
         }
         let default_owner = match self.default_owner {
-            Some(owner) if wrap_all && owner == scope => None,
+            Some(owner) if wrap_all && target.discharges(owner) => None,
             other => other,
         };
         (default_owner.is_some() || !slots.is_empty()).then(|| {
@@ -989,6 +1066,9 @@ impl<Aind: AbsInd> spenso::network::TensorCommonFactor<Atom>
 }
 
 impl<Aind: AbsInd> ScalarTensor for SymbolicTensor<OrderedStructure<LibraryRep, Aind>> {
+    /// # Panics
+    /// Panics if the tensor is not scalar, lacks its construction history, or
+    /// lacks the facts of a closed scope which the power reopens.
     fn scalar_power(self, exponent: i8, power: impl FnOnce(Atom) -> Atom) -> Self {
         assert!(
             self.structure.is_scalar(),
@@ -1018,10 +1098,24 @@ impl<Aind: AbsInd> ScalarTensor for SymbolicTensor<OrderedStructure<LibraryRep, 
             PartialStructure::from_logical_slots([]),
             [],
         );
-        Self {
+        // Raising `bracket(s)^-1` to `-1` reopens `bracket(s)`, whose pairs are
+        // live again; the scalar carrier is reconciled as a partial power is.
+        let scalar = |expression, proofs, work| SymbolicTensor {
             expression,
-            work: Default::default(),
+            work,
             proofs,
+            is_composite: true,
+            is_metric: false,
+            structure: PartialStructure::from_logical_slots([]),
+        };
+        let source = scalar(self.expression, self.proofs, self.work);
+        let powered = scalar(expression, proofs, Default::default())
+            .with_reopened_scopes_reconciled([&source])
+            .expect("a scalar power's facts describe every scope that it reopens");
+        Self {
+            expression: powered.expression,
+            work: Default::default(),
+            proofs: powered.proofs,
             is_composite: true,
             is_metric: false,
             structure: self.structure,

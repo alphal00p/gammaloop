@@ -2274,7 +2274,7 @@ mod tests {
     use spenso::network::tags::SPENSO_TAG;
     use spenso::shadowing::SYM;
     use spenso::structure::representation::{Euclidean, Minkowski, RepName};
-    use spenso::structure::slot::DualSlotTo;
+    use spenso::structure::slot::{DualSlotTo, Slot};
     use std::slice;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use symbolica::atom::{FunctionBuilder, Symbol};
@@ -3373,9 +3373,12 @@ mod tests {
             2
         );
         assert!(squared.multiply(&left).is_ok());
-        assert!(matches!(squared.multiply(&free),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { index, occurrences: 3 })
-                if index == free_slot.aind()));
+        // The squared free port is a private pair of the power, renamed apart
+        // from a later free use of its name.
+        test_support::assert_port_kept_beside_renamed_pair(
+            &squared.multiply(&free).unwrap(),
+            free_slot,
+        );
     }
 
     #[test]
@@ -4129,10 +4132,12 @@ mod tests {
                 &[fresh.to_atom()],
             ))
             .unwrap();
-            assert!(matches!(
-                result.multiply(&third),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            ));
+            // The retained fresh pair is a live private binding of the result,
+            // renamed apart from a later free use of its name.
+            test_support::assert_port_kept_beside_renamed_pair(
+                &result.multiply(&third).unwrap(),
+                fresh,
+            );
         }
     }
     #[test]
@@ -4326,10 +4331,12 @@ mod tests {
                 &[fresh.to_atom()],
             ))
             .unwrap();
-            assert!(matches!(
-                result.multiply(&third),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            ));
+            // The retained fresh pair is a live private binding of the result,
+            // renamed apart from a later free use of its name.
+            test_support::assert_port_kept_beside_renamed_pair(
+                &result.multiply(&third).unwrap(),
+                fresh,
+            );
         }
     }
     #[test]
@@ -5046,14 +5053,15 @@ mod tests {
             emitted.unwrap()
         }
 
-        fn rejects_third_use(&self, value: &SymbolicTensor<PartialStructure>) -> bool {
-            let third =
-                SymbolicTensor::infer(Self::one(self.t, &self.emitted_pair(&value.expression)))
-                    .unwrap();
-            matches!(
-                value.multiply(&third),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            )
+        /// A third use of the collected pair's name stays free: the recorded
+        /// pair is renamed apart instead of capturing it.
+        fn assert_third_use_stays_free(&self, value: &SymbolicTensor<PartialStructure>) {
+            let emitted = self.emitted_pair(&value.expression);
+            let third = SymbolicTensor::infer(Self::one(self.t, &emitted)).unwrap();
+            test_support::assert_port_kept_beside_renamed_pair(
+                &value.multiply(&third).unwrap(),
+                Slot::try_from(emitted.as_view()).unwrap(),
+            );
         }
     }
 
@@ -5501,7 +5509,7 @@ mod tests {
     }
 
     #[test]
-    fn collected_root_pairs_reject_a_third_occurrence_after_recollection() {
+    fn collected_root_pairs_stay_private_beside_a_third_occurrence_after_recollection() {
         let scope = ClosedScope::new();
         let selector = |value: AtomView<'_>| scope.selects(value);
         // With and without a spectator which forces a fresh dummy name.
@@ -5512,11 +5520,11 @@ mod tests {
                 .collect_with_map(CollectionMode::Monomials, None, selector, keep_selected)
                 .unwrap();
             assert!(!matches!(once.expression.as_view(), AtomView::Add(_)));
-            assert!(scope.rejects_third_use(&once));
+            scope.assert_third_use_stays_free(&once);
             let twice = once
                 .collect_with_map(CollectionMode::Monomials, None, selector, keep_selected)
                 .unwrap();
-            assert!(scope.rejects_third_use(&twice));
+            scope.assert_third_use_stays_free(&twice);
         }
     }
 

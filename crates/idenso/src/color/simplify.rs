@@ -496,6 +496,7 @@ impl SymbolicTensor<PartialStructure> {
                     let mut proofs = selected.proofs.clone();
                     proofs.publish_interfaces(expression.as_view(), selected.structure.clone(), []);
                     selected.proofs.retain_permuted_leaf_ports(
+                        selected.expression.as_view(),
                         &expression,
                         simplifier.renamed_slots.borrow().iter(),
                         &proofs,

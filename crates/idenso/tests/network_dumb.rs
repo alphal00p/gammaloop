@@ -942,7 +942,7 @@ mod colour_wildcards {
     }
 
     #[test]
-    fn colour_wildcard_contraction_keeps_hidden_history() {
+    fn colour_wildcard_contraction_keeps_live_history() {
         initialize();
         let wildcard = symbol!("test_colour_history::c_");
         // The former temporary name remains a legitimate user index.
@@ -964,8 +964,10 @@ mod colour_wildcards {
             .with_checked_expression(color_f!(&a, &b, &c) * color_f!(&a, &b, &d) * &lorentz)
             .unwrap();
         assert!(!specialized.expression().contains_symbol(hidden));
+        // The checked rewrite observes its payload, so the contraction it
+        // removed no longer reserves the former temporary name.
         assert!(
-            specialized
+            !specialized
                 .explicit_indices()
                 .unwrap()
                 .any(|index| index == AbstractIndex::Symbol(hidden.into()))

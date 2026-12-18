@@ -1001,7 +1001,7 @@ mod tests {
     }
 
     #[test]
-    fn tensor_archive_preserves_canonical_composite_axes_and_zero_history() {
+    fn tensor_archive_preserves_canonical_composite_axes_and_retires_zero_history() {
         test_support::test_initialize();
         let representation = Minkowski {}.new_rep(4).to_lib();
         let ports = [98197, 98191]
@@ -1046,10 +1046,19 @@ mod tests {
             assert_eq!(decoded.presentation_atom(), source.expression);
             let contracted = decoded.multiply(&probe).unwrap();
             assert_eq!(contracted.structure.logical_slots(), [ports[0]]);
-            assert!(matches!(
-                contracted.multiply(&probe),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            ));
+            // The decoded pair stays recorded: a live pair is renamed apart
+            // from a third use, while a zero's dead pair leaves it a new port.
+            let third = contracted.multiply(&probe);
+            if source.is_zero() {
+                let third = third.unwrap();
+                assert!(third.is_zero());
+                assert_eq!(third.rank(), 2);
+            } else {
+                test_support::assert_port_kept_beside_renamed_pair(
+                    &third.unwrap(),
+                    representation.slot(AbstractIndex::Normal(98191)),
+                );
+            }
         }
         assert_eq!(leaf.structure.logical_slots(), ports);
         assert_eq!(leaf.expression, atom);
@@ -1529,7 +1538,7 @@ mod tests {
     }
 
     #[test]
-    fn tensor_archive_and_clones_retain_cancelled_dummy_collisions_without_observation() {
+    fn tensor_archive_and_clones_retain_hidden_dummy_collisions_without_observation() {
         test_support::test_initialize();
         let slot = Minkowski {}
             .new_rep(4)
@@ -1538,12 +1547,13 @@ mod tests {
         let pair = function!(tensor_symbol!("archive_cancel_left"), slot.to_atom())
             * function!(tensor_symbol!("archive_cancel_right"), slot.to_atom());
         let x = Atom::var(symbol!("archive_cancel_x"));
-        let polynomial = (&x + 1).pow(2) - &x * &x - Atom::num(2) * &x - 1;
-        let source = SymbolicTensor::<PartialStructure>::infer(pair * polynomial)
+        // An algebra result keeps the pair which its payload erased; a zero
+        // would retire it instead.
+        let source = SymbolicTensor::<PartialStructure>::infer(pair)
             .unwrap()
-            .expanded(None, false)
+            .with_algebra_result(x)
             .unwrap();
-        assert!(source.is_zero());
+        assert!(!source.is_zero());
         assert_eq!(source.explicit_index_occurrences().unwrap().count(slot), 2);
         let extra = SymbolicTensor::<PartialStructure>::infer(function!(
             tensor_symbol!("archive_cancel_extra"),
@@ -1644,19 +1654,17 @@ mod tests {
                 .try_add(&indexed_pair(dimension, other_index))
                 .unwrap();
             let nested = bincode::encode_to_vec(&nested, config::standard()).unwrap();
+            // An algebra result keeps the pairs which its payload erased; a
+            // zero would retire them instead.
             let x = Atom::var(symbol!("idenso::persistence_test::cancel_x"));
-            let polynomial = (&x + 1).pow(2) - &x * &x - Atom::num(2) * &x - 1;
-            let coefficient = SymbolicTensor::<PartialStructure>::infer(polynomial).unwrap();
             let hidden = source
                 .multiply(&source)
                 .unwrap()
                 .multiply(&other.multiply(&other).unwrap())
                 .unwrap()
-                .multiply(&coefficient)
-                .unwrap()
-                .expanded(None, false)
+                .with_algebra_result(x)
                 .unwrap();
-            assert!(hidden.is_zero());
+            assert!(!hidden.is_zero());
             assert!(hidden.is_scalar());
             let hidden = bincode::encode_to_vec(hidden, config::standard()).unwrap();
             let mut state = Vec::new();
@@ -1751,7 +1759,7 @@ mod tests {
         let (hidden, used): (SymbolicTensor<PartialStructure>, _) =
             bincode::decode_from_slice_with_context(&bytes, config::standard(), map).unwrap();
         assert_eq!(used, bytes.len());
-        assert!(hidden.is_zero());
+        assert!(!hidden.is_zero());
         assert!(hidden.is_scalar());
         let index = AbstractIndex::Symbol(index.into());
         let slot = Minkowski {}.new_rep(dimension).to_lib().slot(index);
@@ -2815,7 +2823,7 @@ mod tests {
         let dind5_c = ColorFundamental {}.new_rep(5).to_lib().dual().slot(c_aind);
         let decoded_flat_222 = encode_and_decode(&[cof_c], &[true], &[2 | (2 << 2)], &[]);
         let carrier = SymbolicTensor::from_validated_parts(
-            Atom::Zero,
+            Atom::one(),
             PartialStructure::from_logical_slots([]),
             Arc::new(decoded_flat_222),
         );

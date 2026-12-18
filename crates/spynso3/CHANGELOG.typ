@@ -7,6 +7,9 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- `TensorExpression.collect_dummies()` merges summands which are equal up to
+  renaming their dummy indices, keeping the written labels of directly matched
+  summands. Use `canonize()` for labels which must agree across expressions.
 - `TensorName(..., print=...)` and `TensorName.vector(..., print=...)` accept a
   `symbolica.Print` template for the complete tensor display in plain text,
   LaTeX, Typst and MathML. A `print` callable may return a `Print` template

@@ -19,13 +19,13 @@ use spenso::structure::TensorStructure;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
 use spenso::structure::representation::LibraryRep;
-use spenso::structure::slot::{IsAbstractSlot, SlotMatcher};
+use spenso::structure::slot::{IsAbstractSlot, SlotMatch, SlotMatcher};
 use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol};
 
 use super::composition;
 use super::inference::{InterfaceInference, TensorInferenceError};
-use super::raw_leaves::RawLeafInterfaces;
+use super::raw_leaves::{RawLeafInterfaces, WrittenPorts};
 use super::simplification::observation::DomainObservations;
 use super::{PrivateIndexOwners, SymbolicTensor, TensorProofs};
 use crate::color::simplify::ColorAlgebraSimplifier;
@@ -166,6 +166,11 @@ pub(crate) struct AdmittedInterfaces {
     observed: RegionInterfaces,
     projected: Box<[ProjectedRegion]>,
     derived: OnceLock<Mutex<RegionInterfaces>>,
+    /// The keys whose retained fact is the boundary which regional lookup
+    /// reads back from their written ports, with the ports' argument
+    /// positions; see [`written_leaf_mask`]. Shared tables do not change, so
+    /// products compute this once.
+    written_leaves: OnceLock<AHashMap<RegionKey, u64>>,
 }
 
 #[derive(Clone, Copy)]
@@ -348,6 +353,17 @@ impl<F, G> RegionMapping<'_, '_, F, G> {
             self.interfaces
                 .insert(result.as_view(), (self.interface_map)(&interface)?);
         }
+        if previous.is_none()
+            && let AtomView::Fun(source) = value
+            && let Some(arguments) = &mapped_arguments
+        {
+            self.retain_unrecoverable_ports(
+                source,
+                arguments,
+                result.as_view(),
+                producer_changed_head,
+            )?;
+        }
         if let AtomView::Fun(source) = value
             && let Some((tensorial, slots)) = previous
             && let Some(mapped) = slots
@@ -421,6 +437,76 @@ impl<F, G> RegionMapping<'_, '_, F, G> {
             }
         }
         Ok(result)
+    }
+
+    /// A leaf without a retained fact is read back from its written ports, as
+    /// after a binary product released it; see [`written_leaf_ports`]. Its
+    /// logical boundary follows those ports through the mapping. When the
+    /// mapped leaf no longer reads them back in that order, such as when a
+    /// dimension mapping closes a loop or symmetric normalization reorders
+    /// the renamed arguments, retain its raw ports and its mapped boundary,
+    /// unless a retained source boundary already mapped onto it.
+    fn retain_unrecoverable_ports(
+        &mut self,
+        source: FunView<'_>,
+        arguments: &[AtomOrView<'_>],
+        result: AtomView<'_>,
+        producer_changed_head: bool,
+    ) -> Result<(), TensorInferenceError> {
+        let Some(ports) = written_leaf_ports(source.as_view(), &mut self.matcher) else {
+            return Ok(());
+        };
+        // Ports are views of their arguments, so positions follow from addresses.
+        let mut ports = ports.into_iter().peekable();
+        let mut mapped = Vec::with_capacity(ports.len());
+        for (argument, image) in source.iter().zip(arguments) {
+            if ports
+                .next_if(|port| port.get_data().as_ptr() == argument.get_data().as_ptr())
+                .is_some()
+            {
+                mapped.push(image.as_view().to_owned());
+            }
+        }
+        let supplied = arguments
+            .iter()
+            .map(AtomCore::as_atom_view)
+            .collect::<Vec<_>>();
+        let Some((target, raw)) =
+            TensorProofs::raw_ports_after_argument_permutation(&supplied, result, &mapped)
+        else {
+            return Ok(());
+        };
+        if source.get_symbol() != target.get_symbol() && !producer_changed_head {
+            return Ok(());
+        }
+        let target_view = target.as_view();
+        // If `self.source` already carries a fact for the target bytes (e.g.
+        // simultaneous renaming swapping a released leaf onto a declared one),
+        // emit the mapped ports so they override the fallback source tables.
+        let shadowed = self.source.proofs.leaf_interfaces.contains(target_view)
+            || self
+                .source
+                .proofs
+                .admitted_interfaces
+                .get()
+                .and_then(|interfaces| interfaces.get(target_view))
+                .is_some();
+        let recovered = !shadowed
+            && written_leaf_ports(target_view, &mut self.matcher).is_some_and(|written| {
+                written.iter().copied().eq(raw.iter().map(Atom::as_view))
+                    && written.into_iter().eq(mapped.iter().map(Atom::as_view))
+            });
+        if recovered {
+            return Ok(());
+        }
+        let target = target_view;
+        if self.interfaces.observed(target.get_data()).is_none() {
+            let boundary =
+                TensorProofs::boundary_from_leaf_ports(mapped.iter().map(Atom::as_view))?;
+            self.interfaces.insert(target, boundary);
+        }
+        self.insert_leaf(target.to_owned(), (true, raw));
+        Ok(())
     }
 
     /// Linearity pulls sums and scalar weights out of a slashed momentum.
@@ -572,6 +658,211 @@ fn checked_payload_offset(payload_length: usize, offset: usize, length: usize) -
     u32::try_from(offset).ok()
 }
 
+/// Whether a projection keeps the facts of leaves which regional lookup and
+/// parser admission read back from their written arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WrittenLeafFacts {
+    Retain,
+    Release,
+}
+
+/// The operands whose facts a projection joins, in product order. The region
+/// sources before `first` are the producer's own facts: they span the output
+/// and establish no leaf. The raw-leaf source at position `p` belongs to an
+/// operand after the region sources `..leaf_operands[p]`; a missing entry has
+/// no earlier operand.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct OperandOrder {
+    first: usize,
+    leaf_operands: Vec<usize>,
+}
+
+/// The written leaves which earlier operands of a projection that releases
+/// them hold as tensor structure. Such an operand decided their written
+/// order, even when an earlier product released its fact, so a later
+/// operand's conflicting fact for the same bytes does not override it. A leaf
+/// written only inside an operand's opaque scalar metadata is not held.
+///
+/// Only a later operand's unreleased fact for a written leaf consults this.
+/// Each operand's structural leaves are collected once, on first need.
+struct WrittenClaims<'r> {
+    regions: &'r [Arc<AdmittedInterfaces>],
+    first: usize,
+    held: Vec<Option<AHashSet<&'r [u8]>>>,
+    slots: SlotMatcher,
+}
+
+impl<'r> WrittenClaims<'r> {
+    fn new(regions: &'r [Arc<AdmittedInterfaces>], first: usize) -> Self {
+        Self {
+            regions,
+            first,
+            held: vec![None; regions.len()],
+            slots: SlotMatcher::default(),
+        }
+    }
+
+    /// Whether an operand before the region source `operand` holds `bytes`
+    /// as a structural leaf with written ports.
+    fn claimed(&mut self, operand: usize, bytes: &[u8]) -> bool {
+        let mut earlier = self.first..operand.min(self.regions.len());
+        if earlier.is_empty()
+            || written_leaf_ports(AtomView::from(bytes), &mut self.slots).is_none()
+        {
+            return false;
+        }
+        let regions = self.regions;
+        earlier.any(|position| {
+            self.held[position]
+                .get_or_insert_with(|| {
+                    let mut held = AHashSet::new();
+                    if let Some(root) = &regions[position].root {
+                        visit_structural_functions(
+                            root.atom.as_view(),
+                            &mut self.slots,
+                            |function, _| {
+                                held.insert(function.as_view().get_data());
+                            },
+                        );
+                    }
+                    held
+                })
+                .contains(bytes)
+        })
+    }
+}
+
+/// The written ports of a generic direct tensor constructor whose ports are
+/// all explicit slots, as regional lookup and parser admission read them
+/// without a retained fact. Built-in, composite, metadata and
+/// special-signature heads, self-loops and positional ports have no reading.
+/// Nor has a leaf that can run a user normalizer: canonicalization detects
+/// that callback through the leaf's retained fact.
+pub(super) fn written_leaf_ports<'a>(
+    value: AtomView<'a>,
+    slots: &mut SlotMatcher,
+) -> Option<Vec<AtomView<'a>>> {
+    let AtomView::Fun(function) = value else {
+        return None;
+    };
+    let head = function.get_symbol();
+    if [
+        SPENSO_TAG.chain,
+        SPENSO_TAG.trace,
+        SPENSO_TAG.dot,
+        AGS.gamma0,
+    ]
+    .contains(&head)
+        || InterfaceInference::is_builtin_tensor(head)
+        || composition::is_composite_head(head, &SPENSO_TAG)
+        || SPENSO_TAG.is_scalar_metadata(head)
+        || InterfaceInference::has_special_port_signature(head)
+    {
+        return None;
+    }
+    let ports = slots.direct_constructor_ports::<AbstractIndex>(function)?;
+    (ports
+        .iter()
+        .all(|&port| matches!(slots.classify(port), SlotMatch::Explicit(_)))
+        && !InterfaceInference::invokes_user_normalizer(value))
+    .then_some(ports)
+}
+
+/// Visit each function of `value` which admission reads as tensor structure:
+/// below arithmetic, and below the arguments of a function that
+/// [`InterfaceInference::explicit_index_argument`] reads. Scalar metadata and
+/// other opaque arguments hide their contents, so a leaf written only there
+/// has no structural occurrence.
+pub(super) fn visit_structural_functions<'a>(
+    value: AtomView<'a>,
+    slots: &mut SlotMatcher,
+    mut visit: impl FnMut(FunView<'a>, &mut SlotMatcher),
+) {
+    let mut pending = vec![value];
+    while let Some(node) = pending.pop() {
+        match node {
+            AtomView::Add(sum) => pending.extend(sum.iter()),
+            AtomView::Mul(product) => pending.extend(product.iter()),
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                pending.extend([base, exponent]);
+            }
+            AtomView::Fun(function) => {
+                let head = function.get_symbol();
+                if SPENSO_TAG.is_scalar_metadata(head) {
+                    continue;
+                }
+                visit(function, slots);
+                pending.extend(function.iter().filter(|&argument| {
+                    InterfaceInference::explicit_index_argument(head, argument, slots)
+                }));
+            }
+            AtomView::Num(_) | AtomView::Var(_) => {}
+        }
+    }
+}
+
+/// The argument positions of the [`written_leaf_ports`] of the subexpression
+/// `bytes` when `boundary` is their free boundary, which regional lookup
+/// therefore reads back. A leaf with more than 64 arguments has no mask.
+fn written_leaf_mask(
+    bytes: &[u8],
+    boundary: &PartialStructure,
+    slots: &mut SlotMatcher,
+) -> Option<u64> {
+    let value = AtomView::from(bytes);
+    let ports = written_leaf_ports(value, slots)?;
+    TensorProofs::boundary_from_leaf_ports(ports.iter().copied())
+        .is_ok_and(|reading| &reading == boundary)
+        .then_some(())?;
+    let AtomView::Fun(function) = value else {
+        return None;
+    };
+    // Ports are views of their arguments, so positions follow from addresses.
+    let mut ports = ports.iter().peekable();
+    let mut mask = 0u64;
+    for (position, argument) in function.iter().enumerate() {
+        if ports
+            .next_if(|port| port.get_data().as_ptr() == argument.get_data().as_ptr())
+            .is_some()
+        {
+            mask |= 1u64.checked_shl(u32::try_from(position).ok()?)?;
+        }
+    }
+    ports.peek().is_none().then_some(mask)
+}
+
+/// Whether a raw-port fact of `node` lists exactly its [`written_leaf_ports`],
+/// at the argument positions `mask` when they are known.
+fn has_written_leaf_ports(
+    node: AtomView<'_>,
+    positive: bool,
+    ports: WrittenPorts<'_>,
+    mask: Option<u64>,
+    slots: &mut SlotMatcher,
+) -> bool {
+    let AtomView::Fun(function) = node else {
+        return false;
+    };
+    if !positive {
+        return false;
+    }
+    if let Some(mask) = mask {
+        let written = function
+            .iter()
+            .enumerate()
+            .filter(|&(position, _)| position < 64 && mask & (1 << position) != 0)
+            .map(|(_, argument)| argument);
+        return ports.eq(written);
+    }
+    // Comparing with the arguments first skips reading a declared order.
+    let mut arguments = function.iter();
+    ports
+        .clone()
+        .all(|port| arguments.any(|argument| argument == port))
+        && written_leaf_ports(node, slots).is_some_and(|written| ports.eq(written))
+}
+
 /// Small selections from an enclosing admission probe the source directly.
 /// Grow an output index once there are enough distinct nodes to use it.
 pub(super) fn output_positions<'a>(
@@ -679,10 +970,48 @@ impl AdmittedInterfaces {
             .map_or_else(|| RegionKey::owned(value), |root| root.key(value))
     }
 
+    /// See [`Self::written_leaves`]. Each key's fact is the one that
+    /// [`Self::observed`] returns for it.
+    fn written_leaf_masks(&self) -> &AHashMap<RegionKey, u64> {
+        self.written_leaves.get_or_init(|| {
+            let Some(root) = &self.root else {
+                return AHashMap::new();
+            };
+            let key = |range: Range<usize>| RegionKey {
+                payload: Arc::clone(&root.atom),
+                range,
+            };
+            let length = root.atom.as_view().get_data().len();
+            let mut slots = SlotMatcher::default();
+            self.interface
+                .iter()
+                .map(|boundary| (key(0..length), boundary))
+                .chain(
+                    self.observed
+                        .iter()
+                        .map(|(region, boundary)| (region.clone(), boundary)),
+                )
+                .chain(self.projected.iter().map(|region| {
+                    let start = region.start as usize;
+                    (key(start..start + region.length as usize), &region.boundary)
+                }))
+                .filter(|(region, boundary)| {
+                    self.observed(region.bytes())
+                        .is_some_and(|effective| Arc::ptr_eq(effective, boundary))
+                })
+                .filter_map(|(region, boundary)| {
+                    let mask = written_leaf_mask(region.bytes(), boundary, &mut slots)?;
+                    Some((region, mask))
+                })
+                .collect()
+        })
+    }
+
     pub(crate) fn insert(&mut self, value: AtomView<'_>, interface: PartialStructure) {
         if value.is_zero() {
             return;
         }
+        self.written_leaves.take();
         if self.owns(value.get_data()) {
             self.interface = Some(Arc::new(interface));
         } else {
@@ -737,6 +1066,28 @@ impl AdmittedInterfaces {
         regions: &[Arc<Self>],
         leaves: &[RawLeafInterfaces],
     ) -> RawLeafInterfaces {
+        self.project_with(
+            regions,
+            leaves,
+            WrittenLeafFacts::Retain,
+            &OperandOrder::default(),
+        )
+    }
+
+    /// [`Self::project`], which with [`WrittenLeafFacts::Release`] keeps no
+    /// region or raw-port fact of a leaf below the root that
+    /// [`written_leaf_mask`] reads back from its written ports. The first
+    /// source's fact for a key still decides it: a released key takes no fact
+    /// from a later source, and nor does a leaf which an earlier operand of
+    /// `order` holds after an earlier product released it; see
+    /// [`WrittenClaims`].
+    fn project_with(
+        &mut self,
+        regions: &[Arc<Self>],
+        leaves: &[RawLeafInterfaces],
+        written: WrittenLeafFacts,
+        order: &OperandOrder,
+    ) -> RawLeafInterfaces {
         let Some(root) = &self.root else {
             return LeafInterfaceCache::default().into();
         };
@@ -744,8 +1095,95 @@ impl AdmittedInterfaces {
             return LeafInterfaceCache::default().into();
         }
         let payload = Arc::clone(&root.atom);
+        let mut claims = (written == WrittenLeafFacts::Release || regions.len() > order.first + 1)
+            .then(|| WrittenClaims::new(regions, order.first));
+        let released;
+        let leaves = match (written, &mut claims) {
+            (WrittenLeafFacts::Release, Some(claims)) => {
+                let mut slots = SlotMatcher::default();
+                // Precedence applies before release: a later source cannot
+                // supply a key whose released fact an earlier source decided.
+                let mut decided = AHashSet::<Vec<u8>>::new();
+                let last = leaves.len().saturating_sub(1);
+                released = leaves
+                    .iter()
+                    .enumerate()
+                    .map(|(position, source)| {
+                        let operand = order
+                            .leaf_operands
+                            .get(position)
+                            .copied()
+                            .unwrap_or(order.first);
+                        source.without(|node, positive, ports| {
+                            let key = node.get_data();
+                            if decided.contains(key) {
+                                return true;
+                            }
+                            let mask = regions
+                                .iter()
+                                .find_map(|region| region.written_leaf_masks().get(key).copied());
+                            let release =
+                                has_written_leaf_ports(node, positive, ports, mask, &mut slots);
+                            if release && position < last {
+                                decided.insert(key.to_vec());
+                            }
+                            release || claims.claimed(operand, key)
+                        })
+                    })
+                    .filter(RawLeafInterfaces::is_present)
+                    .collect::<Vec<_>>();
+                &released
+            }
+            (WrittenLeafFacts::Retain, Some(claims)) => {
+                // An earlier operand whose written leaf was released by a
+                // prior binary product still takes precedence over a later
+                // operand's declaration for those same leaf bytes.
+                released = leaves
+                    .iter()
+                    .enumerate()
+                    .map(|(position, source)| {
+                        let operand = order
+                            .leaf_operands
+                            .get(position)
+                            .copied()
+                            .unwrap_or(order.first);
+                        if operand <= order.first {
+                            source.clone()
+                        } else {
+                            source.without(|node, _, _| claims.claimed(operand, node.get_data()))
+                        }
+                    })
+                    .filter(RawLeafInterfaces::is_present)
+                    .collect::<Vec<_>>();
+                &released
+            }
+            _ => leaves,
+        };
+        let output = payload.as_view().get_data();
+        // Kept raw ports decide their leaf's boundary, so only a leaf without
+        // one releases its region fact. A claimed leaf takes no fact from the
+        // claiming operand's successors.
+        let mut releases = |operand: usize, bytes: &[u8], written_leaf: bool| {
+            bytes != output
+                && ((written_leaf
+                    && !leaves
+                        .iter()
+                        .any(|source| source.contains(AtomView::from(bytes))))
+                    || claims
+                        .as_mut()
+                        .is_some_and(|claims| claims.claimed(operand, bytes)))
+        };
+        let table_leaf = |source: &Self, bytes: &[u8]| {
+            written == WrittenLeafFacts::Release && source.written_leaf_masks().contains_key(bytes)
+        };
+        let derived_leaf = |bytes: &[u8], boundary: &PartialStructure| {
+            written == WrittenLeafFacts::Release
+                && written_leaf_mask(bytes, boundary, &mut SlotMatcher::default()).is_some()
+        };
         if leaves.iter().all(|leaf| !leaf.is_present())
-            && self.project_small_sources(&payload, regions)
+            && self.project_small_sources(&payload, regions, |operand, source, bytes| {
+                releases(operand, bytes, table_leaf(source, bytes))
+            })
         {
             return RawLeafInterfaces::default();
         }
@@ -753,7 +1191,6 @@ impl AdmittedInterfaces {
             output_positions(payload.as_view(), regions.len() <= 2 && leaves.len() <= 1);
         let retained = RawLeafInterfaces::project(&payload, &nodes, positions.as_ref(), leaves);
         let mut projected = Vec::new();
-        let output = payload.as_view().get_data();
         let mut direct = Vec::new();
         if let Some(index) = &mut positions {
             if self.interface.is_some() {
@@ -762,13 +1199,19 @@ impl AdmittedInterfaces {
         } else {
             direct.extend(usize::from(self.interface.is_some())..nodes.len());
         }
-        let mut keep = |position: usize, boundary: &Arc<PartialStructure>| {
+        let mut keep = |operand: usize,
+                        position: usize,
+                        boundary: &Arc<PartialStructure>,
+                        written_leaf: bool| {
             if position == 0 {
                 self.interface = Some(Arc::clone(boundary));
                 return;
             }
             let value = nodes[position];
             let bytes = value.get_data();
+            if releases(operand, bytes, written_leaf) {
+                return;
+            }
             if let Some(start) = payload_offset(output, bytes)
                 && let Ok(length) = u32::try_from(bytes.len())
             {
@@ -786,7 +1229,7 @@ impl AdmittedInterfaces {
                     .or_insert_with(|| Arc::clone(boundary));
             }
         };
-        for source in regions {
+        for (operand, source) in regions.iter().enumerate() {
             if positions
                 .as_ref()
                 .map_or(direct.is_empty(), |index| index.is_empty())
@@ -801,11 +1244,13 @@ impl AdmittedInterfaces {
             let mut probe = |bytes: &[u8], position: usize| {
                 #[cfg(test)]
                 REGION_PROBES.with(|probes| probes.set(probes.get() + 1));
-                if let Some(boundary) = source
-                    .observed(bytes)
-                    .or_else(|| derived.as_ref()?.get(bytes))
+                if let Some(boundary) = source.observed(bytes) {
+                    keep(operand, position, boundary, table_leaf(source, bytes));
+                    false
+                } else if let Some(boundary) =
+                    derived.as_ref().and_then(|entries| entries.get(bytes))
                 {
-                    keep(position, boundary);
+                    keep(operand, position, boundary, derived_leaf(bytes, boundary));
                     false
                 } else {
                     true
@@ -822,30 +1267,35 @@ impl AdmittedInterfaces {
             if count < positions.len() {
                 // A product often inherits many small factors. Read each factor's
                 // records once, instead of probing it for every output subexpression.
-                let mut take = |bytes: &[u8], boundary: &Arc<PartialStructure>| {
+                let mut take = |bytes: &[u8], boundary: &Arc<PartialStructure>, derived: bool| {
                     #[cfg(test)]
                     REGION_PROBES.with(|probes| probes.set(probes.get() + 1));
                     if let Some(position) = positions.remove(bytes) {
-                        keep(position, boundary);
+                        let written_leaf = if derived {
+                            derived_leaf(bytes, boundary)
+                        } else {
+                            table_leaf(source, bytes)
+                        };
+                        keep(operand, position, boundary, written_leaf);
                     }
                 };
                 if let Some(root) = &source.root
                     && let Some(boundary) = &source.interface
                 {
-                    take(root.atom.as_view().get_data(), boundary);
+                    take(root.atom.as_view().get_data(), boundary, false);
                 }
                 for (key, boundary) in &source.observed {
-                    take(key.bytes(), boundary);
+                    take(key.bytes(), boundary, false);
                 }
                 if let Some(root) = &source.root {
                     let bytes = root.atom.as_view().get_data();
                     for region in &source.projected {
-                        take(region.bytes(bytes), &region.boundary);
+                        take(region.bytes(bytes), &region.boundary, false);
                     }
                 }
                 if let Some(entries) = &derived {
                     for (key, boundary) in entries.iter() {
-                        take(key.bytes(), boundary);
+                        take(key.bytes(), boundary, true);
                     }
                 }
             } else {
@@ -865,7 +1315,12 @@ impl AdmittedInterfaces {
     /// When there are few source region records and no derived caches or raw
     /// leaves, match those keys directly against a pruned breadth-first walk of
     /// `payload` instead of hashing every subexpression of `payload`.
-    fn project_small_sources<'a>(&mut self, payload: &Arc<Atom>, regions: &'a [Arc<Self>]) -> bool {
+    fn project_small_sources<'a>(
+        &mut self,
+        payload: &Arc<Atom>,
+        regions: &'a [Arc<Self>],
+        mut releases: impl FnMut(usize, &Self, &[u8]) -> bool,
+    ) -> bool {
         const SMALL_SOURCE_LIMIT: usize = 64;
         let mut total_entries = 0usize;
         for source in regions {
@@ -885,12 +1340,12 @@ impl AdmittedInterfaces {
         }
         let output = payload.as_view().get_data();
         let has_root_interface = self.interface.is_some();
-        let mut wanted =
-            AHashMap::<&'a [u8], &'a Arc<PartialStructure>>::with_capacity(total_entries);
-        let mut min_len = usize::MAX;
-        let mut max_len = 0usize;
-        let mut has_num = false;
-        let mut consider = |bytes: &'a [u8], boundary: &'a Arc<PartialStructure>| {
+        let mut candidates =
+            AHashMap::<&'a [u8], (&'a Arc<PartialStructure>, bool)>::with_capacity(total_entries);
+        let mut consider = |operand: usize,
+                            source: &Self,
+                            bytes: &'a [u8],
+                            boundary: &'a Arc<PartialStructure>| {
             #[cfg(test)]
             REGION_PROBES.with(|probes| probes.set(probes.get() + 1));
             if has_root_interface && bytes == output {
@@ -903,28 +1358,38 @@ impl AdmittedInterfaces {
             {
                 return;
             }
-            wanted.entry(bytes).or_insert_with(|| {
-                min_len = min_len.min(bytes.len());
-                max_len = max_len.max(bytes.len());
-                has_num |= is_num;
-                boundary
-            });
+            candidates
+                .entry(bytes)
+                .or_insert_with(|| (boundary, releases(operand, source, bytes)));
         };
-        for source in regions {
+        for (operand, source) in regions.iter().enumerate() {
             if let Some(root) = &source.root
                 && let Some(boundary) = &source.interface
             {
-                consider(root.atom.as_view().get_data(), boundary);
+                consider(operand, source, root.atom.as_view().get_data(), boundary);
             }
             for (key, boundary) in &source.observed {
-                consider(key.bytes(), boundary);
+                consider(operand, source, key.bytes(), boundary);
             }
             if let Some(root) = &source.root {
                 let bytes = root.atom.as_view().get_data();
                 for region in &source.projected {
-                    consider(region.bytes(bytes), &region.boundary);
+                    consider(operand, source, region.bytes(bytes), &region.boundary);
                 }
             }
+        }
+        // The first source decides each key, and a released key needs no match.
+        let mut wanted = candidates
+            .into_iter()
+            .filter_map(|(bytes, (boundary, released))| (!released).then_some((bytes, boundary)))
+            .collect::<AHashMap<_, _>>();
+        let mut min_len = usize::MAX;
+        let mut max_len = 0usize;
+        let mut has_num = false;
+        for bytes in wanted.keys() {
+            min_len = min_len.min(bytes.len());
+            max_len = max_len.max(bytes.len());
+            has_num |= matches!(AtomView::from(bytes), AtomView::Num(_));
         }
         if wanted.is_empty() {
             self.projected = Box::new([]);
@@ -1160,7 +1625,11 @@ impl TensorProofs {
         interface: impl Into<Option<PartialStructure>>,
         sources: impl IntoIterator<Item = &'a Self>,
     ) {
-        self.project_interfaces(Some((value, interface.into().map(Arc::new))), sources);
+        self.project_interfaces(
+            Some((value, interface.into().map(Arc::new))),
+            sources,
+            WrittenLeafFacts::Retain,
+        );
     }
 
     /// A dummy renaming changes the root bytes while keeping its boundary.
@@ -1176,7 +1645,11 @@ impl TensorProofs {
             .and_then(|owner| owner.observed(source.expression.as_view().get_data()))
             .filter(|boundary| boundary.as_ref() == &source.structure)
             .map_or_else(|| Arc::new(source.structure.clone()), Arc::clone);
-        self.project_interfaces(Some((value, Some(boundary))), [&source.proofs]);
+        self.project_interfaces(
+            Some((value, Some(boundary))),
+            [&source.proofs],
+            WrittenLeafFacts::Retain,
+        );
     }
 
     /// An operation on typed axes may change the declaration while preserving
@@ -1192,6 +1665,7 @@ impl TensorProofs {
         if let Some(owner) = self.admitted_interfaces.get_mut().and_then(Arc::get_mut)
             && owner.owns(value.get_data())
         {
+            owner.written_leaves.take();
             owner.interface = Some(Arc::new(interface.clone()));
         } else {
             self.publish_interfaces(value, interface.clone(), []);
@@ -1212,6 +1686,7 @@ impl TensorProofs {
             .and_then(Arc::get_mut)
             .expect("a freshly projected interface owner is private");
         debug_assert!(owner.owns(value.get_data()));
+        owner.written_leaves.take();
         if let Some(derived) = owner.derived.take() {
             let mut derived = derived
                 .into_inner()
@@ -1421,6 +1896,7 @@ impl TensorProofs {
             observed: AHashMap::with_capacity(external_entries.len()),
             projected: projected.into_boxed_slice(),
             derived: OnceLock::new(),
+            written_leaves: OnceLock::new(),
         };
         for (ext_atom, boundary) in external_entries {
             let ext_view = ext_atom.as_view();
@@ -1562,17 +2038,32 @@ impl TensorProofs {
     }
 
     pub(crate) fn inherit_interfaces<'a>(&mut self, sources: impl IntoIterator<Item = &'a Self>) {
-        self.project_interfaces(None, sources);
+        self.project_interfaces(None, sources, WrittenLeafFacts::Retain);
+    }
+
+    /// [`Self::inherit_interfaces`] for a binary product of the `sources`.
+    /// Leaves which regional lookup and parser admission read back from their
+    /// written ports keep no fact, so a growing chain of products does not copy
+    /// the facts of every earlier factor; see [`written_leaf_mask`]. Batched
+    /// products and sums keep them, as their published raw ports are archived.
+    pub(crate) fn inherit_product_interfaces<'a>(
+        &mut self,
+        sources: impl IntoIterator<Item = &'a Self>,
+    ) {
+        self.project_interfaces(None, sources, WrittenLeafFacts::Release);
     }
 
     fn project_interfaces<'a>(
         &mut self,
         output: Option<(AtomView<'_>, Option<Arc<PartialStructure>>)>,
         sources: impl IntoIterator<Item = &'a Self>,
+        written: WrittenLeafFacts,
     ) {
         let mut leaves = Vec::new();
+        let mut order = OperandOrder::default();
         if self.leaf_interfaces.is_present() {
             leaves.push(self.leaf_interfaces.clone());
+            order.leaf_operands.push(0);
         }
         let mut predecessors = self
             .admitted_interfaces
@@ -1580,10 +2071,14 @@ impl TensorProofs {
             .cloned()
             .into_iter()
             .collect::<Vec<_>>();
+        order.first = predecessors.len();
         let mut owner_sources = Vec::<&Arc<PrivateIndexOwners>>::new();
         for source in sources {
-            if self.private_owners.is_none()
-                && let Some(owners) = &source.private_owners
+            if let Some(owners) = &source.private_owners
+                && !self
+                    .private_owners
+                    .as_ref()
+                    .is_some_and(|own| Arc::ptr_eq(own, owners))
                 && !owner_sources
                     .iter()
                     .any(|existing| Arc::ptr_eq(existing, owners))
@@ -1596,6 +2091,7 @@ impl TensorProofs {
                     .any(|existing| existing.same_source(&source.leaf_interfaces))
             {
                 leaves.push(source.leaf_interfaces.clone());
+                order.leaf_operands.push(predecessors.len());
             }
             if let Some(source) = source.admitted_interfaces.get()
                 && !predecessors
@@ -1605,30 +2101,8 @@ impl TensorProofs {
                 predecessors.push(Arc::clone(source));
             }
         }
-        if self.private_owners.is_none() {
-            if let [only] = owner_sources.as_slice() {
-                self.private_owners = Some(Arc::clone(only));
-            } else if !owner_sources.is_empty() {
-                let first_default = owner_sources[0].default_owner;
-                let default_owner = owner_sources
-                    .iter()
-                    .all(|owners| owners.default_owner == first_default)
-                    .then_some(first_default)
-                    .flatten();
-                let mut slots = AHashMap::new();
-                for owners in owner_sources {
-                    for (&slot, &owner) in &owners.slots {
-                        slots.entry(slot).or_insert(owner);
-                    }
-                }
-                if default_owner.is_some() || !slots.is_empty() {
-                    self.private_owners = Some(Arc::new(PrivateIndexOwners {
-                        default_owner,
-                        slots,
-                    }));
-                }
-            }
-        }
+        self.private_owners =
+            PrivateIndexOwners::merged(self.private_owners.take(), &owner_sources);
         let mut result = if let Some((value, interface)) = output {
             // Copies of the same expression share its immutable bytes. Keep
             // writable derived and raw tables private to the new producer.
@@ -1656,7 +2130,7 @@ impl TensorProofs {
                 ..Default::default()
             };
             if predecessors.len() == 1 {
-                self.leaf_interfaces = result.project(&[], &leaves);
+                self.leaf_interfaces = result.project_with(&[], &leaves, written, &order);
                 self.admitted_interfaces = OnceLock::from(Arc::clone(first));
                 return;
             }
@@ -1664,7 +2138,7 @@ impl TensorProofs {
         } else {
             return;
         };
-        let retained = result.project(&predecessors, &leaves);
+        let retained = result.project_with(&predecessors, &leaves, written, &order);
         self.admitted_interfaces = OnceLock::from(Arc::new(result));
         self.leaf_interfaces = retained;
     }
@@ -1850,9 +2324,18 @@ impl TensorProofs {
         value: AtomView<'_>,
         interface: PartialStructure,
     ) -> Option<SymbolicTensor<PartialStructure>> {
+        self.region_of_payload(value.to_owned(), interface)
+    }
+
+    /// [`Self::region_with_interface`] of an owned payload, such as one a
+    /// producer assembled from regions of this admission.
+    pub(crate) fn region_of_payload(
+        &self,
+        payload: Atom,
+        interface: PartialStructure,
+    ) -> Option<SymbolicTensor<PartialStructure>> {
         let occurrences = Arc::clone(self.occurrences.get()?);
-        let mut region =
-            SymbolicTensor::from_validated_parts(value.to_owned(), interface, occurrences);
+        let mut region = SymbolicTensor::from_validated_parts(payload, interface, occurrences);
         region.proofs.inherit_interfaces([self]);
         Some(region)
     }
@@ -2061,6 +2544,8 @@ mod tests {
     use spenso::network::parsing::ParseSettings;
     use spenso::shadowing::Concretize;
     use spenso::structure::abstract_index::AIND_SYMBOLS;
+    use spenso::structure::dimension::Dimension;
+    use spenso::structure::partial::PartialSlot;
     use spenso::structure::representation::{ExtendibleReps, LibrarySlot, Minkowski, RepName};
     use spenso::structure::{Canonicalized, NamedStructure, OrderedStructure, TensorStructure};
     use spenso::{g, mink, tensor_symbol, vector_symbol};
@@ -2577,6 +3062,648 @@ mod tests {
             reduced.expression.as_view().get_byte_size()
         );
         assert!(storage.records < 256);
+    }
+
+    fn lorentz_port(index: usize) -> Atom {
+        Minkowski {}
+            .new_rep(4)
+            .to_lib()
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(index))
+            .to_atom()
+    }
+
+    #[test]
+    fn binary_chains_release_written_leaf_facts_and_read_them_back() {
+        test_support::test_initialize();
+        let links = (0..24)
+            .map(|link| {
+                SymbolicTensor::infer(function!(
+                    SPENSO_TAG.tensor_symbol(&format!("released_chain_{link}")),
+                    lorentz_port(71600 + link),
+                    lorentz_port(71601 + link)
+                ))
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let mut product = links[0].clone();
+        for link in &links[1..] {
+            product = product.multiply(link).unwrap();
+            // Only the authoritative root remains, so no step copies the
+            // facts of every earlier link.
+            let facts = product.proofs.admitted_interfaces.get().unwrap();
+            assert!(facts.interface.is_some());
+            assert!(facts.observed.is_empty() && facts.projected.is_empty());
+            assert!(!product.proofs.leaf_interfaces.is_present());
+        }
+        INFERENCE_CALLS.with(|count| count.set(0));
+        INFERENCE_VISITS.with(|count| count.set(0));
+        for link in &links {
+            let leaf = link.expression.as_view();
+            assert!(product.proofs.retained_interface(leaf).is_none());
+            assert_eq!(
+                product.admitted_interface(leaf),
+                Some(link.structure.clone())
+            );
+        }
+        let network = product
+            .parse_to_symbolic_net::<AbstractIndex>(&ParseSettings::default())
+            .unwrap();
+        assert_eq!(network.graph.dangling_indices().len(), 2);
+        assert_eq!(INFERENCE_CALLS.with(Cell::get), 0);
+        assert_eq!(INFERENCE_VISITS.with(Cell::get), 0);
+        // A batched product projects its factors once and keeps every fact.
+        let batched = SymbolicTensor::multiply_many(&links).unwrap();
+        for link in &links {
+            let leaf = link.expression.as_view();
+            assert_eq!(
+                batched.proofs.retained_interface(leaf),
+                Some(link.structure.clone())
+            );
+            assert!(batched.proofs.leaf_interfaces.contains(leaf));
+        }
+    }
+
+    #[test]
+    fn binary_products_keep_leaf_facts_which_written_syntax_cannot_recover() {
+        test_support::test_initialize();
+        let head = |name: &str| SPENSO_TAG.tensor_symbol(&format!("unrecoverable_{name}"));
+        let written = SymbolicTensor::infer(function!(
+            head("ordered"),
+            lorentz_port(71701),
+            lorentz_port(71702)
+        ))
+        .unwrap();
+        let mut slots = written.structure.logical_slots();
+        slots.reverse();
+        let declared_order = written
+            .with_produced_parts(
+                written.expression.clone(),
+                PartialStructure::from_logical_slots(slots),
+                |slot| slot,
+            )
+            .unwrap();
+        let self_loop = SymbolicTensor::infer(function!(
+            head("loop"),
+            lorentz_port(71703),
+            lorentz_port(71703),
+            lorentz_port(71704)
+        ))
+        .unwrap();
+        let open = Minkowski {}.new_rep(4).to_lib().slot(PartialIndex::open(0));
+        let positional = SymbolicTensor::from_produced_parts(
+            function!(head("positional"), composition::port_atom(open)),
+            PartialStructure::from_logical_slots([open]),
+        )
+        .unwrap();
+        let colour = ColorFundamental {}.new_rep(3).to_lib();
+        let partner = SymbolicTensor::infer(function!(
+            head("partner"),
+            colour
+                .slot::<AbstractIndex, _>(AbstractIndex::Normal(71705))
+                .to_atom()
+        ))
+        .unwrap();
+        let products = |operand: &SymbolicTensor<PartialStructure>| {
+            [
+                operand.multiply(&partner).unwrap(),
+                partner.multiply(operand).unwrap(),
+            ]
+        };
+        for operand in [&declared_order, &self_loop, &positional] {
+            let leaf = operand.expression.as_view();
+            for product in products(operand) {
+                assert_eq!(
+                    product.proofs.retained_interface(leaf),
+                    Some(operand.structure.clone()),
+                    "{leaf}"
+                );
+                assert_eq!(
+                    product.admitted_interface(leaf),
+                    Some(operand.structure.clone())
+                );
+            }
+        }
+        // Raw ports of a self-loop or a positional port differ from a
+        // reading of the written arguments.
+        for operand in [&self_loop, &positional] {
+            let leaf = operand.expression.as_view();
+            for product in products(operand) {
+                assert!(operand.proofs.leaf_interfaces.contains(leaf));
+                assert_eq!(
+                    product.proofs.leaf_interfaces.fact(leaf),
+                    operand.proofs.leaf_interfaces.fact(leaf),
+                    "{leaf}"
+                );
+            }
+        }
+        // The named partner is read back from its written ports.
+        for operand in [&declared_order, &self_loop] {
+            for product in products(operand) {
+                let leaf = partner.expression.as_view();
+                assert!(product.proofs.retained_interface(leaf).is_none());
+                assert_eq!(
+                    product.admitted_interface(leaf),
+                    Some(partner.structure.clone())
+                );
+            }
+        }
+    }
+
+    const RELEASED_HEAD: &str = "released_beside_self_loop";
+
+    /// `name(mink(4, left), mink(4, right))`, admitted from its written ports.
+    fn written_pair(name: &str, left: usize, right: usize) -> SymbolicTensor<PartialStructure> {
+        SymbolicTensor::infer(function!(
+            SPENSO_TAG.tensor_symbol(name),
+            lorentz_port(left),
+            lorentz_port(right)
+        ))
+        .unwrap()
+    }
+
+    /// [`written_pair`] of [`RELEASED_HEAD`] with the reversed declared order
+    /// and the reversed raw ports `[right, left]`.
+    fn declared_pair(left: usize, right: usize) -> SymbolicTensor<PartialStructure> {
+        let value = written_pair(RELEASED_HEAD, left, right);
+        let mut slots = value.structure.logical_slots();
+        slots.reverse();
+        let declared = value
+            .with_produced_parts(
+                value.expression.clone(),
+                PartialStructure::from_logical_slots(slots),
+                |slot| slot,
+            )
+            .unwrap();
+        let leaf = declared.expression.as_view();
+        let ports = vec![lorentz_port(right), lorentz_port(left)];
+        declared
+            .proofs
+            .retain_leaf_ports(leaf, ports.clone())
+            .unwrap();
+        assert_eq!(
+            declared.proofs.leaf_interfaces.fact(leaf),
+            Some((true, ports))
+        );
+        declared
+    }
+
+    /// The network's open slots and each tensor factor's parser port order.
+    #[derive(Debug, PartialEq)]
+    struct ParsedLayout {
+        dangling: Vec<LibrarySlot<AbstractIndex>>,
+        leaves: Vec<Canonicalized<OrderedStructure<LibraryRep, AbstractIndex>>>,
+    }
+
+    fn parsed_layout(value: &SymbolicTensor<PartialStructure>) -> ParsedLayout {
+        let dangling = value
+            .parse_to_symbolic_net::<AbstractIndex>(&ParseSettings::default())
+            .unwrap()
+            .graph
+            .dangling_indices();
+        let factors = match value.expression.as_view() {
+            AtomView::Mul(product) => product.iter().collect(),
+            factor => vec![factor],
+        };
+        let leaves = factors
+            .into_iter()
+            .map(|factor| {
+                value
+                    .proofs
+                    .parser_structure::<AbstractIndex>(factor, &mut SlotMatcher::default(), || {
+                        unreachable!("named indices")
+                    })
+                    .unwrap()
+            })
+            .collect();
+        ParsedLayout { dangling, leaves }
+    }
+
+    /// Canonize the binary product chain of `operands` as the batched product,
+    /// which retains every fact, does.
+    fn assert_binary_canonizes_as_batched(operands: &[SymbolicTensor<PartialStructure>]) {
+        let binary = operands[1..]
+            .iter()
+            .try_fold(operands[0].clone(), |product, operand| {
+                product.multiply(operand)
+            })
+            .unwrap();
+        let batched = SymbolicTensor::multiply_many(operands).unwrap();
+        assert_eq!(binary.expression, batched.expression);
+        match (binary.canonize(), batched.canonize()) {
+            (Ok(canonical), Ok(reference)) => {
+                assert_eq!(canonical.expression, reference.expression);
+                assert_eq!(canonical.structure, reference.structure);
+                assert_eq!(parsed_layout(&canonical), parsed_layout(&reference));
+            }
+            (Err(canonical), Err(reference)) => {
+                assert_eq!(canonical.to_string(), reference.to_string());
+            }
+            (canonical, reference) => panic!("{canonical:?} differs from {reference:?}"),
+        }
+    }
+
+    #[test]
+    fn released_leaves_beside_a_same_head_self_loop_canonize() {
+        test_support::test_initialize();
+        let written = written_pair(RELEASED_HEAD, 71801, 71802);
+        let self_loop = written_pair(RELEASED_HEAD, 71803, 71803);
+        // An earlier product can already have released the written leaf.
+        let spectator = written_pair("released_beside_self_loop_s", 71804, 71805);
+        let released = written.multiply(&spectator).unwrap();
+        assert!(!released.proofs.leaf_interfaces.is_present());
+        for product in [
+            written.multiply(&self_loop).unwrap(),
+            self_loop.multiply(&written).unwrap(),
+            released.multiply(&self_loop).unwrap(),
+        ] {
+            let canonical = product.canonize().unwrap();
+            assert_eq!(canonical.structure, product.structure);
+        }
+        // A declared order beside a written leaf and a self-loop of the same
+        // head, with one port of each pair contracted.
+        let vector = |index: usize| {
+            SymbolicTensor::infer(function!(
+                SPENSO_TAG.tensor_symbol("released_beside_self_loop_p"),
+                lorentz_port(index)
+            ))
+            .unwrap()
+        };
+        assert_binary_canonizes_as_batched(&[
+            declared_pair(71811, 71812),
+            written_pair(RELEASED_HEAD, 71813, 71814),
+            self_loop,
+            vector(71811),
+            vector(71813),
+        ]);
+    }
+
+    #[test]
+    fn released_written_leaf_never_takes_a_same_head_declared_order() {
+        test_support::test_initialize();
+        // With every port contracted, the declared template binds both output
+        // leaves of its head. The released written leaf keeps its own order.
+        assert_binary_canonizes_as_batched(&[
+            declared_pair(71821, 71822),
+            written_pair(RELEASED_HEAD, 71823, 71824),
+            written_pair("released_beside_self_loop_m", 71821, 71823),
+            written_pair("released_beside_self_loop_n", 71822, 71824),
+        ]);
+    }
+
+    #[test]
+    fn released_leaf_canonization_observes_a_normalizer_callback() {
+        test_support::test_initialize();
+        let canonical_slot = Minkowski {}
+            .new_rep(4)
+            .to_lib()
+            .slot::<AbstractIndex, _>(AbstractIndex::Dummy(0))
+            .to_atom();
+        let expanded = SPENSO_TAG.tensor_symbol("released_callback_expansion");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        // Once its contracted port becomes a canonical dummy, the callback
+        // rewrites the leaf with an additional closed pair.
+        let head = tensor_symbol!(
+            "released_callback_leaf",
+            norm = move |view, out| {
+                if let AtomView::Fun(function) = view
+                    && function.iter().next() == Some(canonical_slot.as_view())
+                {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    **out = FunctionBuilder::new(expanded)
+                        .add_args(function.iter())
+                        .add_arg(lorentz_port(71823))
+                        .add_arg(lorentz_port(71823))
+                        .finish();
+                }
+            }
+        );
+        let leaf = SymbolicTensor::infer(function!(head, lorentz_port(71821), lorentz_port(71822)))
+            .unwrap();
+        let vector = SymbolicTensor::infer(function!(
+            SPENSO_TAG.tensor_symbol("released_callback_p"),
+            lorentz_port(71821)
+        ))
+        .unwrap();
+        let product = leaf.multiply(&vector).unwrap();
+        // A user normalizer may rewrite the leaf, so its fact is never released.
+        assert!(
+            product
+                .proofs
+                .leaf_interfaces
+                .contains(leaf.expression.as_view())
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let canonical = product.canonize().unwrap();
+        assert!(calls.load(Ordering::SeqCst) > 0);
+        assert_eq!(canonical.structure, product.structure);
+        assert_eq!(
+            SymbolicTensor::infer(canonical.expression.clone())
+                .unwrap()
+                .structure
+                .canonical(),
+            canonical.structure.canonical()
+        );
+    }
+
+    #[test]
+    fn dimension_mapping_retains_the_ports_of_a_released_leaf_closing_a_loop() {
+        test_support::test_initialize();
+        let index = AbstractIndex::Normal(71831);
+        let port = |dimension: usize| {
+            Minkowski {}
+                .new_rep(dimension)
+                .to_lib()
+                .slot::<AbstractIndex, _>(index)
+                .to_atom()
+        };
+        let leaf = SymbolicTensor::infer(function!(
+            SPENSO_TAG.tensor_symbol("released_dimension_loop"),
+            port(4),
+            port(6)
+        ))
+        .unwrap();
+        assert_eq!(leaf.rank(), 2);
+        let spectator = SymbolicTensor::infer(function!(
+            SPENSO_TAG.tensor_symbol("released_dimension_spectator"),
+            ColorFundamental {}
+                .new_rep(3)
+                .to_lib()
+                .slot::<AbstractIndex, _>(AbstractIndex::Normal(71832))
+                .to_atom()
+        ))
+        .unwrap();
+        for product in [
+            leaf.multiply(&spectator).unwrap(),
+            spectator.multiply(&leaf).unwrap(),
+        ] {
+            assert!(
+                product
+                    .proofs
+                    .retained_interface(leaf.expression.as_view())
+                    .is_none()
+            );
+            let mapped = product
+                .with_lorentz_dimension(Dimension::Concrete(6))
+                .unwrap();
+            assert_eq!(mapped.rank(), 1);
+            let network = mapped
+                .parse_to_symbolic_net::<AbstractIndex>(&ParseSettings::default())
+                .unwrap();
+            assert_eq!(network.graph.dangling_indices().len(), 1);
+            let canonical = mapped.canonize().unwrap();
+            assert_eq!(canonical.structure, mapped.structure);
+        }
+    }
+
+    #[test]
+    fn released_written_fact_keeps_first_source_precedence() {
+        test_support::test_initialize();
+        let head = SPENSO_TAG.tensor_symbol("released_first_source");
+        let written =
+            SymbolicTensor::infer(function!(head, lorentz_port(71841), lorentz_port(71842)))
+                .unwrap();
+        let leaf = written.expression.as_view();
+        let written_ports = written.proofs.leaf_interfaces.fact(leaf).unwrap();
+        assert_eq!(
+            written_ports,
+            (true, vec![lorentz_port(71841), lorentz_port(71842)])
+        );
+        // A later donor of the same bytes declares the reversed raw order.
+        let mut slots = written.structure.logical_slots();
+        slots.reverse();
+        let mut declared = TensorProofs {
+            admitted_interfaces: OnceLock::from(Arc::new(AdmittedInterfaces::from_region(
+                leaf,
+                PartialStructure::from_logical_slots(slots),
+            ))),
+            ..TensorProofs::default()
+        };
+        declared.leaf_interfaces = LeafInterfaceCache::default().into();
+        declared
+            .leaf_interfaces
+            .get()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .insert(
+                leaf.to_owned(),
+                (true, vec![lorentz_port(71842), lorentz_port(71841)]),
+            );
+        let spectator = SymbolicTensor::infer(function!(
+            SPENSO_TAG.tensor_symbol("released_first_source_spectator"),
+            lorentz_port(71843)
+        ))
+        .unwrap();
+        let product = written.multiply(&spectator).unwrap();
+        for (sources, expected) in [
+            ([&written.proofs, &declared], written.structure.clone()),
+            (
+                [&declared, &written.proofs],
+                declared.admitted_interface(leaf).unwrap(),
+            ),
+        ] {
+            let mut proofs = TensorProofs {
+                admitted_interfaces: OnceLock::from(Arc::new(AdmittedInterfaces::from_region(
+                    product.expression.as_view(),
+                    product.structure.clone(),
+                ))),
+                ..TensorProofs::default()
+            };
+            let mut retained = proofs.clone();
+            retained.inherit_interfaces(sources);
+            proofs.inherit_product_interfaces(sources);
+            assert_eq!(proofs.admitted_interface(leaf), Some(expected));
+            let parsed = |proofs: &TensorProofs| {
+                proofs
+                    .parser_structure::<AbstractIndex>(leaf, &mut SlotMatcher::default(), || {
+                        unreachable!("named indices")
+                    })
+                    .unwrap()
+            };
+            assert_eq!(parsed(&proofs), parsed(&retained));
+        }
+        let mut proofs = TensorProofs {
+            admitted_interfaces: OnceLock::from(Arc::new(AdmittedInterfaces::from_region(
+                product.expression.as_view(),
+                product.structure.clone(),
+            ))),
+            ..TensorProofs::default()
+        };
+        proofs.inherit_product_interfaces([&written.proofs, &declared]);
+        assert!(
+            proofs
+                .leaf_interfaces
+                .fact(leaf)
+                .is_none_or(|fact| fact == written_ports)
+        );
+        let layout = proofs
+            .parser_structure::<AbstractIndex>(leaf, &mut SlotMatcher::default(), || {
+                unreachable!("named indices")
+            })
+            .unwrap();
+        assert_eq!(
+            layout,
+            written
+                .proofs
+                .parser_structure::<AbstractIndex>(leaf, &mut SlotMatcher::default(), || {
+                    unreachable!("named indices")
+                })
+                .unwrap()
+        );
+    }
+
+    /// The logical order which `value` admits for `leaf`, and the raw port
+    /// order which its parser reads.
+    fn leaf_layout(
+        value: &SymbolicTensor<PartialStructure>,
+        leaf: AtomView<'_>,
+    ) -> (
+        Vec<PartialSlot>,
+        Canonicalized<OrderedStructure<LibraryRep, AbstractIndex>>,
+    ) {
+        let logical = value.admitted_interface(leaf).unwrap().logical_slots();
+        let parsed = value
+            .proofs
+            .parser_structure::<AbstractIndex>(leaf, &mut SlotMatcher::default(), || {
+                unreachable!("named indices")
+            })
+            .unwrap();
+        (logical, parsed)
+    }
+
+    #[test]
+    fn released_written_leaf_keeps_first_source_precedence_across_products() {
+        test_support::test_initialize();
+        let written = written_pair(RELEASED_HEAD, 71861, 71862);
+        let declared = declared_pair(71861, 71862);
+        let leaf = written.expression.as_view();
+        assert_eq!(declared.expression.as_view(), leaf);
+        let spectator = SymbolicTensor::infer(function!(
+            SPENSO_TAG.tensor_symbol("released_precedence_s"),
+            lorentz_port(71863)
+        ))
+        .unwrap();
+        let reversed = || {
+            let mut slots = written.structure.logical_slots();
+            slots.reverse();
+            slots
+        };
+        // `(written * S) * declared`: the first product releases the written
+        // leaf, which still takes precedence over the later declaration as in
+        // the batched product, cold or after a lookup cached its reading.
+        let released = written.multiply(&spectator).unwrap();
+        assert!(!released.proofs.leaf_interfaces.is_present());
+        let reference = leaf_layout(
+            &SymbolicTensor::multiply_many([&written, &spectator, &declared]).unwrap(),
+            leaf,
+        );
+        assert_eq!(reference.0, written.structure.logical_slots());
+        let cold = released.multiply(&declared).unwrap();
+        assert_eq!(leaf_layout(&cold, leaf), reference);
+        let cold_batched = SymbolicTensor::multiply_many([&released, &declared]).unwrap();
+        assert_eq!(leaf_layout(&cold_batched, leaf), reference);
+        assert_eq!(
+            released.admitted_interface(leaf),
+            Some(written.structure.clone())
+        );
+        let warm = released.multiply(&declared).unwrap();
+        assert_eq!(warm.expression, cold.expression);
+        assert_eq!(leaf_layout(&warm, leaf), reference);
+        let warm_batched = SymbolicTensor::multiply_many([&released, &declared]).unwrap();
+        assert_eq!(leaf_layout(&warm_batched, leaf), reference);
+        // An earlier declaration keeps its order.
+        let declared_first = declared.multiply(&released).unwrap();
+        assert_eq!(leaf_layout(&declared_first, leaf).0, reversed());
+        // A leaf inside opaque scalar metadata establishes no written order.
+        let metadata = symbol!("released_precedence_metadata"; Scalar);
+        let opaque = SymbolicTensor::infer(function!(
+            SPENSO_TAG.tensor_symbol("released_precedence_r"),
+            function!(metadata, leaf),
+            lorentz_port(71864)
+        ))
+        .unwrap();
+        let hidden = opaque.multiply(&spectator).unwrap();
+        let product = hidden.multiply(&declared).unwrap();
+        assert_eq!(leaf_layout(&product, leaf).0, reversed());
+    }
+
+    #[test]
+    fn symmetric_renaming_of_a_released_leaf_keeps_its_transported_order() {
+        test_support::test_initialize();
+        let head = symbol!("released_symmetric_rename"; Symmetric; tags = [&SPENSO_TAG.tensor]);
+        let leaf = SymbolicTensor::infer(function!(head, lorentz_port(71871), lorentz_port(71872)))
+            .unwrap();
+        let spectator = SymbolicTensor::infer(function!(
+            SPENSO_TAG.tensor_symbol("released_symmetric_rename_s"),
+            lorentz_port(71873)
+        ))
+        .unwrap();
+        let swap = HashMap::from([
+            (AbstractIndex::Normal(71871), AbstractIndex::Normal(71872)),
+            (AbstractIndex::Normal(71872), AbstractIndex::Normal(71871)),
+        ]);
+        let mut reversed = leaf.structure.logical_slots();
+        reversed.reverse();
+        let view = leaf.expression.as_view();
+        for product in [
+            leaf.multiply(&spectator).unwrap(),
+            spectator.multiply(&leaf).unwrap(),
+        ] {
+            assert!(product.proofs.retained_interface(view).is_none());
+            // Symmetric normalization restores the written order of the leaf,
+            // while its transported logical order is reversed.
+            let cold = product.renamed_indices(&swap).unwrap();
+            assert_eq!(cold.expression, product.expression);
+            assert_eq!(
+                product.admitted_interface(view),
+                Some(leaf.structure.clone())
+            );
+            let warm = product.renamed_indices(&swap).unwrap();
+            assert_eq!(warm.expression, cold.expression);
+            let layout = leaf_layout(&cold, view);
+            assert_eq!(layout.0, reversed);
+            assert_eq!(leaf_layout(&warm, view), layout);
+        }
+    }
+
+    #[test]
+    fn simultaneous_renaming_does_not_restore_stale_declared_order() {
+        test_support::test_initialize();
+        let written = written_pair(RELEASED_HEAD, 71881, 71882);
+        let declared = declared_pair(71883, 71884);
+        let swap = HashMap::from([
+            (AbstractIndex::Normal(71881), AbstractIndex::Normal(71883)),
+            (AbstractIndex::Normal(71882), AbstractIndex::Normal(71884)),
+            (AbstractIndex::Normal(71883), AbstractIndex::Normal(71881)),
+            (AbstractIndex::Normal(71884), AbstractIndex::Normal(71882)),
+        ]);
+        let retained_product = SymbolicTensor::multiply_many([&written, &declared]).unwrap();
+        let expected = retained_product.renamed_indices(&swap).unwrap();
+        let target_written = declared.expression.as_view();
+        let target_declared = written.expression.as_view();
+
+        for released_product in [
+            written.multiply(&declared).unwrap(),
+            declared.multiply(&written).unwrap(),
+        ] {
+            assert!(
+                released_product
+                    .proofs
+                    .retained_interface(written.expression.as_view())
+                    .is_none()
+            );
+            let renamed = released_product.renamed_indices(&swap).unwrap();
+            assert_eq!(renamed.expression, expected.expression);
+            assert_eq!(
+                leaf_layout(&renamed, target_written),
+                leaf_layout(&expected, target_written)
+            );
+            assert_eq!(
+                leaf_layout(&renamed, target_declared),
+                leaf_layout(&expected, target_declared)
+            );
+        }
     }
 
     #[test]

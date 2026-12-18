@@ -2786,9 +2786,13 @@ mod tests {
         };
         let sources = [component([0, 1])?, component([2, 3])?];
         // A cancelled component retains its closed names in its index history.
+        // Direct products rename the later live pairs apart and keep every
+        // open quark line.
         let cancelled = sources[0].with_checked_expression(Atom::Zero)?;
         for left in [&sources[0], &cancelled] {
-            assert!(left.clone().multiply(sources[1].clone()).is_err());
+            let product = left.clone().multiply(sources[1].clone())?;
+            assert_eq!(product.rank(), left.rank() + sources[1].rank());
+            SymbolicTensor::infer(product.expression().clone())?;
         }
 
         let given = SuBitGraph::empty(8);

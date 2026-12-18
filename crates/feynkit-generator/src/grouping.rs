@@ -12510,7 +12510,8 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(closed.multiply(&closed).is_err());
+        // Typed composition renames the repeated closed pair apart as well.
+        assert!(closed.multiply(&closed).unwrap().is_scalar());
 
         let build = |name: &str| {
             let interaction = model.vertex_rule_id("V").unwrap();

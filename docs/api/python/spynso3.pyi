@@ -5705,6 +5705,49 @@ class TensorExpression(Expression):
         >>> canonical.rank
         2
         """
+    def collect_dummies(self) -> TensorExpression:
+        r"""
+        Merge summands which are equal up to renaming their dummy indices.
+
+        Returns
+        -------
+        TensorExpression
+            An equivalent expression. Untouched summands and directly merged
+            summands keep their written index labels; summands which fall back
+            to canonicalization may be relabelled.
+
+        Raises
+        ------
+        CanonicalizationError
+            Summands which a renaming cannot merge directly cannot be
+            canonicalized.
+
+        Notes
+        -----
+        A summand which equals another one under a renaming of its contracted
+        indices is merged directly: the group keeps the labels of its first
+        summand, with the summed coefficient. Other candidates, and summands
+        which may vanish by antisymmetry, fall back to canonicalization as
+        with canonize(), which may relabel any summand it processes. Unlike
+        canonize(), the labels of the result therefore depend on the written
+        input, so use canonize() for labels which must agree across
+        independently constructed expressions. An expression with unresolved
+        positional ports is returned unchanged, as their identities depend on
+        the order of its factors.
+
+        Examples
+        --------
+        >>> from symbolica.community.tensor import Representation, TensorName
+        >>> space = Representation.euc(2)
+        >>> M = TensorName("M")(space, space)
+        >>> v = TensorName("v")(space)
+        >>> total = M("i", "j") * v("j") + M("i", "k") * v("k")
+        >>> collected = total.collect_dummies()
+        >>> collected.rank
+        1
+        >>> collected.canonize() == total.canonize()
+        True
+        """
     def dirac_adjoint(self, *, preserve_indices: builtins.bool = False) -> TensorExpression:
         r"""
         Construct the Dirac adjoint of a spinor tensor expression.
@@ -7308,7 +7351,10 @@ class TensorExpression(Expression):
 
         Notes
         -----
-        Other axes remain external. Axis numbers refer to ``axes``.
+        Other axes remain external. Axis numbers refer to ``axes``. Dummy labels
+        contracted inside either operand are private to it and are renamed apart
+        when they would meet a label of the other operand; external axes keep
+        their labels.
 
         Examples
         --------
@@ -7340,7 +7386,10 @@ class TensorExpression(Expression):
 
         Notes
         -----
-        Other axes remain external. Axis numbers refer to ``axes``.
+        Other axes remain external. Axis numbers refer to ``axes``. Dummy labels
+        contracted inside either operand are private to it and are renamed apart
+        when they would meet a label of the other operand; external axes keep
+        their labels.
 
         Examples
         --------
@@ -7371,6 +7420,12 @@ class TensorExpression(Expression):
             Symbolic operands return TensorExpression. A concrete rhs produces
             a TensorNetwork that retains its data.
 
+        Notes
+        -----
+        Dummy labels contracted inside either operand are private to it and are
+        renamed apart when they would meet a label of the other operand; channel
+        and spectator axes keep their labels.
+
         Examples
         --------
         >>> from symbolica.community.tensor import Representation, TensorName, TensorExpression
@@ -7399,6 +7454,12 @@ class TensorExpression(Expression):
         TensorExpression or TensorNetwork
             Symbolic operands return TensorExpression. A concrete rhs produces
             a TensorNetwork that retains its data.
+
+        Notes
+        -----
+        Dummy labels contracted inside either operand are private to it and are
+        renamed apart when they would meet a label of the other operand; channel
+        and spectator axes keep their labels.
 
         Examples
         --------

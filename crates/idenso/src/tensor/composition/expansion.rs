@@ -1,8 +1,8 @@
 //! Preserve tensor binding scopes while scalar expansion distributes terms.
 use super::{ExplicitIndexOccurrences, PortRewriteState};
-use crate::tensor::SymbolicTensor;
 use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
 use crate::tensor::network::RenamedLeafPorts;
+use crate::tensor::{PrivateIndexOwners, SymbolicTensor};
 use ahash::{AHashMap, AHashSet};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
@@ -12,9 +12,11 @@ use spenso::structure::slot::{IsAbstractSlot, Slot, SlotMatcher};
 use std::borrow::Cow;
 #[cfg(test)]
 use std::cell::Cell;
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder};
+use std::sync::Arc;
+use symbolica::atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol};
 use symbolica::coefficient::CoefficientView;
 
 #[cfg(test)]
@@ -24,6 +26,58 @@ thread_local! {
 
 /// One dummy renaming, keyed by the base orientation of the renamed slots.
 pub(in crate::tensor) type ScopeRenaming = HashMap<Slot<LibraryRep, AbstractIndex>, AbstractIndex>;
+
+/// Where region-aware wrapping moves the written and retained uses of a
+/// selected identity which no enclosing region protects.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum WrapTarget<'a> {
+    /// Into a named scope, as [`AbstractIndex::scoped`]; a bare scalar slot
+    /// moves too, as an explicit wrapping request asks.
+    Scope(Symbol),
+    /// Into the producer scope of a private owner, as [`Self::Scope`], when
+    /// private bindings are scoped apart. A bare scalar slot binds nothing,
+    /// so it keeps its spelling and reservation.
+    Owner(Symbol),
+    /// Onto the fresh dummy which the renaming gives the base key. A bare
+    /// scalar slot binds nothing, so it keeps its spelling and reservation.
+    Dummy(&'a ScopeRenaming),
+}
+
+impl WrapTarget<'_> {
+    /// The index which `slot` takes when it moves.
+    pub(crate) fn index(self, slot: Slot<LibraryRep, AbstractIndex>) -> AbstractIndex {
+        match self {
+            Self::Scope(scope) | Self::Owner(scope) => slot.aind().scoped(scope),
+            Self::Dummy(renaming) => renaming
+                .get(&slot.rep().base().slot(slot.aind()))
+                .copied()
+                .unwrap_or(slot.aind()),
+        }
+    }
+
+    /// Whether bare slots, scalar literals such as `mink(4, i)`, move too.
+    pub(crate) fn moves_bare_slots(self) -> bool {
+        matches!(self, Self::Scope(_))
+    }
+
+    /// Whether moving a slot discharges its private `owner`: scoping into the
+    /// owner's own scope does, while a dummy keeps the owner of its source.
+    pub(crate) fn discharges(self, owner: Symbol) -> bool {
+        matches!(self, Self::Scope(scope) | Self::Owner(scope) if scope == owner)
+    }
+}
+
+/// How an explicit slot is written in a payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::tensor) enum WrittenSlot {
+    /// A structural port: an index argument of a tensor constructor, including
+    /// one inside a composite operand, or a chain endpoint.
+    Port,
+    /// A slot written as a scalar factor, such as `mink(4, i)`, or as the
+    /// operand of a broadcast or projector: opaque scalar metadata which
+    /// reserves its name but binds nothing.
+    Bare,
+}
 
 type ScopeBoundary<'a> =
     dyn FnMut(AtomView<'_>, &mut SlotMatcher) -> Option<ExplicitIndexOccurrences> + 'a;
@@ -82,6 +136,36 @@ impl<'a, F: FnMut() -> AbstractIndex> FreshDummies<'a, F> {
             pool.push(fresh);
         }
         fresh
+    }
+
+    /// `owners` with an explicit slot entry for every temporary dummy whose
+    /// origin has one, so a binding which separation moved apart, as the pair
+    /// of the second summand in a cross term of `bracket(A_i B_i + C_i D_i)^2`,
+    /// keeps the producer of the binding it replaced. A default owner already
+    /// covers every other dummy.
+    pub(in crate::tensor) fn transported_owners(
+        &self,
+        owners: Option<&Arc<PrivateIndexOwners>>,
+    ) -> Option<Arc<PrivateIndexOwners>> {
+        let owners = owners?;
+        let added = self
+            .origins
+            .iter()
+            .filter_map(|(&temporary, &origin)| {
+                let owner = owners.slots.get(&origin.rep().base().slot(origin.aind()))?;
+                let key = temporary.rep().base().slot(temporary.aind());
+                (!owners.slots.contains_key(&key)).then_some((key, *owner))
+            })
+            .collect::<Vec<_>>();
+        if added.is_empty() {
+            return Some(Arc::clone(owners));
+        }
+        let mut slots = owners.slots.clone();
+        slots.extend(added);
+        Some(Arc::new(PrivateIndexOwners {
+            default_owner: owners.default_owner,
+            slots,
+        }))
     }
 
     /// Reassign temporary expansion dummies in each expanded summand back to
@@ -321,6 +405,131 @@ impl<'a, F: FnMut() -> AbstractIndex> FreshDummies<'a, F> {
     /// The facts carried by the renamed leaves so far.
     pub(in crate::tensor) fn into_leaf_ports(self) -> RenamedLeafPorts<'a> {
         self.leaves
+    }
+}
+
+impl SymbolicTensor<PartialStructure> {
+    /// Write each closed scalar bracket with a positive integer power as
+    /// independent copies, so that explicit expansion meets them: a bare
+    /// `bracket(s)` is `s`, and `bracket(s)^n` with `n >= 2` is `n` copies of
+    /// `s` whose private bindings, flat and scoped, take fresh dummies.
+    ///
+    /// A closed scalar sum is distributed before it is copied:
+    /// `bracket(s)^n` of a sum `s` is `s^n`, whose multinomial expansion keeps
+    /// each closed term bracketed in its own power, so `(A + C)^12` yields 13
+    /// terms `C(12, k) bracket(A)^k bracket(C)^(12 - k)` and a further call
+    /// copies each term's power, instead of distributing `2^12` products of
+    /// differently renamed sums.
+    ///
+    /// Only the scalar algebra of sums, products and powers is lowered, and
+    /// only powers which the backend expands, of a positive integer exponent
+    /// whose magnitude fits in `u32`. Negative, symbolic and larger powers,
+    /// inverses included, stay atomic together with their base and exponent,
+    /// as do open brackets, brackets of tensor-free payloads and every
+    /// function argument, opaque scalar metadata included. The copies are
+    /// renamed admitted regions of this payload, so their facts are
+    /// transported, never re-inferred. One call lowers the outermost
+    /// brackets; a copy can still hold a nested power, which a further call
+    /// lowers. `None` when nothing was lowered.
+    ///
+    /// # Errors
+    /// Returns an admission error if the retained regional facts are invalid.
+    pub(in crate::tensor) fn with_closed_powers_lowered(
+        &self,
+    ) -> Result<Option<Self>, TensorInferenceError> {
+        if !self.expression.contains_symbol(SPENSO_TAG.bracket) {
+            return Ok(None);
+        }
+        let (proofs, _) = self.producer_context();
+        let fresh = OnceCell::new();
+        let mut generated = Vec::new();
+        let mut lower = |base: AtomView<'_>, copies: u32| {
+            let Some(region) = Self::closed_bracket_region(&proofs, base)? else {
+                return Ok(None);
+            };
+            if copies == 1 {
+                return Ok(Some(region.expression));
+            }
+            if matches!(region.expression.as_view(), AtomView::Add(_)) {
+                return Ok(Some(region.expression.pow(Atom::num(copies))));
+            }
+            let fresh = fresh.get_or_init(|| Self::reserved_dummies([self]));
+            (0..copies)
+                .map(
+                    |_| match region.freshened_private_bindings(|_| true, fresh)? {
+                        Cow::Owned(copy) => {
+                            generated.push(copy.proofs);
+                            Ok(copy.expression)
+                        }
+                        Cow::Borrowed(_) => Ok(region.expression.clone()),
+                    },
+                )
+                .product::<Result<Atom, TensorInferenceError>>()
+                .map(Some)
+        };
+        let mut failure = None;
+        let expression = self.expression.replace_map(|value, _, output| {
+            if failure.is_some() {
+                return;
+            }
+            let lowered = match value {
+                AtomView::Fun(_) => lower(value, 1),
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    match ExplicitIndexOccurrences::expanded_power(exponent) {
+                        Some((false, copies)) if copies >= 2 => {
+                            if !matches!(base, AtomView::Fun(_)) {
+                                // The algebra of a lowerable power is visited.
+                                return;
+                            }
+                            lower(base, copies)
+                        }
+                        _ => Ok(None),
+                    }
+                }
+                _ => return,
+            };
+            **output = match lowered {
+                Ok(Some(lowered)) => lowered,
+                Ok(None) => value.to_owned(),
+                Err(error) => {
+                    failure = Some(error);
+                    value.to_owned()
+                }
+            };
+        });
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        if expression == self.expression {
+            return Ok(None);
+        }
+        self.borrowed_with_proofs(&proofs)
+            .with_generated_expression("lowered_closed_powers", expression, &generated)
+            .map(Some)
+    }
+
+    /// The most `bracket` scopes nested inside one another in `value`, which
+    /// bounds the rounds of [`Self::with_closed_powers_lowered`]: each round
+    /// lowers the outermost brackets, and the power of a closed sum takes a
+    /// second round to copy the powers of its bracketed terms.
+    pub(in crate::tensor) fn bracket_depth(value: AtomView<'_>) -> usize {
+        let deepest = |children: &mut dyn Iterator<Item = AtomView<'_>>| {
+            children.map(Self::bracket_depth).max().unwrap_or(0)
+        };
+        match value {
+            AtomView::Fun(function) => {
+                usize::from(function.get_symbol() == SPENSO_TAG.bracket)
+                    + deepest(&mut function.iter())
+            }
+            AtomView::Add(sum) => deepest(&mut sum.iter()),
+            AtomView::Mul(product) => deepest(&mut product.iter()),
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                deepest(&mut [base, exponent].into_iter())
+            }
+            _ => 0,
+        }
     }
 }
 
@@ -750,10 +959,21 @@ impl ExplicitIndexOccurrences {
 
     /// Visit written slots, including those bound in a nested scope. Scalar
     /// metadata is opaque, but the operands of `spenso::dot` are written tensors.
+    /// A bare slot written as a scalar factor, such as `mink(4, i)`, is visited
+    /// as well: it reserves its name although it is no tensor port.
     pub(in crate::tensor) fn visit_written_slots(
         value: AtomView<'_>,
         slots: &mut SlotMatcher,
         visit: &mut impl FnMut(Slot<LibraryRep, AbstractIndex>),
+    ) {
+        Self::visit_written_slot_uses(value, slots, &mut |slot, _| visit(slot));
+    }
+
+    /// [`Self::visit_written_slots`], telling tensor ports from bare slots.
+    pub(in crate::tensor) fn visit_written_slot_uses(
+        value: AtomView<'_>,
+        slots: &mut SlotMatcher,
+        visit: &mut impl FnMut(Slot<LibraryRep, AbstractIndex>, WrittenSlot),
     ) {
         #[cfg(test)]
         WRITTEN_SLOT_VISITS.with(|count| count.set(count.get() + 1));
@@ -764,7 +984,7 @@ impl ExplicitIndexOccurrences {
             return;
         }
         if let Ok(slot) = slots.parse::<LibraryRep, AbstractIndex>(value) {
-            visit(slot.rep().base().slot(slot.aind()));
+            visit(slot.rep().base().slot(slot.aind()), WrittenSlot::Bare);
             return;
         }
         if slots.parse_representation::<LibraryRep>(value).is_ok() {
@@ -774,26 +994,39 @@ impl ExplicitIndexOccurrences {
         match value {
             AtomView::Fun(function) => {
                 let symbol = function.get_symbol();
-                for argument in function.iter() {
-                    if InterfaceInference::explicit_index_argument(symbol, argument, slots) {
-                        Self::visit_written_slots(argument, slots, visit);
+                for (position, argument) in function.iter().enumerate() {
+                    if !InterfaceInference::explicit_index_argument(symbol, argument, slots) {
+                        continue;
+                    }
+                    // A slot argument is written directly; nested arguments are
+                    // tensor operands with ports of their own.
+                    if let Ok(slot) = slots.parse::<LibraryRep, AbstractIndex>(argument) {
+                        let written =
+                            if InterfaceInference::structural_port_position(symbol, position) {
+                                WrittenSlot::Port
+                            } else {
+                                WrittenSlot::Bare
+                            };
+                        visit(slot.rep().base().slot(slot.aind()), written);
+                    } else {
+                        Self::visit_written_slot_uses(argument, slots, visit);
                     }
                 }
             }
             AtomView::Add(sum) => {
                 for term in sum.iter() {
-                    Self::visit_written_slots(term, slots, visit);
+                    Self::visit_written_slot_uses(term, slots, visit);
                 }
             }
             AtomView::Mul(product) => {
                 for factor in product.iter() {
-                    Self::visit_written_slots(factor, slots, visit);
+                    Self::visit_written_slot_uses(factor, slots, visit);
                 }
             }
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();
-                Self::visit_written_slots(base, slots, visit);
-                Self::visit_written_slots(exponent, slots, visit);
+                Self::visit_written_slot_uses(base, slots, visit);
+                Self::visit_written_slot_uses(exponent, slots, visit);
             }
             _ => {}
         }

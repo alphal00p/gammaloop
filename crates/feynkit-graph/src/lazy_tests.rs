@@ -559,7 +559,8 @@ fn map_data_invalidates_warm_derived_numerator_on_hidden_history_replacement() {
         None,
     )
     .unwrap();
-    let hidden_one = Arc::new(carrier.with_checked_expression(Atom::one()).unwrap());
+    // An algebra result keeps the contracted pair which its unit payload erased.
+    let hidden_one = Arc::new(carrier.with_algebra_result(Atom::one()).unwrap());
     let cold = one_loop();
     let warm = cold.clone();
     assert_eq!(warm.numerator().unwrap().expression(), &Atom::one());

@@ -424,10 +424,8 @@ fn unchanged_identity_retains_stronger_terminal_facts_and_index_history() {
         )
         .unwrap();
     assert_eq!(zero.structure, source.structure);
-    assert!(Arc::ptr_eq(
-        source.proofs.occurrences.get().unwrap(),
-        zero.proofs.occurrences.get().unwrap(),
-    ));
+    // The zero keeps the history of its nominal port, which is the source's.
+    assert!(zero.same_collision_history(&source).unwrap());
     assert!(zero.reduction_observations().is_terminal_polynomial());
     assert!(!zero.reduction_observations().is_closed_scalar());
     DOT_NOTATION_PASSES.with(|count| count.set(0));

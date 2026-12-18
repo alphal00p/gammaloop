@@ -1783,8 +1783,8 @@ mod deferred_tests {
                     .is_zero()
             );
 
-            // A scalar-1 prefactor carrying hidden contracted-index history must
-            // take the owned multiplication path instead of being skipped.
+            // A checked rewrite of a contraction to one observes that the pair is
+            // gone, so the unit carries no hidden history and is skipped.
             let port =
                 Minkowski {}
                     .new_rep(4)
@@ -1799,7 +1799,7 @@ mod deferred_tests {
                 .clone()
                 .with_numerator_prefactor(hidden_unit.clone());
             let weighted_hidden = Amplitude::weighted_numerator(&with_hidden).unwrap();
-            assert!(matches!(weighted_hidden, Cow::Owned(_)));
+            assert!(matches!(weighted_hidden, Cow::Borrowed(_)));
             let explicit_hidden = numerator
                 .multiply(
                     &hidden_unit
@@ -1810,6 +1810,28 @@ mod deferred_tests {
             assert!(
                 weighted_hidden
                     .same_collision_history(&explicit_hidden)
+                    .unwrap()
+            );
+
+            // Known algebra keeps the contracted pair as hidden history, so a
+            // scalar-1 prefactor carrying it takes the owned multiplication
+            // path instead of being skipped.
+            let algebra_unit = carrier.with_algebra_result(Atom::one()).unwrap();
+            let with_algebra = (*diagram)
+                .clone()
+                .with_numerator_prefactor(algebra_unit.clone());
+            let weighted_algebra = Amplitude::weighted_numerator(&with_algebra).unwrap();
+            assert!(matches!(weighted_algebra, Cow::Owned(_)));
+            let explicit_algebra = numerator
+                .multiply(
+                    &algebra_unit
+                        .claim_private_indices(symbols::numerator_prefactor_scope())
+                        .unwrap(),
+                )
+                .unwrap();
+            assert!(
+                weighted_algebra
+                    .same_collision_history(&explicit_algebra)
                     .unwrap()
             );
         }

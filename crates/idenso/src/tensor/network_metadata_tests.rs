@@ -7,7 +7,7 @@ use crate::tensor::inference::tests::{
 };
 use crate::test_support;
 use spenso::network::parsing::{LeafInterfaceCache, ShorthandParsing};
-use spenso::structure::representation::RepName;
+use spenso::structure::representation::{Minkowski, RepName};
 use spenso::structure::slot::DualSlotTo;
 use spenso::{g, mink, tensor_symbol, vector_symbol};
 use symbolica::symbol;
@@ -481,6 +481,37 @@ fn executed_scalar_power_keeps_its_contraction_scope_without_inference() {
     assert_eq!(RAW_PARSER_ADMISSIONS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+}
+
+#[test]
+fn executed_inverse_of_an_inverse_records_its_restored_contraction() {
+    test_support::test_initialize();
+    let source = SymbolicTensor::infer(contracted_pair(99786)).unwrap();
+    let settings = ParseSettings {
+        precontract_scalars: false,
+        shorthand_parsing: ShorthandParsing::Opaque,
+        ..ParseSettings::default()
+    };
+    let mut network = source
+        .parse_to_symbolic_net::<AbstractIndex>(&settings)
+        .unwrap()
+        .pow(-1);
+    let inverse = execute(&mut network);
+    assert!(inverse.proofs.occurrences.get().unwrap().is_empty());
+    let mut network = network.pow(-1);
+    let restored = execute(&mut network);
+    // The second inverse reopens the closed pair, which is live again.
+    assert_eq!(restored.expression, bracket!(&source.expression));
+    let pair = Minkowski {}
+        .new_rep(4)
+        .to_lib()
+        .slot::<AbstractIndex, _>(AbstractIndex::Normal(99786));
+    assert_eq!(
+        restored.proofs.occurrences.get().unwrap().count(pair),
+        2,
+        "{}",
+        restored.expression
+    );
 }
 
 #[test]

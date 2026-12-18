@@ -185,8 +185,9 @@ const CACHED_FRAGMENT_SCOPES: usize = 64;
 ///
 /// Vertex and edge numerators, the numerator prefactor and the projector are
 /// written independently, so equal names of the contractions they close are
-/// unrelated. Every product of these pieces first scopes the indices each
-/// piece closes to its owner; its external interface is unchanged:
+/// unrelated. A direct product already renames a later piece's pair apart;
+/// claiming an owner additionally records which piece closes each
+/// contraction, leaving its external interface unchanged:
 ///
 /// ```
 /// use feynkit_graph::symbols;
@@ -204,7 +205,7 @@ const CACHED_FRAGMENT_SCOPES: usize = 64;
 ///     function!(kinematics_symbols::momentum(), 1, &slot)
 ///         * function!(kinematics_symbols::momentum(), 2, &slot),
 /// )?;
-/// assert!(closed.multiply(&closed).is_err());
+/// assert!(closed.multiply(&closed)?.is_scalar());
 /// let vertex = closed.claim_private_indices(symbols::vertex_numerator_scope(NodeIndex(3)))?;
 /// let edge = closed.claim_private_indices(symbols::edge_numerator_scope(EdgeIndex(3)))?;
 /// assert!(vertex.multiply(&edge)?.is_scalar());

@@ -7052,7 +7052,10 @@ mod tests {
             Ok(AppliedFeynmanRule::new(trace / denominator.pow(2))?.expr)
         };
         let sources = [source(2)?, source(3)?];
-        assert!(sources[0].clone().multiply(sources[1].clone()).is_err());
+        // A direct product renames the second tadpole's pairs apart.
+        let direct = sources[0].clone().multiply(sources[1].clone())?;
+        assert!(direct.is_scalar());
+        SymbolicTensor::infer(direct.expression().clone())?;
         let integrate = |edge: usize, source: &SymbolicTensor<IndexedStructure>| {
             let subgraph = graph.get_edge_subgraph(EdgeIndex(edge));
             let current = TestNode {
