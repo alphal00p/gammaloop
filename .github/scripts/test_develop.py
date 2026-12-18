@@ -88,7 +88,8 @@ class BootstrapTests(unittest.TestCase):
             "env={k:v for k,v in os.environ.items() if k.startswith('GAMMALOOP_') "
             "and k != 'GAMMALOOP_NIX_TEST_ARGS' or k in "
             "('NO_SYMBOLICA_OEM_LICENSE','RUST_MIN_STACK','RAYON_NUM_THREADS',"
-            "'NEXTEST_TEST_THREADS','SYMBOLICA_DATA_DIRECTORY','RUSTFLAGS')})\n"
+            "'NEXTEST_TEST_THREADS','SYMBOLICA_DATA_DIRECTORY','RUSTFLAGS',"
+            "'_GAMMALOOP_CALLER_RUSTFLAGS')})\n"
             "with open(os.environ['TEST_LOG'], 'a') as log:\n"
             "    log.write(json.dumps(record) + '\\n')\n"
             + body
