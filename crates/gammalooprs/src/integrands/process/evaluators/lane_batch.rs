@@ -20,12 +20,21 @@
 //! channel and rotation, and a large program is evicted from the caches by the
 //! others before its next call. That first call therefore evaluates every
 //! recorded argument of the program in back-to-back calls of the four-point
-//! entry point, while its instructions stay in the caches. Setting
-//! `GAMMALOOP_LANE_BATCH_FLUSH` to `0`, `off` or `false` limits it to one call
-//! of the entry point, the point and up to three recorded arguments, for
-//! comparisons. Recorded arguments get the same results either way; a call
-//! which was not recorded may be evaluated alone after a flush where it would
-//! otherwise have joined recorded partners.
+//! entry point, while its instructions stay in the caches. A last recorded
+//! argument without partners stays recorded, and its own call evaluates it
+//! alone. Setting `GAMMALOOP_LANE_BATCH_FLUSH` to `0`, `off` or `false` limits
+//! that first call to one call of the entry point, the point and up to three
+//! recorded arguments, for comparisons.
+//!
+//! When the evaluation proper calls a program with its recorded arguments in
+//! the recorded order, both flushes evaluate the same points in the same calls
+//! of the entry point, at the same lanes, and the same points alone, so their
+//! results agree bit for bit. Other sequences of calls, out of the recorded
+//! order, repeated more often than recorded or not recorded at all, may be
+//! grouped differently: the flush groups the recorded arguments up front, in
+//! their recorded order, instead of waiting for such calls to join them. Such a
+//! call may then be evaluated alone where it would otherwise have joined
+//! recorded partners, or another point may be the one left alone.
 //!
 //! Only the leaf programs of evaluator stacks, whose values the integrand
 //! combines into its result, take part in the recording pass. Every other
@@ -43,6 +52,7 @@ use std::collections::VecDeque;
 use std::env;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use spenso::algebra::complex::Complex;
 use spenso::algebra::complex::symbolica_traits::CompiledComplexEvaluatorSpenso;
@@ -60,11 +70,11 @@ pub(crate) const BATCH_SUFFIX: &str = "_batch4";
 /// instructions ran no faster, and N3LO evaluators of up to 80 000 slowed down a
 /// draw. Tests batch every program.
 pub(crate) const MIN_INSTRUCTIONS: usize = if cfg!(test) { 0 } else { 300_000 };
-/// Recorded arguments kept per program, which bounds the memory of a scope.
-/// Calls beyond it are evaluated alone. A four-loop integrand evaluates a leaf
-/// program once per LMB channel and stability rotation, which exceeded 256
-/// calls per draw: 4096 cover 1024 channels at four rotations, for a few MiB of
-/// arguments.
+/// Recorded arguments and results kept per program, which bounds the memory
+/// of a queue. Calls beyond it are evaluated alone. A four-loop integrand
+/// evaluates a leaf program once per LMB channel and stability rotation, which
+/// exceeded 256 calls per draw: 4096 cover 1024 channels at four rotations, for
+/// a few MiB of arguments.
 const MAX_PENDING: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,10 +84,18 @@ enum Mode {
     Replay,
 }
 
+/// Identifiers of scopes, shared by all threads, so that a queue which moves
+/// to another thread never takes a scope there for its last one. Starts at 1,
+/// as 0 marks the absence of a scope; a `u64` does not wrap within the
+/// lifetime of a process.
+static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
+
 thread_local! {
     static MODE: Cell<Mode> = const { Cell::new(Mode::Off) };
-    /// Identifies the current scope; stale queues are cleared when they meet a new one.
-    static EPOCH: Cell<u64> = const { Cell::new(0) };
+    /// Identifies the active scope of this thread, unique within the process,
+    /// or 0 without one. Queues forget the calls of other scopes when they
+    /// meet it.
+    static ACTIVE_EPOCH: Cell<u64> = const { Cell::new(0) };
     static STATISTICS: Cell<Statistics> = const { Cell::new(Statistics::new()) };
 }
 
@@ -138,8 +156,8 @@ pub(crate) fn is_recording() -> bool {
     mode() == Mode::Record
 }
 
-fn epoch() -> u64 {
-    EPOCH.with(Cell::get)
+fn active_epoch() -> u64 {
+    ACTIVE_EPOCH.with(Cell::get)
 }
 
 /// Whether this process may evaluate four points per call: the target
@@ -172,7 +190,9 @@ enum Flush {
     /// three recorded arguments.
     OneBatch,
     /// Every recorded argument, in back-to-back calls of the four-point entry
-    /// point, while the instructions of the program stay in the caches.
+    /// point, while the instructions of the program stay in the caches. A last
+    /// argument without partners waits for its own call, as with
+    /// [`Flush::OneBatch`].
     #[default]
     AllPending,
 }
@@ -219,7 +239,8 @@ impl LaneBatchScope {
         if mode() != Mode::Off {
             return None;
         }
-        EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
+        let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        ACTIVE_EPOCH.with(|active| active.set(epoch));
         MODE.with(|mode| mode.set(Mode::Replay));
         Some(Self(()))
     }
@@ -254,7 +275,7 @@ impl Drop for LaneBatchScope {
         #[cfg(test)]
         BATCHES_IN_TESTS.with(|batches| batches.set(batches.get() + statistics.batches));
         MODE.with(|mode| mode.set(Mode::Off));
-        EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
+        ACTIVE_EPOCH.with(|active| active.set(0));
     }
 }
 
@@ -323,10 +344,12 @@ struct Queue {
     /// evaluation proper mostly follows.
     pending: VecDeque<Entry>,
     /// Computed results in the order of the recording pass, so that a call of
-    /// the evaluation proper mostly finds its result at the front. Holds at
-    /// most [`MAX_PENDING`] entries, as they all come from `pending`.
+    /// the evaluation proper mostly finds its result at the front. They all
+    /// come from `pending`.
     ready: VecDeque<Entry>,
-    /// Entries of earlier calls, whose buffers are reused.
+    /// Entries of earlier calls, whose buffers are reused. A new entry is only
+    /// made when none is spare, so the three lists together hold at most
+    /// [`MAX_PENDING`] entries.
     spare: Vec<Entry>,
 }
 
@@ -340,7 +363,7 @@ impl Queue {
 
     /// Forget the calls of earlier scopes.
     fn sync(&mut self) {
-        let epoch = epoch();
+        let epoch = active_epoch();
         if self.epoch != epoch {
             self.epoch = epoch;
             self.spare.extend(self.pending.drain(..));
@@ -349,10 +372,10 @@ impl Queue {
     }
 
     /// Remember the arguments of a call of the recording pass, unless
-    /// [`MAX_PENDING`] arguments wait already.
+    /// [`MAX_PENDING`] arguments and results wait already.
     fn record(&mut self, params: &[Complex<f64>]) {
         self.sync();
-        if self.pending.len() < MAX_PENDING {
+        if self.pending.len() + self.ready.len() < MAX_PENDING {
             let mut entry = self.spare.pop().unwrap_or_default();
             entry.key = key(params);
             entry.params.clear();
@@ -393,7 +416,9 @@ impl Queue {
         }
         self.evaluate_batch(Some(Call { params, out }), output_len, &mut evaluate);
         if self.flush == Flush::AllPending {
-            while !self.pending.is_empty() {
+            // A last argument without partners waits for its own call, which
+            // evaluates it alone, as one batch at a time would.
+            while self.pending.len() > 1 {
                 self.evaluate_batch(None, output_len, &mut evaluate);
             }
         }
@@ -551,6 +576,7 @@ fn key(params: &[Complex<f64>]) -> u64 {
 #[cfg(test)]
 mod tests {
     use std::panic::{self, AssertUnwindSafe};
+    use std::thread;
 
     use super::*;
 
@@ -619,6 +645,89 @@ mod tests {
             .ready
             .front()
             .is_some_and(|entry| same_bits(&entry.params, params))
+    }
+
+    /// Whether a result for `params` waits among the computed ones.
+    fn is_ready(queue: &Queue, params: &[Complex<f64>]) -> bool {
+        queue
+            .ready
+            .iter()
+            .any(|entry| same_bits(&entry.params, params))
+    }
+
+    /// Entries which the queue holds, whose number [`MAX_PENDING`] bounds.
+    fn entries(queue: &Queue) -> usize {
+        queue.pending.len() + queue.ready.len() + queue.spare.len()
+    }
+
+    /// The statistics of the active scope.
+    fn statistics() -> Statistics {
+        STATISTICS.with(Cell::get)
+    }
+
+    /// `x² - 1` for each component, as a four-point entry point computes it:
+    /// with fused multiply-adds, rounded once.
+    fn fused(params: &[Complex<f64>]) -> Vec<Complex<f64>> {
+        params
+            .iter()
+            .map(|value| {
+                Complex::new(
+                    value.re.mul_add(value.re, -1.0),
+                    value.im.mul_add(value.im, -1.0),
+                )
+            })
+            .collect()
+    }
+
+    /// `x² - 1` for each component, as a program of one point computes it:
+    /// rounded after the product and after the difference.
+    fn unfused(params: &[Complex<f64>]) -> Vec<Complex<f64>> {
+        params
+            .iter()
+            .map(|value| Complex::new(value.re * value.re - 1.0, value.im * value.im - 1.0))
+            .collect()
+    }
+
+    /// A point close to one, at which the fused and unfused values differ for
+    /// small positive `index`.
+    fn distinguishable_point(index: usize) -> Vec<Complex<f64>> {
+        point(&[1.0 + index as f64 * 2f64.powi(-30)])
+    }
+
+    /// Record `count` points whose fused and unfused values differ in a new
+    /// scope, then call them in the recorded order with the flush `flush`.
+    /// Returns the bits of each value, from the four-point entry point or
+    /// evaluated alone, the points per call of the entry point and the
+    /// statistics of the scope.
+    fn replay_in_recorded_order(
+        flush: Flush,
+        count: usize,
+    ) -> (Vec<Vec<[u64; 2]>>, Vec<usize>, Statistics) {
+        let points = (1..=count).map(distinguishable_point).collect::<Vec<_>>();
+        for point in &points {
+            assert_ne!(bits(&fused(point)), bits(&unfused(point)), "{point:?}");
+        }
+        let scope = LaneBatchScope::begin().expect("no scope is active");
+        let mut queue = Queue::new(flush);
+        scope.record(|| points.iter().for_each(|point| queue.record(point)));
+        let mut lanes = Vec::new();
+        let values = points
+            .iter()
+            .map(|point| {
+                let mut out = vec![Complex::new(f64::NAN, f64::NAN)];
+                let served = queue.replay(point, &mut out, 1, |points, results| {
+                    lanes.push(points.len());
+                    for (point, out) in points.iter().zip(results.iter_mut()) {
+                        out.copy_from_slice(&fused(point));
+                    }
+                });
+                bits(&if served { out } else { unfused(point) })
+            })
+            .collect();
+        assert!(queue.pending.is_empty() && queue.ready.is_empty());
+        let statistics = statistics();
+        drop(scope);
+        (values, lanes, statistics)
     }
 
     /// Record `recorded` in a new scope, then serve the calls of `calls`
@@ -702,16 +811,21 @@ mod tests {
         let mut fake = Fake::default();
         let late = point(&[(MAX_PENDING + 5) as f64]);
         assert_eq!(replay(&mut queue, &mut fake, &late), Some(expected(&late)));
-        assert_eq!(fake.points, MAX_PENDING + 1);
-        assert_eq!(fake.calls, (MAX_PENDING + 1).div_ceil(LANES));
-        assert!(queue.pending.is_empty());
-        assert_eq!(queue.ready.len(), MAX_PENDING);
+        // The call takes three partners along, and the flush every other
+        // recorded argument but the last one, which has no partner left.
+        assert_eq!((MAX_PENDING + 1) % LANES, 1);
+        assert_eq!(fake.points, MAX_PENDING);
+        assert_eq!(fake.calls, MAX_PENDING / LANES);
+        assert_eq!(queue.pending.len(), 1);
+        assert_eq!(queue.ready.len(), MAX_PENDING - 1);
+        assert_eq!(entries(&queue), MAX_PENDING);
     }
 
     #[test]
     fn a_flush_evaluates_every_recorded_argument_at_the_first_call() {
-        // The last call of the entry point evaluates one to four points; a
-        // single recorded argument leaves no partner at all.
+        // The last call of the entry point evaluates two to four points; a last
+        // argument without partner, and a single recorded argument, wait for
+        // their own calls, which evaluate them alone.
         for recorded in 1..=LANES + 5 {
             let scope = LaneBatchScope::begin().expect("no scope is active");
             let points = (0..recorded)
@@ -727,19 +841,25 @@ mod tests {
                 continue;
             }
             assert_eq!(first, Some(expected(&points[0])));
-            assert!(queue.pending.is_empty());
+            let alone = recorded % LANES == 1;
+            assert_eq!(queue.pending.len(), usize::from(alone));
             let mut lanes = vec![LANES; recorded / LANES];
-            if recorded % LANES != 0 {
+            if recorded % LANES > 1 {
                 lanes.push(recorded % LANES);
             }
             assert_eq!(fake.lanes, lanes, "{recorded} recorded arguments");
-            // Every later call finds its result at the front.
-            for point in &points[1..] {
+            // Every later call finds its result at the front, but that of a
+            // last argument without partner.
+            let served = recorded - usize::from(alone);
+            for point in &points[1..served] {
                 assert!(ready_front_is(&queue, point));
                 assert_eq!(replay(&mut queue, &mut fake, point), Some(expected(point)));
             }
+            if alone {
+                assert_eq!(replay(&mut queue, &mut fake, &points[served]), None);
+            }
             assert_eq!(fake.calls, lanes.len());
-            assert!(queue.ready.is_empty());
+            assert!(queue.pending.is_empty() && queue.ready.is_empty());
             drop(scope);
         }
     }
@@ -757,27 +877,31 @@ mod tests {
         let mut queue = Queue::new(Flush::AllPending);
         scope.record(|| points.iter().for_each(|point| queue.record(point)));
         let mut fake = Fake::default();
-        // A call out of the recorded order evaluates every recorded argument.
+        // A call out of the recorded order evaluates every recorded argument
+        // with a partner; the last one waits for its own call.
         assert_eq!(
             replay(&mut queue, &mut fake, &points[2]),
             Some(expected(&points[2]))
         );
-        assert_eq!(fake.lanes, [LANES, 1]);
+        assert_eq!(fake.lanes, [LANES]);
         assert!(ready_front_is(&queue, &points[0]));
+        assert_eq!(queue.pending.len(), 1);
+        // That call evaluates it alone, as one batch at a time would.
+        assert_eq!(replay(&mut queue, &mut fake, &points[4]), None);
         // The results do not depend on the order of the calls.
-        for index in [4, 0, 3, 1] {
+        for index in [0, 3, 1] {
             assert_eq!(
                 replay(&mut queue, &mut fake, &points[index]),
                 Some(expected(&points[index]))
             );
         }
-        assert!(queue.ready.is_empty());
+        assert!(queue.pending.is_empty() && queue.ready.is_empty());
         // An argument of another sign of zero, a repeated call and an argument
         // which was not recorded are evaluated alone.
         for alone in [point(&[0.0, 3.0]), points[1].clone(), point(&[6.0])] {
             assert_eq!(replay(&mut queue, &mut fake, &alone), None);
         }
-        assert_eq!(fake.calls, 2);
+        assert_eq!(fake.calls, 1);
         drop(scope);
         // A new scope forgets the results of the last one and reuses their
         // entries.
@@ -791,7 +915,7 @@ mod tests {
             replay(&mut queue, &mut fake, &points[1]),
             Some(expected(&points[1]))
         );
-        assert_eq!(fake.lanes, [LANES, 1, 2]);
+        assert_eq!(fake.lanes, [LANES, 2]);
     }
 
     #[test]
@@ -906,9 +1030,12 @@ mod tests {
     #[test]
     fn a_panic_ends_the_recording_pass_and_the_scope() {
         let mut queue = Queue::default();
-        let before = epoch();
+        assert_eq!(active_epoch(), 0);
+        let mut abandoned = 0;
         let result = panic::catch_unwind(AssertUnwindSafe(|| {
             let scope = LaneBatchScope::begin().expect("no scope is active");
+            abandoned = active_epoch();
+            assert_ne!(abandoned, 0);
             assert!(LaneBatchScope::begin().is_none(), "scopes do not nest");
             scope.record(|| {
                 assert!(is_recording());
@@ -919,9 +1046,10 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(mode(), Mode::Off);
         assert!(!is_recording());
-        assert_ne!(epoch(), before);
+        assert_eq!(active_epoch(), 0);
         // The arguments of the abandoned scope never serve a later one.
         let scope = LaneBatchScope::begin().expect("the scope ended while unwinding");
+        assert_ne!(active_epoch(), abandoned);
         let mut fake = Fake::default();
         assert_eq!(replay(&mut queue, &mut fake, &point(&[1.0])), None);
         assert_eq!(fake.calls, 0);
@@ -933,5 +1061,209 @@ mod tests {
         assert_eq!(mode(), Mode::Replay);
         drop(scope);
         assert_eq!(mode(), Mode::Off);
+    }
+
+    #[test]
+    fn both_flushes_evaluate_calls_in_the_recorded_order_alike() {
+        // Recorded points, the points per call of the entry point and the
+        // points evaluated alone. A last point without partner is evaluated
+        // alone, with the rounding of a program of one point.
+        let cases: [(usize, &[usize], u64); 5] = [
+            (1, &[], 1),
+            (4, &[LANES], 0),
+            (5, &[LANES], 1),
+            (6, &[LANES, 2], 0),
+            (9, &[LANES, LANES], 1),
+        ];
+        for (count, lanes, alone) in cases {
+            let (one_batch, one_batch_lanes, one_batch_statistics) =
+                replay_in_recorded_order(Flush::OneBatch, count);
+            let (all_pending, all_pending_lanes, all_pending_statistics) =
+                replay_in_recorded_order(Flush::AllPending, count);
+            assert_eq!(all_pending, one_batch, "{count} points");
+            assert_eq!(all_pending_lanes, one_batch_lanes, "{count} points");
+            assert_eq!(all_pending_lanes, lanes, "{count} points");
+            // The flush serves more calls from results which it computed
+            // earlier, but it evaluates the same points in the same calls and
+            // the same points alone.
+            let counts = |statistics: Statistics| {
+                (
+                    statistics.recorded,
+                    statistics.batches,
+                    statistics.batched_points,
+                    statistics.alone,
+                )
+            };
+            let batched_points = count as u64 - alone;
+            assert_eq!(
+                counts(all_pending_statistics),
+                counts(one_batch_statistics),
+                "{count} points"
+            );
+            assert_eq!(
+                counts(all_pending_statistics),
+                (count as u64, lanes.len() as u64, batched_points, alone),
+                "{count} points"
+            );
+            // The point evaluated alone, the last one, has the rounding of a
+            // program of one point.
+            let last = distinguishable_point(count);
+            let expected_last = if alone == 1 {
+                unfused(&last)
+            } else {
+                fused(&last)
+            };
+            assert_eq!(all_pending.last(), Some(&bits(&expected_last)));
+        }
+    }
+
+    #[test]
+    fn a_queue_on_another_thread_forgets_the_results_of_its_last_scope() {
+        let points = (0..MAX_PENDING)
+            .map(|index| point(&[index as f64]))
+            .collect::<Vec<_>>();
+        // The first scope of a thread flushes every recorded argument at the
+        // first call and leaves their results unread, poisoned so that they
+        // stand out if they were ever served.
+        let (mut queue, first_epoch) = thread::scope(|threads| {
+            threads
+                .spawn(|| {
+                    let scope = LaneBatchScope::begin().expect("a new thread has no scope");
+                    let epoch = active_epoch();
+                    let mut queue = Queue::new(Flush::AllPending);
+                    scope.record(|| points.iter().for_each(|point| queue.record(point)));
+                    let mut out = [Complex::default(); 2];
+                    assert!(queue.replay(&points[0], &mut out, 2, |_, results| {
+                        for out in results {
+                            out.fill(Complex::new(f64::INFINITY, f64::INFINITY));
+                        }
+                    }));
+                    assert!(queue.pending.is_empty());
+                    assert_eq!(queue.ready.len(), MAX_PENDING - 1);
+                    assert_eq!(entries(&queue), MAX_PENDING);
+                    drop(scope);
+                    assert_eq!(active_epoch(), 0);
+                    (queue, epoch)
+                })
+                .join()
+                .unwrap()
+        });
+        // The first scope of another thread is a new one all the same.
+        thread::scope(|threads| {
+            threads
+                .spawn(|| {
+                    let scope = LaneBatchScope::begin().expect("a new thread has no scope");
+                    assert_ne!(active_epoch(), first_epoch);
+                    let mut fake = Fake::default();
+                    // No stale result serves a call, also without recording.
+                    assert_eq!(replay(&mut queue, &mut fake, &points[1]), None);
+                    assert!(queue.pending.is_empty() && queue.ready.is_empty());
+                    assert_eq!(queue.spare.len(), MAX_PENDING);
+                    // Recording reuses the entries and keeps their bound.
+                    scope.record(|| points.iter().for_each(|point| queue.record(point)));
+                    assert_eq!(queue.pending.len(), MAX_PENDING);
+                    assert_eq!(entries(&queue), MAX_PENDING);
+                    for point in &points {
+                        let value = replay(&mut queue, &mut fake, point);
+                        assert_eq!(value, Some(expected(point)), "{point:?}");
+                        assert!(entries(&queue) <= MAX_PENDING);
+                    }
+                    assert_eq!(fake.calls, MAX_PENDING / LANES);
+                })
+                .join()
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn a_panic_during_a_flush_ends_its_scope_and_leaves_the_queue_reusable() {
+        let points = (0..10)
+            .map(|index| point(&[index as f64, 0.5]))
+            .collect::<Vec<_>>();
+        let mut queue = Queue::new(Flush::AllPending);
+        let mut fake = Fake::default();
+        let mut abandoned = 0;
+        let result = panic::catch_unwind(AssertUnwindSafe(|| {
+            let scope = LaneBatchScope::begin().expect("no scope is active");
+            abandoned = active_epoch();
+            scope.record(|| points.iter().for_each(|point| queue.record(point)));
+            let mut out = [Complex::new(f64::NAN, f64::NAN); 2];
+            queue.replay(&points[0], &mut out, 2, |points, results| {
+                if fake.calls == 1 {
+                    panic!("the second call of the entry point panics");
+                }
+                fake.evaluate(points, results);
+            })
+        }));
+        assert!(result.is_err());
+        // The scope ended while unwinding.
+        assert_eq!(mode(), Mode::Off);
+        assert_eq!(active_epoch(), 0);
+        // The first call computed three results; the arguments of the second
+        // one are lost and the last two still wait.
+        assert_eq!((queue.ready.len(), queue.pending.len()), (LANES - 1, 2));
+        let scope = LaneBatchScope::begin().expect("the scope ended while unwinding");
+        assert_ne!(active_epoch(), abandoned);
+        // Neither the results nor the arguments of the abandoned scope serve
+        // the new one.
+        assert!(is_ready(&queue, &points[1]));
+        assert_eq!(replay(&mut queue, &mut fake, &points[1]), None);
+        assert!(queue.pending.is_empty() && queue.ready.is_empty());
+        assert_eq!(fake.calls, 1);
+        // The queue records and serves the new scope as usual.
+        scope.record(|| points.iter().for_each(|point| queue.record(point)));
+        assert_eq!(queue.pending.len(), points.len());
+        for point in &points {
+            assert_eq!(replay(&mut queue, &mut fake, point), Some(expected(point)));
+        }
+        assert_eq!(fake.lanes, [LANES, LANES, LANES, 2]);
+        assert!(queue.pending.is_empty() && queue.ready.is_empty());
+        assert!(entries(&queue) <= MAX_PENDING);
+    }
+
+    #[test]
+    fn live_results_serve_only_arguments_of_the_same_bits() {
+        let nan = f64::from_bits(f64::NAN.to_bits() | 1);
+        let other_nan = f64::from_bits(f64::NAN.to_bits() | 2);
+        let positive_zero = point(&[0.0, 1.0]);
+        let nan_point = point(&[nan, 1.0]);
+        let recorded = [
+            point(&[1.0]),
+            positive_zero.clone(),
+            nan_point.clone(),
+            point(&[2.0]),
+            point(&[3.0]),
+            point(&[4.0]),
+        ];
+        for flush in [Flush::OneBatch, Flush::AllPending] {
+            let scope = LaneBatchScope::begin().expect("no scope is active");
+            let mut queue = Queue::new(flush);
+            scope.record(|| recorded.iter().for_each(|point| queue.record(point)));
+            let mut fake = Fake::default();
+            // The first call computes the results of both zero and NaN.
+            assert_eq!(
+                replay(&mut queue, &mut fake, &recorded[0]),
+                Some(expected(&recorded[0]))
+            );
+            // Arguments which differ from them only in the sign of zero or in
+            // the payload of NaN find no result, while those results wait.
+            for other in [point(&[-0.0, 1.0]), point(&[other_nan, 1.0])] {
+                assert!(is_ready(&queue, &positive_zero) && is_ready(&queue, &nan_point));
+                let reused = statistics().reused;
+                if let Some(value) = replay(&mut queue, &mut fake, &other) {
+                    assert_eq!(bits(&value), bits(&expected(&other)), "{flush:?}");
+                }
+                assert_eq!(statistics().reused, reused, "{flush:?}: {other:?}");
+            }
+            // The waiting results still serve their own arguments.
+            for own in [&positive_zero, &nan_point] {
+                assert!(is_ready(&queue, own));
+                let reused = statistics().reused;
+                let value = replay(&mut queue, &mut fake, own).expect("its result waits");
+                assert_eq!(bits(&value), bits(&expected(own)), "{flush:?}");
+                assert_eq!(statistics().reused, reused + 1, "{flush:?}: {own:?}");
+            }
+            drop(scope);
+        }
     }
 }
