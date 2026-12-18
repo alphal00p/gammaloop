@@ -4487,6 +4487,40 @@ mod tests {
         }
     }
 
+    /// GL1272: an on-shell counterterm closes a light-quark loop around the
+    /// energy derivative of a bubble. Spin closure then leaves a trace of
+    /// formal-dimension gammas and gamma0 whose free index is contracted with
+    /// an open line. The trace must reduce with the temporal vector of that
+    /// dimension, Tr(g^r g^m g_r g0) = 4(2-d) e0^m, so that no internal
+    /// Lorentz contraction survives.
+    #[test]
+    fn closed_temporal_trace_on_an_open_line_resolves_in_formal_dimension() -> Result<()> {
+        test_initialise()?;
+        let vakint = Vakint::new()?;
+        let settings = VakintSettings::default().true_settings();
+        let integrated = Integrated::new(&vakint, &settings);
+        let mink = Minkowski {}.new_rep(GS.dim);
+        let [rho, mu] = [(); 2].map(|()| mink.to_symbolic([Aind::new_dummy().to_atom()]));
+        let bis = Bispinor {}.new_rep(4);
+        let [a, b, c, d, i, j] = [(); 6].map(|()| bis.to_symbolic([Aind::new_dummy().to_atom()]));
+        let numerator = function!(AGS.gamma, &a, &b, &rho)
+            * function!(AGS.gamma, &b, &c, &mu)
+            * function!(AGS.gamma, &c, &d, &rho)
+            * function!(AGS.gamma0, &d, &a)
+            * function!(AGS.gamma, &i, &j, &mu);
+        let resolved = integrated.simplify_projected_numerator(&numerator)?;
+        Integrated::ensure_resolved_lorentz_contractions(&resolved)?;
+        // The projected numerator is expanded in d = 4 - 2 epsilon.
+        let dimension = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
+        let expected = Atom::num(4) * (Atom::num(2) - dimension) * function!(AGS.gamma0, &i, &j);
+        assert_eq!(
+            (&resolved - &expected).expand(),
+            Atom::Zero,
+            "unexpected temporal trace reduction: {resolved}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn projected_temporal_and_external_slashes_share_a_native_interface() -> Result<()> {
         use idenso::shorthands::UndoShorthands;

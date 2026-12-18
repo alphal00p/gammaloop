@@ -550,18 +550,59 @@ fn mixed_temporal_traces_reduce_without_fixing_formal_dimensions() {
     );
     assert!(simplify(&odd, GammaSimplifySettings::default()).is_zero());
 
-    for (spin, vector) in [(r.bis_d, r.mink4), (r.bis4, r.mink_d)] {
-        let formal = trace!(
-            spin.to_symbolic([]),
-            gamma0!(),
-            gamma!(slot!(vector, mu)),
-            gamma0!(),
-            gamma!(slot!(vector, nu)),
-        );
-        assert!(
-            simplify(&formal, GammaSimplifySettings::default())
-                .contains_symbol(spenso::network::tags::SPENSO_TAG.trace)
-        );
+    // A formal trace normalization keeps the trace.
+    let formal_spin = trace!(
+        r.bis_d.to_symbolic([]),
+        gamma0!(),
+        gamma!(slot!(r.mink4, mu)),
+        gamma0!(),
+        gamma!(slot!(r.mink4, nu)),
+    );
+    assert!(
+        simplify(&formal_spin, GammaSimplifySettings::default())
+            .contains_symbol(spenso::network::tags::SPENSO_TAG.trace)
+    );
+
+    // Outside BMHV every Lorentz space contains e0, as for gamma0 crossing a
+    // summed gamma of an open chain. A trace of formal-dimensional gammas uses
+    // the time component of their own space and keeps their dimension.
+    let formal_mu = slot!(r.mink_d, mu).into_atom();
+    let formal_nu = slot!(r.mink_d, nu).into_atom();
+    let formal_rho = slot!(r.mink_d, rho).into_atom();
+    let time = |slot: &Atom| function!(ETS.delta, function!(AIND_SYMBOLS.cind, 0), slot.clone());
+    let dimension = Atom::var(s!(d));
+    let formal = trace!(
+        r.bis4.to_symbolic([]),
+        gamma0!(),
+        gamma!(formal_mu.clone()),
+        gamma0!(),
+        gamma!(formal_nu.clone()),
+    );
+    let formal_expected = Atom::num(8) * time(&formal_mu) * time(&formal_nu)
+        - Atom::num(4) * g!(formal_mu.clone(), formal_nu.clone());
+    // The contracted pair of the N3LO on-shell counterterms, with an open
+    // index: Tr(gamma(rho) gamma(mu) gamma(rho) gamma0) = 4 (2 - d) e0(mu).
+    let sandwich = trace!(
+        r.bis4.to_symbolic([]),
+        gamma!(formal_rho.clone()),
+        gamma!(formal_mu.clone()),
+        gamma!(formal_rho.clone()),
+        gamma0!(),
+    );
+    let sandwich_expected = Atom::num(4) * (Atom::num(2) - &dimension) * time(&formal_mu);
+    for settings in [
+        GammaSimplifySettings::default(),
+        GammaSimplifySettings::canonical().with_scheme(GammaScheme::Ndr),
+    ] {
+        for (input, expected) in [(&formal, &formal_expected), (&sandwich, &sandwich_expected)] {
+            let reduced = simplify(input, settings);
+            assert!(
+                !reduced.contains_symbol(spenso::network::tags::SPENSO_TAG.trace),
+                "{reduced}"
+            );
+            assert_eq!(reduced.expand(), expected.expand());
+            assert_eq!(simplify(&reduced, settings), reduced);
+        }
     }
 }
 

@@ -2526,6 +2526,33 @@ impl DiracSimplifier<'_> {
         }
     }
 
+    /// Returns the dimension of the Minkowski space shared by the ordinary
+    /// gammas of a trace with physical gamma0, if that space contains the time
+    /// basis vector `e0` and the word holds no other special matrix.
+    ///
+    /// Four-dimensional gammas always qualify. Formal dimensions qualify
+    /// outside BMHV, where every space contains `e0`, as when gamma0 crosses
+    /// a summed gamma of an open 4D chain. In BMHV, gamma0 is a barred matrix,
+    /// and a formal trace waits for its slots to be split.
+    fn temporal_trace_dimension(self, factors: &[DiracFactor<'_>]) -> Option<Atom> {
+        let mut shared = None;
+        for factor in factors {
+            if matches!(factor, DiracFactor::Gamma0(_)) {
+                continue;
+            }
+            let dimension = mink_slot_dimension(factor.gamma_mink_index(TRACE_GAMMA_RECURSION)?)?;
+            match shared {
+                None => shared = Some(dimension),
+                Some(known) if known == dimension => {}
+                Some(_) => return None,
+            }
+        }
+        let dimension = shared.map_or_else(|| Atom::num(4), |dimension| dimension.to_owned());
+        (is_four_dimension(dimension.as_view())
+            || !matches!(self.settings.scheme, GammaScheme::Bmhv(_)))
+        .then_some(dimension)
+    }
+
     fn generated_metric_word_term(
         word: DiracWord<'_>,
         mu: AtomView<'_>,
@@ -3052,29 +3079,30 @@ impl DiracSimplifier<'_> {
             return Some(reduced);
         }
 
-        if factor_kinds.has_gamma0 && has_four_dimensional_trace_rep(rep) {
-            // A temporal matrix is the slash of the physical time basis vector.
-            // Feed that vector directly to the trace recurrence: rewriting the
-            // word would cycle through normalize_temporal_basis_slash above.
-            // Ordinary factors must expose dimension four; formal dimensions
-            // and other special matrices retain their existing treatment.
-            let temporal = temporal_basis_vector(Atom::num(4).as_view());
+        if factor_kinds.has_gamma0
+            && has_four_dimensional_trace_rep(rep)
+            && let Some(dimension) = self.temporal_trace_dimension(&factors)
+        {
+            // A temporal matrix is the slash of the physical time basis vector
+            // of the space of the ordinary gammas. Feed that vector directly to
+            // the trace recurrence: rewriting the word would cycle through
+            // normalize_temporal_basis_slash above.
+            let temporal = temporal_basis_vector(dimension.as_view());
             let indices = factors
                 .iter()
                 .map(|factor| match factor {
                     DiracFactor::Gamma0(_) => Some(temporal.as_view()),
-                    _ => factor.gamma_mink_index(FOUR_DIM_CHISHOLM),
+                    _ => factor.gamma_mink_index(TRACE_GAMMA_RECURSION),
                 })
-                .collect::<Option<Vec<_>>>();
-            if let Some(indices) = indices {
-                let unit = Self::simplify_trace_terminal(trace!(rep).as_view())?;
-                return Some(trace_kernel::evaluate_generic(
-                    &indices,
-                    unit.as_view(),
-                    true,
-                    self.output,
-                ));
-            }
+                .collect::<Option<Vec<_>>>()
+                .expect("a temporal trace dimension is shared by gammas alone");
+            let unit = Self::simplify_trace_terminal(trace!(rep).as_view())?;
+            return Some(trace_kernel::evaluate_generic(
+                &indices,
+                unit.as_view(),
+                true,
+                self.output,
+            ));
         }
 
         let trace_mink_indices =
