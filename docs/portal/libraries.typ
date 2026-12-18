@@ -14,8 +14,18 @@
   #project-grid[
     #for product in registry.product {
       let root = product-root(product.id, root: "../")
-      let components = product.rust_components + product.python_components
-      let packages = components.map(component => component.package).sorted().dedup()
+      let rust-packages = product.rust_components.map(component => (
+        name: component.package,
+        href: root + "reference/rust/" + component.package.replace("-", "_") + "/",
+      ))
+      let rust-names = rust-packages.map(item => item.name)
+      let python-packages = product.python_components
+        .filter(component => component.package not in rust-names)
+        .map(component => (
+          name: component.package,
+          href: root + "reference/python/" + component.id + "/",
+        ))
+      let packages = (rust-packages + python-packages).sorted(key: item => item.name)
       let guide = product.pages.find(page => page.group == "Guides")
       project-card(product.id)[
         == #link(root)[#product.title]

@@ -1400,6 +1400,12 @@ println!("{}", evaluate_sample(&mut loaded.state, &request)?);`;
       seek(0);
       play();
     });
+    frame.addEventListener('click', (e) => {
+      if (e.target.closest?.('button, a, input, select, textarea')) return;
+      if (!started) { seek(0); play(); }
+      else if (playing) pause();
+      else play();
+    });
     playBtn.addEventListener('click', () => (playing ? pause() : play()));
     soundBtn.addEventListener('click', toggleSound);
     range.addEventListener('input', () => scrub(Number(range.value) / 1000));

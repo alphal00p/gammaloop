@@ -2533,7 +2533,10 @@ end_anchor = "docsFontPath ="
 # environment. The native notebook tests and publication exporter retain their
 # existing package sets.
 # Notebook package selection and runtime staging read the same committed lock.
-digest = "9672264b2b801ef12d28246e4de47896be57074d"
+# Reviewed 2026-12-18: trimmed unused jedi, docutils, widgetsnbextension, and
+# jupyterlab-widgets wheels from notebookRuntimeClosure; Crane/Rust cache
+# boundaries and native/browser wheel pins are unchanged.
+digest = "39cb808f6a5eee6cebef9b27e814c80d28aff1de"
 
 [[section.note.scope]]
 # Documentation-impact attestation 2026-08-26: the CI repair completes the

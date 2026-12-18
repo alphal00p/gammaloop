@@ -639,20 +639,33 @@
   calculations: (order: 2, art: topic-sketches.calculations),
 )
 
-// One borderless atlas plate. `libraries` are the topic's library titles,
+// One borderless atlas plate. `libraries` are (title, href) dictionaries
 // matched against the package strip's data-pkg names.
-#let topic-card(topic, index, libraries, body) = {
+#let topic-card(topic, index, libraries, art-href: none, body) = {
   let plate = topic-plates.at(topic.id)
+  let names = libraries.map(lib => if type(lib) == dictionary { lib.title } else { lib })
+  let art = if art-href != none {
+    el("a", class: "plate-art-link", attrs: (
+      href: art-href,
+      aria-label: topic.title + " — " + topic.guide.label,
+    ), plate.art)
+  } else {
+    plate.art
+  }
   panel(class: "portal-topic-card plate-card", id: topic.id, attrs: (
-    data-pkgs: libraries.join(" "),
+    data-pkgs: names.join(" "),
     data-topic-idx: str(index),
   ))[
     #group(class: "plate-top")[#loop-glyph(plate.order)]
-    #group(class: "plate-art")[#plate.art]
+    #group(class: "plate-art")[#art]
     #body
     #group(class: "plate-tags", {
       for library in libraries {
-        el("span", class: "plate-tag", attrs: (data-pkg-tag: library), library)
+        if type(library) == dictionary {
+          el("a", class: "plate-tag", attrs: (href: library.href, data-pkg-tag: library.title), library.title)
+        } else {
+          el("span", class: "plate-tag", attrs: (data-pkg-tag: library), library)
+        }
       }
     })
   ]
@@ -689,7 +702,13 @@
   "aria-label": title + " crates and modules",
 ))[
   #el("span", class: "portal-packages-label")[Crates & modules]
-  #for package in packages { el("span", class: "portal-package")[#package] }
+  #for package in packages {
+    if type(package) == dictionary {
+      el("a", class: "portal-package", attrs: (href: package.href))[#package.name]
+    } else {
+      el("span", class: "portal-package")[#package]
+    }
+  }
 ]
 #let project-links(title, body) = navigation(
   title + " documentation",
@@ -755,13 +774,21 @@
   note: note,
 )
 // The compact research section on the landing page carries the equation alone.
-#let research-equation(formula-light, formula-dark, note: none) = equation-aside(
-  "about-equation research-equation",
-  none,
-  formula-light,
-  formula-dark,
-  note: note,
-)
+#let research-equation(formula-light, formula-dark, note: none, href: none) = el(
+  "aside",
+  class: "about-equation research-equation",
+  attrs: ("aria-label": "Schematic Local Unitarity cross-section"),
+)[
+  #if href != none {
+    el("a", class: "research-equation-link", attrs: (
+      href: href,
+      aria-label: "Explore how Local Unitarity works",
+    ), equation-formula(formula-light, formula-dark))
+  } else {
+    equation-formula(formula-light, formula-dark)
+  }
+  #if note != none { el("small", note) }
+]
 #let about-pillars(body) = region(
   class: "about-pillars",
   labelled-by: "about-pillars-title",
@@ -812,10 +839,22 @@
     styled-paragraph("people-role", role)
   }
 }
-#let person-card(person, body) = panel(class: "people-card", id: person.id)[
-  #person-portrait(person)
-  #group(class: "people-card-copy")[#body]
-]
+#let person-card(person, body) = {
+  let portrait = person-portrait(person)
+  let linked-portrait = if person.id != "nic-fink" and "url" in person {
+    el("a", class: "people-card-portrait-link", attrs: (
+      href: person.url,
+      tabindex: "-1",
+      aria-hidden: "true",
+    ), portrait)
+  } else {
+    portrait
+  }
+  panel(class: "people-card", id: person.id)[
+    #linked-portrait
+    #group(class: "people-card-copy")[#body]
+  ]
+}
 #let people-grid(body) = region(class: "people-page-grid", body)
 
 #let talks-hero(body) = page-hero(class: "talks-page-hero portal-page-hero-compact", body)

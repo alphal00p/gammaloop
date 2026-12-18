@@ -42,6 +42,7 @@
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background: var(--gl-canvas);
+  cursor: pointer;
 }
 .gl-showcase.render .gl-showcase-frame { width: 1920px; height: 1080px; aspect-ratio: auto; }
 .gl-showcase-stage {

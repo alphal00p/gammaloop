@@ -1,14 +1,18 @@
 #import "shared.typ": *
 #import "components.typ": *
 
-#let library-title(id) = registry.product.find(product => product.id == id).title
+#let library-ref(id) = (
+  title: registry.product.find(product => product.id == id).title,
+  href: product-root(id),
+)
 
 #let topic-entry(topic, index) = topic-card(
   topic,
   index,
-  topic.products.map(library-title),
+  topic.products.map(library-ref),
+  art-href: if topic.id == "tensors" { none } else { page-link(topic.guide) },
 )[
-  === #topic.title
+  === #link(page-link(topic.guide))[#topic.title]
 
   #topic.summary
 
@@ -59,6 +63,7 @@
       #research-equation(
         "assets/about-local-unitarity-equation-light.svg",
         "assets/about-local-unitarity-equation-dark.svg",
+        href: "about/",
       )
     ]
   ]

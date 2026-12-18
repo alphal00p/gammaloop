@@ -96,8 +96,6 @@ let
       "packaging"
       "pygments"
       "pyodide-http"
-      "jedi"
-      "docutils"
       "anywidget"
       "ipython"
       "numpy"
@@ -105,7 +103,9 @@ let
     operator =
       item:
       map (key: { key = lib.replaceStrings [ "_" ] [ "-" ] key; }) (
-        notebookRuntimePackages.${item.key}.depends or [ ]
+        builtins.filter
+          (dep: !(builtins.elem dep [ "widgetsnbextension" "jupyterlab-widgets" ]))
+          (notebookRuntimePackages.${item.key}.depends or [ ])
       );
   };
   notebookRuntimeWheels = map (

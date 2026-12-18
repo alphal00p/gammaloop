@@ -34,24 +34,43 @@ const config = () => configuration ||= fetch(configLocation).then(async response
 async function api(runtime) {
   return loadEditor(runtime || (await config()).runtime);
 }
+const PYTHON_WARM_KEY = 'alphal00p-python-docs-warm';
 async function worker(kind) {
   if (!workers.has(kind)) workers.set(kind, (async () => {
     const value = await config();
-    const instance = new Worker(new URL(`documentation-${kind}-worker.js`, value.compilerRoot), {type: 'module'});
+    const scriptURL = new URL(`documentation-${kind}-worker.js`, value.compilerRoot);
+    let instance;
+    let port;
+    if (kind === 'python' && typeof SharedWorker === 'function') {
+      try {
+        instance = new SharedWorker(scriptURL, {type: 'module', name: 'alphal00p-python-docs'});
+        port = instance.port;
+        port.start();
+      } catch {
+        instance = null;
+        port = null;
+      }
+    }
+    if (!instance) {
+      instance = new Worker(scriptURL, {type: 'module'});
+      port = instance;
+    }
     const pending = new Map();
     const initialized = new Promise((resolve, reject) => {
-      instance.onerror = event => {
-        const error = Error(event.message || `${kind} worker failed`);
+      const fail = event => {
+        const error = Error(event?.message || `${kind} worker failed`);
         reject(error);
         for (const request of pending.values()) request.reject(error);
         pending.clear();
       };
-      instance.onmessage = ({data}) => {
+      instance.onerror = fail;
+      if (port !== instance) port.onmessageerror = fail;
+      port.onmessage = ({data}) => {
         if (data.type === 'measure') {
           import(new URL('graph-measure.js', value.compilerRoot).href)
             .then(module => module.measure(data.request))
-            .then(receipt => instance.postMessage({type: 'measurement', id: data.id, receipt}),
-              error => instance.postMessage({type: 'measurement', id: data.id, error: String(error)}));
+            .then(receipt => port.postMessage({type: 'measurement', id: data.id, receipt}),
+              error => port.postMessage({type: 'measurement', id: data.id, error: String(error)}));
           return;
         }
         if (data.type === 'ready') { resolve(); return; }
@@ -62,12 +81,12 @@ async function worker(kind) {
         data.type === 'error' ? request.reject(Error(data.message)) : request.resolve(data);
       };
     });
-    instance.postMessage({type: 'init', config: value});
+    port.postMessage({type: 'init', config: value});
     await initialized;
     return data => new Promise((resolve, reject) => {
       const id = ++serial;
       pending.set(id, {resolve, reject});
-      instance.postMessage({...data, id});
+      port.postMessage({...data, id});
     });
   })().catch(error => { workers.delete(kind); throw error; }));
   return workers.get(kind);
@@ -349,6 +368,15 @@ async function activate(pre, row, cell, all, c) {
       message => hints.textContent = message).catch(error => hints.textContent = `Type hints unavailable: ${error.message}`);
     view.focus();
   }
+  pre.style.cursor = 'text';
+  pre.title = 'Click to edit code';
+  pre.addEventListener('click', async () => {
+    if (view || toggle.disabled || window.getSelection()?.toString()) return;
+    toggle.disabled = true;
+    try { await edit(); }
+    catch (error) { status.textContent = error.message; }
+    finally { toggle.disabled = false; }
+  });
   toggle.addEventListener('click', async () => {
     toggle.disabled = true;
     try { await edit(); }
@@ -368,6 +396,9 @@ async function activate(pre, row, cell, all, c) {
     container.dataset.cellState = 'running';
     status.textContent = 'Loading…'; timing.textContent = '';
     try {
+      if (cell.language === 'python') {
+        try { sessionStorage.setItem(PYTHON_WARM_KEY, '1'); } catch {}
+      }
       const send = await worker(cell.language);
       status.textContent = cell.language === 'python' ? 'Running…' : 'Compiling…';
       const request = cell.language === 'python'
@@ -385,11 +416,23 @@ async function activate(pre, row, cell, all, c) {
     }
   });
 }
+let globalListenersAttached = false;
 export async function initialize(configurationURL) {
   initializeNotebookSources();
   if (configurationURL) configLocation = new URL(configurationURL);
-  document.addEventListener('focusin', event => nativeEditor(event).catch(console.error));
-  document.addEventListener('documentation-editor-ready', event => nativeEditor(event).catch(console.error));
+  // Prune editors and output frames detached by soft SPA navigation so live
+  // workers remain reusable without leaking references to prior pages.
+  for (const [id, view] of views) {
+    if (!view.dom?.isConnected) views.delete(id);
+  }
+  for (const [id, frame] of outputFrames) {
+    if (!frame.isConnected) outputFrames.delete(id);
+  }
+  if (!globalListenersAttached) {
+    globalListenersAttached = true;
+    document.addEventListener('focusin', event => nativeEditor(event).catch(console.error));
+    document.addEventListener('documentation-editor-ready', event => nativeEditor(event).catch(console.error));
+  }
   // Notebook integration above needs no standalone example inventory. In
   // particular, a shell download command must not fetch every Python example.
   const examples = [...document.querySelectorAll('.docs-article pre:has(> code[data-lang])')].filter(pre =>
@@ -400,6 +443,14 @@ export async function initialize(configurationURL) {
     ['python', 'py', 'typst', 'typ'].includes(pre.querySelector('code').dataset.lang));
   if (!examples.length) return;
   const c = await config();
+  // If this tab already started the shared Python worker on a prior page,
+  // reconnect on load so the browser retains the warm worker across navigations.
+  try {
+    if (typeof SharedWorker === 'function' && sessionStorage.getItem(PYTHON_WARM_KEY) === '1' &&
+        examples.some(pre => ['python', 'py'].includes(pre.querySelector('code').dataset.lang))) {
+      void worker('python').catch(() => {});
+    }
+  } catch {}
   for (const pre of examples) {
     const raw = pre.querySelector('code');
     const row = pre.closest('.reference-copy-row');
