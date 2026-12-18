@@ -57,6 +57,7 @@ use crate::settings::runtime::LockedRuntimeSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::subtraction::amplitude_counterterm::AmplitudeCountertermAtom;
 use crate::utils::{F, GS, Length, W_};
+use crate::uv;
 use crate::uv::approx::integrated::{Integrated, to_vakint_integrand};
 use crate::uv::approx::{CutStructure, OrientationProjection};
 use crate::uv::settings::VakintSettings;
@@ -1215,7 +1216,8 @@ impl AmplitudeGraph {
     ) -> Result<()> {
         let _progress_guard =
             generation_progress::enter_detailed_progress_span("Building Multi-Channeling Channels");
-        let os_soft_carrier_edges = self.graph.on_shell_soft_carrier_edges(
+        let os_soft_carrier_edges = uv::on_shell_soft_carrier_edges(
+            &self.graph,
             &self.graph.full_filter(),
             model,
             &settings.uv,

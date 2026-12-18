@@ -17,7 +17,7 @@ use eyre::ensure;
 use gammaloop_tracing_filter::LogMessage;
 use itertools::Itertools;
 use linnet::half_edge::HedgeGraph;
-use linnet::half_edge::involution::{EdgeData, EdgeIndex, Hedge, HedgePair, SignOrZero};
+use linnet::half_edge::involution::{EdgeData, EdgeIndex, Hedge, HedgePair};
 use linnet::half_edge::subgraph::{
     HedgeNode, ModifySubSet, OrientedCut, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps,
 };
@@ -39,15 +39,15 @@ use crate::define_index;
 use crate::integrands::process::{LmbMultiChannelingSetup, ParamBuilder, SamplingChannelId};
 use crate::model::Model;
 use crate::model::ModelFingerprint;
-use crate::momentum::sample::{ExternalIndex, LoopIndex};
+use crate::momentum::sample::ExternalIndex;
 use crate::momentum::{Dep, ExternalMomenta, PolDef};
 use crate::numerator::{GetSingleAtom, GlobalPrefactor};
 use crate::processes::DotExportSettings;
 use crate::settings::runtime::kinematic::Externals;
 use crate::settings::runtime::kinematic::improvement::PhaseSpaceImprovementSettings;
 use crate::utils::{F, Length, ose_atom_from_index};
+use crate::uv::UltravioletGraph;
 use crate::uv::uv_graph::UVE;
-use crate::uv::{ApproximationType, UVgenerationSettings, UltravioletGraph};
 
 pub(crate) mod attribute_warnings;
 pub mod autogen;
@@ -528,66 +528,6 @@ impl Graph {
     //         polarizations: vec![],
     //     })
     // }
-
-    /// Identify massive loop edges of the master LMB that carry an on-shell
-    /// soft-gluon/photon singularity at `q_e = 0` under rest-frame OS
-    /// subtraction.
-    ///
-    /// When an OS self-energy component has a massive boundary external and
-    /// rest-frame subtraction velocity (`v = [1, 0, 0, 0]`, so `p_OS` has zero
-    /// spatial momentum), every massless internal edge whose OS momentum
-    /// depends on a massive sub-LMB edge `e` develops a `1/|q_e|^2` soft
-    /// singularity at `q_e = 0`.
-    pub(crate) fn on_shell_soft_carrier_edges(
-        &self,
-        subgraph: &SuBitGraph,
-        model: &Model,
-        uv_settings: &UVgenerationSettings,
-    ) -> Result<BTreeSet<EdgeIndex>> {
-        if !uv_settings.subtract_uv {
-            return Ok(BTreeSet::new());
-        }
-        let velocity = uv_settings.on_shell_velocity()?;
-        if velocity[1..].iter().any(|component| !component.is_zero()) {
-            return Ok(BTreeSet::new());
-        }
-        let spinneys =
-            self.classified_spinneys(subgraph, model, uv_settings, &self.loop_momentum_basis)?;
-        let mut carriers = BTreeSet::new();
-        for spinney in spinneys {
-            if spinney.n_components() != 1
-                || spinney.renormalization_scheme != ApproximationType::OS
-                || !self.has_massive_boundary_external(spinney.filter(), model)
-            {
-                continue;
-            }
-            let massless_edges = self
-                .underlying
-                .iter_edges_of(spinney.filter())
-                .filter_map(|(pair, edge_id, edge)| {
-                    (pair.is_paired() && matches!(edge.data.mass, EdgeMass::Zero))
-                        .then_some(edge_id)
-                })
-                .collect_vec();
-            if massless_edges.is_empty() {
-                continue;
-            }
-            for (slot, &loop_edge) in spinney.lmb.loop_edges.iter().enumerate() {
-                if matches!(self.underlying[loop_edge].mass, EdgeMass::Zero) {
-                    continue;
-                }
-                let loop_index = LoopIndex::from(slot);
-                let drives_massless_edge = massless_edges.iter().any(|&massless_edge| {
-                    spinney.lmb.edge_signatures[massless_edge].internal[loop_index]
-                        != SignOrZero::Zero
-                });
-                if drives_massless_edge {
-                    carriers.insert(loop_edge);
-                }
-            }
-        }
-        Ok(carriers)
-    }
 
     pub(crate) fn build_multi_channeling_channels(
         &self,

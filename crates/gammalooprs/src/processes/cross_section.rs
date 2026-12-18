@@ -63,6 +63,7 @@ use crate::settings::runtime::LockedRuntimeSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::utils::hyperdual_utils::{shape_from_cut_cff_index, simple_n_deriv_shape};
 use crate::utils::{DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, F, GS};
+use crate::uv;
 use crate::uv::approx::{CutStructure, OrientationProjection};
 use crate::uv::forest::ParametricIntegrands;
 use crate::{
@@ -2881,9 +2882,8 @@ impl CrossSectionGraph {
         let mut uncut = self.graph.full_filter();
         uncut.subtract_with(&self.graph.initial_state_cut.left);
         if self.cuts.is_empty() {
-            let carriers = self
-                .graph
-                .on_shell_soft_carrier_edges(&uncut, model, &settings.uv)?;
+            let carriers =
+                uv::on_shell_soft_carrier_edges(&self.graph, &uncut, model, &settings.uv)?;
             return Ok((Vec::new(), carriers));
         }
         let mut per_cut = Vec::with_capacity(self.cuts.len());
@@ -2892,8 +2892,7 @@ impl CrossSectionGraph {
             let cut_edges = cut.cut.as_subgraph();
             let subgraph = uncut.subtract(&cut_edges);
             let carriers =
-                self.graph
-                    .on_shell_soft_carrier_edges(&subgraph, model, &settings.uv)?;
+                uv::on_shell_soft_carrier_edges(&self.graph, &subgraph, model, &settings.uv)?;
             union.extend(carriers.iter().copied());
             per_cut.push(carriers);
         }

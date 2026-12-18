@@ -1890,23 +1890,29 @@ impl crate::FeynmanDiagram {
         Ok((partial, basis))
     }
 
-    /// Replace massive uncut loop edges with massless uncut tree edges from
-    /// their uncut fundamental cycles so virtual loops (especially massive
-    /// self-energy bubbles with a massless gauge boson) route through massless
-    /// edges whenever possible.
+    /// Replace massive loop edges with massless tree edges from their
+    /// fundamental cycles so virtual loops (especially massive self-energy
+    /// bubbles with a massless gauge boson) route through massless edges
+    /// whenever possible.
     ///
-    /// Every swap exchanges two uncut edges whose fundamental cycle contains
-    /// no physical cut edge, so every cut edge keeps its exact external
-    /// momentum routing and `partial_beam_momenta` is invariant. Parallel
-    /// bubbles (two-edge uncut cycles) are swapped first so inner bubbles do
-    /// not disturb enclosing cycles; general uncut cycles then run to a
-    /// canonical fixed point bounded by the loop count.
+    /// Phase 1 swaps two-edge parallel bubbles (including those crossed by a
+    /// real-emission cut): parallel edges share identical endpoints, so
+    /// swapping them leaves every other edge's external momentum routing and
+    /// `partial_beam_momenta` strictly invariant. Phase 2 then swaps remaining
+    /// massive uncut loop edges with massless uncut tree edges whose
+    /// fundamental cycle contains no cut edge, running to a canonical fixed
+    /// point bounded by the loop count.
     pub(crate) fn prefer_massless_loop_edges(
         &self,
         ordered: &[EdgeId],
         cut_edges: &BTreeSet<EdgeId>,
         mut basis: LoopMomentumBasis,
     ) -> Result<LoopMomentumBasis, DiagramError> {
+        enum MasslessSwapScope {
+            ParallelBubble,
+            UncutCycle,
+        }
+
         if basis.loop_edges.is_empty() {
             return Ok(basis);
         }
@@ -1929,13 +1935,13 @@ impl crate::FeynmanDiagram {
         let cycle_massless_tree_edge = |basis: &LoopMomentumBasis,
                                         slot: usize,
                                         loop_edge: EdgeId,
-                                        allow_cut_parallel: bool|
-         -> Option<(bool, EdgeId)> {
+                                        scope: MasslessSwapScope|
+         -> Option<EdgeId> {
             if is_massless[loop_edge.0] {
                 return None;
             }
             let loop_is_cut = cut_edges.contains(&loop_edge);
-            if loop_is_cut && !allow_cut_parallel {
+            if matches!(scope, MasslessSwapScope::UncutCycle) && loop_is_cut {
                 return None;
             }
             let mut cycle_tree_edges = 0usize;
@@ -1959,10 +1965,11 @@ impl crate::FeynmanDiagram {
                 }
             }
             let is_parallel = cycle_tree_edges == 1;
-            if crosses_cut && !(allow_cut_parallel && is_parallel) {
-                return None;
+            match scope {
+                MasslessSwapScope::ParallelBubble if !is_parallel => None,
+                MasslessSwapScope::UncutCycle if crosses_cut => None,
+                _ => best_tree_edge,
             }
-            best_tree_edge.map(|tree_edge| (is_parallel, tree_edge))
         };
 
         // Phase 1: swap two-edge parallel bubbles (e.g. massive fermion +
@@ -1972,7 +1979,8 @@ impl crate::FeynmanDiagram {
         // bubble is also cut by a real-emission cut.
         let mut parallel_swaps = BTreeMap::<EdgeId, EdgeId>::new();
         for (slot, &loop_edge) in basis.loop_edges.iter().enumerate() {
-            if let Some((true, tree_edge)) = cycle_massless_tree_edge(&basis, slot, loop_edge, true)
+            if let Some(tree_edge) =
+                cycle_massless_tree_edge(&basis, slot, loop_edge, MasslessSwapScope::ParallelBubble)
             {
                 parallel_swaps
                     .entry(tree_edge)
@@ -2002,8 +2010,8 @@ impl crate::FeynmanDiagram {
                 .iter()
                 .enumerate()
                 .filter_map(|(slot, &loop_edge)| {
-                    cycle_massless_tree_edge(&basis, slot, loop_edge, false)
-                        .map(|(_, tree_edge)| (order_rank[loop_edge.0], loop_edge, tree_edge))
+                    cycle_massless_tree_edge(&basis, slot, loop_edge, MasslessSwapScope::UncutCycle)
+                        .map(|tree_edge| (order_rank[loop_edge.0], loop_edge, tree_edge))
                 })
                 .min_by_key(|&(rank, _, _)| rank);
             let Some((_, loop_edge, tree_edge)) = best_swap else {

@@ -1270,15 +1270,6 @@ impl BuiltDiagramSet {
                 .canonical_form()
                 .cmp(prepared.diagrams[self.sources[b]].compact.canonical_form())
         });
-        struct ExplicitBasis {
-            edges: Vec<EdgeId>,
-            overrides_default: bool,
-        }
-        struct PreparedGroupingEntry {
-            pair: DiagramPair,
-            beam_image: Option<DiagramPair>,
-            explicit_basis: Option<ExplicitBasis>,
-        }
         let prepare = |&index: &usize| -> Result<Option<PreparedGroupingEntry>, GenerationError> {
             if run.cancellation_requested() {
                 return Ok(None);
@@ -1529,7 +1520,13 @@ impl BuiltDiagramSet {
         // Grouping moved each master's physical owner to its output, carrying the merged
         // partitions, routing and factor of its comparison frame. Apply any explicit
         // loop-momentum basis onto the merged group representative afterwards.
-        for (output, (mut representative, group)) in grouped
+        let explicit_bases = GroupingExplicitBases {
+            source_lookup: &source_lookup,
+            order: &order,
+            by_local: &explicit_bases_by_local,
+            diagram_labels: &diagram_labels,
+        };
+        for (output, (representative, group)) in grouped
             .diagrams
             .into_iter()
             .zip(&mut self.groups)
@@ -1544,53 +1541,8 @@ impl BuiltDiagramSet {
                 .source_diagram;
             let master_local = source_lookup[&first];
             let original = order[master_local];
-            let overriding_members = group
-                .members
-                .iter()
-                .enumerate()
-                .filter_map(|(pos, member)| {
-                    let local = source_lookup[&member.source_diagram];
-                    explicit_bases_by_local[local]
-                        .as_ref()
-                        .filter(|basis| basis.overrides_default)
-                        .map(|basis| (pos, order[local], basis.edges.as_slice()))
-                })
-                .collect::<Vec<_>>();
-            match overriding_members.as_slice() {
-                [] => {
-                    if let Some(basis) = explicit_bases_by_local[master_local].as_ref()
-                        && representative.loop_momentum_basis().loop_edges != basis.edges
-                    {
-                        representative = representative.with_loop_momentum_edges(&basis.edges)?;
-                    }
-                }
-                [(0, _, master_basis), rest @ ..]
-                    if rest.iter().all(|(_, _, basis)| *basis == *master_basis) =>
-                {
-                    representative = representative.with_loop_momentum_edges(master_basis)?;
-                }
-                [(_, member_original, _)] => {
-                    return Err(GenerationError::InvalidRequest(format!(
-                        "explicit loop-momentum basis on '{}' cannot be applied after grouping into master '{}'; specify the loop-momentum basis on '{}' instead",
-                        diagram_labels[*member_original],
-                        diagram_labels[original],
-                        diagram_labels[original],
-                    )));
-                }
-                many => {
-                    let names = many
-                        .iter()
-                        .map(|(_, member_original, _)| {
-                            format!("'{}'", diagram_labels[*member_original])
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    return Err(GenerationError::InvalidRequest(format!(
-                        "conflicting explicit loop-momentum bases on grouped diagrams {names} (master '{}')",
-                        diagram_labels[original],
-                    )));
-                }
-            }
+            let representative =
+                explicit_bases.apply(representative, group, master_local, original)?;
             self.diagrams.push(representative);
             self.sources.push(ungrouped_sources[original]);
             self.classes.push(ungrouped_classes[original]);
@@ -1647,6 +1599,89 @@ impl Selection {
             Ok(None)
         } else {
             Ok(Some(diagram.with_cuts(cuts)?))
+        }
+    }
+}
+
+struct ExplicitBasis {
+    edges: Vec<EdgeId>,
+    overrides_default: bool,
+}
+
+struct PreparedGroupingEntry {
+    pair: DiagramPair,
+    beam_image: Option<DiagramPair>,
+    explicit_basis: Option<ExplicitBasis>,
+}
+
+struct MemberBasisOverride<'a> {
+    is_master: bool,
+    original_index: usize,
+    edges: &'a [EdgeId],
+}
+
+struct GroupingExplicitBases<'a> {
+    source_lookup: &'a BTreeMap<usize, usize>,
+    order: &'a [usize],
+    by_local: &'a [Option<ExplicitBasis>],
+    diagram_labels: &'a [String],
+}
+
+impl GroupingExplicitBases<'_> {
+    fn apply(
+        &self,
+        representative: FeynmanDiagram,
+        group: &DiagramGroup,
+        master_local: usize,
+        master_original: usize,
+    ) -> Result<FeynmanDiagram, GenerationError> {
+        let overrides = group
+            .members
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, member)| {
+                let local = self.source_lookup[&member.source_diagram];
+                self.by_local[local]
+                    .as_ref()
+                    .filter(|basis| basis.overrides_default)
+                    .map(|basis| MemberBasisOverride {
+                        is_master: pos == 0,
+                        original_index: self.order[local],
+                        edges: basis.edges.as_slice(),
+                    })
+            })
+            .collect::<Vec<_>>();
+        match overrides.as_slice() {
+            [] => {
+                if let Some(basis) = self.by_local[master_local].as_ref()
+                    && representative.loop_momentum_basis().loop_edges != basis.edges
+                {
+                    return Ok(representative.with_loop_momentum_edges(&basis.edges)?);
+                }
+                Ok(representative)
+            }
+            [master, rest @ ..]
+                if master.is_master && rest.iter().all(|other| other.edges == master.edges) =>
+            {
+                Ok(representative.with_loop_momentum_edges(master.edges)?)
+            }
+            [single] => Err(GenerationError::InvalidRequest(format!(
+                "explicit loop-momentum basis on '{}' cannot be applied after grouping into master '{}'; specify the loop-momentum basis on '{}' instead",
+                self.diagram_labels[single.original_index],
+                self.diagram_labels[master_original],
+                self.diagram_labels[master_original],
+            ))),
+            many => {
+                let names = many
+                    .iter()
+                    .map(|member| format!("'{}'", self.diagram_labels[member.original_index]))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(GenerationError::InvalidRequest(format!(
+                    "conflicting explicit loop-momentum bases on grouped diagrams {names} (master '{}')",
+                    self.diagram_labels[master_original],
+                )))
+            }
         }
     }
 }

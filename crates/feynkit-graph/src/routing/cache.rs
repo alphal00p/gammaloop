@@ -54,6 +54,10 @@ impl Hasher for WordHasher {
 
 type Plans = HashMap<Box<[usize]>, Arc<LoopMomentumBasis>, BuildHasherDefault<WordHasher>>;
 
+const INTERNAL_MASSIVE_EDGE_TAG: usize = 0;
+const EXTERNAL_EDGE_TAG: usize = 1;
+const INTERNAL_MASSLESS_EDGE_TAG: usize = 2;
+
 /// Request-owned canonical routing shared across particle decorations.
 ///
 /// Keys retain exact endpoints, half-edge order, internal-edge masslessness
@@ -99,7 +103,11 @@ impl CanonicalRoutingCache {
                     // nonadjacent half-edges, plus whether the edge is massless.
                     // The same key fixes every crown and massless-LMB tie break.
                     key.extend([
-                        if massless { 2 } else { 0 },
+                        if massless {
+                            INTERNAL_MASSLESS_EDGE_TAG
+                        } else {
+                            INTERNAL_MASSIVE_EDGE_TAG
+                        },
                         graph.node_id(source).0,
                         graph.node_id(sink).0,
                         source.0,
@@ -109,7 +117,7 @@ impl CanonicalRoutingCache {
                 (HedgePair::Unpaired { hedge, flow }, Some(external)) => {
                     external_count += 1;
                     key.extend([
-                        1,
+                        EXTERNAL_EDGE_TAG,
                         graph.node_id(hedge).0,
                         hedge.0,
                         usize::from(flow.is_source()),

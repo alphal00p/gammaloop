@@ -652,6 +652,7 @@ pub(crate) fn is_not_paired(pair: &HedgePair) -> bool {
 pub mod hedge_poset;
 mod marker;
 mod orchestrator;
+pub(crate) use orchestrator::on_shell_soft_carrier_edges;
 #[cfg(test)]
 pub(crate) mod overlap_control;
 #[cfg(test)]

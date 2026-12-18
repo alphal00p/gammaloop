@@ -2042,8 +2042,9 @@ impl FeynmanDiagram {
     }
 
     /// Select between the initial DFS basis and the cut-aligned basis, then
-    /// prefer massless edges in uncut virtual loops. Both general and freshly
-    /// finalized routing keep the initial basis on a partial-beam tie.
+    /// prefer massless edges in parallel bubbles and uncut virtual loops. Both
+    /// general and freshly finalized routing keep the initial basis on a
+    /// partial-beam tie.
     fn with_cut_aware_loop_momentum_basis(
         self,
         ordered: &[EdgeId],
