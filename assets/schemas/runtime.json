@@ -279,6 +279,20 @@
           "required": [
             "type"
           ]
+        },
+        {
+          "description": "Bins `0, ..., n - 1` for the `n` moments of a `computation = \"moments\"`\nquantity; see [`MomentBasisSettings`].",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "moments"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
         }
       ]
     },
@@ -887,6 +901,76 @@
       },
       "additionalProperties": false
     },
+    "MomentBasisSettings": {
+      "description": "Polynomials `p_i` of a per-object scalar `x` for `computation = \"moments\"`.\n\nEvery selected object fills discrete bin `i` once for each polynomial, with\nweight modifier `p_i(x)`. One draw therefore records all moments of the same\nevents, so a histogram with full covariance yields their exact draw-level\ncovariance. Use the discrete domain [`DiscreteBinDomainSettings::Moments`].\n\nA single smooth moment, such as the forward-backward numerator weight\n`1.5 cos(theta)`, is one explicit polynomial with ascending coefficients:\n\n```\nuse feynkit_observables::{EventProcessingSettings, ObservableBundleDefinition};\nlet settings: EventProcessingSettings = toml::from_str(r#\"\n[quantities.top_afb]\ntype = \"particle\"\npdgs = [6]\ncomputation = \"moments\"\nquantity = \"CosTheta\"\nbeam_pdg = 11\nmoments = { basis = \"polynomials\", coefficients = [[0.0, 1.5]] }\n\n[quantities.top_legendre]\ntype = \"particle\"\npdgs = [6]\ncomputation = \"moments\"\nquantity = \"CosTheta\"\nbeam_pdg = 11\nmoments = { basis = \"legendre\", degree = 2 }\n\n[observables.top_afb]\nquantity = \"top_afb\"\ndomain = { type = \"moments\" }\n\n[observables.top_legendre]\nquantity = \"top_legendre\"\ndomain = { type = \"moments\" }\ncovariance = { type = \"full\" }\n\"#)?;\nlet definition = ObservableBundleDefinition::new(&settings)?;\nassert!(definition.worker().has_observables());\n# Ok::<(), Box<dyn std::error::Error>>(())\n```",
+      "oneOf": [
+        {
+          "description": "Powers `x^i` for `i = 0, ..., degree`.",
+          "type": "object",
+          "properties": {
+            "basis": {
+              "type": "string",
+              "const": "monomial"
+            },
+            "degree": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "basis",
+            "degree"
+          ]
+        },
+        {
+          "description": "Legendre polynomials `P_i(x)` for `i = 0, ..., degree`, for example\n`P_2(x) = (3 x^2 - 1) / 2`.",
+          "type": "object",
+          "properties": {
+            "basis": {
+              "type": "string",
+              "const": "legendre"
+            },
+            "degree": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "basis",
+            "degree"
+          ]
+        },
+        {
+          "description": "Explicit nonempty polynomials, each with finite coefficients in ascending\npowers: `[c_0, c_1, ...]` is `c_0 + c_1 x + ...`.",
+          "type": "object",
+          "properties": {
+            "basis": {
+              "type": "string",
+              "const": "polynomials"
+            },
+            "coefficients": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                }
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "basis",
+            "coefficients"
+          ]
+        }
+      ]
+    },
     "ObservableFileFormat": {
       "description": "Histogram export format; see [`crate::ObservableSnapshotBundle::to_json_file`].",
       "type": "string",
@@ -1176,12 +1260,13 @@
       ]
     },
     "QuantityComputation": {
-      "description": "Produce one scalar per object, a count, or pairwise coordinates. See [`EventProcessingSettings`].",
+      "description": "Produce one scalar per object, a count, pairwise coordinates, or weighted\nmoments of one scalar per object. See [`EventProcessingSettings`] and\n[`MomentBasisSettings`].",
       "type": "string",
       "enum": [
         "scalar",
         "count",
-        "pair"
+        "pair",
+        "moments"
       ]
     },
     "QuantityOrder": {
@@ -1218,8 +1303,19 @@
               "format": "int"
             },
             "computation": {
-              "description": "Quantity computation mode: scalar projection per object, exact object count, or pairwise quantity.",
+              "description": "Quantity computation mode: scalar projection per object, exact object count, pairwise quantity, or weighted moments of a scalar projection per object.",
               "$ref": "#/$defs/QuantityComputation"
+            },
+            "moments": {
+              "description": "Required by computation = \"moments\": polynomials p_i of the scalar quantity. Each selected object fills discrete bin i with weight modifier p_i(quantity).",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MomentBasisSettings"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "order": {
               "description": "Sorting direction applied together with ordering.",
@@ -1278,7 +1374,7 @@
               }
             },
             "quantity": {
-              "description": "Per-object scalar quantity used when computation = \"scalar\".",
+              "description": "Per-object scalar quantity used when computation = \"scalar\" or \"moments\".",
               "anyOf": [
                 {
                   "$ref": "#/$defs/FilterQuantity"
@@ -1337,7 +1433,7 @@
               }
             },
             "computation": {
-              "description": "Quantity computation mode: scalar projection per object, exact object count, or pairwise quantity.",
+              "description": "Quantity computation mode: scalar projection per object, exact object count, pairwise quantity, or weighted moments of a scalar projection per object.",
               "$ref": "#/$defs/QuantityComputation"
             },
             "dR": {
@@ -1347,6 +1443,17 @@
             "min_jpt": {
               "type": "number",
               "format": "double"
+            },
+            "moments": {
+              "description": "Required by computation = \"moments\": polynomials p_i of the scalar quantity. Each selected object fills discrete bin i with weight modifier p_i(quantity).",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MomentBasisSettings"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "order": {
               "description": "Sorting direction applied together with ordering.",
@@ -1398,7 +1505,7 @@
               ]
             },
             "quantity": {
-              "description": "Per-object scalar quantity used when computation = \"scalar\".",
+              "description": "Per-object scalar quantity used when computation = \"scalar\" or \"moments\".",
               "anyOf": [
                 {
                   "$ref": "#/$defs/FilterQuantity"

@@ -19,7 +19,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::Error as DeserializeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::result::Result as StdResult;
 use std::sync::Arc;
 
@@ -44,6 +44,8 @@ pub(crate) struct CompiledBundle {
     pub(crate) clustering: CompiledClusteringRegistry,
     pub(crate) handles: Vec<usize>,
     pub(crate) selectors: Vec<ConfiguredSelector>,
+    #[serde(skip)]
+    pub(crate) global_selector_names: BTreeSet<String>,
     pub(crate) histograms: BTreeMap<String, HistogramObservable>,
 }
 
@@ -117,11 +119,15 @@ impl ObservableBundleDefinition {
                 ))
             })
             .collect::<Result<BTreeMap<_, _>>>()?;
+        let mut global_selector_names = BTreeSet::new();
         let selectors = settings
             .selectors
             .iter()
             .filter(|(_, selector)| selector.active)
-            .map(|(name, _)| selectors_by_name[name].clone())
+            .map(|(name, _)| {
+                global_selector_names.insert(name.clone());
+                selectors_by_name[name].clone()
+            })
             .collect();
         let mut handles = Vec::new();
         let histograms = settings
@@ -149,6 +155,7 @@ impl ObservableBundleDefinition {
             clustering,
             handles,
             selectors,
+            global_selector_names,
             histograms,
         };
         let bytes =

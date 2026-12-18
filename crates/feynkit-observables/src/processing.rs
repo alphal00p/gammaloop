@@ -3,71 +3,65 @@
 use crate::ObservableValueTransform;
 use crate::binning;
 use crate::binning::HistogramBinPosition;
+use crate::classification::BoundaryMargin;
 use crate::clustering_registry::{ClusteringHandle, CompiledClusteringRegistry};
+use crate::compensated::{CompensatedSum, SampleBins};
 use crate::definition::HistogramDefinition;
 use crate::events::{PreparedEvent, PreparedEventGroup, PreparedEventGroupList};
 use crate::quantities;
 use crate::quantities::{ObservableCoordinateKind, ObservableDefinition, ObservableEntries};
 use crate::selectors::ConfiguredSelector;
-use crate::sparse::{BinContribution, HistogramSample};
+use crate::sparse::HistogramSample;
 use crate::{
     EntrySelection, EventProcessingSettings, HistogramEstimator, HistogramProcessInfo,
     HistogramSettings, HistogramStatisticsSnapshot, ObservableBinEntry, ObservableCoordinate,
-    ObservableError, ObservableScalar, ObservableSettings, QuantitiesSettings, Result,
-    SelectorsSettings,
+    ObservableEntry, ObservableError, ObservableScalar, ObservableSettings, QuantitiesSettings,
+    Result, SelectorsSettings,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 use crate::QuantitySettings;
+
+/// One weighted fill awaiting group-local misbinning mitigation. The coordinate is the
+/// binary64 value used for binning; the weight keeps the precision of its event.
 #[derive(Debug, Clone)]
-struct PendingBinContribution {
+struct PendingBinContribution<Scalar> {
     value: f64,
     bin_index: usize,
-    projected_weight: f64,
+    projected_weight: Scalar,
     mitigated: bool,
 }
 
-impl PendingBinContribution {
+impl<Scalar: ObservableScalar> PendingBinContribution<Scalar> {
+    /// Mean weight of a nonempty cluster at event precision.
     /// Compensated sum preserves the small remainder of cancelling cut weights.
     /// If partial sums overflow, a power-of-two divisor leaves room for every term.
-    fn cluster_mean(entries: &[Self], members: &[usize]) -> f64 {
-        let sum = |divisor: f64| {
-            let mut total = 0.0_f64;
-            let mut correction = 0.0;
+    fn cluster_mean(entries: &[Self], members: &[usize]) -> Scalar {
+        let reference = &entries[members[0]].projected_weight;
+        let sum = |divisor: &Scalar| {
+            let mut sum = CompensatedSum::new(reference.zero());
             for &index in members {
-                let weight = entries[index].projected_weight / divisor;
-                let next = total + weight;
-                correction += if total.abs() >= weight.abs() {
-                    (total - next) + weight
-                } else {
-                    (weight - next) + total
-                };
-                total = next;
+                sum.add(&(entries[index].projected_weight.clone() / divisor));
             }
-            total + correction
+            sum.value()
         };
-        let count = members.len() as f64;
-        let total = sum(1.0);
+        let count = reference.from_usize(members.len());
+        let total = sum(&reference.one());
         if total.is_finite() {
             total / count
         } else {
-            let divisor = members.len().next_power_of_two() as f64;
-            sum(divisor) * (divisor / count)
+            let divisor = reference.from_usize(members.len().next_power_of_two());
+            sum(&divisor) * (divisor / count)
         }
     }
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct GroupBinContribution {
-    pub(crate) projected_weight: f64,
-    pub(crate) entry_count: usize,
-    pub(crate) mitigated_fill_count: usize,
 }
 
 struct HistogramObservableConfig<'a> {
     definition: ObservableDefinition,
     selections: Vec<ConfiguredSelector>,
+    selection_names: Vec<String>,
     quantities: &'a QuantitiesSettings,
     quantity_settings: &'a QuantitySettings,
     observable_name: &'a str,
@@ -80,6 +74,9 @@ struct HistogramObservableConfig<'a> {
 pub(crate) struct HistogramObservable {
     definition: ObservableDefinition,
     selections: Vec<ConfiguredSelector>,
+    /// Configured names of `selections`, in the same order.
+    #[serde(skip)]
+    selection_names: Vec<String>,
     entry_selection: EntrySelection,
     entry_index: usize,
     pub(crate) histogram: HistogramDefinition,
@@ -137,6 +134,7 @@ impl HistogramObservable {
                 default_clustered_pdgs,
             )?,
             selections,
+            selection_names: settings.selections.clone(),
             quantities: &processing_settings.quantities,
             quantity_settings: quantity,
             observable_name: name,
@@ -150,6 +148,7 @@ impl HistogramObservable {
         let HistogramObservableConfig {
             definition,
             selections,
+            selection_names,
             quantities,
             quantity_settings,
             observable_name,
@@ -182,6 +181,14 @@ impl HistogramObservable {
                 if settings.value_transform != ObservableValueTransform::Identity {
                     return Err(ObservableError::InvalidDefinition(format!(
                         "Observable '{}' uses a discrete histogram, so value_transform must stay identity.",
+                        observable_name
+                    )));
+                }
+                if quantity_settings.moment_basis().is_some()
+                    && settings.entry_selection != EntrySelection::All
+                {
+                    return Err(ObservableError::InvalidDefinition(format!(
+                        "Observable '{}' fills every moment of each selected object, so entry_selection must stay all.",
                         observable_name
                     )));
                 }
@@ -224,6 +231,7 @@ impl HistogramObservable {
         Ok(Self {
             definition,
             selections,
+            selection_names,
             entry_selection: settings.entry_selection,
             entry_index: settings.entry_index,
             histogram,
@@ -257,11 +265,17 @@ impl HistogramObservable {
         Some(self.definition.process_event(event))
     }
 
-    fn bin_coordinate<Scalar: ObservableScalar>(
+    /// The binned coordinate of an entry, or `None` for a nonfinite transformed
+    /// coordinate or weight modifier. Weighted accumulation counts such entries
+    /// in `nan_value_count`; classification omits them.
+    fn bin_entry<Scalar: ObservableScalar>(
         &self,
-        coordinate: &ObservableCoordinate<Scalar>,
+        entry: &ObservableEntry<Scalar>,
     ) -> Option<(f64, HistogramBinPosition)> {
-        match coordinate {
+        if !entry.has_finite_weight_modifier() {
+            return None;
+        }
+        match &entry.coordinate {
             ObservableCoordinate::Continuous(entry_value) => {
                 let transformed =
                     quantities::transform_value(entry_value, self.histogram.value_transform);
@@ -292,51 +306,107 @@ impl HistogramObservable {
         event: &PreparedEvent<'_, Scalar>,
     ) -> Option<Vec<ObservableBinEntry<Scalar>>> {
         let entries = self.selected_event_entries(event)?;
-        Some(self.classify_entries(entries))
+        Some(self.classify_entries(entries, None))
+    }
+
+    /// As [`Self::classify_event`] for an event with the given global selection, adding to
+    /// `margin` the distances to every local selector bound that is not already global and,
+    /// for a selected event, to every sharp edge of every classified bin.
+    pub(crate) fn classify_event_with_margin<Scalar: ObservableScalar>(
+        &self,
+        event: &PreparedEvent<'_, Scalar>,
+        passes_global_selectors: bool,
+        global_selector_names: &BTreeSet<String>,
+        margin: &mut BoundaryMargin<Scalar>,
+    ) -> Option<Vec<ObservableBinEntry<Scalar>>> {
+        let mut selected = passes_global_selectors;
+        for (selector, name) in self.selections.iter().zip(&self.selection_names) {
+            if global_selector_names.contains(name) {
+                selected &= selector.passes_prepared_event(event);
+            } else {
+                selected &= selector.passes_with_margin(event, margin);
+            }
+        }
+        selected.then(|| self.classify_entries(self.definition.process_event(event), Some(margin)))
     }
 
     fn classify_entries<Scalar: ObservableScalar>(
         &self,
         entries: ObservableEntries<Scalar>,
+        mut margin: Option<&mut BoundaryMargin<Scalar>>,
     ) -> Vec<ObservableBinEntry<Scalar>> {
         let selected = quantities::entry_selection_range(
             entries.len(),
             self.entry_selection,
             self.entry_index,
         );
-        let mut classified = entries
+        let mut classified = Vec::with_capacity(selected.len());
+        for entry in entries
             .into_iter()
             .skip(selected.start)
             .take(selected.len())
-            .filter_map(|entry| {
-                self.bin_coordinate(&entry.coordinate)
-                    .map(|(_, position)| ObservableBinEntry {
-                        position,
-                        weight_modifier: entry.weight_modifier,
-                    })
-            })
-            .collect::<Vec<_>>();
+        {
+            let Some((_, position)) = self.bin_entry(&entry) else {
+                continue;
+            };
+            if let Some(margin) = margin.as_deref_mut() {
+                self.record_edge_distances(&entry.coordinate, position, margin);
+            }
+            classified.push(ObservableBinEntry {
+                position,
+                weight_modifier: entry.weight_modifier,
+            });
+        }
         classified.sort_by_key(|entry| entry.position);
         classified
     }
+
+    /// Record the distances of a classified coordinate to every sharp edge of its bin. Discrete
+    /// categories have no continuous edges.
+    fn record_edge_distances<Scalar: ObservableScalar>(
+        &self,
+        coordinate: &ObservableCoordinate<Scalar>,
+        position: HistogramBinPosition,
+        margin: &mut BoundaryMargin<Scalar>,
+    ) {
+        if let ObservableCoordinate::Continuous(value) = coordinate {
+            let value_transform = self.histogram.value_transform;
+            self.histogram
+                .continuous_binning()
+                .record_boundary_distances(
+                    &quantities::transform_value(value, value_transform),
+                    position,
+                    self.definition.value_domain().transformed(value_transform),
+                    margin,
+                );
+        }
+    }
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct HistogramScratch {
-    pending_contributions: Vec<PendingBinContribution>,
-    grouped_contributions: BTreeMap<usize, GroupBinContribution>,
-    sorted_entries: Vec<usize>,
+/// One draw's fills of one histogram, summed per bin at event precision.
+struct DrawFills<Scalar> {
+    pending_contributions: Vec<PendingBinContribution<Scalar>>,
+    bins: SampleBins<Scalar>,
     statistics: HistogramStatisticsSnapshot,
 }
 
-impl HistogramScratch {
-    fn build_group_contributions<Scalar: ObservableScalar>(
+impl<Scalar: ObservableScalar> DrawFills<Scalar> {
+    fn new() -> Self {
+        Self {
+            pending_contributions: Vec::new(),
+            bins: SampleBins::default(),
+            statistics: HistogramStatisticsSnapshot::default(),
+        }
+    }
+
+    /// Fill one complete event group. With cluster mitigation its fills stay
+    /// pending until [`Self::commit_clusters`].
+    fn add_event_group(
         &mut self,
         observable: &HistogramObservable,
         event_group: &PreparedEventGroup<'_, Scalar>,
         coefficient: &Scalar,
     ) {
-        self.pending_contributions.clear();
         let cluster = matches!(
             observable.histogram.estimator,
             HistogramEstimator::ClusterMisbinning { .. }
@@ -354,18 +424,16 @@ impl HistogramScratch {
                 observable.entry_selection,
                 observable.entry_index,
             ) {
-                let Some((value, bin_position)) = observable.bin_coordinate(&entry.coordinate)
-                else {
+                let Some((value, bin_position)) = observable.bin_entry(entry) else {
                     self.statistics.nan_value_count += 1;
                     continue;
                 };
 
-                let projected_weight = (observable
-                    .histogram
-                    .phase
-                    .project(&quantities::combined_entry_weight(event, entry))
-                    * coefficient)
-                    .to_f64();
+                let projected_weight = observable.histogram.phase.project_product(
+                    event.weight(),
+                    &entry.weight_modifier,
+                    coefficient,
+                );
                 if !projected_weight.is_finite() {
                     self.statistics.nan_value_count += 1;
                     continue;
@@ -380,9 +448,7 @@ impl HistogramScratch {
                     }
                 };
                 if !cluster {
-                    let bin = self.grouped_contributions.entry(bin_index).or_default();
-                    bin.entry_count += 1;
-                    bin.projected_weight += projected_weight;
+                    self.bins.add_fill(bin_index, &projected_weight, false);
                 } else {
                     self.pending_contributions.push(PendingBinContribution {
                         value,
@@ -395,12 +461,19 @@ impl HistogramScratch {
         }
     }
 
-    fn average_clusters(&mut self, span: f64, bin_count: f64, max_distance: f64) {
+    /// Average the clusters of the pending event group and fill their bins.
+    fn commit_clusters(
+        &mut self,
+        span: f64,
+        bin_count: f64,
+        max_distance: f64,
+        sorted_entries: &mut Vec<usize>,
+    ) {
         let bin_width = span / bin_count;
-        let entries = &mut self.pending_contributions;
-        self.sorted_entries.clear();
-        self.sorted_entries.extend(0..entries.len());
-        self.sorted_entries.sort_unstable_by(|&left, &right| {
+        let mut entries = mem::take(&mut self.pending_contributions);
+        sorted_entries.clear();
+        sorted_entries.extend(0..entries.len());
+        sorted_entries.sort_unstable_by(|&left, &right| {
             entries[left]
                 .value
                 .total_cmp(&entries[right].value)
@@ -411,8 +484,8 @@ impl HistogramScratch {
         while start < entries.len() {
             let mut end = start + 1;
             while end < entries.len() {
-                let left = entries[self.sorted_entries[end - 1]].value;
-                let right = entries[self.sorted_entries[end]].value;
+                let left = entries[sorted_entries[end - 1]].value;
+                let right = entries[sorted_entries[end]].value;
                 let gap = right - left;
                 let normalized_gap = if !gap.is_finite() {
                     (right / span - left / span) * bin_count
@@ -426,19 +499,42 @@ impl HistogramScratch {
                 }
                 end += 1;
             }
-            let members = &self.sorted_entries[start..end];
+            let members = &sorted_entries[start..end];
             if members.len() > 1 {
                 self.statistics.mitigated_cluster_count += 1;
-                let mean = PendingBinContribution::cluster_mean(entries, members);
+                let mean = PendingBinContribution::cluster_mean(&entries, members);
                 for &index in members {
-                    entries[index].projected_weight = mean;
+                    entries[index].projected_weight = mean.clone();
                     entries[index].mitigated = true;
                 }
             }
             start = end;
         }
+        for entry in &entries {
+            self.bins
+                .add_fill(entry.bin_index, &entry.projected_weight, entry.mitigated);
+        }
+        entries.clear();
+        self.pending_contributions = entries;
     }
 
+    /// Round every bin's event-precision sum to binary64 once.
+    fn into_sample(self, observable_index: usize) -> HistogramSample {
+        HistogramSample {
+            observable_index,
+            bins: self.bins.to_contributions(),
+            statistics: self.statistics,
+        }
+    }
+}
+
+/// Worker-local buffers that do not depend on the event precision of a draw.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HistogramScratch {
+    sorted_entries: Vec<usize>,
+}
+
+impl HistogramScratch {
     pub(crate) fn process<Scalar: ObservableScalar>(
         &mut self,
         observable: &HistogramObservable,
@@ -446,43 +542,24 @@ impl HistogramScratch {
         coefficient: &Scalar,
         observable_index: usize,
     ) -> HistogramSample {
-        self.statistics = HistogramStatisticsSnapshot::default();
-        self.grouped_contributions.clear();
+        let mut fills = DrawFills::new();
         if coefficient != &coefficient.zero() {
             for event_group in event_groups {
-                self.build_group_contributions(observable, event_group, coefficient);
+                fills.add_event_group(observable, event_group, coefficient);
                 if let HistogramEstimator::ClusterMisbinning {
                     max_normalized_distance,
                 } = observable.histogram.estimator
-                    && self.pending_contributions.len() > 1
                 {
-                    self.average_clusters(
+                    fills.commit_clusters(
                         observable.histogram.x_max - observable.histogram.x_min,
                         observable.histogram.n_bins as f64,
                         max_normalized_distance,
+                        &mut self.sorted_entries,
                     );
-                }
-                for contribution in &self.pending_contributions {
-                    let grouped = self
-                        .grouped_contributions
-                        .entry(contribution.bin_index)
-                        .or_default();
-                    grouped.projected_weight += contribution.projected_weight;
-                    grouped.entry_count += 1;
-                    grouped.mitigated_fill_count += usize::from(contribution.mitigated);
                 }
             }
         }
-        let bins = self
-            .grouped_contributions
-            .iter()
-            .map(|(&index, contribution)| BinContribution::new(index, contribution))
-            .collect::<Vec<_>>();
-        HistogramSample {
-            observable_index,
-            bins,
-            statistics: self.statistics.clone(),
-        }
+        fills.into_sample(observable_index)
     }
 }
 
@@ -516,7 +593,7 @@ mod tests {
             weight_modifier,
         })
         .collect();
-        let classified = observable.classify_entries(entries);
+        let classified = observable.classify_entries(entries, None);
         assert_eq!(
             classified
                 .iter()

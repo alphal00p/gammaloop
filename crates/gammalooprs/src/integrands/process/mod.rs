@@ -1179,7 +1179,9 @@ impl ProcessIntegrand {
             }?;
             let result = match target {
                 EvaluationTarget::Reference(reference) => reference.integration_report(precise)?,
-                EvaluationTarget::Physical(_) => precise.try_into_f64()?,
+                EvaluationTarget::Physical(_) => {
+                    report_physical_evaluation(self.get_settings(), precise)?
+                }
                 #[cfg(test)]
                 EvaluationTarget::SamplingLaw(_) => precise.try_into_f64()?,
             };
@@ -1742,7 +1744,7 @@ fn process_evaluation_result_runtime<I: ProcessIntegrandImpl>(
     result: &EvaluationResult,
 ) -> Result<()> {
     if let Some(runtime) = integrand.event_processing_runtime_mut() {
-        runtime.accumulate_sample(&result.event_groups, &result.integrator_weight)?;
+        result.accumulate_observables(runtime, &result.integrator_weight)?;
     }
     Ok(())
 }
@@ -5951,15 +5953,28 @@ fn evaluate_from_source<I: ProcessIntegrandImpl>(
     use_arb_prec: bool,
     max_eval: Complex<F<f64>>,
 ) -> Result<EvaluationResult> {
-    evaluate_from_source_precise(
+    let precise = evaluate_from_source_precise(
         integrand,
         EvaluationTarget::Physical(model),
         source,
         wgt,
         use_arb_prec,
         max_eval,
-    )?
-    .try_into_f64()
+    )?;
+    report_physical_evaluation(integrand.get_settings(), precise)
+}
+
+/// Report an accepted evaluation in `f64`, with its native events if `settings` has observables
+/// to accumulate from them.
+fn report_physical_evaluation(
+    settings: &RuntimeSettings,
+    precise: PreciseEvaluationResult,
+) -> Result<EvaluationResult> {
+    if settings.observables.is_empty() {
+        precise.try_into_f64()
+    } else {
+        precise.try_into_f64_for_observables()
+    }
 }
 
 fn stability_iterator_for_source<I: ProcessIntegrandImpl>(
@@ -6053,7 +6068,7 @@ fn finalize_precise_evaluation_result<T: FloatLike>(
     };
 
     let mut event_groups = result.graph_result.event_groups;
-    let integrator_weight = F::<T>::from_ff64(integrator_weight);
+    let integrator_weight = F(T::from_f64_exact_binary(integrator_weight.0));
     let parameterization_jacobian = result.parameterization_jacobian;
     // Event contributions include native Jacobians/partitions, but the outer
     // sampler weight is applied only when committing observable statistics.

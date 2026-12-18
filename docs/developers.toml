@@ -22,9 +22,14 @@ id = "gammaloop-architecture"
 # metadata schema 5, workspace 8 and layout 3) are recorded in architecture-current.typ.
 # Reviewed 2026-12-11: located InconsistentMoments errors, the FloatEnvironment probe and the
 # gradual-underflow assumption of moment validation are recorded in architecture-current.typ.
+# Reviewed 2026-12-15: weighted moment quantities and Neumaier-compensated per-draw bin sums
+# are recorded in architecture-current.typ. Bin sums stay at event precision until the draw is
+# rounded; the residual boundary of combine_same_draw and range-safe fill products are recorded too.
 # Reviewed 2026-12-16: the histogram-relative validation floor, subnormal underflow allowances,
 # up-front rescale rejection and RebuildRequired removal residuals are recorded in
 # architecture-current.typ.
+# Reviewed 2026-12-16: sharp-boundary distances and the native events that evaluation results
+# retain for observables are recorded in architecture-current.typ.
 title = "GammaLoop architecture"
 summary = "Application shell, domain core, state lifecycle, integration and event pipelines, persistence, concurrency, and tests."
 source = "docs/architecture/architecture-current.typ"
@@ -190,7 +195,8 @@ anchor = "pub struct EvaluationResult {"
 # contributions, separate outer weights, and explicit observable accumulation.
 # Reviewed 2026-12-07: direct diagnostic merges and borrowed median/count summaries preserve serialized fields and rendered values.
 # Reviewed 2026-12-09: only a documentation literal gains include_upper_edge; the evaluation result boundary is unchanged.
-digest = "ac8f0a51c8459fb80f4dd1748ea95234a2c370c9"
+# Reviewed 2026-12-16: evaluation results keep native Quad and Arb events for prepare_observable_sample and accumulate_observables, outside serialized output; clear_events drops them.
+digest = "2f37e08126371a601ef5bd5684b1681d7224be26"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/integrands/process/mod.rs"
@@ -231,7 +237,8 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-06: metadata shares catalogue inputs, labels and dimension rules; backend-path inspection never activates evaluators.
 # Reviewed 2026-12-08: read-only warm-up validation preserves compatible observable runtime statistics.
 # Reviewed 2026-12-09: fresh integrations reset observable draws and draining pending draws returns the typed ObservableError; warm-up validation is unchanged.
-digest = "46b3bd3cd1c076b8c87bd7c0b21a6ff19298fbb3"
+# Reviewed 2026-12-16: integrands with observables retain native events beside the f64 report, and integrator weights are promoted exactly.
+digest = "cf5a0e5246e93bee895aaf344b73deab1d936b2a"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -249,7 +256,8 @@ anchor = "pub struct GenericEvent<T: FloatLike> {"
 # Reviewed 2026-10-29: sample event weights exclude the outer sampler weight;
 # the architecture note distinguishes them from weighted native event exports.
 # Reviewed 2026-12-05: Diagnostics and serialized fields are unchanged; transient clustering now belongs to standalone processing calls.
-digest = "8f00f2ec308dc2e08765d56e2a1562ce12d62538"
+# Reviewed 2026-12-16: native events can check that a report still holds their f64 rounding.
+digest = "4ab634024ed827fb8f4d113f2e783294aaa048be"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/runtime.rs"
@@ -272,21 +280,26 @@ symbol = "feynkit_observables::binning::HistogramGeometry"
 anchor = "pub(crate) struct HistogramGeometry(HistogramDomain);"
 # Reviewed 2026-12-09: continuous lookup agrees with the published edges, and the optional closed upper edge assigns x_max to the last bin; both are documented.
 # Reviewed 2026-12-16: discrete domains without fields are matched as empty struct variants; layout resolution is unchanged.
-digest = "503cb21555519b94d50e8fce4a46c85ef4c7c903"
+# Reviewed 2026-12-15: the moments discrete domain spans bins 0 to n-1 of the quantity's moment basis; continuous lookup is unchanged.
+# Reviewed 2026-12-16: bins report normalized distances to their sharp edges; lookup is unchanged.
+digest = "6bc322d87ce77bd215d4dcd311f698088bbf3e1b"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/definition.rs"
 symbol = "feynkit_observables::ObservableBundleDefinition"
 anchor = "pub struct ObservableBundleDefinition {"
 # Reviewed 2026-12-09: protocol 5 adds include_upper_edge to histogram identity and removes the AFB forward-backward definition.
-digest = "fa271028e0afe5b09d64a7d0439e0c406db90493"
+# Reviewed 2026-12-16: the compiled program keeps global selector names outside the serialized definition, so IDs are unchanged.
+digest = "7906f18092f7f7163eb80a9444c4ea03ec1364a6"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/classification.rs"
 symbol = "feynkit_observables::EventClassifier"
 anchor = "pub struct EventClassifier<'event, Scalar: ObservableScalar> {"
 # Reviewed 2026-12-08: weight-independent classification shares the compiled histogram program and caches clustering per event.
-digest = "727000aaff47d5304f81ec75a8b5aa08b77b9dca"
+# Reviewed 2026-12-15: classification omits entries with a nonfinite coordinate or weight modifier and returns moment modifiers p_i(x) exactly as accumulation multiplies them.
+# Reviewed 2026-12-16: classify_with_margin and boundary_distances report every applicable sharp selector bound and bin edge; moment bins have none.
+digest = "d51f1f81cb8bc98adcdc67f18697e1ba84d2de81"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/independent/legacy.rs"
@@ -302,8 +315,9 @@ symbol = "feynkit_observables::ObservableBatchDelta"
 anchor = "pub struct ObservableBatchDelta {"
 # Reviewed 2026-12-09: ingress rejects zero-entry bins with content and checks complete covariance totals; banded validation stops at the band edge.
 # Reviewed 2026-12-11: finite moment mismatches return InconsistentMoments located by histogram, entry and check, with the validating thread's subnormal mode; structural failures stay InvalidMoments.
+# Reviewed 2026-12-15: same-draw combination sums each bin's rounded binary64 parts with Neumaier compensation, documents the residuals lost before combination and rejects an overflowing compensated sum; per-draw integral and dyadic totals are compensated too; the wire format and moment validation are unchanged.
 # Reviewed 2026-12-16: delta validation applies the histogram-relative floor and the subnormal product and spread allowances; transported fields and layout are unchanged.
-digest = "01a748eecc8eb43760c04fd1603e267688648c9a"
+digest = "003e9eb797507d806331dd4f21aabab05e638731"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/pending.rs"
@@ -317,14 +331,18 @@ symbol = "feynkit_observables::processing::HistogramObservable"
 anchor = "pub(crate) struct HistogramObservable {"
 # Reviewed 2026-12-08: group-local cluster averaging and its estimator provenance are documented alongside the legacy rule.
 # Reviewed 2026-12-09: bin coordinates use the shared continuous lookup without the AFB endpoint case; cluster averaging is unchanged.
-digest = "8573f2c97327d64b9850afb51283c199b12b67be"
+# Reviewed 2026-12-15: per-draw bin sums and cluster means use Neumaier compensation at event precision and round once per bin, entries with nonfinite modifiers count as rejected, and moment histograms require entry_selection all.
+# Reviewed 2026-12-16: classification optionally records boundary distances; accumulation is unchanged.
+digest = "0a67a4c81c77776c9c2a71423b55d554d50e300a"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/quantities.rs"
 symbol = "feynkit_observables::QuantityEvaluator"
 anchor = "pub struct QuantityEvaluator {"
 # Reviewed 2026-12-09: CosTheta optionally selects its beam by PDG and replaces AFB; NaN ordering keys sort after valid entries.
-digest = "115ef87c7064d8586a16520025861a9494897755"
+# Reviewed 2026-12-15: the moments computation fills discrete bin i with modifier p_i(x) for monomial, Legendre or exact explicit polynomial bases; scalar projections are unchanged. Unsupported degrees fail at compilation, and fill products avoid premature underflow and overflow.
+# Reviewed 2026-12-16: quantities expose their attainable value domain, which decides which thresholds are sharp.
+digest = "eb2b937107600bcb16ff56e478ef6537a0f4af18"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/rebinning_descriptor.rs"
@@ -391,7 +409,9 @@ digest = "96b59a6f73d7284deb8323b5b84166c6e0c7788d"
 path = "crates/gammalooprs/src/observables/mod.rs"
 symbol = "gammalooprs::observables::EventProcessingRuntime"
 anchor = "pub struct EventProcessingRuntime {"
-digest = "489030b5f1b96a0cbd46911f50d08603abf066c6"
+# Reviewed 2026-12-15: re-exports MomentBasisSettings; event processing is unchanged.
+# Reviewed 2026-12-16: native events of Quad and Arb evaluations are summed at their own precision; re-exports the classification margin.
+digest = "c309296e23274058b8f83c3e89107bfeeccb325f"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/events.rs"
@@ -406,7 +426,9 @@ symbol = "feynkit_observables::ObservableSettings"
 anchor = "pub struct ObservableSettings {"
 # Reviewed 2026-12-09: the afb quantity is removed; scalar CosTheta accepts beam_pdg and continuous histograms accept include_upper_edge.
 # Reviewed 2026-12-16: discrete bin domains reject unknown fields; field-less domains are empty struct variants because Serde ignores unknown fields of internally tagged unit variants. Valid TOML and JSON spellings are unchanged.
-digest = "d34ca9a690b2999de7b7dec10ebfcc748068e431"
+# Reviewed 2026-12-15: computation = moments with a moments basis and the moments discrete domain are added; existing TOML and JSON settings, sample and delta transport and definition IDs stay compatible. Native positional bincode of QuantityComputationSettings gains the moments field, so earlier encodings do not decode.
+# Reviewed 2026-12-16: scalar and pair quantities declare their attainable value domain; the schema is unchanged.
+digest = "7747bbb782cd4757a12e3d67cd6020a42974faa1"
 
 [[section.note.scope]]
 path = "crates/feynkit-observables/src/statistics.rs"
@@ -450,8 +472,10 @@ path = "crates/feynkit-observables/src/sample.rs"
 symbol = "feynkit_observables::HistogramAccumulatorState"
 anchor = "impl HistogramAccumulatorState {"
 # Reviewed 2026-12-09: sample filling uses the shared continuous lookup and the upper-edge flag.
+# Reviewed 2026-12-15: sample bins share the compensated SampleBins of event draws.
 # Reviewed 2026-12-16: only tests of subnormal weights under gradual underflow were added.
-digest = "e18f103eb99e576b6c4c24b78930d088b7648318"
+# Reviewed 2026-12-16: adds an overflow regression test; filling is unchanged.
+digest = "f70646d2b9cbae3bb5b338319ff514a9239db182"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/python.rs"
@@ -484,14 +508,16 @@ anchor = "struct GammaLoopAPI {"
 # Reviewed 2026-12-05: No public event-schema impact: only the removed, nonserialized clustering cache initializer changes.
 # Reviewed 2026-12-06: the independent StateMetadataReader is registered without constructing GammaLoopAPI.
 # Reviewed 2026-12-09: HistogramAccumulator.continuous accepts include_upper_edge and HistogramSnapshot exposes it; the API boundary is otherwise unchanged.
+# Reviewed 2026-12-16: add_sample and prepare_sample use the native events of the evaluation; signatures are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renders dotted Python names through RenderOptions::file().hide_namespace; the Python bindings are otherwise unchanged.
-digest = "5382e8e1b095bbf2dde3540b5855f3aa4201300c"
+digest = "704eb8c3f4f80aa0e9d9495e0b6cd4fdd3b40748"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/evaluate_samples.rs"
 symbol = "gammaloop_api::commands::evaluate_samples::EvaluateSamples"
 anchor = "impl<'a> EvaluateSamples<'a> {"
-digest = "b97680d2d0ccf03c8bf53ba477ef0c2430c5cd44"
+# Reviewed 2026-12-16: observable runs accumulate native events through the evaluation result.
+digest = "0ef66002a6b63c88360fa5e9cdaececa8cf06e15"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/lib.rs"
@@ -906,7 +932,8 @@ anchor = "mod render_ratatui;"
 # Reviewed 2026-12-06: workspace version 4 rejects earlier binary diagnostic-histogram layouts before resume.
 # Reviewed 2026-12-07: workers move into the coordinator before finalization; borrowed publication and direct diagnostics retain checkpoint format, authority ordering, and renderer behavior.
 # Reviewed 2026-12-09: fresh integrations reset observable draws and the workspace manifest moves to version 8; status flow and terminal ownership are unchanged.
-digest = "9634cdc19aab01bf3ae3615cc830155d2d244485"
+# Reviewed 2026-12-16: integration accumulates evaluations through accumulate_observables and releases native events afterwards.
+digest = "d90de584b8f3842317b0169fc548fd7a68f34da9"
 
 [[section.note]]
 id = "uv-renormalization"

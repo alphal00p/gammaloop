@@ -1570,6 +1570,9 @@ impl PyObservableBundle {
 #[pymethods]
 impl PyObservableAccumulator {
     /// Commit one sample with an explicit outer weight, including zero-weight misses.
+    ///
+    /// Samples accepted above ``float64`` precision sum their native event weights in each bin
+    /// before rounding, so bins keep nets that the reported ``event_groups`` cannot resolve.
     fn add_sample(&mut self, sample: &PyEvaluationResult, coefficient: f64) -> PyResult<()> {
         let contribution = self.prepare_sample(sample, coefficient)?;
         self.accumulate_contribution(&contribution)
@@ -1589,9 +1592,9 @@ impl PyObservableAccumulator {
             ));
         }
         Ok(PyObservableSample {
-            inner: self
+            inner: sample
                 .inner
-                .prepare_sample(&sample.inner.evaluation.event_groups, &F(coefficient))
+                .prepare_observable_sample(&mut self.inner, &F(coefficient))
                 .map_err(to_py_value_error)?,
         })
     }

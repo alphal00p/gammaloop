@@ -2160,7 +2160,7 @@ impl CoreIterationState {
                     for result in &mut raw_batch.samples {
                         integrand.process_evaluation_result(result)?;
                         // Slot integration retains moments, not the event payload.
-                        result.event_groups.clear();
+                        result.clear_events();
                     }
                     batch_evaluation_time += evaluation_start.elapsed();
                     total_sample_evaluations += raw_batch.samples.len();
@@ -3947,7 +3947,7 @@ fn evaluate_sample_list(
     > = sample_chunks
         .zip(integrands)
         .map(|(chunk, mut integrand)| {
-            let raw_batch = integrand.evaluate_samples_raw(
+            let mut raw_batch = integrand.evaluate_samples_raw(
                 chunk,
                 EvaluationTarget::Physical(model),
                 iter,
@@ -3955,8 +3955,10 @@ fn evaluate_sample_list(
                 false,
                 max_eval,
             )?;
-            for result in &raw_batch.samples {
+            for result in &mut raw_batch.samples {
                 integrand.process_evaluation_result(result)?;
+                // Event output is reported in f64.
+                result.native_event_groups = None;
             }
             Ok((raw_batch.samples, raw_batch.statistics, integrand))
         })
