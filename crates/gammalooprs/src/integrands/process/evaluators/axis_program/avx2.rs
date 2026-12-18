@@ -9,6 +9,11 @@
 //! [`super::x64`]: when none is free, the component with the most distant next
 //! use moves to scratch memory.
 //!
+//! The constants of the program are stored once and broadcast to all points
+//! where an instruction needs them, so that four times as many of them lie
+//! within one displacement byte. Only the masks in front of them, which
+//! instructions read from memory, are repeated for every point.
+//!
 //! The entry point has the interface of a complex Symbolica evaluator whose
 //! inputs and outputs are those of the four points one after the other. It is
 //! compiled for AVX2 and FMA alone, so the library still loads on other
@@ -30,12 +35,15 @@ const REGISTERS: usize = 16;
 /// Bytes of one component at all points.
 const UNIT: usize = 8 * LANES;
 
-/// Constants in front of those of the program, in units of four `f64`.
+/// Constants in front of those of the program, in units of four `f64`, one
+/// per point.
 const NEGATE: usize = 0;
 const ABSOLUTE: usize = 1;
 const ONE: usize = 2;
 const SIGN: u64 = 1 << 63;
 const LEADING_CONSTANTS: [u64; 3] = [SIGN, !SIGN, 1.0_f64.to_bits()];
+/// Bytes of the constants in front of those of the program.
+const LEADING_BYTES: usize = UNIT * LEADING_CONSTANTS.len();
 
 impl AxisProgram {
     /// Write the assembly of the body of `function_name`, which evaluates this
@@ -99,11 +107,12 @@ struct Generator<'a> {
     program: &'a AxisProgram,
     function_name: &'a str,
     assembly: Assembly<'a>,
-    /// Bits of the constants, each repeated for every point.
+    /// Bits of the constants: the leading ones repeated for every point, then
+    /// the components of the constant pairs and the scalar constants once.
     constants: Vec<u64>,
-    /// Unit of each program constant in `constants`.
+    /// Position of each scalar constant among those of the program, in units
+    /// of `f64`.
     scalar_constants: Vec<usize>,
-    pair_constants: usize,
 
     /// Remaining uses of each value, the next one last.
     uses: Vec<Vec<usize>>,
@@ -141,22 +150,25 @@ impl<'a> Generator<'a> {
             }
         }
 
-        let mut units = LEADING_CONSTANTS.to_vec();
-        let pair_constants = units.len();
-        units.extend(program.constant_pairs.iter().flatten().map(|c| c.to_bits()));
+        let mut values = program
+            .constant_pairs
+            .iter()
+            .flatten()
+            .map(|c| c.to_bits())
+            .collect_vec();
         let mut scalar_constants = vec![0; program.constants.len()];
         let by_use = (0..constant_uses.len()).sorted_by_key(|&index| Reverse(constant_uses[index]));
         for index in by_use {
-            scalar_constants[index] = units.len();
-            units.push(program.constants[index].to_bits());
+            scalar_constants[index] = values.len();
+            values.push(program.constants[index].to_bits());
         }
+        let leading = LEADING_CONSTANTS.into_iter().flat_map(|bits| [bits; LANES]);
         Self {
             program,
             function_name,
             assembly: Assembly::begin(out, function_name),
-            constants: units.into_iter().flat_map(|bits| [bits; LANES]).collect(),
+            constants: leading.chain(values).collect(),
             scalar_constants,
-            pair_constants,
             uses,
             locations: vec![[Location::default(); 2]; count],
             registers: [None; REGISTERS],
@@ -561,8 +573,7 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
                 register
             }
             None => {
-                let source = self.source(part);
-                self.emit("vmovapd", &source, None, result);
+                self.load(part, result);
                 result
             }
         };
@@ -576,8 +587,7 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
     }
 
     fn copy_into(&mut self, part: Part, negative: bool, register: usize) {
-        let source = self.source(part);
-        self.emit("vmovapd", &source, None, register);
+        self.load(part, register);
         if negative {
             self.emit(
                 "vxorpd",
@@ -595,13 +605,37 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
             return register;
         }
         let register = self.allocate();
-        let source = self.source(part);
-        self.emit("vmovapd", &source, None, register);
+        self.load(part, register);
         if let Some(index) = part.operand.definition() {
             self.registers[register] = Some((index, part.imaginary));
             self.locations[index][usize::from(part.imaginary)].register = Some(register);
         }
         register
+    }
+
+    /// Load `part` into `register`, broadcasting a constant to all points.
+    fn load(&mut self, part: Part, register: usize) {
+        match self.constant_of(part) {
+            Some(address) => self.emit("vbroadcastsd", &address.to_string(), None, register),
+            None => {
+                let source = self.source(part);
+                self.emit("vmovapd", &source, None, register);
+            }
+        }
+    }
+
+    /// Address of `part` if it is a constant of the program, which is stored
+    /// once for all points.
+    fn constant_of(&self, part: Part) -> Option<Address> {
+        let position = match part.operand {
+            Operand::Constant(index) => self.scalar_constants[index],
+            Operand::ConstantPair(index) => 2 * index + usize::from(part.imaginary),
+            Operand::Input { .. }
+            | Operand::InputPair(_)
+            | Operand::Scalar(_)
+            | Operand::Pair(_) => return None,
+        };
+        Some(Self::constant(position))
     }
 
     fn register_of(&self, part: Part) -> Option<usize> {
@@ -681,13 +715,15 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
         format!("%ymm{register}")
     }
 
-    fn constant(unit: usize) -> Address {
-        Address::new(Base::Constants, UNIT * unit)
+    /// The constant of the program at `position`, in units of `f64`.
+    fn constant(position: usize) -> Address {
+        Address::new(Base::Constants, LEADING_BYTES + 8 * position)
     }
 
-    /// One of the constants in front of those of the program, such as a mask.
+    /// One of the constants in front of those of the program, such as a mask,
+    /// which is repeated for every point.
     fn leading_constant(unit: usize) -> String {
-        Self::constant(unit).to_string()
+        Address::new(Base::Constants, UNIT * unit).to_string()
     }
 
     fn scratch(unit: usize) -> Address {
@@ -695,9 +731,15 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
     }
 
     /// Current place of `part`. A register is pinned for the current operation.
+    /// A constant is first broadcast to a register of its own.
     fn source(&mut self, part: Part) -> String {
         if let Some(register) = self.register_of(part) {
             self.pinned[register] = true;
+            return Self::register_name(register);
+        }
+        if self.constant_of(part).is_some() {
+            let register = self.allocate();
+            self.load(part, register);
             return Self::register_name(register);
         }
         let component = usize::from(part.imaginary);
@@ -706,13 +748,12 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
                 Address::new(Base::Inputs, UNIT * (2 * index + usize::from(imaginary)))
             }
             Operand::InputPair(index) => Address::new(Base::Inputs, UNIT * (2 * index + component)),
-            Operand::Constant(index) => Self::constant(self.scalar_constants[index]),
-            Operand::ConstantPair(index) => {
-                Self::constant(self.pair_constants + 2 * index + component)
-            }
             Operand::Scalar(index) | Operand::Pair(index) => {
                 let memory = self.locations[index][component].memory;
                 Self::scratch(memory.expect("a live value has a place"))
+            }
+            Operand::Constant(_) | Operand::ConstantPair(_) => {
+                unreachable!("a constant is broadcast to a register")
             }
         };
         address.to_string()

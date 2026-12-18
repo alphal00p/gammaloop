@@ -28,6 +28,7 @@
 #[cfg(target_arch = "x86_64")]
 use std::arch::is_x86_feature_detected;
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::env;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -48,7 +49,11 @@ pub(crate) const BATCH_SUFFIX: &str = "_batch4";
 /// draw. Tests batch every program.
 pub(crate) const MIN_INSTRUCTIONS: usize = if cfg!(test) { 0 } else { 300_000 };
 /// Recorded arguments kept per program, which bounds the memory of a scope.
-const MAX_PENDING: usize = 256;
+/// Calls beyond it are evaluated alone. A four-loop integrand evaluates a leaf
+/// program once per LMB channel and stability rotation, which exceeded 256
+/// calls per draw: 4096 cover 1024 channels at four rotations, for a few MiB of
+/// arguments.
+const MAX_PENDING: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -263,7 +268,9 @@ impl Kernel {
 #[derive(Debug, Default)]
 struct Queue {
     epoch: u64,
-    pending: Vec<Entry>,
+    /// Recorded arguments in the order of the recording pass, which the
+    /// evaluation proper mostly follows.
+    pending: VecDeque<Entry>,
     ready: Vec<Entry>,
     /// Entries of earlier calls, whose buffers are reused.
     spare: Vec<Entry>,
@@ -275,7 +282,7 @@ impl Queue {
         let epoch = epoch();
         if self.epoch != epoch {
             self.epoch = epoch;
-            self.spare.append(&mut self.pending);
+            self.spare.extend(self.pending.drain(..));
             self.spare.append(&mut self.ready);
         }
     }
@@ -289,7 +296,7 @@ impl Queue {
             entry.key = key(params);
             entry.params.clear();
             entry.params.extend_from_slice(params);
-            self.pending.push(entry);
+            self.pending.push_back(entry);
             Statistics::update(|statistics| statistics.recorded += 1);
         }
     }
@@ -317,7 +324,10 @@ impl Queue {
         }
         // This point is evaluated now, whether or not it was recorded.
         if let Some(position) = self.pending.iter().position(matches) {
-            let entry = self.pending.remove(position);
+            let entry = self
+                .pending
+                .remove(position)
+                .expect("the position lies within the queue");
             self.spare.push(entry);
         }
         if self.pending.is_empty() {
