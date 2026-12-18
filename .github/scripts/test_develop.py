@@ -88,7 +88,7 @@ class BootstrapTests(unittest.TestCase):
             "env={k:v for k,v in os.environ.items() if k.startswith('GAMMALOOP_') "
             "and k != 'GAMMALOOP_NIX_TEST_ARGS' or k in "
             "('NO_SYMBOLICA_OEM_LICENSE','RUST_MIN_STACK','RAYON_NUM_THREADS',"
-            "'NEXTEST_TEST_THREADS','SYMBOLICA_DATA_DIRECTORY')})\n"
+            "'NEXTEST_TEST_THREADS','SYMBOLICA_DATA_DIRECTORY','RUSTFLAGS')})\n"
             "with open(os.environ['TEST_LOG'], 'a') as log:\n"
             "    log.write(json.dumps(record) + '\\n')\n"
             + body
@@ -294,6 +294,27 @@ class BootstrapTests(unittest.TestCase):
                     self.assertEqual(
                         records[0]["args"][records[0]["args"].index(flag) + 1], profile
                     )
+
+    def test_extra_rustflags_extend_pinned_cargo_flags_and_reject_nix(self):
+        self.env["GAMMALOOP_EXTRA_RUSTFLAGS"] = "-C target-feature=+fma"
+        for pinned, expected in (
+            ("-C linker=pinned", "-C linker=pinned -C target-feature=+fma"),
+            (None, "-C target-feature=+fma"),
+        ):
+            with self.subTest(pinned=pinned):
+                if pinned is None:
+                    self.env.pop("RUSTFLAGS", None)
+                else:
+                    self.env["RUSTFLAGS"] = pinned
+                record = self.cargo(["--profile", "release-fma"], action="build")
+                self.assertEqual(record["env"]["RUSTFLAGS"], expected)
+        self.enable_nix()
+        result, records = self.invoke(["--backend=nix", "build"])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("GAMMALOOP_EXTRA_RUSTFLAGS requires", result.stderr)
+        self.assertFalse(
+            [record for record in records if record["program"] != "nix"], records
+        )
 
     def test_just_profile_selection_reaches_native_and_python_recipes(self):
         (self.bin / "bash").symlink_to(self.bash)
@@ -1644,7 +1665,9 @@ class BootstrapTests(unittest.TestCase):
         shutil.copyfile(REPOSITORY / "gammaloop", launcher)
         (self.bin / "tr").symlink_to(shutil.which("tr"))
         binaries = {}
-        for offset, profile in enumerate(("release", "dev-optim", "ci-optim", "debug")):
+        for offset, profile in enumerate(
+            ("release", "release-fma", "dev-optim", "ci-optim", "debug")
+        ):
             binary = self.root / "target" / profile / "gammaloop"
             binary.parent.mkdir(parents=True)
             binary.write_text(
@@ -1669,9 +1692,9 @@ class BootstrapTests(unittest.TestCase):
         selected([], "ci-optim")
         for profile in binaries:
             selected([f"--{profile}"], profile)
-        os.utime(binaries["release"], (102, 102))
+        os.utime(binaries["release"], (103, 103))
         selected([], "release")
-        for profile in ("release", "dev-optim", "ci-optim"):
+        for profile in ("release", "release-fma", "dev-optim", "ci-optim"):
             binaries[profile].unlink()
         selected([], "debug")
 

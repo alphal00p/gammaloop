@@ -12,6 +12,9 @@ if [ "${1-}" = "--release" ]; then
 elif [ "${1-}" = "-r" ]; then
     profile_override="release"
     shift
+elif [ "${1-}" = "--release-fma" ]; then
+    profile_override="release-fma"
+    shift
 elif [ "${1-}" = "--dev-optim" ]; then
     profile_override="dev-optim"
     shift
@@ -39,7 +42,7 @@ select_binary() {
     local release_binary="$script_dir/target/release/gammaloop"
     local debug_binary="$script_dir/target/debug/gammaloop"
     local profile candidate
-    for profile in release dev-optim ci-optim; do
+    for profile in release release-fma dev-optim ci-optim; do
         candidate="$script_dir/target/$profile/gammaloop"
         if [ -x "$candidate" ] && { [ -z "$binary" ] || [ "$candidate" -nt "$binary" ]; }; then
             selected_profile="$profile"
@@ -61,7 +64,7 @@ select_binary() {
 }
 
 print_profile_banner() {
-    [ "$selected_profile" = "release" ] && return
+    case "$selected_profile" in release|release-fma) return ;; esac
 
     local red="" green="" reset=""
     if [ -t 2 ]; then
@@ -99,6 +102,7 @@ if [ ! -x "$binary" ]; then
 Could not find an executable gammaloop binary.
 Expected one of:
   $script_dir/target/release/gammaloop
+  $script_dir/target/release-fma/gammaloop
   $script_dir/target/dev-optim/gammaloop
   $script_dir/target/ci-optim/gammaloop
   $script_dir/target/debug/gammaloop

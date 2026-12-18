@@ -181,6 +181,11 @@ dyndrv_main() {
     case "$action" in doc|python) mode=nix ;; esac
     export CARGO_DYNDRV_STATE="$state" CARGO_DYNDRV_MODE="$mode"
     bootstrap=$(dyndrv_bootstrap)
+    if [[ -n ${GAMMALOOP_EXTRA_RUSTFLAGS:-} ]]; then
+        # An exported RUSTFLAGS replaces the worker's pinned compiler flags.
+        RUSTFLAGS="$("$bootstrap/tools/bin/python3" -c 'import json, sys; print(json.load(open(sys.argv[1]))["environment"].get("RUSTFLAGS", ""))' "$bootstrap/environment.json") $GAMMALOOP_EXTRA_RUSTFLAGS"
+        export RUSTFLAGS
+    fi
     if [[ ( $action == test || $action == run ) && -z ${SYMBOLICA_DATA_DIRECTORY:-} && -f $root/crates/linnet-render-py/data.json ]]; then
         source "$root/scripts/develop_cache.sh"
         development_ensure_render_data "$root" "$bootstrap/tools/bin/python3"

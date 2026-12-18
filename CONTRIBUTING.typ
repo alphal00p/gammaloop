@@ -836,6 +836,11 @@ commands from the repository as before. Use `just --list` to see them.
 The ordinary `build-cli` variants use the shared profile, `ufo-import`
 and optional `abi3`; explicitly named release commands select `release`.
 `build-cli-no-pyo3` disables Python embedding.
+`build-cli-release-fma` builds the CLI for production evaluation with the
+`release-fma` profile (thin LTO, no debug assertions or overflow checks) and,
+on x86-64, hardware fused multiply-add through `GAMMALOOP_EXTRA_RUSTFLAGS`,
+which the Cargo and dyndrv backends append to their pinned compiler flags. Its
+binary requires an FMA-capable CPU; portable builds stay unchanged.
 Nix-built binaries are atomically copied into `target/PROFILE/`
 (`target/debug/` for `dev`) with fresh modification times. Keep their per-binary
 GC roots in `target/nix/bin/PROFILE/BINARY` while using those executables: copied
@@ -843,10 +848,10 @@ wrappers and native libraries can still refer to the Nix store. Installing a
 different binary retains the roots of previously installed binaries.
 The UFO-enabled Nix CLI uses the pinned Python 3.13 runtime and renderer data;
 Python wheels use the interpreter selected for packaging.
-`./gammaloop` selects the newest available `release`, `dev-optim` or `ci-optim`
-binary, falling back to `debug` only when none is available. Select a profile
-explicitly with
-`--release`, `--dev-optim`, `--ci-optim` or `--debug`.
+`./gammaloop` selects the newest available `release`, `release-fma`,
+`dev-optim` or `ci-optim` binary, falling back to `debug` only when none is
+available. Select a profile explicitly with
+`--release`, `--release-fma`, `--dev-optim`, `--ci-optim` or `--debug`.
 
 === cargo-dyndrv development
 <dyndrv-development>

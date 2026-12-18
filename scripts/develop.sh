@@ -45,6 +45,15 @@ if [[ $backend == cargo ]] && ! command -v cargo >/dev/null 2>&1 && command -v n
     exec "$BASH" "$root/scripts/with_dev_env.sh" "$BASH" "$root/scripts/develop.sh" --backend cargo "$action" "$@"
 fi
 echo "Backend: $backend" >&2
+# Extra code generation flags, such as `-C target-feature=+fma`, extend the
+# pinned compiler flags of a native backend: replacing them would drop its
+# linker setup. Dyndrv composes them with its bootstrap flags in dyndrv_main.
+if [[ -n ${GAMMALOOP_EXTRA_RUSTFLAGS:-} ]]; then
+    case "$backend" in
+        cargo) export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$GAMMALOOP_EXTRA_RUSTFLAGS" ;;
+        nix) fail "GAMMALOOP_EXTRA_RUSTFLAGS requires backend=cargo or backend=dyndrv" ;;
+    esac
+fi
 if [[ $action == check && ${GAMMALOOP_CHECK_SYMBOLICA_FEATURE_ISOLATION:-} == 1 ]]; then
     if [[ $requested_backend == dyndrv ]]; then
         GAMMALOOP_SKIP_SYMBOLICA_PIN_GUARD=1 just check-symbolica-feature-isolation

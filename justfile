@@ -50,6 +50,12 @@ build-cli-abi: _sync-drawing-assets
 build-cli-release: _sync-drawing-assets
     bash scripts/develop.sh --backend {{ quote(backend) }} build -p gammaloop-api --bin gammaloop --features ufo-import --release
 
+# Build the gammaloop CLI for production evaluation: the `release-fma` profile
+# with hardware fused multiply-add on x86-64, so that double-double arithmetic
+# does not call `fma` from libm. The binary requires an FMA-capable CPU.
+build-cli-release-fma: _sync-drawing-assets
+    GAMMALOOP_EXTRA_RUSTFLAGS={{ quote(if arch() == "x86_64" { "-C target-feature=+fma" } else { "" }) }} bash scripts/develop.sh --backend {{ quote(backend) }} build -p gammaloop-api --bin gammaloop --features ufo-import --profile release-fma
+
 # Build gammaloop Python CLI in release mode with stable ABI
 build-cli-release-abi: _sync-drawing-assets
     bash scripts/develop.sh --backend {{ quote(backend) }} build -p gammaloop-api --bin gammaloop --features ufo-import,abi3 --release

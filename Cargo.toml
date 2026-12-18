@@ -107,6 +107,17 @@ lto = "fat"
 [profile.release]
 lto = "fat"
 
+# Production evaluation of generated integrands. Release optimization without
+# debug assertions or overflow checks, with thin LTO for shorter links. Build it
+# through `just build-cli-release-fma`, which also enables hardware FMA on
+# x86-64: stable Cargo profiles cannot carry target features.
+[profile.release-fma]
+inherits = "release"
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+lto = "thin"
+
 [profile.dev-optim]
 inherits = "dev"
 opt-level = 2
