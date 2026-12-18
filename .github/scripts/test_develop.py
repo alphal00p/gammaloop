@@ -329,6 +329,71 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("Backend: nix", result.stderr)
         self.assertNotIn("cargo", [record["program"] for record in records])
 
+    def test_cargo_bootstrap_preserves_caller_rustflags(self):
+        (self.bin / "cargo").unlink()
+        for name in ("bash", "mkdir", "readlink", "sha256sum", "uname"):
+            (self.bin / name).symlink_to(shutil.which(name))
+        self.env.update(
+            USER="gammaloop-bootstrap-rustflags",
+            XDG_CACHE_HOME=str(self.home / "cache"),
+        )
+        for name in ("with_dev_env.sh", "develop_cache.sh"):
+            shutil.copy2(REPOSITORY / "scripts" / name, self.root / "scripts" / name)
+        (self.root / "nix").mkdir()
+        for path in ("flake.lock", "nix/native-dev-env.nix", "nix/native-linker.nix"):
+            (self.root / path).write_text("bootstrap input")
+        (self.tools / "activate").write_text(
+            'export RUSTFLAGS="-C linker=pinned"\nexport PATH="$TEST_TOOLS/bin:$PATH"\n'
+        )
+        self.stub("cargo", directory=self.tools / "bin")
+        self.stub(
+            "nix",
+            "args = sys.argv[1:]\n"
+            "assert args[0] == 'build' and args[-2] == '--file'\n"
+            "link = Path(args[args.index('--out-link') + 1])\n"
+            "link.symlink_to(os.environ['TEST_TOOLS'], target_is_directory=True)\n",
+        )
+        for args, caller, extra, expected in (
+            (
+                ["build", "--profile", "release-fma"],
+                "-C linker=caller",
+                "-C target-feature=+fma",
+                "-C linker=caller -C target-feature=+fma",
+            ),
+            (
+                ["build", "--profile", "release-fma"],
+                None,
+                "-C target-feature=+fma",
+                "-C linker=pinned -C target-feature=+fma",
+            ),
+            (
+                ["--backend=cargo", "build"],
+                "-C linker=caller",
+                None,
+                "-C linker=caller",
+            ),
+            (
+                ["--backend=cargo", "build"],
+                None,
+                None,
+                "-C linker=pinned",
+            ),
+        ):
+            with self.subTest(args=args, caller=caller, extra=extra):
+                if caller is None:
+                    self.env.pop("RUSTFLAGS", None)
+                else:
+                    self.env["RUSTFLAGS"] = caller
+                if extra is None:
+                    self.env.pop("GAMMALOOP_EXTRA_RUSTFLAGS", None)
+                else:
+                    self.env["GAMMALOOP_EXTRA_RUSTFLAGS"] = extra
+                result, records = self.invoke(args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                cargo = next(r for r in records if r["program"] == "cargo")
+                self.assertEqual(cargo["env"]["RUSTFLAGS"], expected)
+                self.assertNotIn("_GAMMALOOP_CALLER_RUSTFLAGS", cargo["env"])
+
     def stub_dyndrv_bootstrap(self, environment=None):
         """Resolve the dyndrv bootstrap to a stub worker with `environment`."""
         for tool in ("id", "realpath", "sha256sum", "shasum"):

@@ -1382,8 +1382,8 @@ pub struct StabilitySettings {
     /// precision if each signed weighted rotation discrepancy `|(r_i - <r>) w|`
     /// is at most this fraction of the absolute-component integral estimate.
     /// Norm checks, which return the primary probe `r_0`, bound
-    /// `|(r_i - r_0) w|` for every checked component instead, so probes of
-    /// opposite sign are never waived. The estimate comes from completed
+    /// `|(r_i - r_0) w|` for every checked component instead, so agreement in
+    /// magnitude alone does not justify the waiver. The estimate comes from completed
     /// iterations and must have a relative standard error of at most ten
     /// percent, so the first iteration keeps the strict relative check. This
     /// is a heuristic bound on the observed disagreement of the rotations,

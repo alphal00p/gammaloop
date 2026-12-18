@@ -841,7 +841,7 @@ and optional `abi3`; explicitly named release commands select `release`.
 on x86-64, hardware fused multiply-add through `GAMMALOOP_EXTRA_RUSTFLAGS`,
 which the Cargo and dyndrv backends append to the caller's or their pinned
 compiler flags; with `backend=auto`, a host that would select Nix uses Cargo
-instead. Its binary requires an FMA-capable CPU; portable builds stay unchanged.
+instead. On x86-64, its binary requires an FMA-capable CPU; portable builds stay unchanged.
 Nix-built binaries are atomically copied into `target/PROFILE/`
 (`target/debug/` for `dev`) with fresh modification times. Keep their per-binary
 GC roots in `target/nix/bin/PROFILE/BINARY` while using those executables: copied
@@ -851,9 +851,9 @@ The UFO-enabled Nix CLI uses the pinned Python 3.13 runtime and renderer data;
 Python wheels use the interpreter selected for packaging.
 `./gammaloop` selects the newest available `release`, `release-fma`,
 `dev-optim` or `ci-optim` binary, falling back to `debug` only when none is
-available. It considers `release-fma` only on a CPU reporting FMA (on x86-64,
-the `fma` flag of `/proc/cpuinfo`), so that another node sharing the checkout
-does not run it. Select a profile explicitly with
+available. On x86-64, it considers `release-fma` only on a CPU reporting the
+`fma` flag of `/proc/cpuinfo` (other architectures build it without extra CPU
+features), so that another node sharing the checkout does not run it. Select a profile explicitly with
 `--release`, `--release-fma`, `--dev-optim`, `--ci-optim` or `--debug`.
 
 === cargo-dyndrv development

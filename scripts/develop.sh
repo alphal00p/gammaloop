@@ -48,7 +48,16 @@ fi
 export GAMMALOOP_BUILD_PROFILE
 if [[ $backend == cargo ]] && ! command -v cargo >/dev/null 2>&1 && command -v nix >/dev/null 2>&1 && [[ -z ${_GAMMALOOP_IN_DEV_ENV:-} ]]; then
     export _GAMMALOOP_IN_DEV_ENV=1
+    if [[ -n ${RUSTFLAGS:-} ]]; then
+        export _GAMMALOOP_CALLER_RUSTFLAGS=$RUSTFLAGS
+    else
+        unset _GAMMALOOP_CALLER_RUSTFLAGS
+    fi
     exec "$BASH" "$root/scripts/with_dev_env.sh" "$BASH" "$root/scripts/develop.sh" --backend cargo "$action" "$@"
+fi
+if [[ -n ${_GAMMALOOP_IN_DEV_ENV:-} && -n ${_GAMMALOOP_CALLER_RUSTFLAGS:-} ]]; then
+    export RUSTFLAGS=$_GAMMALOOP_CALLER_RUSTFLAGS
+    unset _GAMMALOOP_CALLER_RUSTFLAGS
 fi
 echo "Backend: $backend" >&2
 # Extra code generation flags, such as `-C target-feature=+fma`, extend the

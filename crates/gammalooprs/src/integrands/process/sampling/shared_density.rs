@@ -183,6 +183,9 @@ impl Block {
         let radius_error = squared_radius_error + u;
         let (radius_low, radius_high) =
             (radius * (1.0 - radius_error), radius * (1.0 + radius_error));
+        if !self.e_cm.is_normal() || !self.b.is_normal() {
+            return None;
+        }
         let scale = self.e_cm * self.b;
         // The azimuth reaches the boundary of its unit interval only at
         // k_y = 0 and the polar angle at |k_z| = |k|; the radial coordinate
@@ -341,7 +344,8 @@ fn channel_blocks<T: FloatLike>(map: &CompiledSamplingMap<T>) -> Option<(Vec<Blo
     let settings = kernel.settings();
     if settings.mode != ParameterizationMode::Spherical
         || !matches!(settings.mapping, ParameterizationMapping::Linear)
-        || !(settings.b.is_finite() && settings.b > 0.0)
+        || !(settings.b.is_normal() && settings.b > 0.0)
+        || !(kernel.e_cm().is_normal() && kernel.e_cm() > 0.0)
     {
         return None;
     }
@@ -442,7 +446,7 @@ mod tests {
     use crate::settings::runtime::{
         ParameterizationMapping, ParameterizationMode, ParameterizationSettings,
     };
-    use crate::utils::{F, FloatLike, QuadFloat};
+    use crate::utils::{ArbPrec, F, FloatLike, QuadFloat};
 
     const E_CM: f64 = 500.0;
     const EXTERNAL: [f64; 3] = [30.0, -40.0, 120.0];
@@ -789,7 +793,7 @@ mod tests {
                 .iter()
                 .all(|block| block.density(&x).is_some())
         );
-        let three_hard = 2.0_f64.powi(-1035) / (16.0 * PI).powi(3);
+        let three_hard = f64::from_bits(1u64 << 39) / (16.0 * PI).powi(3);
         assert!(three_hard != 0.0 && !three_hard.is_normal());
         let exact = 2.0_f64.powi(-735) / (16.0 * PI).powi(4);
         let certified = shared.certified(&raw, MAX_DENSITY_ERROR);
@@ -843,6 +847,77 @@ mod tests {
         reversed.reverse();
         assert_eq!(forward, reversed);
         assert_eq!(forward, [None, None]);
+    }
+
+    /// Higher-precision kernels promote `E_cm` and `b` via decimal strings,
+    /// which can perturb a subnormal binary64 operand significantly even when
+    /// `E_cm * b` is normal. Such blocks must not be certified and must fall
+    /// back to the exact high-precision density.
+    #[test]
+    fn subnormal_input_scales_fall_back_to_exact_densities() {
+        let subnormal = f64::from_bits(1);
+        for (e_cm, b) in [(1.0e300, subnormal), (subnormal, 1.0e300)] {
+            let settings = ParameterizationSettings {
+                mode: ParameterizationMode::Spherical,
+                mapping: ParameterizationMapping::Linear,
+                b,
+                ..Default::default()
+            };
+            let kernel =
+                SamplingMapKernel::new(SamplingMapDefinition::Lmb(vec![1]), settings, e_cm, 1)
+                    .unwrap();
+            let channels: Vec<CompiledSamplingChannel<ArbPrec>> = vec![CompiledSamplingChannel {
+                name: "lmb0".into(),
+                master_graph: "G".into(),
+                basis_id: Some(0),
+                definition: SamplingMapDefinition::Lmb(vec![1]),
+                embedded_edges: vec![1],
+                map: CompiledSamplingMap::Lmb(kernel),
+                partition_mode: None,
+                singularity_proxy: None,
+            }];
+            let raw = [0.0, 1.0e-23, 0.0]
+                .map(ArbPrec::from_f64_exact_binary)
+                .to_vec();
+            let shared = SharedChannelDensities::new(&channels);
+            assert!(shared.is_empty());
+            assert_eq!(shared.certified(&raw, 1.0e-12), [None]);
+
+            // Direct Block evaluation also refuses subnormal input scales.
+            let direct = Block {
+                rows: [vec![(0, 1.0)], vec![(1, 1.0)], vec![(2, 1.0)]],
+                shifts: [0.0; 3],
+                shift_scales: [0.0; 3],
+                e_cm,
+                b,
+            };
+            assert_eq!(direct.density(&[0.0, 1.0e-23, 0.0]), None);
+
+            // The budgeted bridge keeps the exact ArbPrec score instead of the
+            // ~0.4% inaccurate binary64 density.
+            let exact = SamplingChannelBridge::new(channels).unwrap();
+            let budgeted = exact
+                .clone()
+                .with_relative_density_tolerance(1.0e-8)
+                .unwrap();
+            let exact_inv = exact.inverse(SamplingChannelId(0), &raw).unwrap().unwrap();
+            let budgeted_inv = budgeted
+                .inverse(SamplingChannelId(0), &raw)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                budgeted_inv.partition.log_scores[0],
+                exact_inv.partition.log_scores[0]
+            );
+            let scale = e_cm * b;
+            let k = 1.0e-23_f64;
+            let binary64_density = scale / (4.0 * PI * k * k * (scale + k).powi(2));
+            let arb_density = exact_inv.map.inverse_jacobian.into_f64();
+            assert!(
+                (binary64_density - arb_density).abs() / arb_density > 1.0e-3,
+                "counterexample should exhibit decimal-promotion discrepancy"
+            );
+        }
     }
 
     /// The consistency check of a forward map compares its Jacobian with the
