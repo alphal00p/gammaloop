@@ -1379,12 +1379,16 @@ pub struct StabilitySettings {
     /// Suppress non-final stability escalation for cancellation that is
     /// negligible on the scale of the integral. When positive, a component
     /// which fails its relative requirement is accepted at its current
-    /// precision if each weighted rotation discrepancy `|(r_i - <r>) w|` is at
-    /// most this fraction of the absolute-component integral estimate. The
-    /// estimate comes from completed iterations and must have a relative
-    /// standard error of at most ten percent, so the first iteration keeps the
-    /// strict relative check. Norm checks compare the discrepancy of the norm.
-    /// Zero disables this waiver.
+    /// precision if each signed weighted rotation discrepancy `|(r_i - <r>) w|`
+    /// is at most this fraction of the absolute-component integral estimate.
+    /// Norm checks, which return the primary probe `r_0`, bound
+    /// `|(r_i - r_0) w|` for every checked component instead, so probes of
+    /// opposite sign are never waived. The estimate comes from completed
+    /// iterations and must have a relative standard error of at most ten
+    /// percent, so the first iteration keeps the strict relative check. This
+    /// is a heuristic bound on the observed disagreement of the rotations,
+    /// not a guaranteed bound on the error of each accepted draw with respect
+    /// to a higher precision. Zero disables this waiver.
     #[serde(
         default,
         deserialize_with = "deserialize_nonnegative_finite_f64",
@@ -1394,12 +1398,15 @@ pub struct StabilitySettings {
     pub integral_relative_tolerance: f64,
     /// Two-stage rotation check. When positive and more than one rotation is
     /// configured, each level first evaluates the unrotated point and the
-    /// first rotation only. It accepts their average if they pass every check
-    /// of the level with its relative requirements and its E_cm- and
+    /// first rotation only. It accepts them if they pass every check of the
+    /// level with its relative requirements and its E_cm- and
     /// integral-relative tolerances capped at this value and without the
-    /// small-weight waiver. Otherwise it evaluates the remaining rotations and
-    /// checks all of them exactly as without this setting. Zero disables the
-    /// first stage.
+    /// small-weight waiver, keeping what that check returns: their average,
+    /// or with `check_on_norm` the unrotated primary probe. Otherwise it
+    /// evaluates the remaining rotations and checks all of them exactly as
+    /// without this setting. The first stage is skipped when the first
+    /// rotation acts as the identity, such as `none` or zero Euler angles.
+    /// Zero disables the first stage.
     #[serde(
         default,
         deserialize_with = "deserialize_nonnegative_finite_f64",

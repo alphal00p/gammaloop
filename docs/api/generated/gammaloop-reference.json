@@ -19005,7 +19005,7 @@
     {
       "path": "runtime.stability.fast_accept_tolerance",
       "value_type": "number",
-      "description": "Two-stage rotation check. When positive and more than one rotation is\nconfigured, each level first evaluates the unrotated point and the\nfirst rotation only. It accepts their average if they pass every check\nof the level with its relative requirements and its E_cm- and\nintegral-relative tolerances capped at this value and without the\nsmall-weight waiver. Otherwise it evaluates the remaining rotations and\nchecks all of them exactly as without this setting. Zero disables the\nfirst stage.",
+      "description": "Two-stage rotation check. When positive and more than one rotation is\nconfigured, each level first evaluates the unrotated point and the\nfirst rotation only. It accepts them if they pass every check of the\nlevel with its relative requirements and its E_cm- and\nintegral-relative tolerances capped at this value and without the\nsmall-weight waiver, keeping what that check returns: their average,\nor with `check_on_norm` the unrotated primary probe. Otherwise it\nevaluates the remaining rotations and checks all of them exactly as\nwithout this setting. The first stage is skipped when the first\nrotation acts as the identity, such as `none` or zero Euler angles.\nZero disables the first stage.",
       "required": false,
       "default": 0.0,
       "possible_values": []
@@ -19013,7 +19013,7 @@
     {
       "path": "runtime.stability.integral_relative_tolerance",
       "value_type": "number",
-      "description": "Suppress non-final stability escalation for cancellation that is\nnegligible on the scale of the integral. When positive, a component\nwhich fails its relative requirement is accepted at its current\nprecision if each weighted rotation discrepancy `|(r_i - <r>) w|` is at\nmost this fraction of the absolute-component integral estimate. The\nestimate comes from completed iterations and must have a relative\nstandard error of at most ten percent, so the first iteration keeps the\nstrict relative check. Norm checks compare the discrepancy of the norm.\nZero disables this waiver.",
+      "description": "Suppress non-final stability escalation for cancellation that is\nnegligible on the scale of the integral. When positive, a component\nwhich fails its relative requirement is accepted at its current\nprecision if each signed weighted rotation discrepancy `|(r_i - <r>) w|`\nis at most this fraction of the absolute-component integral estimate.\nNorm checks, which return the primary probe `r_0`, bound\n`|(r_i - r_0) w|` for every checked component instead, so probes of\nopposite sign are never waived. The estimate comes from completed\niterations and must have a relative standard error of at most ten\npercent, so the first iteration keeps the strict relative check. This\nis a heuristic bound on the observed disagreement of the rotations,\nnot a guaranteed bound on the error of each accepted draw with respect\nto a higher precision. Zero disables this waiver.",
       "required": false,
       "default": 0.0,
       "possible_values": []

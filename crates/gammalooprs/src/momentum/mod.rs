@@ -3,6 +3,7 @@
 pub mod sample;
 pub mod signature;
 
+use std::array;
 use std::{
     borrow::Borrow,
     fmt::{Display, LowerExp},
@@ -2803,6 +2804,24 @@ impl Rotation {
     pub(crate) fn is_identity(&self) -> bool {
         matches!(self.method, RotationMethod::Identity)
             || matches!(self.method, RotationMethod::AxisAngle { cos_theta, .. } if cos_theta == 1.0)
+    }
+
+    /// Whether this rotation leaves every spatial vector unchanged, up to
+    /// binary64 rounding: every entry of its 3x3 matrix is within `1e-12` of
+    /// the identity. Besides [`Self::is_identity`], this holds for Euler
+    /// angles composing to the identity, such as `(0, 0, 0)` or
+    /// `(2 pi, 0, 0)`. Comparing a point with such a rotation of itself
+    /// measures no numerical instability.
+    pub(crate) fn acts_as_identity(&self) -> bool {
+        const TOLERANCE: f64 = 1.0e-12;
+        (0..3).all(|column| {
+            let unit: [F<f64>; 3] = array::from_fn(|row| F(f64::from(u8::from(row == column))));
+            let image: [F<f64>; 3] = self.inverse_rotate_three(&ThreeMomentum::from(unit)).into();
+            image
+                .iter()
+                .zip(unit)
+                .all(|(entry, expected)| (entry.0 - expected.0).abs() <= TOLERANCE)
+        })
     }
 
     pub(crate) fn inverse_rotate_three<T: FloatLike>(

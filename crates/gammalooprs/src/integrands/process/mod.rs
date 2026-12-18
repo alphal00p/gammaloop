@@ -1852,10 +1852,13 @@ impl IntegralScaleWaivers {
             })
     }
 
-    /// The largest weighted rotation discrepancy `|(r_i - <r>) w|` which a
-    /// non-final level accepts regardless of its relative size, if any. Such
-    /// a discrepancy biases the integral by at most this fraction of its
-    /// absolute scale per draw.
+    /// The largest signed weighted rotation discrepancy which a non-final
+    /// level accepts regardless of its relative size, if any: `|(r_i - <r>) w|`
+    /// for a component check and `|(r_i - r_0) w|` against the returned
+    /// primary probe for a norm check. This is a heuristic bound on the
+    /// observed disagreement of the rotations, not a guaranteed bound on the
+    /// error of the accepted value with respect to a higher precision: all
+    /// rotations may share a larger error.
     fn discrepancy_allowance<T: FloatLike>(&self, is_final_level: bool) -> Option<F<T>> {
         if self.integral_relative_tolerance <= 0.0 || is_final_level {
             return None;
@@ -2311,15 +2314,20 @@ fn stability_check_on_norm_components_with_estimate<T: FloatLike>(
         &estimated_relative_accuracy,
         &current_max_weight,
     );
-    // Weighted discrepancies of the checked norm. The absolute integral of the
-    // integrated phase is at most that of the norm, so its allowance is the
-    // stricter one.
+    // Like the E_cm-relative allowance, the integral-relative allowance bounds
+    // the signed weighted deviation of every checked component from the
+    // returned primary probe. Agreement of the norms alone would waive probes
+    // of opposite sign, such as 1 and -1.000001.
     let integral_agreement = waivers
         .discrepancy_allowance::<T>(is_final_level)
         .is_some_and(|allowance| {
-            magnitudes.iter().all(|magnitude| {
-                let discrepancy = ((magnitude - &average) * &wgt).abs();
+            let within = |probe: &F<T>, primary: &F<T>| {
+                let discrepancy = ((probe - primary) * &wgt).abs();
                 discrepancy.0.is_finite() && discrepancy <= allowance
+            };
+            results.iter().all(|result| {
+                (!check_real || within(&result.re, &results[0].re))
+                    && (!check_imag || within(&result.im, &results[0].im))
             })
         });
 
@@ -4844,6 +4852,28 @@ fn check_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
     })
 }
 
+/// The number of rotations which the first stage of a two-stage rotation check
+/// evaluates: the unrotated point and the first configured rotation.
+const FIRST_STAGE_ROTATIONS: usize = 2;
+
+/// Whether the first stage of a two-stage rotation check applies to
+/// `rotations`, whose primary probe is at `primary_rotation_index`: further
+/// rotations must follow it, it must contain the primary probe, and each of
+/// its other rotations must actually move the point. A rotation acting as the
+/// identity, such as `none`, a vanishing axis-angle rotation or zero Euler
+/// angles, repeats the primary probe, whose agreement with itself would
+/// accept any draw without comparing a genuine rotation.
+fn first_rotation_stage_applies(rotations: &[Rotation], primary_rotation_index: usize) -> bool {
+    rotations.len() > FIRST_STAGE_ROTATIONS
+        && primary_rotation_index < FIRST_STAGE_ROTATIONS
+        && rotations[..FIRST_STAGE_ROTATIONS]
+            .iter()
+            .enumerate()
+            .all(|(index, rotation)| {
+                index == primary_rotation_index || !rotation.acts_as_identity()
+            })
+}
+
 /// Evaluate the rotations of a level, with the two-stage rotation check of
 /// [`StabilitySettings::fast_accept_tolerance`] where it applies: the
 /// unrotated point and the first rotation are evaluated first, and accepted if
@@ -4864,13 +4894,11 @@ fn evaluate_rotations_in_stages<T: FloatLike, I: ProcessIntegrandImpl>(
     Vec<RotatedEvaluation>,
     Option<RotationCheck<T>>,
 )> {
-    const FIRST_STAGE_ROTATIONS: usize = 2;
     let rotated = RotatedSamples::new(integrand, sample);
     let fast_accept_tolerance = integrand.get_settings().stability.fast_accept_tolerance;
     let two_stage = fast_accept_tolerance > 0.0
         && matches!(context.target, EvaluationTarget::Physical(_))
-        && rotated.len() > FIRST_STAGE_ROTATIONS
-        && rotated.primary_rotation_index < FIRST_STAGE_ROTATIONS;
+        && first_rotation_stage_applies(&rotated.rotations, rotated.primary_rotation_index);
     let first_stage = if two_stage {
         0..FIRST_STAGE_ROTATIONS
     } else {
@@ -6561,28 +6589,28 @@ pub(crate) mod tests {
         GraphTerm, IntegralScaleWaivers, LmbMultiChannelingSetup, RuntimeCache,
         SamplingChannelCompileContext, SamplingChannelId, SamplingSelectionError,
         StabilityFailureReason, create_stability_iterator, filtered_orientation_count,
-        resolve_sampling_channel_selection, resolve_visible_orientation_id,
-        stability_check_components, stability_check_components_with_estimate,
-        stability_check_on_norm_components_with_estimate, validate_orientation_catalog_group,
-        validate_process_runtime_settings,
+        first_rotation_stage_applies, resolve_sampling_channel_selection,
+        resolve_visible_orientation_id, stability_check_components,
+        stability_check_components_with_estimate, stability_check_on_norm_components_with_estimate,
+        validate_orientation_catalog_group, validate_process_runtime_settings,
     };
     use crate::cff::OrientationID;
     use crate::dot;
     use crate::graph::parse::NumeratorInterface;
     use crate::graph::{FeynmanGraph, Graph, GroupId, LMBext, LmbIndex, LoopMomentumBasis};
     use crate::initialisation::test_initialise;
-    use crate::momentum::ThreeMomentum;
     use crate::momentum::sample::{
         BareMomentumSample, ExternalFourMomenta, LoopMomenta, MomentumSample,
     };
     use crate::momentum::signature::LoopExtSignature;
+    use crate::momentum::{Rotation, RotationMethod, ThreeMomentum};
     use crate::settings::RuntimeSettings;
     use crate::settings::global::OrientationPattern;
     use crate::settings::runtime::{
         DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, HFunctionSettings,
-        MultiChannelingSettings, ParameterizationSettings, Precision, SamplingChannelDefinition,
-        SamplingChannelSelection, SamplingChannelWeight, SamplingSettings, StabilityLevelSetting,
-        StabilitySettings,
+        MultiChannelingSettings, ParameterizationSettings, Precision, RotationSetting,
+        SamplingChannelDefinition, SamplingChannelSelection, SamplingChannelWeight,
+        SamplingSettings, StabilityLevelSetting, StabilitySettings,
     };
     use crate::utils;
     use crate::utils::{F, GS};
@@ -6591,6 +6619,7 @@ pub(crate) mod tests {
     use linnet::half_edge::subgraph::{ModifySubSet, SubSetLike};
     use spenso::algebra::complex::Complex;
     use std::collections::BTreeSet;
+    use std::f64::consts::TAU;
     use std::sync::OnceLock;
     use symbolica::atom::AtomCore;
     use three_dimensional_reps::RepresentationMode;
@@ -8482,6 +8511,107 @@ pub(crate) mod tests {
         let (_, _, stable, reason) = check(&large, resolved);
         assert!(!stable);
         assert_eq!(reason, Some(StabilityFailureReason::ErrorThreshold));
+    }
+
+    /// Probes 1 and -1.000001 of a real cross section have norms within
+    /// 5e-7 of their average, below an allowance of 1e-6 of a unit integral,
+    /// but disagree by 2 in sign. The norm check bounds the signed deviation
+    /// from the returned primary probe, so it escalates them, while it still
+    /// waives probes of the same sign as close in norm.
+    #[test]
+    fn integral_relative_tolerance_never_waives_opposite_sign_norms() {
+        let level = StabilityLevelSetting {
+            required_precision_for_re: 1.0e-10,
+            required_precision_for_im: 1.0e-10,
+            ..StabilityLevelSetting::default_double()
+        };
+        let resolved = integral_scale_waivers(Some((1.0, 0.01)), 1.0e-6);
+        let check = |results: &[Complex<F<f64>>], check_imag| {
+            stability_check_on_norm_components_with_estimate(
+                None,
+                results,
+                &level,
+                Complex::new_zero(),
+                F(1.0),
+                false,
+                false,
+                true,
+                check_imag,
+                resolved,
+            )
+        };
+        let opposite = [Complex::new_re(F(1.0)), Complex::new_re(F(-1.000001))];
+        let agreeing = [Complex::new_re(F(1.0)), Complex::new_re(F(1.0000005))];
+        for check_imag in [false, true] {
+            let (result, _, stable, reason) = check(&opposite, check_imag);
+            assert!(!stable, "check_imag = {check_imag}");
+            assert_eq!(reason, Some(StabilityFailureReason::ErrorThreshold));
+            assert_eq!(result, opposite[0]);
+            let (_, accuracy, stable, reason) = check(&agreeing, check_imag);
+            assert!(stable, "check_imag = {check_imag}");
+            assert_eq!(reason, None);
+            assert!(accuracy.is_some_and(|accuracy| accuracy > F(1.0e-10)));
+        }
+    }
+
+    /// Rotations which act as the identity, whether `none`, an axis-angle
+    /// rotation with `cos_theta = 1` or Euler angles composing to the
+    /// identity, repeat the primary probe. When one comes first, the first
+    /// stage of a two-stage check would compare the point with itself, so all
+    /// rotations are evaluated and checked instead.
+    #[test]
+    fn first_rotation_stage_requires_a_genuine_first_rotation() {
+        let identities = [
+            RotationSetting::None {}.rotation_method(),
+            RotationMethod::AxisAngle {
+                axis: [0.3, -0.4, 1.2],
+                cos_theta: 1.0,
+            },
+            RotationMethod::EulerAngles(0.0, 0.0, 0.0),
+            RotationMethod::EulerAngles(TAU, 0.0, 0.0),
+            RotationMethod::EulerAngles(0.0, 0.0, -TAU),
+        ];
+        let genuine = [
+            RotationMethod::Pi2X,
+            RotationMethod::EulerAngles(0.1, 0.2, 0.3),
+            RotationMethod::EulerAngles(1.0e-6, 0.0, 0.0),
+            RotationMethod::AxisAngle {
+                axis: [0.0, 0.0, 1.0],
+                cos_theta: 0.5,
+            },
+        ];
+        for method in identities {
+            assert!(Rotation::new(method).acts_as_identity(), "{method}");
+        }
+        for method in genuine {
+            assert!(!Rotation::new(method).acts_as_identity(), "{method}");
+        }
+        // As in a warmed-up integrand, the unrotated point comes first.
+        let rotations = |first: RotationMethod| {
+            [
+                RotationMethod::Identity,
+                first,
+                RotationMethod::Pi2Y,
+                RotationMethod::Pi2Z,
+            ]
+            .map(Rotation::new)
+        };
+        for method in genuine {
+            assert!(
+                first_rotation_stage_applies(&rotations(method), 0),
+                "{method}"
+            );
+        }
+        for method in identities {
+            assert!(
+                !first_rotation_stage_applies(&rotations(method), 0),
+                "{method}"
+            );
+        }
+        // The first stage also needs further rotations and the primary probe.
+        let genuine_first = rotations(RotationMethod::Pi2X);
+        assert!(!first_rotation_stage_applies(&genuine_first[..2], 0));
+        assert!(!first_rotation_stage_applies(&genuine_first, 2));
     }
 
     #[test]

@@ -3802,6 +3802,166 @@ fn two_stage_rotation_check_accepts_agreeing_pairs_and_falls_back_to_all_rotatio
                 assert!(difference <= 1e-9 * scale, "{value} != {expected_value}");
             }
             assert!(escalated > 0);
+
+            // Every rotation list below is configured on an integrand
+            // evaluating one point per call.
+            let staged = |rotation_axis: Vec<RotationSetting>,
+                          fast_accept_tolerance: f64,
+                          levels: Option<&Vec<StabilityLevelSetting>>,
+                          selected: bool| {
+                let mut integrand = without_batch_kernels(&batched);
+                let settings = integrand.get_mut_settings();
+                settings.stability.rotation_axis = rotation_axis;
+                settings.stability.fast_accept_tolerance = fast_accept_tolerance;
+                if let Some(levels) = levels {
+                    settings.stability.levels = levels.clone();
+                    settings.stability.loop_momenta_norm_escalation_factor = -1.0;
+                }
+                if selected {
+                    settings.general.generate_events = true;
+                    settings
+                        .quantities
+                        .insert("graph".into(), QuantitySettings::GraphId {});
+                    let selector: SelectorSettings = serde_json::from_value(serde_json::json!({
+                        "quantity": "graph", "active": true,
+                        "selector": "discrete_range", "min": 0, "max": 0,
+                    }))
+                    .unwrap();
+                    settings.selectors.insert("graph".into(), selector);
+                }
+                integrand.warm_up(&model).unwrap();
+                integrand
+            };
+            let genuine = || vec![euler(1.1, 0.7, 2.3), euler(2.5, 1.9, 0.4)];
+
+            // A first rotation which acts as the identity would compare each
+            // point with itself. Every level checks all rotations instead,
+            // exactly as a single stage does, however loose the tolerance.
+            for identity in [
+                RotationSetting::None {},
+                RotationSetting::AxisAngle {
+                    axis: [0.3, -0.4, 1.2],
+                    cos_theta: 1.0,
+                },
+                euler(0.0, 0.0, 0.0),
+            ] {
+                let rotation_axis = [vec![identity], genuine()].concat();
+                let (two_stage, _) = evaluate(&mut staged(rotation_axis.clone(), 1.0, None, false));
+                let (single_stage, _) = evaluate(&mut staged(rotation_axis, 0.0, None, false));
+                for (result, expected) in two_stage.iter().zip(&single_stage) {
+                    let (level, expected_level) = (first_level(result), first_level(expected));
+                    assert!(
+                        matches!(
+                            level.status,
+                            StabilityStatus::Stable(4) | StabilityStatus::Unstable(4)
+                        ),
+                        "{:?}",
+                        level.status
+                    );
+                    assert_eq!(level.status, expected_level.status);
+                    assert_eq!(
+                        level.estimated_relative_accuracy,
+                        expected_level.estimated_relative_accuracy
+                    );
+                    assert_eq!(result.integrand_result, expected.integrand_result);
+                }
+            }
+
+            // With an event selector and buffered events, which histograms
+            // accumulate, and a quadruple-precision level which no draw meets,
+            // draws escalate to arbitrary precision as in a single stage. The
+            // first stage accepts them there and keeps the events of the
+            // unrotated point.
+            let to_arb = vec![
+                StabilityLevelSetting {
+                    required_precision_for_re: 1.0e-15,
+                    required_precision_for_im: 1.0e-15,
+                    ..StabilityLevelSetting::default_double()
+                },
+                StabilityLevelSetting {
+                    required_precision_for_re: 1.0e-40,
+                    required_precision_for_im: 1.0e-40,
+                    ..StabilityLevelSetting::default_quad()
+                },
+                StabilityLevelSetting::default_arb(),
+            ];
+            let arb_samples = &samples[..4];
+            let evaluate_arb = |integrand: &mut ProcessIntegrand| {
+                integrand
+                    .evaluate_samples_raw(
+                        EvaluationTarget::Physical(&model),
+                        arb_samples,
+                        0,
+                        false,
+                        false,
+                        Complex::new(F(0.0), F(0.0)),
+                    )
+                    .unwrap()
+                    .samples
+            };
+            let rotation_axis = [vec![euler(0.1, 0.2, 0.3)], genuine()].concat();
+            let two_stage = evaluate_arb(&mut staged(
+                rotation_axis.clone(),
+                1.0e-10,
+                Some(&to_arb),
+                true,
+            ));
+            let single_stage = evaluate_arb(&mut staged(rotation_axis, 0.0, Some(&to_arb), true));
+            let events = |result: &EvaluationResult| {
+                result
+                    .event_groups
+                    .iter()
+                    .flat_map(|group| group.iter())
+                    .map(|event| (event.cut_info.cut_id, event.weight))
+                    .collect::<Vec<_>>()
+            };
+            let close = |left: Complex<F<f64>>, right: Complex<F<f64>>| {
+                let scale = right.re.0.hypot(right.im.0);
+                (left.re.0 - right.re.0).hypot(left.im.0 - right.im.0) <= 1.0e-12 * scale
+            };
+            let mut reached_arb = 0;
+            for (result, expected) in two_stage.iter().zip(&single_stage) {
+                if first_level(result).status == StabilityStatus::Stable(2) {
+                    // A first pair already meeting the double-precision
+                    // requirement stops there.
+                    assert_eq!(precisions(result), [Precision::Double]);
+                    continue;
+                }
+                assert_eq!(precisions(result), precisions(expected));
+                let levels = &result.evaluation_metadata.stability_results;
+                let expected_levels = &expected.evaluation_metadata.stability_results;
+                let (last, expected_last) = (levels.len() - 1, expected_levels.len() - 1);
+                for (level, expected_level) in levels[..last].iter().zip(expected_levels) {
+                    assert_eq!(level.status, expected_level.status);
+                }
+                if levels[last].precision == Precision::Arb
+                    && expected_levels[expected_last].status == StabilityStatus::Stable(4)
+                {
+                    assert_eq!(levels[last].status, StabilityStatus::Stable(2));
+                    reached_arb += 1;
+                } else {
+                    assert_eq!(levels[last].status, expected_levels[expected_last].status);
+                }
+                assert!(
+                    close(result.integrand_result, expected.integrand_result),
+                    "{} != {}",
+                    result.integrand_result,
+                    expected.integrand_result
+                );
+                let (actual_events, expected_events) = (events(result), events(expected));
+                assert!(!expected_events.is_empty());
+                assert_eq!(actual_events.len(), expected_events.len());
+                for ((cut, weight), (expected_cut, expected_weight)) in
+                    actual_events.into_iter().zip(expected_events)
+                {
+                    assert_eq!(cut, expected_cut);
+                    assert!(
+                        close(weight, expected_weight),
+                        "{weight} != {expected_weight}"
+                    );
+                }
+            }
+            assert!(reached_arb > 0);
         })
         .unwrap()
         .join()
