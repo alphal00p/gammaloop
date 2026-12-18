@@ -11,6 +11,7 @@ pub mod maps;
 pub mod partition;
 pub mod reference;
 pub mod selection;
+mod shared_density;
 
 pub use context::{PreparedSurfaceStatus, SamplingCutSide};
 pub use evaluator::{SamplingDualValue, SamplingExpressionEvaluator};

@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use crate::settings::runtime::{
     HFunctionSettings, SamplingChannelDefinition, SamplingChannelSelection, SamplingChannelWeight,
@@ -23,6 +24,7 @@ use super::context::{
     PreparedLUHost, SamplingMapContext, SamplingProposalKey, SamplingProposalPolicies,
 };
 use super::maps::{SamplingEvaluationError, combine_contracts};
+use super::shared_density::{MAX_DENSITY_ERROR, SharedChannelDensities};
 use super::{
     ImplicitSurfaceRadialMap, SamplingExpressionEvaluator, SamplingMapAffine, SamplingMapComponent,
     SamplingMapComposition, SamplingMapContract, SamplingMapDefinition, SamplingMapEmbedding,
@@ -36,7 +38,7 @@ use crate::momentum::sample::{LoopMomenta, MomentumSample};
 use crate::settings::runtime::ParameterizationSettings;
 use crate::settings::runtime::kinematic::Externals;
 use crate::utils::newton_solver::RadialRootDiagnostics;
-use crate::utils::{F, FloatLike};
+use crate::utils::{F, FloatLike, SamplingPrecision};
 
 /// Precision-independent proxy, radial-profile and joint programs in canonical
 /// order. Entries reuse the one neutral joint program compiled for the catalogue.
@@ -1196,6 +1198,9 @@ pub struct SamplingChannelBridge<T: FloatLike = f64> {
     partition_mode: SamplingPartitionMode,
     /// Explicit runtime accuracy budget; fresh numerical bridges use native sqrt(epsilon).
     relative_density_tolerance: Option<f64>,
+    /// Certified binary64 densities of the ordinary spherical channels,
+    /// sharing the factors of their common edge momenta.
+    shared_densities: Arc<SharedChannelDensities>,
 }
 
 /// Per-sample context supplied to conditional channel maps and to every
@@ -1800,11 +1805,13 @@ impl<T: FloatLike> SamplingChannelBridge<T> {
         {
             return Err(SamplingChannelBridgeError::MissingFullSupport);
         }
+        let shared_densities = Arc::new(SharedChannelDensities::new(&channels));
         Ok(Self {
             channels,
             dimensions,
             partition_mode,
             relative_density_tolerance: None,
+            shared_densities,
         })
     }
 
@@ -1828,6 +1835,38 @@ impl<T: FloatLike> SamplingChannelBridge<T> {
 
     pub fn channels(&self) -> &[CompiledSamplingChannel<T>] {
         &self.channels
+    }
+
+    /// The inverse densities of the channels at `raw_coordinates` which a
+    /// binary64 evaluation certifies to within both the accuracy budget of the
+    /// bridge and [`MAX_DENSITY_ERROR`], at working precisions above binary64
+    /// and with an explicit budget. Channels without one use their exact
+    /// inverse density.
+    fn certified_densities(&self, raw_coordinates: &[T]) -> Option<Vec<Option<T>>> {
+        let budget = self.relative_density_tolerance?.min(MAX_DENSITY_ERROR);
+        if T::sampling_precision() == SamplingPrecision::Double
+            || self.shared_densities.is_empty()
+            || !self.channels.iter().any(|channel| {
+                matches!(
+                    channel.partition_mode.unwrap_or(self.partition_mode),
+                    SamplingPartitionMode::MapDensity
+                )
+            })
+        {
+            return None;
+        }
+        let certified = self.shared_densities.certified(raw_coordinates, budget);
+        crate::debug_tags!(#integration, #sampling, #channel;
+            stage = "certified_channel_densities",
+            certified = certified.iter().flatten().count(),
+            exact = certified.len() - certified.iter().flatten().count(),
+            "Shared binary64 channel densities");
+        Some(
+            certified
+                .into_iter()
+                .map(|density| density.map(T::from_f64_exact_binary))
+                .collect(),
+        )
     }
 
     pub fn dimensions(&self) -> usize {
@@ -1870,6 +1909,7 @@ impl<T: FloatLike> SamplingChannelBridge<T> {
             ));
         }
         let generating_channel = contexts.generating_channel;
+        let certified = self.certified_densities(raw_coordinates);
         SamplingPartition::from_log_scores(
             self.partition_mode,
             raw_coordinates,
@@ -1880,12 +1920,21 @@ impl<T: FloatLike> SamplingChannelBridge<T> {
                 match channel.partition_mode.unwrap_or(self.partition_mode) {
                     SamplingPartitionMode::MapDensity => {
                         // Keep the selected independent inverse and its full
-                        // diagnostics. Foreign scores need the exact density
-                        // and support, not an additional forward reconstruction.
+                        // diagnostics. Foreign scores need the density and
+                        // support, not an additional forward reconstruction.
+                        // A certified density replaces the exact one for
+                        // every channel alike, so that each score remains the
+                        // same function of the raw point whichever channel
+                        // generated it.
+                        let certified = certified
+                            .as_ref()
+                            .and_then(|certified| certified[index].clone());
                         let density = if index == generating_channel.index() {
                             channel
                                 .inverse_with_context(raw_coordinates, &mut context)?
-                                .map(|evaluation| evaluation.inverse_jacobian)
+                                .map(|evaluation| certified.unwrap_or(evaluation.inverse_jacobian))
+                        } else if let Some(certified) = certified {
+                            Some(certified)
                         } else {
                             channel.inverse_density_with_context(raw_coordinates, &mut context)?
                         };

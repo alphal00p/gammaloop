@@ -2954,6 +2954,10 @@ impl SamplingMapKernel {
         &self.settings
     }
 
+    pub fn e_cm(&self) -> f64 {
+        self.e_cm
+    }
+
     pub fn dimensions(&self) -> usize {
         self.dimensions
     }
