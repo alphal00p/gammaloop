@@ -1042,44 +1042,41 @@ mod tests {
     }
 
     #[test]
-    fn stability_integral_relative_tolerance_defaults_off_and_roundtrips() {
-        let _guard = ShowDefaultsGuard::new(false);
-        let defaults: StabilitySettings = toml::from_str("").unwrap();
-        assert_eq!(defaults.integral_relative_tolerance, 0.0);
-        assert!(
-            !toml::to_string(&defaults)
-                .unwrap()
-                .contains("integral_relative_tolerance")
-        );
-        let declared = StabilitySettings {
-            integral_relative_tolerance: 1.0e-6,
-            ..defaults.clone()
-        };
-        let serialized = toml::to_string(&declared).unwrap();
-        assert!(serialized.contains("integral_relative_tolerance"));
-        assert_eq!(
-            toml::from_str::<StabilitySettings>(&serialized).unwrap(),
-            declared
-        );
-        for invalid in ["-1e-6", "nan", "inf"] {
-            assert!(
-                toml::from_str::<StabilitySettings>(&format!(
-                    "integral_relative_tolerance = {invalid}"
-                ))
-                .is_err()
+    fn stability_scale_tolerances_default_off_and_roundtrip() {
+        type Setter = fn(&mut StabilitySettings) -> &mut f64;
+        let fields: [(&str, Setter); 2] = [
+            ("integral_relative_tolerance", |settings| {
+                &mut settings.integral_relative_tolerance
+            }),
+            ("fast_accept_tolerance", |settings| {
+                &mut settings.fast_accept_tolerance
+            }),
+        ];
+        for (field, setter) in fields {
+            let _guard = ShowDefaultsGuard::new(false);
+            let mut defaults: StabilitySettings = toml::from_str("").unwrap();
+            assert_eq!(*setter(&mut defaults), 0.0, "{field}");
+            assert!(!toml::to_string(&defaults).unwrap().contains(field));
+            let mut declared = defaults.clone();
+            *setter(&mut declared) = 1.0e-6;
+            let serialized = toml::to_string(&declared).unwrap();
+            assert!(serialized.contains(field), "{serialized}");
+            assert_eq!(
+                toml::from_str::<StabilitySettings>(&serialized).unwrap(),
+                declared
             );
+            for invalid in ["-1e-6", "nan", "inf"] {
+                assert!(
+                    toml::from_str::<StabilitySettings>(&format!("{field} = {invalid}")).is_err(),
+                    "{field} = {invalid}"
+                );
+            }
+            let schema = serde_json::to_value(schemars::schema_for!(StabilitySettings)).unwrap();
+            assert_eq!(schema["properties"][field]["minimum"], 0.0, "{field}");
+            drop(_guard);
+            let _guard = ShowDefaultsGuard::new(true);
+            assert_eq!(serde_json::to_value(&defaults).unwrap()[field], 0.0);
         }
-        let schema = serde_json::to_value(schemars::schema_for!(StabilitySettings)).unwrap();
-        assert_eq!(
-            schema["properties"]["integral_relative_tolerance"]["minimum"],
-            0.0
-        );
-        drop(_guard);
-        let _guard = ShowDefaultsGuard::new(true);
-        assert_eq!(
-            serde_json::to_value(&defaults).unwrap()["integral_relative_tolerance"],
-            0.0
-        );
     }
 
     #[test]
@@ -1395,6 +1392,21 @@ pub struct StabilitySettings {
     )]
     #[schemars(range(min = 0.0))]
     pub integral_relative_tolerance: f64,
+    /// Two-stage rotation check. When positive and more than one rotation is
+    /// configured, each level first evaluates the unrotated point and the
+    /// first rotation only. It accepts their average if they pass every check
+    /// of the level with its relative requirements and its E_cm- and
+    /// integral-relative tolerances capped at this value and without the
+    /// small-weight waiver. Otherwise it evaluates the remaining rotations and
+    /// checks all of them exactly as without this setting. Zero disables the
+    /// first stage.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nonnegative_finite_f64",
+        skip_serializing_if = "is_float::<0>"
+    )]
+    #[schemars(range(min = 0.0))]
+    pub fast_accept_tolerance: f64,
     /// Escalate when the loop-momentum norm exceeds this factor; a negative value disables it.
     #[serde(skip_serializing_if = "is_float::<-1>")]
     pub loop_momenta_norm_escalation_factor: f64,
@@ -1413,6 +1425,7 @@ impl Default for StabilitySettings {
             escalate_if_exact_zero: false,
             min_abs_wgt_for_escalation: 0.0,
             integral_relative_tolerance: 0.0,
+            fast_accept_tolerance: 0.0,
             loop_momenta_norm_escalation_factor: -1.0,
             recording: None,
         }
@@ -1504,6 +1517,18 @@ impl StabilityLevelSetting {
             ));
         }
         Ok(selected)
+    }
+
+    /// This level with its relative requirements and E_cm-relative tolerances
+    /// capped at `tolerance`. Disabled tolerances stay disabled.
+    pub(crate) fn with_tolerances_capped_at(&self, tolerance: f64) -> Self {
+        Self {
+            required_precision_for_re: self.required_precision_for_re.min(tolerance),
+            required_precision_for_im: self.required_precision_for_im.min(tolerance),
+            ecm_relative_tolerance_for_re: self.ecm_relative_tolerance_for_re.min(tolerance),
+            ecm_relative_tolerance_for_im: self.ecm_relative_tolerance_for_im.min(tolerance),
+            ..*self
+        }
     }
 
     pub fn default_double() -> Self {

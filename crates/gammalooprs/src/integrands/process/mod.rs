@@ -1808,6 +1808,17 @@ impl IntegralScaleWaivers {
         }
     }
 
+    /// The waivers of the first stage of a two-stage rotation check: the
+    /// integral-relative tolerance capped at `tolerance`, and no small-weight
+    /// waiver, which would accept a large discrepancy from a single rotation.
+    fn capped_at(self, tolerance: f64) -> Self {
+        Self {
+            min_abs_wgt_for_escalation: 0.0,
+            integral_relative_tolerance: self.integral_relative_tolerance.min(tolerance),
+            ..self
+        }
+    }
+
     /// The magnitude of the absolute integral, once its estimate is resolved
     /// well enough to scale a waiver: finite and nonzero, with a standard error
     /// of at most ten percent.
@@ -4249,6 +4260,7 @@ fn selected_lmb_basis_for_default_sampling<I: ProcessIntegrandImpl>(
     ))
 }
 
+#[cfg(test)]
 fn evaluate_all_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
     integrand: &mut I,
     target: EvaluationTarget<'_>,
@@ -4258,92 +4270,184 @@ fn evaluate_all_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
     canonical_sample: Option<&GammaLoopSample<ArbPrec>>,
     representation: RepresentationMode,
 ) -> Result<(Vec<GraphEvaluationResult<T>>, usize, Vec<RotatedEvaluation>)> {
-    let rotations = integrand.get_rotations().cloned().collect_vec();
+    let rotated = RotatedSamples::new(integrand, gammaloop_sample);
+    let (evaluation_results, rotated_results) = rotated.evaluate(
+        integrand,
+        target,
+        0..rotated.len(),
+        evaluation_metadata,
+        record_rotated_results,
+        canonical_sample,
+        representation,
+    )?;
+    Ok((
+        evaluation_results,
+        rotated.primary_rotation_index,
+        rotated_results,
+    ))
+}
 
-    let cache = integrand.get_settings().general.enable_cache;
-
-    let mut loop_mom_cache_id = integrand.loop_cache_id();
-    let mut external_mom_cache_id = integrand.external_cache_id();
-
-    // rotate the momenta for the stability tests.
-    let gammaloop_samples: Vec<_> = rotations
+/// The `(loop, external)` cache identifiers of the rotated copies of a sample
+/// with `row_count` rows, one per rotation, starting from the identifiers
+/// `base` of the unrotated sample. Each rotation other than the identity takes
+/// the next identifiers, so the rotations in their configured order meet
+/// consecutive external identifiers: caches keyed by consecutive identifiers,
+/// such as that of polarizations, may be filled by any prefix of them.
+fn rotation_cache_ids(
+    rotations: &[Rotation],
+    cache: bool,
+    base: (usize, usize),
+    row_count: usize,
+) -> Vec<(usize, usize)> {
+    let (mut loop_mom_cache_id, mut external_mom_cache_id) = base;
+    rotations
         .iter()
         .map(|rotation| {
             if rotation.is_identity() {
-                return gammaloop_sample.clone();
+                return base;
             }
             if cache {
-                loop_mom_cache_id += gammaloop_sample.row_count();
+                loop_mom_cache_id += row_count;
                 external_mom_cache_id += 1;
             }
-            gammaloop_sample.rotate(rotation, loop_mom_cache_id, external_mom_cache_id)
+            (loop_mom_cache_id, external_mom_cache_id)
         })
-        .collect();
+        .collect()
+}
 
-    if cache {
-        integrand.increment_loop_cache_id(rotations.len() * gammaloop_sample.row_count());
-        integrand.increment_external_cache_id(rotations.len());
-        // External configurations are shared by subsequent draws; restore the
-        // base even if a later physical rotation returns a typed retry error.
-        integrand.revert_to_base_external_cache_id();
-    }
+/// The rotated copies of a sample which a stability level evaluates, one per
+/// configured rotation, in the configured order.
+///
+/// Every copy receives its cache identifiers when the copies are made, so
+/// that evaluating a prefix of the rotations, and the rest later, fills the
+/// caches keyed by consecutive identifiers in the same order as evaluating
+/// all of them at once.
+struct RotatedSamples<T: FloatLike> {
+    rotations: Vec<Rotation>,
+    samples: Vec<GammaLoopSample<T>>,
+    primary_rotation_index: usize,
+}
 
-    let primary_rotation_index = rotations
-        .iter()
-        .position(Rotation::is_identity)
-        .unwrap_or(0);
-    // Evaluate the leaf programs of all rotations and channels four points per
-    // call. Higher precisions evaluate one point at a time.
-    let _lane_batch = lane_batch_applies(integrand, target, &gammaloop_samples)
-        .then(LaneBatchScope::open)
-        .flatten()
-        .inspect(|scope| {
-            scope.record(|| {
-                record_lane_batch(
-                    integrand,
-                    target,
-                    &gammaloop_samples,
-                    &rotations,
-                    canonical_sample,
-                    representation,
-                );
-            });
-        });
-    let mut evaluation_results: Vec<GraphEvaluationResult<T>> =
-        Vec::with_capacity(gammaloop_samples.len());
-    for (gammaloop_sample, rotation) in gammaloop_samples.iter().zip(rotations.iter()) {
-        debug!("Evaluating rotation: {}", rotation.method);
-        let result = evaluate_single(
-            integrand,
-            target,
-            gammaloop_sample,
-            rotation,
-            evaluation_metadata,
-            canonical_sample,
-            representation,
-        )?;
+impl<T: FloatLike> RotatedSamples<T> {
+    fn new<I: ProcessIntegrandImpl>(
+        integrand: &mut I,
+        gammaloop_sample: &GammaLoopSample<T>,
+    ) -> Self {
+        let rotations = integrand.get_rotations().cloned().collect_vec();
 
-        evaluation_results.push(result);
-    }
+        let cache = integrand.get_settings().general.enable_cache;
 
-    for result in &evaluation_results {
-        evaluation_metadata.event_processing_time += result.event_processing_time;
-    }
-
-    let rotated_results = if record_rotated_results {
-        rotations
+        // rotate the momenta for the stability tests.
+        let samples: Vec<_> = rotations
             .iter()
-            .zip(evaluation_results.iter())
-            .map(|(rotation, result)| RotatedEvaluation {
-                rotation: rotation.method.to_string(),
-                result: complex_to_f64(&result.integrand_result),
+            .zip(rotation_cache_ids(
+                &rotations,
+                cache,
+                (integrand.loop_cache_id(), integrand.external_cache_id()),
+                gammaloop_sample.row_count(),
+            ))
+            .map(|(rotation, (loop_mom_cache_id, external_mom_cache_id))| {
+                if rotation.is_identity() {
+                    gammaloop_sample.clone()
+                } else {
+                    gammaloop_sample.rotate(rotation, loop_mom_cache_id, external_mom_cache_id)
+                }
             })
-            .collect()
-    } else {
-        Vec::new()
-    };
+            .collect();
 
-    Ok((evaluation_results, primary_rotation_index, rotated_results))
+        if cache {
+            integrand.increment_loop_cache_id(rotations.len() * gammaloop_sample.row_count());
+            integrand.increment_external_cache_id(rotations.len());
+            // External configurations are shared by subsequent draws; restore the
+            // base even if a later physical rotation returns a typed retry error.
+            integrand.revert_to_base_external_cache_id();
+        }
+
+        let primary_rotation_index = rotations
+            .iter()
+            .position(Rotation::is_identity)
+            .unwrap_or(0);
+        Self {
+            rotations,
+            samples,
+            primary_rotation_index,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.samples.len()
+    }
+
+    /// Evaluate the rotations in `range`, in order. Their leaf programs are
+    /// evaluated four points per call where [`lane_batch_applies`]; one
+    /// recording scope covers exactly this range, so a later range opens its
+    /// own scope.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate<I: ProcessIntegrandImpl>(
+        &self,
+        integrand: &mut I,
+        target: EvaluationTarget<'_>,
+        range: std::ops::Range<usize>,
+        evaluation_metadata: &mut EvaluationMetaData,
+        record_rotated_results: bool,
+        canonical_sample: Option<&GammaLoopSample<ArbPrec>>,
+        representation: RepresentationMode,
+    ) -> Result<(Vec<GraphEvaluationResult<T>>, Vec<RotatedEvaluation>)> {
+        let samples = &self.samples[range.clone()];
+        let rotations = &self.rotations[range];
+        // Evaluate the leaf programs of all rotations and channels four points per
+        // call. Higher precisions evaluate one point at a time.
+        let _lane_batch = lane_batch_applies(integrand, target, samples)
+            .then(LaneBatchScope::open)
+            .flatten()
+            .inspect(|scope| {
+                scope.record(|| {
+                    record_lane_batch(
+                        integrand,
+                        target,
+                        samples,
+                        rotations,
+                        canonical_sample,
+                        representation,
+                    );
+                });
+            });
+        let mut evaluation_results: Vec<GraphEvaluationResult<T>> =
+            Vec::with_capacity(samples.len());
+        for (gammaloop_sample, rotation) in samples.iter().zip(rotations.iter()) {
+            debug!("Evaluating rotation: {}", rotation.method);
+            let result = evaluate_single(
+                integrand,
+                target,
+                gammaloop_sample,
+                rotation,
+                evaluation_metadata,
+                canonical_sample,
+                representation,
+            )?;
+
+            evaluation_results.push(result);
+        }
+
+        for result in &evaluation_results {
+            evaluation_metadata.event_processing_time += result.event_processing_time;
+        }
+
+        let rotated_results = if record_rotated_results {
+            rotations
+                .iter()
+                .zip(evaluation_results.iter())
+                .map(|(rotation, result)| RotatedEvaluation {
+                    rotation: rotation.method.to_string(),
+                    result: complex_to_f64(&result.integrand_result),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        Ok((evaluation_results, rotated_results))
+    }
 }
 
 /// Whether the evaluation of `samples`, one per rotation, records its leaf
@@ -4540,6 +4644,289 @@ impl StabilityEvaluationContext<'_, '_> {
     }
 }
 
+/// The stability check of a level over the results of its evaluated
+/// rotations.
+struct RotationCheck<T: FloatLike> {
+    average_result: Complex<F<T>>,
+    graph_result: GraphEvaluationResult<T>,
+    estimated_relative_accuracy: Option<F<T>>,
+    is_stable: bool,
+}
+
+/// Check the agreement of the rotations of a level, `graph_results`, under
+/// `stability_level` and `waivers`: the signed integrand, the absolute
+/// contribution and, for references, the raw-momentum moment.
+#[allow(clippy::too_many_arguments)]
+fn check_rotations<T: FloatLike, I: ProcessIntegrandImpl>(
+    integrand: &I,
+    context: &StabilityEvaluationContext<'_, '_>,
+    stability_level: &StabilityLevelSetting,
+    waivers: IntegralScaleWaivers,
+    ecm_scale: Option<&F<T>>,
+    graph_results: &[GraphEvaluationResult<T>],
+    primary_rotation_index: usize,
+) -> Result<RotationCheck<T>> {
+    let results = graph_results
+        .iter()
+        .map(|result| result.integrand_result.clone())
+        .collect_vec();
+
+    let mut max_eval = complex_from_f64::<T>(context.max_eval);
+    if matches!(context.target, EvaluationTarget::Reference(_)) {
+        // Integration reports a second observable in Im. Its scale must not
+        // alter the Gaussian value's existing independent stability check.
+        max_eval.im = max_eval.im.zero();
+    }
+    let mut wgt = F::<T>::from_ff64(context.wgt);
+    if let Some(remaining_weight) = context.remaining_weight {
+        // A profiler applies its measure after native evaluation. Include it
+        // in every stability bound before accepting an underflowed component.
+        wgt *= F::<T>::from_arb(&remaining_weight.0)?;
+    }
+
+    let (average_result, mut estimated_relative_accuracy, mut is_stable, _instability_reason) =
+        if context.check_on_norm {
+            stability_check_on_norm_components_with_estimate(
+                ecm_scale,
+                &results,
+                stability_level,
+                max_eval,
+                wgt.clone(),
+                context.is_final_level,
+                context.escalate_if_exact_zero,
+                context.check_real,
+                context.check_imag,
+                waivers,
+            )
+        } else {
+            stability_check_components_with_estimate(
+                ecm_scale,
+                &results,
+                stability_level,
+                max_eval,
+                wgt.clone(),
+                context.is_final_level,
+                context.escalate_if_exact_zero,
+                context.check_real,
+                context.check_imag,
+                waivers,
+            )
+        };
+
+    let mut graph_result = graph_results[primary_rotation_index].clone();
+    graph_result.integrand_result = average_result.clone();
+    if graph_result.absolute_integrand_result.is_some() {
+        // The physical absolute integral is a separate observable: cancellation
+        // between different channel points must not hide an unstable absolute
+        // contribution. Reuse the configured component/norm criterion, without
+        // borrowing the signed integral's maximum-weight escalation scale.
+        // Helicity amplitudes acquire a common phase under rotation. Their
+        // cancellation guard therefore uses sum_c |z_c|, while the public
+        // |Re|/|Im| report remains the primary probe's physical components.
+        let check_channel_norm = graph_result.channel_norm_sum.is_some();
+        let absolute_results = graph_results
+            .iter()
+            .map(|result| {
+                if check_channel_norm {
+                    result.channel_norm_sum.clone().map(Complex::new_re)
+                } else {
+                    result.absolute_integrand_result.clone()
+                }
+                .ok_or_else(|| {
+                    eyre!("sampling-channel absolute contribution missing from a rotation")
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let (absolute_check_real, absolute_check_imag) = if check_channel_norm {
+            (true, false)
+        } else {
+            (context.check_real, context.check_imag)
+        };
+        let mut absolute_level = *stability_level;
+        if check_channel_norm {
+            // Either component can carry the norm after a phase rotation; a
+            // one-component absolute allowance must not relax this monitor.
+            absolute_level.ecm_relative_tolerance_for_re = absolute_level
+                .ecm_relative_tolerance_for_re
+                .min(absolute_level.ecm_relative_tolerance_for_im);
+        }
+        let check = if context.check_on_norm {
+            stability_check_on_norm_components_with_estimate::<T>
+        } else {
+            stability_check_components_with_estimate::<T>
+        };
+        let (absolute, accuracy, stable, _) = check(
+            ecm_scale,
+            &absolute_results,
+            &absolute_level,
+            Complex::new_re(average_result.re.zero()),
+            wgt.clone(),
+            context.is_final_level,
+            context.escalate_if_exact_zero,
+            absolute_check_real,
+            absolute_check_imag,
+            waivers,
+        );
+        if !check_channel_norm {
+            graph_result.absolute_integrand_result = Some(absolute);
+        }
+        estimated_relative_accuracy = estimated_relative_accuracy
+            .into_iter()
+            .chain(accuracy)
+            .reduce(|left, right| left.max(right));
+        is_stable &= stable;
+    }
+    if matches!(context.target, EvaluationTarget::Reference(_)) {
+        // The Gaussian value and its raw-momentum moment are independent
+        // observables. Reuse the scalar stability owner for the moment too;
+        // agreement of the value alone cannot certify rotation invariance.
+        let moments = graph_results
+            .iter()
+            .map(|result| {
+                result
+                    .reference_moments
+                    .as_ref()
+                    .map(|moments| Complex::new_re(moments.second_moment.clone()))
+                    .ok_or_else(|| eyre!("reference acceptance produced no mapped moment"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mut moment_level = *stability_level;
+        moment_level.required_precision_for_re = moment_level
+            .required_precision_for_re
+            .min(moment_level.required_precision_for_im);
+        moment_level.required_precision_for_im = moment_level.required_precision_for_re;
+        // Like its relative precision, the independent moment uses the stricter
+        // component allowance: a Re-only allowance does not relax this oracle.
+        moment_level.ecm_relative_tolerance_for_re = moment_level
+            .ecm_relative_tolerance_for_re
+            .min(moment_level.ecm_relative_tolerance_for_im);
+        moment_level.ecm_relative_tolerance_for_im = moment_level.ecm_relative_tolerance_for_re;
+        // The raw second moment has two additional energy dimensions. Its
+        // independent oracle uses E_cm^2 times the reference normalization scale.
+        let moment_scale = ecm_scale.map(|scale| {
+            scale * F::<T>::from_f64(integrand.get_settings().kinematics.e_cm).square()
+        });
+        if moment_scale
+            .as_ref()
+            .is_some_and(|scale| !scale.0.is_finite() || scale <= &scale.zero())
+        {
+            return Err(eyre!(
+                "E_cm-relative reference-moment scale must be finite and positive"
+            ));
+        }
+        let (moment, accuracy, stable, _) = stability_check_with_estimate(
+            moment_scale.as_ref(),
+            &moments,
+            &moment_level,
+            Complex::new_re(average_result.re.zero()),
+            wgt.clone(),
+            context.is_final_level,
+            context.escalate_if_exact_zero,
+            waivers,
+        );
+        graph_result
+            .reference_moments
+            .as_mut()
+            .unwrap()
+            .second_moment = moment.re;
+        estimated_relative_accuracy = estimated_relative_accuracy
+            .into_iter()
+            .chain(accuracy)
+            .reduce(|left, right| left.max(right));
+        is_stable &= stable;
+    }
+
+    Ok(RotationCheck {
+        average_result,
+        graph_result,
+        estimated_relative_accuracy,
+        is_stable,
+    })
+}
+
+/// Evaluate the rotations of a level, with the two-stage rotation check of
+/// [`StabilitySettings::fast_accept_tolerance`] where it applies: the
+/// unrotated point and the first rotation are evaluated first, and accepted if
+/// they agree within that tolerance; otherwise the remaining rotations are
+/// evaluated and all of them are checked as in a single stage. Returns the
+/// results of the evaluated rotations, the index of the primary one, their
+/// recorded results and, for an accepted first stage, its check.
+#[allow(clippy::type_complexity)]
+fn evaluate_rotations_in_stages<T: FloatLike, I: ProcessIntegrandImpl>(
+    integrand: &mut I,
+    context: &mut StabilityEvaluationContext<'_, '_>,
+    sample: &GammaLoopSample<T>,
+    ecm_scale: Option<&F<T>>,
+    representation: RepresentationMode,
+) -> Result<(
+    Vec<GraphEvaluationResult<T>>,
+    usize,
+    Vec<RotatedEvaluation>,
+    Option<RotationCheck<T>>,
+)> {
+    const FIRST_STAGE_ROTATIONS: usize = 2;
+    let rotated = RotatedSamples::new(integrand, sample);
+    let fast_accept_tolerance = integrand.get_settings().stability.fast_accept_tolerance;
+    let two_stage = fast_accept_tolerance > 0.0
+        && matches!(context.target, EvaluationTarget::Physical(_))
+        && rotated.len() > FIRST_STAGE_ROTATIONS
+        && rotated.primary_rotation_index < FIRST_STAGE_ROTATIONS;
+    let first_stage = if two_stage {
+        0..FIRST_STAGE_ROTATIONS
+    } else {
+        0..rotated.len()
+    };
+    let (mut graph_results, mut rotated_results) = rotated.evaluate(
+        integrand,
+        context.target,
+        first_stage,
+        context.evaluation_metadata,
+        context.record_rotated_results,
+        context.source.canonical_sample(),
+        representation,
+    )?;
+    if two_stage {
+        let check = check_rotations(
+            integrand,
+            context,
+            &context
+                .stability_level
+                .with_tolerances_capped_at(fast_accept_tolerance),
+            context.waivers.capped_at(fast_accept_tolerance),
+            ecm_scale,
+            &graph_results,
+            rotated.primary_rotation_index,
+        )?;
+        if check.is_stable {
+            return Ok((
+                graph_results,
+                rotated.primary_rotation_index,
+                rotated_results,
+                Some(check),
+            ));
+        }
+        // The remaining rotations continue the cache identifiers of the first
+        // stage in order, in a recording scope of their own.
+        let (remaining_results, remaining_rotated) = rotated.evaluate(
+            integrand,
+            context.target,
+            FIRST_STAGE_ROTATIONS..rotated.len(),
+            context.evaluation_metadata,
+            context.record_rotated_results,
+            context.source.canonical_sample(),
+            representation,
+        )?;
+        graph_results.extend(remaining_results);
+        rotated_results.extend(remaining_rotated);
+    }
+    Ok((
+        graph_results,
+        rotated.primary_rotation_index,
+        rotated_results,
+        None,
+    ))
+}
+
 fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
     integrand: &mut I,
     context: &mut StabilityEvaluationContext<'_, '_>,
@@ -4562,13 +4949,11 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
             let ecm_scale = context.ecm_reference_scale(integrand, &sample)?;
             debug!("{} parameterization succeeded", context.precision_label);
             debug!("jacobian: {:+16e}", sample.get_default_sample().jacobian());
-            let rotations = evaluate_all_rotations(
+            let rotations = evaluate_rotations_in_stages(
                 integrand,
-                context.target,
+                &mut *context,
                 &sample,
-                context.evaluation_metadata,
-                context.record_rotated_results,
-                context.source.canonical_sample(),
+                ecm_scale.as_ref(),
                 representation,
             )?;
             Ok::<_, eyre::Report>((sample, ecm_scale, rotations))
@@ -4620,177 +5005,34 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
             rotated_results: Vec::new(),
         });
     }
-    let (gammaloop_sample, ecm_scale, (graph_results, primary_rotation_index, rotated_results)) =
-        evaluated.expect("a successful level has evaluated rotations");
-    let results = graph_results
-        .iter()
-        .map(|result| result.integrand_result.clone())
-        .collect_vec();
-
-    let mut max_eval = complex_from_f64::<T>(context.max_eval);
-    if matches!(context.target, EvaluationTarget::Reference(_)) {
-        // Integration reports a second observable in Im. Its scale must not
-        // alter the Gaussian value's existing independent stability check.
-        max_eval.im = max_eval.im.zero();
-    }
-    let mut wgt = F::<T>::from_ff64(context.wgt);
-    if let Some(remaining_weight) = context.remaining_weight {
-        // A profiler applies its measure after native evaluation. Include it
-        // in every stability bound before accepting an underflowed component.
-        wgt *= F::<T>::from_arb(&remaining_weight.0)?;
-    }
-
-    let (average_result, mut estimated_relative_accuracy, mut is_stable, _instability_reason) =
-        if context.check_on_norm {
-            stability_check_on_norm_components_with_estimate(
-                ecm_scale.as_ref(),
-                &results,
-                context.stability_level,
-                max_eval,
-                wgt.clone(),
-                context.is_final_level,
-                context.escalate_if_exact_zero,
-                context.check_real,
-                context.check_imag,
-                context.waivers,
-            )
-        } else {
-            stability_check_components_with_estimate(
-                ecm_scale.as_ref(),
-                &results,
-                context.stability_level,
-                max_eval,
-                wgt.clone(),
-                context.is_final_level,
-                context.escalate_if_exact_zero,
-                context.check_real,
-                context.check_imag,
-                context.waivers,
-            )
-        };
-
-    let mut graph_result = graph_results[primary_rotation_index].clone();
-    graph_result.integrand_result = average_result.clone();
-    if graph_result.absolute_integrand_result.is_some() {
-        // The physical absolute integral is a separate observable: cancellation
-        // between different channel points must not hide an unstable absolute
-        // contribution. Reuse the configured component/norm criterion, without
-        // borrowing the signed integral's maximum-weight escalation scale.
-        // Helicity amplitudes acquire a common phase under rotation. Their
-        // cancellation guard therefore uses sum_c |z_c|, while the public
-        // |Re|/|Im| report remains the primary probe's physical components.
-        let check_channel_norm = graph_result.channel_norm_sum.is_some();
-        let absolute_results = graph_results
-            .iter()
-            .map(|result| {
-                if check_channel_norm {
-                    result.channel_norm_sum.clone().map(Complex::new_re)
-                } else {
-                    result.absolute_integrand_result.clone()
-                }
-                .ok_or_else(|| {
-                    eyre!("sampling-channel absolute contribution missing from a rotation")
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let (absolute_check_real, absolute_check_imag) = if check_channel_norm {
-            (true, false)
-        } else {
-            (context.check_real, context.check_imag)
-        };
-        let mut absolute_level = *context.stability_level;
-        if check_channel_norm {
-            // Either component can carry the norm after a phase rotation; a
-            // one-component absolute allowance must not relax this monitor.
-            absolute_level.ecm_relative_tolerance_for_re = absolute_level
-                .ecm_relative_tolerance_for_re
-                .min(absolute_level.ecm_relative_tolerance_for_im);
-        }
-        let check = if context.check_on_norm {
-            stability_check_on_norm_components_with_estimate::<T>
-        } else {
-            stability_check_components_with_estimate::<T>
-        };
-        let (absolute, accuracy, stable, _) = check(
+    let (
+        gammaloop_sample,
+        ecm_scale,
+        (graph_results, primary_rotation_index, rotated_results, first_stage),
+    ) = evaluated.expect("a successful level has evaluated rotations");
+    let first_stage_accepted = first_stage.is_some();
+    let RotationCheck {
+        average_result,
+        graph_result,
+        estimated_relative_accuracy,
+        is_stable,
+    } = match first_stage {
+        Some(check) => check,
+        None => check_rotations(
+            integrand,
+            context,
+            context.stability_level,
+            context.waivers,
             ecm_scale.as_ref(),
-            &absolute_results,
-            &absolute_level,
-            Complex::new_re(average_result.re.zero()),
-            wgt.clone(),
-            context.is_final_level,
-            context.escalate_if_exact_zero,
-            absolute_check_real,
-            absolute_check_imag,
-            context.waivers,
-        );
-        if !check_channel_norm {
-            graph_result.absolute_integrand_result = Some(absolute);
-        }
-        estimated_relative_accuracy = estimated_relative_accuracy
-            .into_iter()
-            .chain(accuracy)
-            .reduce(|left, right| left.max(right));
-        is_stable &= stable;
-    }
-    if matches!(context.target, EvaluationTarget::Reference(_)) {
-        // The Gaussian value and its raw-momentum moment are independent
-        // observables. Reuse the scalar stability owner for the moment too;
-        // agreement of the value alone cannot certify rotation invariance.
-        let moments = graph_results
-            .iter()
-            .map(|result| {
-                result
-                    .reference_moments
-                    .as_ref()
-                    .map(|moments| Complex::new_re(moments.second_moment.clone()))
-                    .ok_or_else(|| eyre!("reference acceptance produced no mapped moment"))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let mut moment_level = *context.stability_level;
-        moment_level.required_precision_for_re = moment_level
-            .required_precision_for_re
-            .min(moment_level.required_precision_for_im);
-        moment_level.required_precision_for_im = moment_level.required_precision_for_re;
-        // Like its relative precision, the independent moment uses the stricter
-        // component allowance: a Re-only allowance does not relax this oracle.
-        moment_level.ecm_relative_tolerance_for_re = moment_level
-            .ecm_relative_tolerance_for_re
-            .min(moment_level.ecm_relative_tolerance_for_im);
-        moment_level.ecm_relative_tolerance_for_im = moment_level.ecm_relative_tolerance_for_re;
-        // The raw second moment has two additional energy dimensions. Its
-        // independent oracle uses E_cm^2 times the reference normalization scale.
-        let moment_scale = ecm_scale.as_ref().map(|scale| {
-            scale * F::<T>::from_f64(integrand.get_settings().kinematics.e_cm).square()
-        });
-        if moment_scale
-            .as_ref()
-            .is_some_and(|scale| !scale.0.is_finite() || scale <= &scale.zero())
-        {
-            return Err(eyre!(
-                "E_cm-relative reference-moment scale must be finite and positive"
-            ));
-        }
-        let (moment, accuracy, stable, _) = stability_check_with_estimate(
-            moment_scale.as_ref(),
-            &moments,
-            &moment_level,
-            Complex::new_re(average_result.re.zero()),
-            wgt.clone(),
-            context.is_final_level,
-            context.escalate_if_exact_zero,
-            context.waivers,
-        );
-        graph_result
-            .reference_moments
-            .as_mut()
-            .unwrap()
-            .second_moment = moment.re;
-        estimated_relative_accuracy = estimated_relative_accuracy
-            .into_iter()
-            .chain(accuracy)
-            .reduce(|left, right| left.max(right));
-        is_stable &= stable;
-    }
+            &graph_results,
+            primary_rotation_index,
+        )?,
+    };
+    crate::debug_tags!(#integration, #stability;
+        stage = "rotation_check", precision = context.precision_label,
+        rotations = graph_results.len(), stable = is_stable,
+        first_stage_accepted = first_stage_accepted,
+        "Checked the rotations of a stability level");
 
     Ok(PreciseStabilityLevelResult {
         result: average_result,
@@ -4798,7 +5040,7 @@ fn evaluate_stability_level_precise<T: FloatLike, I: ProcessIntegrandImpl>(
         stability_level_used: context.stability_level.precision,
         representation,
         estimated_relative_accuracy,
-        sample_count: results.len(),
+        sample_count: graph_results.len(),
         total_time: level_start.elapsed(),
         parameterization_jacobian: context
             .source
@@ -8080,6 +8322,65 @@ pub(crate) mod tests {
             min_abs_wgt_for_escalation: 0.0,
             integral_relative_tolerance,
         }
+    }
+
+    /// A two-stage rotation check evaluates the first two rotations of a draw
+    /// when its first stage accepts, and all of them otherwise. Any sequence
+    /// of such draws meets the external identifiers of the polarization cache
+    /// in consecutive order, so that every miss is the next key to push.
+    #[test]
+    fn rotation_prefixes_fill_consecutive_polarization_keys() {
+        use super::{ParamCache, rotation_cache_ids};
+        use crate::momentum::{Rotation, RotationMethod};
+        let rotations = [
+            RotationMethod::Identity,
+            RotationMethod::Pi2X,
+            RotationMethod::Pi2Y,
+            RotationMethod::Pi2Z,
+        ]
+        .map(Rotation::new);
+        assert!(
+            rotation_cache_ids(&rotations, false, (7, 3), 2)
+                .iter()
+                .all(|ids| *ids == (7, 3))
+        );
+        let rows = 3;
+        let external_base = 5;
+        // Earlier external configurations hold the keys below the base.
+        let mut cache = ParamCache::<f64>::default();
+        for key in 0..external_base {
+            cache.checked_push(key, Vec::new());
+        }
+        let mut loop_base = 11;
+        for evaluated in [2, 2, 4, 2, 4, 4, 2] {
+            let ids = rotation_cache_ids(&rotations, true, (loop_base, external_base), rows);
+            assert_eq!(
+                ids,
+                (0..rotations.len())
+                    .map(|index| (loop_base + index * rows, external_base + index))
+                    .collect::<Vec<_>>()
+            );
+            for (_, key) in ids.into_iter().take(evaluated) {
+                let value = vec![Complex::new(F(key as f64), F(0.0))];
+                match cache.get(key) {
+                    Some(cached) => assert_eq!(cached, &value),
+                    None => {
+                        assert!(
+                            key == external_base || cache.get(key - 1).is_some(),
+                            "key {key} skips a polarization configuration"
+                        );
+                        cache.checked_push(key, value);
+                    }
+                }
+            }
+            // As the integrand does, the loop identifiers move on while the
+            // external ones return to their base.
+            loop_base += rotations.len() * rows;
+        }
+        assert!(
+            (external_base..external_base + rotations.len()).all(|key| cache.get(key).is_some())
+        );
+        assert!(cache.get(external_base + rotations.len()).is_none());
     }
 
     /// A cancelling draw whose probes disagree by half their average, but by

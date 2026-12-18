@@ -17,7 +17,7 @@ use crate::graph::threshold_counterterms::{
     ThresholdCountertermSpec, ThresholdCountertermThreshold, ThresholdCountertermVariant,
 };
 use crate::initialisation::test_initialise;
-use crate::integrands::evaluation::EvaluationResult;
+use crate::integrands::evaluation::{EvaluationResult, StabilityStatus};
 use crate::integrands::process::cross_section::CrossSectionGraphTerm;
 use crate::integrands::process::evaluators::lane_batch;
 use crate::integrands::process::sampling::maps::SamplingEvaluationError;
@@ -34,7 +34,7 @@ use crate::processes::threshold_counterterms::{
 };
 use crate::processes::{CrossSection, CutGroupId, CutId, ProcessDefinition};
 use crate::settings::global::{CompilationMode, GenerationSettings};
-use crate::settings::runtime::StabilityLevelSetting;
+use crate::settings::runtime::{Precision, RotationSetting, StabilityLevelSetting};
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::subtraction::lu_counterterm::CanonicalPrecision;
 use crate::utils::newton_solver::{
@@ -3540,6 +3540,274 @@ fn guarded_geometry_rejects_a_massless_cancellation_below_its_precision() {
         .unwrap();
 }
 
+/// The triple dotted bubble, whose graph each stability rotation meets twice,
+/// with leaf programs compiled to take four points per call where supported,
+/// warmed up under `runtime`.
+fn lane_batched_triple_dotted_bubble(
+    runtime: &RuntimeSettings,
+    directory: &TemporaryDirectory,
+) -> (Model, CrossSection) {
+    let model = Model::from_json(SCALARS_2P_3P_MODEL).unwrap();
+    let graph = Graph::from_dot(TRIPLE_DOTTED_BUBBLE, &model)
+        .unwrap()
+        .remove(0);
+    let mut generation = generation_settings();
+    // As in production, the leaf programs sum the orientations explicitly,
+    // which leaves them without branches and so with four-point entry points.
+    generation.explicit_orientation_sum_only = true;
+    generation.evaluator.summed = false;
+    generation.evaluator.summed_function_map = false;
+    generation.evaluator.iterative_orientation_optimization = false;
+    generation.evaluator.compile = true;
+    generation.compile.compilation_mode = CompilationMode::Assembly;
+    let mut cross_section = preprocess_graph(graph, &model, &generation, runtime);
+    assert!(
+        cross_section.supergraphs[0]
+            .derived_data
+            .cut_group_data
+            .cut_groups
+            .iter()
+            .all(|group| group.related_esurface_group.max_occurence == 2)
+    );
+    let definition =
+        ProcessDefinition::from_cross_section_graphs(&cross_section.supergraphs, &model).unwrap();
+    cross_section
+        .build_integrand(
+            &model,
+            &definition,
+            &GlobalSettings {
+                generation,
+                ..Default::default()
+            },
+            runtime.into(),
+            &generation_pool(),
+        )
+        .unwrap();
+    cross_section
+        .compile(&directory.0, true, &generation_pool())
+        .unwrap();
+    let integrand = cross_section.integrand.as_mut().unwrap();
+    integrand.warm_up(&model).unwrap();
+    let ProcessIntegrand::CrossSection(payload) = &*integrand else {
+        unreachable!("the synthetic topology is a cross section")
+    };
+    assert_eq!(payload.has_batch_kernel(), lane_batch::is_supported());
+    (model, cross_section)
+}
+
+/// A copy of `integrand` which evaluates its leaf programs one point per call.
+fn without_batch_kernels(integrand: &ProcessIntegrand) -> ProcessIntegrand {
+    let mut unbatched = integrand.clone();
+    let ProcessIntegrand::CrossSection(payload) = &mut unbatched else {
+        unreachable!("the synthetic topology is a cross section")
+    };
+    payload.batch_kernels.set(false);
+    assert!(!payload.has_batch_kernel());
+    unbatched
+}
+
+/// `count` deterministic unit-hypercube samples of the triple dotted bubble.
+fn triple_dotted_bubble_samples(cross_section: &CrossSection, count: usize) -> Vec<Sample<F<f64>>> {
+    let n_dim = cross_section.supergraphs[0].graph.get_loop_number() * 3;
+    (0..count)
+        .map(|sample_index| {
+            Sample::Continuous(
+                F(1.0),
+                (0..n_dim)
+                    .map(|axis| F(0.12 + ((axis * 7 + sample_index * 5) % 17) as f64 * 0.043))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// The two-stage rotation check of `stability.fast_accept_tolerance`, with
+/// three rotations besides the unrotated point:
+/// - a draw whose first rotation agrees with the unrotated point within the
+///   tolerance keeps exactly their average from two evaluations;
+/// - any other draw evaluates every rotation and keeps exactly the result and
+///   stability of a single-stage check;
+/// - draws of both kinds, in any order, evaluate the same with leaf programs
+///   taking four points per call, which also continue the point caches of
+///   either kind of draw;
+/// - a level whose requirement the first stage cannot meet escalates as
+///   without the first stage.
+#[test]
+fn two_stage_rotation_check_accepts_agreeing_pairs_and_falls_back_to_all_rotations() {
+    std::thread::Builder::new()
+        .name("two-stage-rotation-check".to_string())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            test_initialise().unwrap();
+            let euler = |alpha, beta, gamma| RotationSetting::EulerAngles { alpha, beta, gamma };
+            let mut runtime = runtime_settings();
+            runtime.stability.rotation_axis = vec![
+                euler(0.1, 0.2, 0.3),
+                euler(1.1, 0.7, 2.3),
+                euler(2.5, 1.9, 0.4),
+            ];
+            let directory = TemporaryDirectory::new("two-stage-rotations");
+            let (model, mut cross_section) =
+                lane_batched_triple_dotted_bubble(&runtime, &directory);
+            let samples = triple_dotted_bubble_samples(&cross_section, 12);
+            let batched = cross_section.integrand.take().unwrap();
+            let configured =
+                |batch: bool,
+                 rotation_axis: usize,
+                 fast_accept_tolerance: f64,
+                 levels: Option<&Vec<StabilityLevelSetting>>| {
+                    let mut integrand = if batch {
+                        batched.clone()
+                    } else {
+                        without_batch_kernels(&batched)
+                    };
+                    let stability = &mut integrand.get_mut_settings().stability;
+                    stability.rotation_axis.truncate(rotation_axis);
+                    stability.fast_accept_tolerance = fast_accept_tolerance;
+                    if let Some(levels) = levels {
+                        stability.levels = levels.clone();
+                        stability.loop_momenta_norm_escalation_factor = -1.0;
+                    }
+                    integrand.warm_up(&model).unwrap();
+                    integrand
+                };
+            let evaluate = |integrand: &mut ProcessIntegrand| {
+                let before = lane_batch::batches_in_tests();
+                let results = integrand
+                    .evaluate_samples_raw(
+                        EvaluationTarget::Physical(&model),
+                        &samples,
+                        0,
+                        false,
+                        false,
+                        Complex::new(F(0.0), F(0.0)),
+                    )
+                    .unwrap()
+                    .samples;
+                (results, lane_batch::batches_in_tests() - before)
+            };
+            let first_level =
+                |result: &EvaluationResult| result.evaluation_metadata.stability_results[0].clone();
+
+            let (all_rotations, _) = evaluate(&mut configured(false, 3, 0.0, None));
+            let (first_pair, _) = evaluate(&mut configured(false, 1, 0.0, None));
+            for result in &all_rotations {
+                assert_eq!(first_level(result).status, StabilityStatus::Stable(4));
+            }
+            // Accept the pairs which agree better than the median one.
+            let mut spreads = first_pair
+                .iter()
+                .map(|result| first_level(result).estimated_relative_accuracy.unwrap().0)
+                .collect::<Vec<_>>();
+            spreads.sort_by(f64::total_cmp);
+            let (below, above) = (spreads[spreads.len() / 2 - 1], spreads[spreads.len() / 2]);
+            assert!(
+                0.0 < below && below < above && above < 1.0e-5,
+                "{spreads:?}"
+            );
+            let tolerance = (below * above).sqrt();
+
+            let (two_stage, alone) = evaluate(&mut configured(false, 3, tolerance, None));
+            assert_eq!(alone, 0);
+            for ((result, pair), all) in two_stage.iter().zip(&first_pair).zip(&all_rotations) {
+                let spread = first_level(pair).estimated_relative_accuracy.unwrap().0;
+                let expected = if spread <= tolerance { pair } else { all };
+                assert_eq!(result.integrand_result, expected.integrand_result);
+                assert_eq!(
+                    result.absolute_integrand_result,
+                    expected.absolute_integrand_result
+                );
+                let (level, expected_level) = (first_level(result), first_level(expected));
+                assert_eq!(level.status, expected_level.status, "spread {spread:e}");
+                assert_eq!(
+                    level.estimated_relative_accuracy,
+                    expected_level.estimated_relative_accuracy
+                );
+            }
+            let accepted = two_stage
+                .iter()
+                .filter(|result| first_level(result).status == StabilityStatus::Stable(2))
+                .count();
+            assert_eq!(accepted, samples.len() / 2);
+
+            // Twice, so that the second draws continue the caches of both kinds.
+            let mut batched_two_stage = configured(true, 3, tolerance, None);
+            for _ in 0..2 {
+                let (actual, batches) = evaluate(&mut batched_two_stage);
+                assert_eq!(batches > 0, lane_batch::is_supported());
+                for (actual, expected) in actual.iter().zip(&two_stage) {
+                    let (actual_value, expected_value) =
+                        (actual.integrand_result, expected.integrand_result);
+                    let scale = expected_value.re.0.hypot(expected_value.im.0);
+                    assert!(scale > 0.0);
+                    let difference = (actual_value.re.0 - expected_value.re.0)
+                        .hypot(actual_value.im.0 - expected_value.im.0);
+                    assert!(
+                        difference <= 1e-12 * scale,
+                        "{actual_value} != {expected_value}"
+                    );
+                    assert_eq!(first_level(actual).status, first_level(expected).status);
+                }
+            }
+
+            // Few double results are this precise: most samples escalate after
+            // the second stage of double precision, unless their first pair
+            // already agrees this well.
+            let escalating = vec![
+                StabilityLevelSetting {
+                    required_precision_for_re: 1.0e-15,
+                    required_precision_for_im: 1.0e-15,
+                    ..StabilityLevelSetting::default_double()
+                },
+                StabilityLevelSetting::default_quad(),
+            ];
+            let (single_stage, _) = evaluate(&mut configured(false, 3, 0.0, Some(&escalating)));
+            let (two_stage, _) = evaluate(&mut configured(false, 3, 1.0e-10, Some(&escalating)));
+            let precisions = |result: &EvaluationResult| {
+                result
+                    .evaluation_metadata
+                    .stability_results
+                    .iter()
+                    .map(|level| level.precision)
+                    .collect::<Vec<_>>()
+            };
+            assert!(
+                single_stage
+                    .iter()
+                    .any(|result| precisions(result).len() == 2)
+            );
+            let mut escalated = 0;
+            for (result, expected) in two_stage.iter().zip(&single_stage) {
+                let level = first_level(result);
+                if level.status == StabilityStatus::Stable(2) {
+                    // A first pair which already meets the requirement of the
+                    // level is kept without escalation.
+                    assert_eq!(precisions(result), [Precision::Double]);
+                    assert!(level.estimated_relative_accuracy.unwrap().0 <= 1.0e-15);
+                } else {
+                    assert_eq!(precisions(result), precisions(expected));
+                    assert_eq!(level.status, first_level(expected).status);
+                    // Draws without a certified threshold geometry retry at the
+                    // next precision before any rotation, whatever the check.
+                    if precisions(result).len() == 2 && level.status != StabilityStatus::Unstable(0)
+                    {
+                        assert_eq!(level.status, StabilityStatus::Unstable(4));
+                        escalated += 1;
+                    }
+                }
+                let (value, expected_value) = (result.integrand_result, expected.integrand_result);
+                let scale = expected_value.re.0.hypot(expected_value.im.0);
+                let difference =
+                    (value.re.0 - expected_value.re.0).hypot(value.im.0 - expected_value.im.0);
+                assert!(difference <= 1e-9 * scale, "{value} != {expected_value}");
+            }
+            assert!(escalated > 0);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 /// Raised-order threshold counterterms of a cross section evaluate the same
 /// when their leaf programs take four points per call. Stability rotations meet
 /// every graph twice, so the recording pass runs; its helper programs, such as
@@ -3553,75 +3821,13 @@ fn lane_batched_raised_cross_section_matches_one_point_per_call() {
         .stack_size(64 * 1024 * 1024)
         .spawn(|| {
             test_initialise().unwrap();
-            let model = Model::from_json(SCALARS_2P_3P_MODEL).unwrap();
-            let graph = Graph::from_dot(TRIPLE_DOTTED_BUBBLE, &model)
-                .unwrap()
-                .remove(0);
-            let mut generation = generation_settings();
-            // As in production, the leaf programs sum the orientations explicitly,
-            // which leaves them without branches and so with four-point entry points.
-            generation.explicit_orientation_sum_only = true;
-            generation.evaluator.summed = false;
-            generation.evaluator.summed_function_map = false;
-            generation.evaluator.iterative_orientation_optimization = false;
-            generation.evaluator.compile = true;
-            generation.compile.compilation_mode = CompilationMode::Assembly;
             let runtime = runtime_settings();
             assert_eq!(runtime.stability.rotation_axis.len(), 1);
-            let mut cross_section = preprocess_graph(graph, &model, &generation, &runtime);
-            assert!(
-                cross_section.supergraphs[0]
-                    .derived_data
-                    .cut_group_data
-                    .cut_groups
-                    .iter()
-                    .all(|group| group.related_esurface_group.max_occurence == 2)
-            );
-            let definition =
-                ProcessDefinition::from_cross_section_graphs(&cross_section.supergraphs, &model)
-                    .unwrap();
-            cross_section
-                .build_integrand(
-                    &model,
-                    &definition,
-                    &GlobalSettings {
-                        generation,
-                        ..Default::default()
-                    },
-                    (&runtime).into(),
-                    &generation_pool(),
-                )
-                .unwrap();
             let directory = TemporaryDirectory::new("lane-batched-raised");
-            cross_section
-                .compile(&directory.0, true, &generation_pool())
-                .unwrap();
-            let batched = cross_section.integrand.as_mut().unwrap();
-            batched.warm_up(&model).unwrap();
-            let ProcessIntegrand::CrossSection(payload) = &*batched else {
-                unreachable!("the synthetic topology is a cross section")
-            };
-            assert_eq!(payload.has_batch_kernel(), lane_batch::is_supported());
-            let mut unbatched = batched.clone();
-            let ProcessIntegrand::CrossSection(payload) = &mut unbatched else {
-                unreachable!("the synthetic topology is a cross section")
-            };
-            payload.batch_kernels.set(false);
-            assert!(!payload.has_batch_kernel());
-
-            let n_dim = cross_section.supergraphs[0].graph.get_loop_number() * 3;
-            let samples = (0..3)
-                .map(|sample_index| {
-                    Sample::Continuous(
-                        F(1.0),
-                        (0..n_dim)
-                            .map(|axis| {
-                                F(0.12 + ((axis * 7 + sample_index * 5) % 17) as f64 * 0.043)
-                            })
-                            .collect(),
-                    )
-                })
-                .collect::<Vec<_>>();
+            let (model, mut cross_section) =
+                lane_batched_triple_dotted_bubble(&runtime, &directory);
+            let samples = triple_dotted_bubble_samples(&cross_section, 3);
+            let mut unbatched = without_batch_kernels(cross_section.integrand.as_ref().unwrap());
             // Few double results are this precise, so samples escalate.
             let escalating = vec![
                 StabilityLevelSetting {
