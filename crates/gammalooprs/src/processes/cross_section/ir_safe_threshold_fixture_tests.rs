@@ -40,6 +40,9 @@ const GL297_DOT: &str =
     include_str!("../../../../../tests/resources/graphs/ir_safe_thresholds/GL297.dot");
 const GL638_DOT: &str =
     include_str!("../../../../../tests/resources/graphs/ir_safe_thresholds/GL638.dot");
+const SINGLET_TWO_GLUON_TT_DOT: &str = include_str!(
+    "../../../../../tests/resources/graphs/ir_safe_thresholds/singlet_two_gluon_tt.dot"
+);
 const EMPTY_DIRECTIVES: &str = "schema_version = 1\n";
 const GL297_FORCE_CUTS: &[&[&str]] = &[
     &["e2", "e11", "e14"],
@@ -903,6 +906,105 @@ fn gl297_selected_orientation_resolves_forced_one_loop_subspaces_with_full_uv() 
         .unwrap();
 }
 
+/// The sorted threshold energies associated with either side of the physical cut `cut_edges`.
+fn cut_threshold_energies(
+    cross_section: &CrossSection,
+    cut_edges: &[usize],
+) -> BTreeSet<Vec<usize>> {
+    let graph = &cross_section.supergraphs[0];
+    let (cut_id, _) = graph
+        .cuts
+        .iter_enumerated()
+        .find(|(_, cut)| {
+            let mut edges = graph
+                .graph
+                .iter_edges_of(&cut.cut)
+                .map(|(_, edge, _)| edge.0)
+                .collect::<Vec<_>>();
+            edges.sort();
+            edges == cut_edges
+        })
+        .unwrap_or_else(|| panic!("the fixture has the physical cut {cut_edges:?}"));
+    let associations = &graph.derived_data.cut_threshold_associations[cut_id];
+    associations
+        .left
+        .iter()
+        .chain(&associations.right)
+        .map(|association| {
+            let mut energies = graph.graph.surface_cache.esurface_cache[association.esurface_id]
+                .energies
+                .iter()
+                .map(|edge| edge.0)
+                .collect::<Vec<_>>();
+            energies.sort();
+            energies
+        })
+        .collect()
+}
+
+/// Two top triangles joined by two gluons: the `g g` threshold of either triangle is not a
+/// physical cut, while its `t t~` and `t t~ g` thresholds are. Skipping the latter on the
+/// `t t~` cuts that carry the `g g` threshold left a pole of its counterterm (GL031 of the NNLO
+/// `Z*` singlets), so they are kept there and skipped on the cut sides without one. The
+/// `t t~ t t~` threshold of a `t t~ g` cut side is not a cut either, but would need its massless
+/// gluon to split into `t t~`, so it never opens and leaves the cut thresholds skipped.
+#[test]
+fn cut_thresholds_are_kept_beside_a_same_side_non_cut_threshold() {
+    std::thread::Builder::new()
+        .name("same-side-cut-threshold-closure".to_string())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            let preprocess = |skip_thresholds_that_are_cuts| {
+                let mut settings = GenerationSettings::default();
+                settings.threshold_subtraction.skip_thresholds_that_are_cuts =
+                    skip_thresholds_that_are_cuts;
+                settings.uv.generate_integrated = false;
+                preprocess_fixture_with_settings(
+                    SINGLET_TWO_GLUON_TT_DOT,
+                    EMPTY_DIRECTIVES,
+                    &settings,
+                )
+            };
+            let skipping = preprocess(true);
+            let keeping = preprocess(false);
+            let two_body = [[2, 3], [5, 6]].map(Vec::from);
+            let three_body = [[2, 8, 10], [3, 8, 9], [5, 9, 11], [6, 10, 11]].map(Vec::from);
+            let without_cuts = |thresholds: BTreeSet<Vec<usize>>| {
+                thresholds
+                    .into_iter()
+                    .filter(|threshold| {
+                        !two_body.contains(threshold) && !three_body.contains(threshold)
+                    })
+                    .collect::<BTreeSet<_>>()
+            };
+            let two_gluon = vec![9, 10];
+
+            for cut in &two_body {
+                let kept = cut_threshold_energies(&keeping, cut);
+                assert!(kept.contains(&two_gluon), "cut {cut:?}: {kept:?}");
+                assert_ne!(without_cuts(kept.clone()), kept, "cut {cut:?}");
+                assert_eq!(cut_threshold_energies(&skipping, cut), kept, "cut {cut:?}");
+            }
+            for cut in &three_body {
+                let kept = cut_threshold_energies(&keeping, cut);
+                assert!(!kept.contains(&two_gluon), "cut {cut:?}: {kept:?}");
+                assert!(
+                    kept.iter().any(|threshold| threshold.len() == 4),
+                    "cut {cut:?}: {kept:?}"
+                );
+                assert_ne!(without_cuts(kept.clone()), kept, "cut {cut:?}");
+                assert_eq!(
+                    cut_threshold_energies(&skipping, cut),
+                    without_cuts(kept),
+                    "cut {cut:?}"
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[test]
 fn explicit_parent_validation_excludes_initial_state_cycles() {
     test_initialise().unwrap();
@@ -1322,7 +1424,9 @@ fn gl297_full_cut_forced_one_loop_subspaces_restore_soft_scaling() {
                     correlated_forced[direction],
                 );
                 assert!((bare_slope + 1.0).abs() < 0.03);
-                assert!((default_slope + 3.0).abs() < 0.02);
+                // The legacy integrand also closes the cut thresholds beside its non-cut ones, whose
+                // maximal-subspace counterterms shift this subleading fit by a few percent.
+                assert!((default_slope + 3.0).abs() < 0.04);
                 assert!((forced_slope + 1.0).abs() < 0.02);
                 assert!(*default_slope < *bare_slope - 1.8);
                 assert!((forced_slope - bare_slope).abs() < 0.03);

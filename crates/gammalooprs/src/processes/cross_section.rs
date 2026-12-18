@@ -652,6 +652,46 @@ struct PhysicalThresholdCountertermDraft {
     variants: Vec<ResolvedThresholdCountertermDraft>,
 }
 
+/// A selected-orientation threshold candidate inferred on one side of one physical cut.
+struct CutSideThresholdCandidate<'a> {
+    side: ThresholdCountertermSide,
+    association: ThresholdCountertermAssociation,
+    /// Whether the threshold is itself a physical cut of the forward-scattering graph.
+    is_physical_cut: bool,
+    threshold_edges: Vec<EdgeIndex>,
+    legacy_subspace: &'a SubspaceData,
+    containing_subgraph: &'a SuBitGraph,
+}
+
+/// The physical cut whose threshold candidates are being resolved.
+struct CutThresholdResolutionContext<'a> {
+    cut_id: CutId,
+    cut: &'a FinalizedCut,
+    cut_edges: &'a [EdgeIndex],
+    all_lmbs: &'a TiVec<LmbIndex, LoopMomentumBasis>,
+    model: &'a Model,
+    runtime_settings: &'a RuntimeSettings,
+    settings: &'a GenerationSettings,
+}
+
+/// The counterterm variants of one [`CutSideThresholdCandidate`] and its legacy classification.
+struct ResolvedCutSideThreshold {
+    variants: Vec<ResolvedThresholdCountertermDraft>,
+    legacy_status: ThresholdCountertermStatus,
+}
+
+impl ResolvedCutSideThreshold {
+    /// Whether an enabled variant is eligible for generation.
+    fn has_active_variant(&self, settings: &GenerationSettings) -> bool {
+        self.variants.iter().any(|variant| {
+            !variant.disable
+                && variant.status.is_eligible_for_generation(
+                    settings.threshold_subtraction.check_esurface_at_generation,
+                )
+        })
+    }
+}
+
 use derive_more::{From, Into};
 #[derive(Clone, Encode, Decode)]
 #[trait_decode(trait = GammaLoopContext)]
@@ -3641,6 +3681,129 @@ impl CrossSectionGraph {
         left.has_equivalent_embedding(right, all_lmbs)
     }
 
+    /// Whether the current model and default kinematics leave room for `association` to exist,
+    /// whatever `check_esurface_at_generation` selects for counterterm generation.
+    ///
+    /// A non-cut threshold which cannot open, such as `t t~ t t~` below `4 m_t`, has no
+    /// counterterm pole to close, so it must not pull the cut thresholds of its side into a
+    /// subtraction that `skip_thresholds_that_are_cuts` asked to omit.
+    fn threshold_can_exist(
+        &self,
+        context: &CutThresholdResolutionContext,
+        association: &ThresholdCountertermAssociation,
+    ) -> bool {
+        association
+            .classify_for_model(
+                &self.graph,
+                context.cut,
+                context.model,
+                &self.graph.param_builder,
+                context.runtime_settings,
+                context
+                    .settings
+                    .threshold_subtraction
+                    .esurface_existence_threshold,
+            )
+            .is_eligible_for_generation(true)
+    }
+
+    /// Resolves the configured counterterm variants of one cut-side threshold candidate and
+    /// classifies them, together with the legacy side subspace, for generation.
+    fn resolve_cut_side_threshold(
+        &self,
+        context: &CutThresholdResolutionContext,
+        candidate: &CutSideThresholdCandidate,
+    ) -> Result<ResolvedCutSideThreshold> {
+        let CutThresholdResolutionContext {
+            cut_id,
+            cut,
+            cut_edges,
+            all_lmbs,
+            model,
+            runtime_settings,
+            settings,
+        } = *context;
+        let threshold_edges = &candidate.threshold_edges;
+        let configured_variants = Self::configured_threshold_variants(
+            &self.graph.threshold_counterterms,
+            cut_edges,
+            threshold_edges,
+        );
+        let mut variants = Vec::with_capacity(configured_variants.len());
+        for (variant, origin) in configured_variants {
+            if !variant.disable
+                && variant
+                    .multiplier
+                    .as_ref()
+                    .is_some_and(|multiplier| multiplier.symmetrize)
+            {
+                unimplemented!(
+                    "symmetrized threshold-counterterm multipliers are not implemented (graph '{}', cut {:?}, threshold {:?}, variant '{}')",
+                    self.graph.name,
+                    cut_edges,
+                    threshold_edges,
+                    variant.name.as_deref().unwrap_or("default"),
+                );
+            }
+            let name = variant
+                .name
+                .clone()
+                .unwrap_or_else(|| "default".to_string());
+            let variant_context = format!(
+                "graph '{}' cut {:?} threshold {:?} variant '{}'",
+                self.graph.name,
+                cut_edges.iter().map(|edge| edge.0).collect_vec(),
+                threshold_edges.iter().map(|edge| edge.0).collect_vec(),
+                name,
+            );
+            if origin == ThresholdCountertermOrigin::Explicit && variant.parent_lmb.is_none() {
+                return Err(eyre!("{variant_context} requires a full parent_lmb"));
+            }
+            let subspace = self.resolve_threshold_variant_subspace(
+                &variant,
+                candidate.legacy_subspace,
+                candidate.containing_subgraph,
+                &variant_context,
+            )?;
+            let status = self.classify_threshold_counterterm_association(
+                &candidate.association,
+                cut_id,
+                cut,
+                &subspace,
+                all_lmbs,
+                model,
+                runtime_settings,
+                settings,
+            );
+            variants.push(ResolvedThresholdCountertermDraft {
+                name,
+                group_id: variant.group_id,
+                origin,
+                disable: variant.disable,
+                requested_subspace: variant.subspace,
+                requested_parent_lmb: variant.parent_lmb,
+                multiplier: variant.multiplier,
+                subspace,
+                status,
+            });
+        }
+
+        let legacy_status = self.classify_threshold_counterterm_association(
+            &candidate.association,
+            cut_id,
+            cut,
+            candidate.legacy_subspace,
+            all_lmbs,
+            model,
+            runtime_settings,
+            settings,
+        );
+        Ok(ResolvedCutSideThreshold {
+            variants,
+            legacy_status,
+        })
+    }
+
     fn resolve_threshold_counterterm_directives(
         &self,
         model: &Model,
@@ -3718,6 +3881,10 @@ impl CrossSectionGraph {
             let (legacy_left_subspace, legacy_right_subspace) =
                 &self.derived_data.subspace_data[cut_group_id];
 
+            // Every candidate of this cut is collected before `skip_thresholds_that_are_cuts`
+            // applies: whether a threshold that is itself a physical cut may be skipped depends
+            // on the other thresholds of the same cut side.
+            let mut side_candidates = Vec::new();
             for threshold_candidate in all_possible_thresholds {
                 let inferred = if cut.left.includes(&threshold_candidate.left) {
                     let sandwich = cut.left.intersection(&threshold_candidate.right);
@@ -3829,100 +3996,87 @@ impl CrossSectionGraph {
                     continue;
                 }
 
-                let association = self.threshold_counterterm_association(
-                    threshold_candidate,
-                    &sandwich,
-                    &cut.cut,
-                );
-                if settings.threshold_subtraction.skip_thresholds_that_are_cuts
-                    && self
+                side_candidates.push(CutSideThresholdCandidate {
+                    side,
+                    association: self.threshold_counterterm_association(
+                        threshold_candidate,
+                        &sandwich,
+                        &cut.cut,
+                    ),
+                    is_physical_cut: self
                         .cuts
                         .iter()
-                        .any(|physical_cut| physical_cut.cut == threshold_candidate.cut)
+                        .any(|physical_cut| physical_cut.cut == threshold_candidate.cut),
+                    threshold_edges,
+                    legacy_subspace,
+                    containing_subgraph,
+                });
+            }
+
+            let cut_context = CutThresholdResolutionContext {
+                cut_id,
+                cut,
+                cut_edges: &cut_edges,
+                all_lmbs,
+                model,
+                runtime_settings,
+                settings,
+            };
+            let skip_cut_thresholds = settings.threshold_subtraction.skip_thresholds_that_are_cuts;
+            // Closing a cut side is an autogeneration policy: explicitly configured cuts curate
+            // their thresholds, together with the cut-group partners whose variants they shape,
+            // so a graph with explicit cut directives keeps every cut threshold skipped.
+            let close_cut_sides =
+                skip_cut_thresholds && self.graph.threshold_counterterms.cuts.is_empty();
+            let mut resolutions = side_candidates.iter().map(|_| None).collect_vec();
+            let mut sides_with_active_non_cut_threshold = BTreeSet::new();
+            if close_cut_sides {
+                for (candidate, resolution) in side_candidates.iter().zip(&mut resolutions) {
+                    if candidate.is_physical_cut {
+                        continue;
+                    }
+                    let resolved = self.resolve_cut_side_threshold(&cut_context, candidate)?;
+                    if resolved.has_active_variant(settings)
+                        && self.threshold_can_exist(&cut_context, &candidate.association)
+                    {
+                        sides_with_active_non_cut_threshold.insert(candidate.side);
+                    }
+                    *resolution = Some(resolved);
+                }
+            }
+
+            for (candidate, resolution) in side_candidates.into_iter().zip(resolutions) {
+                // A threshold that is a physical cut cancels against the real emission and is
+                // skipped on request, unless a subtracted non-cut threshold that can open shares
+                // its cut side: the latter's counterterm then needs it in the same overlap
+                // structure, or the cut threshold leaves a pole where it crosses the projected
+                // non-cut threshold.
+                if skip_cut_thresholds
+                    && candidate.is_physical_cut
+                    && !sides_with_active_non_cut_threshold.contains(&candidate.side)
                 {
                     continue;
                 }
-                let configured_variants = Self::configured_threshold_variants(
-                    &self.graph.threshold_counterterms,
-                    &cut_edges,
-                    &threshold_edges,
-                );
-                let mut variants = Vec::with_capacity(configured_variants.len());
-                for (variant, origin) in configured_variants {
-                    if !variant.disable
-                        && variant
-                            .multiplier
-                            .as_ref()
-                            .is_some_and(|multiplier| multiplier.symmetrize)
-                    {
-                        unimplemented!(
-                            "symmetrized threshold-counterterm multipliers are not implemented (graph '{}', cut {:?}, threshold {:?}, variant '{}')",
-                            self.graph.name,
-                            cut_edges,
-                            threshold_edges,
-                            variant.name.as_deref().unwrap_or("default"),
-                        );
-                    }
-                    let name = variant
-                        .name
-                        .clone()
-                        .unwrap_or_else(|| "default".to_string());
-                    let context = format!(
-                        "graph '{}' cut {:?} threshold {:?} variant '{}'",
-                        self.graph.name,
-                        cut_edges.iter().map(|edge| edge.0).collect_vec(),
-                        threshold_edges.iter().map(|edge| edge.0).collect_vec(),
-                        name,
-                    );
-                    if origin == ThresholdCountertermOrigin::Explicit
-                        && variant.parent_lmb.is_none()
-                    {
-                        return Err(eyre!("{context} requires a full parent_lmb"));
-                    }
-                    let subspace = self.resolve_threshold_variant_subspace(
-                        &variant,
-                        legacy_subspace,
-                        containing_subgraph,
-                        &context,
-                    )?;
-                    let status = self.classify_threshold_counterterm_association(
-                        &association,
-                        cut_id,
-                        cut,
-                        &subspace,
-                        all_lmbs,
-                        model,
-                        runtime_settings,
-                        settings,
-                    );
-                    variants.push(ResolvedThresholdCountertermDraft {
-                        name,
-                        group_id: variant.group_id,
-                        origin,
-                        disable: variant.disable,
-                        requested_subspace: variant.subspace,
-                        requested_parent_lmb: variant.parent_lmb,
-                        multiplier: variant.multiplier,
-                        subspace,
-                        status,
-                    });
-                }
+                let ResolvedCutSideThreshold {
+                    variants,
+                    legacy_status,
+                } = match resolution {
+                    Some(resolution) => resolution,
+                    None => self.resolve_cut_side_threshold(&cut_context, &candidate)?,
+                };
+                let CutSideThresholdCandidate {
+                    side,
+                    association,
+                    threshold_edges,
+                    legacy_subspace,
+                    ..
+                } = candidate;
 
                 let is_eligible = |status: ThresholdCountertermStatus| {
                     status.is_eligible_for_generation(
                         settings.threshold_subtraction.check_esurface_at_generation,
                     )
                 };
-                let legacy_status = self.classify_threshold_counterterm_association(
-                    &association,
-                    cut_id,
-                    cut,
-                    legacy_subspace,
-                    all_lmbs,
-                    model,
-                    runtime_settings,
-                    settings,
-                );
                 if is_eligible(legacy_status)
                     && (variants.len() != 1
                         || variants[0].disable
