@@ -36,7 +36,6 @@ display_directive = "off"
 generate_integrated = false
 add_marker = false
 inner_products = true
-orchestrator = "hedge_poset"
 
 [cli_settings.global.generation.uv.renormalization_prescription]
 log_divergent = "IR"

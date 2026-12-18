@@ -35,7 +35,6 @@ subtract_uv = true
 generate_integrated = false
 add_marker = false
 inner_products = true
-orchestrator = "hedge_poset"
 
 [cli_settings.global.generation.uv.renormalization_prescription]
 # These prescriptions select ordinary U; the legacy softct flag is not used.

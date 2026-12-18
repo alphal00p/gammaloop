@@ -24,7 +24,7 @@ use gammalooprs::{
     settings::global::{RepresentationMode, VectorPolarizationSumGauge},
     utils::{ArbPrec, F, FloatLike},
     uv::{
-        CTIdentifier, CTRenormalizationRule, UltravioletGraph,
+        CTIdentifier, CTRenormalizationRule, ComponentTopology, UltravioletGraph,
         settings::{ApproximationType, FinalIntegrandDimension},
     },
 };
@@ -559,10 +559,8 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                         );
                         assert_eq!(
                             identifier,
-                            CTIdentifier::new(
-                                [-6, 6].into_iter().collect(),
-                                Some([6, 21].into_iter().collect())
-                            )
+                            CTIdentifier::new(vec![-6, 6], Some([6, 21].into_iter().collect()))
+                                .with_topology(ComponentTopology::SelfEnergy)
                         );
                         if case == GammaStarTtxCase::OsSamplingProbe {
                             let component = graph

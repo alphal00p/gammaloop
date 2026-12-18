@@ -63,8 +63,8 @@ use crate::settings::runtime::LockedRuntimeSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::utils::hyperdual_utils::{shape_from_cut_cff_index, simple_n_deriv_shape};
 use crate::utils::{DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, F, GS};
+use crate::uv::ParametricIntegrands;
 use crate::uv::approx::{CutStructure, OrientationProjection};
-use crate::uv::forest::ParametricIntegrands;
 use crate::{
     DependentMomentaConstructor, GammaLoopContext, GammaLoopContextContainer, debug_tags,
     define_index,

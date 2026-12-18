@@ -155,8 +155,14 @@ mod tests {
             DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, F,
             serde_utils::{SHOWDEFAULTS, ShowDefaultsGuard},
         },
+        uv::{
+            ApproximationType, CTIdentifier, CTRenormalizationRule, ComponentTopology,
+            RenormalizationPrescriptionSettings, RenormalizationPreset, UVgenerationSettings,
+        },
     };
+    use std::collections::BTreeSet;
     use std::fmt::Debug;
+    use std::num::NonZeroU32;
 
     fn generic_test_settings<T>()
     where
@@ -1297,25 +1303,22 @@ b = 1.0
 
         #[test]
         fn test_uv_generation_settings_serializes_renormalization_prescription() {
-            use crate::uv::{
-                ApproximationType, CTIdentifier, CTRenormalizationRule,
-                RenormalizationPrescriptionSettings, UVgenerationSettings,
-            };
-            use std::collections::BTreeSet;
-
             let settings = UVgenerationSettings {
                 softct: true,
                 renormalization_prescription: RenormalizationPrescriptionSettings {
+                    preset: RenormalizationPreset::QcdHybrid,
+                    on_shell_quarks: Some(BTreeSet::from([NonZeroU32::new(5).unwrap()])),
                     log_divergent: ApproximationType::MUV,
                     massive_power_divergent: ApproximationType::OS,
                     massless_power_divergent: ApproximationType::IR,
                     overrides: vec![
                         CTRenormalizationRule::new(
-                            CTIdentifier::new(BTreeSet::from([1]), Some(BTreeSet::from([1, 22]))),
+                            CTIdentifier::new(vec![-1, 1], Some(BTreeSet::from([1, 22])))
+                                .with_topology(ComponentTopology::SelfEnergy),
                             ApproximationType::OS,
                         ),
                         CTRenormalizationRule::new(
-                            CTIdentifier::new(BTreeSet::from([6]), None),
+                            CTIdentifier::new(vec![-6, 6], None),
                             ApproximationType::Unsubtracted,
                         ),
                     ],
@@ -1336,6 +1339,9 @@ b = 1.0
             assert!(toml.contains("[uv.renormalization_prescription]"));
             assert!(toml.contains("[[uv.renormalization_prescription.overrides]]"));
             assert!(toml.contains("prescription = \"Unsubtracted\""));
+            assert!(toml.contains("preset = \"qcd_hybrid\""));
+            assert!(toml.contains("on_shell_quarks = [5]"));
+            assert!(toml.contains("topology = \"self_energy\""));
 
             let deserialized_from_toml: GenerationSettings = toml::from_str(&toml).unwrap();
             assert_eq!(settings, deserialized_from_toml.uv);

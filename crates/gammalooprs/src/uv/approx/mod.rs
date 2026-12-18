@@ -7,44 +7,22 @@ use crate::cff::expression::{
 };
 use crate::cff::hsurface::Hsurface;
 use crate::cff::surface::{GammaLoopLinearEnergyExpr, LinearEnergyExpr};
-use crate::debug_tags;
 use crate::graph::cuts::CutSet;
 use crate::graph::{Graph, LoopMomentumBasis};
-use crate::model::Model;
-use crate::momentum::Sign;
 use crate::settings::global::OrientationPattern;
-use crate::utils::GS;
-use crate::uv::approx::direct_3d::{Direct3dApproximation, Direct3dCts};
-use crate::uv::approx::final_integrand::{FinalIntegrandBuilder, FinalIntegrands};
-use crate::uv::approx::integrated::{Integrated, IntegratedCts};
-use crate::uv::approx::local_3d::{Local3DCts, Localizer};
-use crate::uv::approx::local_4d::{Full4dCts, Local4dCts};
-use crate::uv::approx::projected_4d::{Local4dProjectionContext, Projected4dApproximation};
-use crate::uv::marker::UvMarker;
-use crate::uv::settings::FinalIntegrandDimension;
-use crate::uv::{ApproximationType, Spinney, UVgenerationSettings};
+use crate::uv::{ApproximationType, UVgenerationSettings};
 use color_eyre::Result;
 use eyre::eyre;
-use gammaloop_tracing_filter::{LogMessage, debug_instrument};
+use gammaloop_tracing_filter::LogMessage;
 
 use std::sync::Mutex;
 
 use symbolica::atom::{Atom, AtomCore};
-use symbolica::function;
 
 use linnet::half_edge::involution::EdgeIndex;
-#[cfg(test)]
-use linnet::half_edge::involution::{EdgeVec, Orientation};
-use linnet::half_edge::subgraph::{InternalSubGraph, SuBitGraph, SubSetLike, SubSetOps};
-#[cfg(test)]
-use three_dimensional_reps::CffGenerationContext;
+use linnet::half_edge::subgraph::SuBitGraph;
 use three_dimensional_reps::{Generate3DExpressionOptions, GeneratedThreeDExpression};
 use typed_index_collections::TiVec;
-
-use vakint::Vakint;
-
-#[cfg(test)]
-use self::direct_3d::DirectResidueBranches;
 
 pub mod direct_3d;
 pub mod final_integrand;
@@ -64,7 +42,10 @@ pub trait ForestNodeLike: LogMessage {
         *self.lmb().loop_edges.first().unwrap()
     }
     // fn lmb_given(&self, subgraph: &SuBitGraph) -> &LoopMomentumBasis;
+    /// Degree of the ultraviolet operator `U`: powers of the loop momenta only.
     fn dod(&self) -> i32;
+    /// Order in the external momenta of the soft operator `S`; negative if `S` vanishes.
+    fn soft_taylor_order(&self) -> i32;
     fn renormalization_scheme(&self) -> ApproximationType;
     fn topo_order(&self) -> usize;
     fn reduced_subgraph(&self, given: &Self) -> SuBitGraph;
@@ -91,166 +72,15 @@ impl<'a> UVCtx<'a> {
 }
 
 #[derive(Clone)]
-pub struct SimpleApprox {
-    t_args: Vec<Atom>,
-    pub sign: Sign,
-    graph: InternalSubGraph,
-}
-
-impl SimpleApprox {
-    pub(crate) fn expr(&self, bigger_graph: &SuBitGraph) -> Atom {
-        let reduced = UvMarker::subgraph(bigger_graph, &self.graph.filter);
-        let mut mul = Atom::num(1);
-        for i in &self.t_args {
-            mul *= i;
-        }
-        reduced * mul
-    }
-
-    pub(crate) fn t_op(&self, bigger_graph: &SuBitGraph) -> Atom {
-        function!(GS.uv_approx, self.expr(bigger_graph))
-    }
-
-    pub(crate) fn root(subgraph: InternalSubGraph) -> Self {
-        if !subgraph.is_empty() {
-            panic!(
-                "Root approximation must be empty {} {:?}",
-                subgraph.string_label(),
-                subgraph
-            )
-        }
-        SimpleApprox {
-            t_args: vec![],
-            sign: Sign::Positive,
-            graph: subgraph,
-        }
-    }
-
-    pub(crate) fn dependent(&self, bigger_graph: InternalSubGraph) -> Self {
-        Self {
-            t_args: vec![self.t_op(&bigger_graph.filter)],
-            sign: -self.sign,
-            graph: bigger_graph,
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct Approximation {
-    pub spinney: Spinney,
-    local_3d: Option<Local3DCts>,
-    local: Option<Local4dCts>,
-    integrated: Option<IntegratedCts>,
-    final_integrand: Option<FinalIntegrands>,
-    pub topo_order: usize,
-    pub simple_approx: Option<SimpleApprox>,
-}
-
-impl Approximation {
-    pub(crate) fn integrated(&self, graph: &Graph) -> Result<&IntegratedCts> {
-        self.integrated
-            .as_ref()
-            .ok_or_else(|| eyre!("No integrated CT for {}", self.simple_display(graph)))
-    }
-
-    pub(crate) fn local(&self, graph: &Graph) -> Result<&Local4dCts> {
-        self.local
-            .as_ref()
-            .ok_or_else(|| eyre!("No local CT for {}", self.simple_display(graph)))
-    }
-
-    pub(crate) fn recursion_input_4d(&self, graph: &Graph) -> Result<Full4dCts> {
-        Full4dCts::recursion_input(
-            self.local(graph)?,
-            self.integrated(graph)?,
-            self.renormalization_scheme(),
-            self.spinney.subgraph.is_empty(),
-            self.lmb(),
-        )
-    }
-
-    pub(crate) fn local_3d(&self, graph: &Graph) -> Result<&Local3DCts> {
-        self.local_3d
-            .as_ref()
-            .ok_or_else(|| eyre!("No local 3D CT for {}", self.simple_display(graph)))
-    }
-
-    pub(crate) fn final_integrand(&self, graph: &Graph) -> Result<&FinalIntegrands> {
-        self.final_integrand
-            .as_ref()
-            .ok_or_else(|| eyre!("No final integrand for {}", self.simple_display(graph)))
-    }
-
-    pub fn simple_display(&self, graph: &Graph) -> String {
-        format!(
-            "{} of {}",
-            self.simple_approx
-                .as_ref()
-                .unwrap()
-                .expr(&graph.full_filter()),
-            graph.name
-        )
-    }
-}
-
-impl LogMessage for Approximation {
-    fn log_display(&self) -> String {
-        format!(
-            "subgraph={}, topo_order={}, dod={}",
-            self.spinney.filter().string_label(),
-            self.topo_order,
-            self.spinney.dod
-        )
-    }
-}
-
-impl ForestNodeLike for Approximation {
-    fn dod(&self) -> i32 {
-        self.spinney.dod
-    }
-
-    fn renormalization_scheme(&self) -> ApproximationType {
-        self.spinney.renormalization_scheme
-    }
-
-    fn lmb(&self) -> &LoopMomentumBasis {
-        &self.spinney.lmb
-    }
-
-    fn reduced_subgraph(&self, given: &Self) -> SuBitGraph {
-        self.spinney
-            .subgraph
-            .subtract(&given.spinney.subgraph)
-            .filter
-    }
-
-    fn subgraph(&self) -> &SuBitGraph {
-        self.spinney.filter()
-    }
-
-    fn topo_order(&self) -> usize {
-        self.topo_order
-    }
-}
-
-#[derive(Clone)]
 pub struct CutStructure {
     pub cuts: Vec<CutSet>,
 }
 
 #[derive(Clone, Copy, Debug)]
-enum OrientationProjectionSource<'a> {
-    Exact {
-        orientations: &'a TiVec<OrientationID, OrientationExpression>,
-        root_expression: Option<&'a GeneratedThreeDExpression<Esurface, Hsurface>>,
-        options: &'a Generate3DExpressionOptions,
-    },
-    FourDOnly,
-}
-
-#[derive(Clone, Copy, Debug)]
 pub(crate) struct OrientationProjection<'a> {
-    source: OrientationProjectionSource<'a>,
+    orientations: &'a TiVec<OrientationID, OrientationExpression>,
+    root_expression: Option<&'a GeneratedThreeDExpression<Esurface, Hsurface>>,
+    options: &'a Generate3DExpressionOptions,
     energy_degree_bound_reports: Option<&'a Mutex<Vec<CffEnergyDegreeBoundReport>>>,
     pub(crate) orientation_pattern: &'a OrientationPattern,
     pub(crate) explicit_orientation_sum_only: bool,
@@ -259,20 +89,6 @@ pub(crate) struct OrientationProjection<'a> {
 }
 
 impl<'a> OrientationProjection<'a> {
-    /// Four-dimensional renormalization has no energy projection. It needs
-    /// neither a production CFF nor coarse orientation metadata. Computed
-    /// exports and production 3D UV use the stored exact source below.
-    pub(crate) fn four_d(orientation_pattern: &'a OrientationPattern) -> Self {
-        Self {
-            source: OrientationProjectionSource::FourDOnly,
-            energy_degree_bound_reports: None,
-            orientation_pattern,
-            explicit_orientation_sum_only: false,
-            vacuum_subtraction: false,
-            phase_quenched_difference: None,
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn exact(
         orientations: &'a TiVec<OrientationID, OrientationExpression>,
@@ -281,11 +97,9 @@ impl<'a> OrientationProjection<'a> {
         explicit_orientation_sum_only: bool,
     ) -> Self {
         Self {
-            source: OrientationProjectionSource::Exact {
-                orientations,
-                root_expression: None,
-                options,
-            },
+            orientations,
+            root_expression: None,
+            options,
             energy_degree_bound_reports: None,
             orientation_pattern,
             explicit_orientation_sum_only,
@@ -301,11 +115,9 @@ impl<'a> OrientationProjection<'a> {
         explicit_orientation_sum_only: bool,
     ) -> Self {
         Self {
-            source: OrientationProjectionSource::Exact {
-                orientations: &expression.expression.orientations,
-                root_expression: Some(expression),
-                options,
-            },
+            orientations: &expression.expression.orientations,
+            root_expression: Some(expression),
+            options,
             energy_degree_bound_reports: None,
             orientation_pattern,
             explicit_orientation_sum_only,
@@ -350,47 +162,29 @@ impl<'a> OrientationProjection<'a> {
         }
     }
 
-    pub(crate) fn cff_options(self) -> Result<&'a Generate3DExpressionOptions> {
-        match self.source {
-            OrientationProjectionSource::Exact { options, .. } => Ok(options),
-            OrientationProjectionSource::FourDOnly => Err(eyre!(
-                "four-dimensional-only renormalization has no 3D projection options"
-            )),
-        }
+    pub(crate) fn cff_options(self) -> &'a Generate3DExpressionOptions {
+        self.options
     }
 
-    pub(crate) fn orientation_ids(self) -> Result<Vec<OrientationID>> {
-        Ok(self
-            .exact_orientations()?
+    pub(crate) fn orientation_ids(self) -> Vec<OrientationID> {
+        self.orientations
             .iter_enumerated()
             .filter_map(|(id, orientation)| {
                 self.orientation_pattern
                     .filter_orientation(&orientation.data.orientation)
                     .then_some(id)
             })
-            .collect())
+            .collect()
     }
 
-    pub(crate) fn exact_orientations(
-        self,
-    ) -> Result<&'a TiVec<OrientationID, OrientationExpression>> {
-        match self.source {
-            OrientationProjectionSource::Exact { orientations, .. } => Ok(orientations),
-            OrientationProjectionSource::FourDOnly => Err(eyre!(
-                "four-dimensional-only renormalization has no 3D residue maps"
-            )),
-        }
+    pub(crate) fn exact_orientations(self) -> &'a TiVec<OrientationID, OrientationExpression> {
+        self.orientations
     }
 
     pub(crate) fn root_expression(
         self,
     ) -> Option<&'a GeneratedThreeDExpression<Esurface, Hsurface>> {
-        match self.source {
-            OrientationProjectionSource::Exact {
-                root_expression, ..
-            } => root_expression,
-            OrientationProjectionSource::FourDOnly => None,
-        }
+        self.root_expression
     }
 
     /// Apply one branch-owned exact energy map only to the newly owned
@@ -403,7 +197,7 @@ impl<'a> OrientationProjection<'a> {
         source_edge_energy_map: Option<&[LinearEnergyExpr]>,
         numerator: &Atom,
     ) -> Result<Atom> {
-        let orientation = self.exact_orientations()?.get(selector_id).ok_or_else(|| {
+        let orientation = self.orientations.get(selector_id).ok_or_else(|| {
             eyre!(
                 "missing production energy map for orientation {}",
                 selector_id.0
@@ -427,132 +221,6 @@ impl CutStructure {
         Self {
             cuts: vec![CutSet::empty(graph.n_hedges())],
         }
-    }
-}
-
-impl Approximation {
-    pub(crate) fn root(
-        &mut self,
-        graph: &mut Graph,
-        localizer: Localizer<'_>,
-        settings: &UVgenerationSettings,
-    ) -> Result<()> {
-        self.simple_approx = Some(SimpleApprox::root(self.spinney.subgraph.clone()));
-        self.local = Some(Local4dCts::root());
-        let integrated = IntegratedCts::root();
-        if let FinalIntegrandDimension::ThreeD = settings.final_integrand {
-            // The root is the original factorized 3D integrand, not a local UV
-            // approximation. Expanded-4D projection applies only to proper UV
-            // nodes and therefore must not change this identity element.
-            let direct = Direct3dCts::root(graph, localizer)?;
-            self.final_integrand = Some(
-                FinalIntegrandBuilder::new(localizer, settings).build_direct(
-                    graph,
-                    self,
-                    &direct,
-                    &integrated,
-                )?,
-            );
-            self.local_3d = Some(Local3DCts::Direct(direct));
-        }
-        self.integrated = Some(integrated);
-
-        Ok(())
-    }
-
-    pub(crate) fn new(spinney: Spinney) -> Approximation {
-        Approximation {
-            spinney,
-            topo_order: 0,
-            final_integrand: None,
-            simple_approx: None,
-            local: None,
-            local_3d: None,
-            integrated: None,
-        }
-    }
-
-    #[debug_instrument(
-        graph = %graph.log_display(),
-        current = %self.log_display(),
-        given = %dependent.log_display(),
-        reduced = ?self.reduced_subgraph(dependent),
-    )]
-    pub(crate) fn compute_4d(
-        &mut self,
-        graph: &Graph,
-        model: &Model,
-        vakint: (&Vakint, &vakint::VakintSettings),
-        dependent: &Self,
-        settings: &UVgenerationSettings,
-    ) -> Result<()> {
-        let ctx = UVCtx {
-            graph,
-            model,
-            settings,
-        };
-        debug_tags!(#generation,#uv,#fourd;
-            simple = %self.simple_display(graph),
-            "Computing 4D",
-        );
-
-        let old_full = dependent.recursion_input_4d(graph)?;
-        let local = local_4d::uv_limit(&old_full, &ctx, self, dependent, self, dependent)?;
-        let integrated = if settings.generate_integrated {
-            Integrated::new(vakint.0, vakint.1)
-                .run(&local, &ctx, self, dependent, self, dependent)?
-        } else {
-            IntegratedCts::zero_like(local.atom())?
-        };
-
-        self.local = Some(local);
-        self.integrated = Some(integrated);
-
-        Ok(())
-    }
-
-    /// Computes the 3d approximation of the UV
-    #[allow(clippy::too_many_arguments)]
-    #[debug_instrument(
-        graph = %graph.log_display(),
-        current = %self.log_display(),
-        given = %dependent.log_display(),
-    )]
-    pub(crate) fn compute_3d(
-        &mut self,
-        dependent: &Self,
-        graph: &mut Graph,
-        localizer: Localizer<'_>,
-        settings: &UVgenerationSettings,
-        projection_context: &mut Local4dProjectionContext,
-    ) -> Result<()> {
-        let (local_3d, final_integrand) =
-            if settings.local_uv_cts_from_expanded_4d_integrands {
-                let local_4d = self.local(graph)?;
-                let projected = Projected4dApproximation::new(localizer, graph, settings)
-                    .project_local_4d(local_4d, projection_context)?;
-                let final_integrand = FinalIntegrandBuilder::new(localizer, settings)
-                    .build_projected(graph, self, &projected, self.integrated(graph)?)?;
-                (Local3DCts::Projected4d(projected), final_integrand)
-            } else {
-                let parent_local = dependent.local_3d(graph)?;
-                let parent_integrated = dependent.integrated(graph)?;
-                let direct = Direct3dApproximation::new(localizer, graph, settings).run(
-                    parent_local.direct()?,
-                    parent_integrated,
-                    self,
-                    dependent,
-                    self,
-                    dependent,
-                )?;
-                let final_integrand = FinalIntegrandBuilder::new(localizer, settings)
-                    .build_direct(graph, self, &direct, self.integrated(graph)?)?;
-                (Local3DCts::Direct(direct), final_integrand)
-            };
-
-        self.final_integrand = Some(final_integrand);
-        self.local_3d = Some(local_3d);
-        Ok(())
     }
 }
 
@@ -580,11 +248,20 @@ mod tests {
     use crate::utils::hyperdual_utils::{
         DualOrNot, extract_t_derivatives_complex, simple_n_deriv_shape,
     };
-    use crate::utils::{ArbPrec, F, FUN_LIB, FloatLike, TENSORLIB, W_, cut_energy};
-    use crate::uv::UltravioletGraph;
+    use crate::utils::{ArbPrec, F, FUN_LIB, FloatLike, GS, TENSORLIB, W_, cut_energy};
+    use crate::uv::approx::direct_3d::{Direct3dApproximation, Direct3dCts, DirectResidueBranches};
+    use crate::uv::approx::final_integrand::{FinalIntegrandBuilder, FinalIntegrands};
+    use crate::uv::approx::integrated::IntegratedCts;
+    use crate::uv::approx::local_3d::{Local3DCts, Localizer};
+    use crate::uv::approx::local_4d::{Full4dCts, Local4dCts};
+    use crate::uv::approx::projected_4d::{Local4dProjectionContext, Projected4dApproximation};
+    use crate::uv::hedge_poset::OwnedForestNode;
+    use crate::uv::{Spinney, UltravioletGraph};
     use idenso::tensor::{ContractSettings, SymbolicTensor};
     use idenso::{CookMode, CookSettings};
+    use linnet::half_edge::involution::{EdgeVec, Orientation};
     use linnet::half_edge::subgraph::subset::SubSet;
+    use linnet::half_edge::subgraph::{InternalSubGraph, SubSetLike, SubSetOps};
     use spenso::algebra::algebraic_traits::IsZero;
     use spenso::algebra::complex::Complex;
     use spenso::network::{ExecutionResult, Sequential, SmallestDegree};
@@ -593,7 +270,107 @@ mod tests {
     use symbolica::domains::integer::IntegerRing;
     use symbolica::domains::rational::{Fraction, Rational};
     use symbolica::evaluate::ExpressionEvaluator;
-    use symbolica::parse_lit;
+    use symbolica::{function, parse_lit};
+    use three_dimensional_reps::CffGenerationContext;
+
+    /// One forest node evaluated with the shared production kernels.
+    ///
+    /// These regressions compare projection routes at a hand-selected spinney
+    /// and cut, so they apply the kernels directly instead of computing every
+    /// node of the graph's complete forest.
+    struct EvaluatedNode {
+        node: OwnedForestNode,
+        local_4d: Local4dCts,
+        integrated: IntegratedCts,
+        local_3d: Local3DCts,
+        final_integrand: FinalIntegrands,
+    }
+
+    impl EvaluatedNode {
+        fn root(
+            graph: &mut Graph,
+            localizer: Localizer<'_>,
+            settings: &UVgenerationSettings,
+        ) -> Result<Self> {
+            let node = OwnedForestNode {
+                spinney: Spinney::empty(graph),
+                topo_order: 0,
+            };
+            let integrated = IntegratedCts::root();
+            let direct = Direct3dCts::root(graph, localizer)?;
+            let final_integrand = FinalIntegrandBuilder::new(localizer, settings).build_direct(
+                graph,
+                &node,
+                &direct,
+                &integrated,
+            )?;
+            Ok(Self {
+                node,
+                local_4d: Local4dCts::root(),
+                integrated,
+                local_3d: Local3DCts::Direct(direct),
+                final_integrand,
+            })
+        }
+
+        /// Apply the next local Taylor operator, through the route chosen by
+        /// `settings`. Integrated counterterms are outside this executor's
+        /// scope; the child carries a zero integrated part.
+        fn evaluate_child(
+            &self,
+            spinney: Spinney,
+            graph: &mut Graph,
+            localizer: Localizer<'_>,
+            settings: &UVgenerationSettings,
+        ) -> Result<Self> {
+            assert!(
+                !settings.generate_integrated,
+                "the single-node test executor only covers local counterterm routes"
+            );
+            let node = OwnedForestNode {
+                spinney,
+                topo_order: 0,
+            };
+            let parent = &self.node;
+            let full = Full4dCts::recursion_input(
+                &self.local_4d,
+                &self.integrated,
+                parent.renormalization_scheme(),
+                parent.subgraph().is_empty(),
+                parent.lmb(),
+            )?;
+            let model = graph.model.clone();
+            let ctx = UVCtx::new(graph, &model, settings);
+            let local_4d = local_4d::uv_limit(&full, &ctx, &node, parent, &node, parent)?;
+            let integrated = IntegratedCts::zero_like(local_4d.atom())?;
+            let (local_3d, final_integrand) = if settings.local_uv_cts_from_expanded_4d_integrands {
+                let projected = Projected4dApproximation::new(localizer, graph, settings)
+                    .project_local_4d(&local_4d, &mut Local4dProjectionContext::default())?;
+                let final_integrand = FinalIntegrandBuilder::new(localizer, settings)
+                    .build_projected(graph, &node, &projected, &integrated)?;
+                (Local3DCts::Projected4d(projected), final_integrand)
+            } else {
+                let direct = Direct3dApproximation::new(localizer, graph, settings).run(
+                    self.local_3d.direct()?,
+                    &self.integrated,
+                    &node,
+                    parent,
+                    &node,
+                    parent,
+                )?;
+                let final_integrand = FinalIntegrandBuilder::new(localizer, settings)
+                    .build_direct(graph, &node, &direct, &integrated)?;
+                (Local3DCts::Direct(direct), final_integrand)
+            };
+            Ok(Self {
+                node,
+                local_4d,
+                integrated,
+                local_3d,
+                final_integrand,
+            })
+        }
+    }
 
     #[test]
     fn expanded_4d_setting_does_not_change_the_empty_forest_root() -> Result<()> {
@@ -626,26 +403,18 @@ mod tests {
                 false,
             ),
         );
-        let mut direct = Approximation::new(Spinney::empty(&direct_graph));
-        let mut projected = Approximation::new(Spinney::empty(&projected_graph));
         let direct_settings = UVgenerationSettings::default();
         let projected_settings = UVgenerationSettings {
             local_uv_cts_from_expanded_4d_integrands: true,
             ..direct_settings.clone()
         };
 
-        direct.root(&mut direct_graph, localizer, &direct_settings)?;
-        projected.root(&mut projected_graph, localizer, &projected_settings)?;
+        let direct = EvaluatedNode::root(&mut direct_graph, localizer, &direct_settings)?;
+        let projected = EvaluatedNode::root(&mut projected_graph, localizer, &projected_settings)?;
 
         assert_eq!(
-            projected
-                .final_integrand(&projected_graph)?
-                .iter()
-                .collect::<BTreeMap<_, _>>(),
-            direct
-                .final_integrand(&direct_graph)?
-                .iter()
-                .collect::<BTreeMap<_, _>>(),
+            projected.final_integrand.iter().collect::<BTreeMap<_, _>>(),
+            direct.final_integrand.iter().collect::<BTreeMap<_, _>>(),
             "the empty forest must preserve every finalized residue value and selector"
         );
         Ok(())
@@ -961,35 +730,18 @@ mod tests {
                     explicit_orientation_sum_only,
                 ),
             );
-            let mut root = Approximation::new(Spinney::empty(&route_graph));
-            root.root(&mut route_graph, localizer, &settings)?;
-            let mut child = Approximation::new(child_spinney.clone());
-            child.simple_approx = Some(
-                root.simple_approx
-                    .as_ref()
-                    .expect("the root approximation is initialized")
-                    .dependent(child.spinney.subgraph.clone()),
-            );
-            let vakint_settings = vakint::VakintSettings::default();
-            child.compute_4d(
-                &route_graph,
-                &graph.model,
-                (crate::utils::vakint()?, &vakint_settings),
-                &root,
-                &settings,
-            )?;
-            child.compute_3d(
-                &root,
+            let root = EvaluatedNode::root(&mut route_graph, localizer, &settings)?;
+            let child = root.evaluate_child(
+                child_spinney.clone(),
                 &mut route_graph,
                 localizer,
                 &settings,
-                &mut Local4dProjectionContext::default(),
             )?;
             // Both direct modes Taylor-expand the same complete CFF. Check
             // their selector contract at final assembly, after the opaque
             // residue-map keys have been materialized.
             let final_integrand = child
-                .final_integrand(&route_graph)?
+                .final_integrand
                 .iter()
                 .find(|(index, _)| expected_keys.contains(index))
                 .ok_or_else(|| eyre!("the selected GL24 residue has no final integrand"))?
@@ -1083,30 +835,14 @@ mod tests {
                     explicit_orientation_sum_only,
                 ),
             );
-            let mut root = Approximation::new(Spinney::empty(&route_graph));
-            root.root(&mut route_graph, localizer, &settings)?;
-            let mut child = Approximation::new(child_spinney.clone());
-            child.simple_approx = Some(
-                root.simple_approx
-                    .as_ref()
-                    .expect("the root approximation is initialized")
-                    .dependent(child.spinney.subgraph.clone()),
-            );
-            child.compute_4d(
-                &route_graph,
-                &graph.model,
-                (crate::utils::vakint()?, &vakint::VakintSettings::default()),
-                &root,
-                &settings,
-            )?;
-            child.compute_3d(
-                &root,
+            let root = EvaluatedNode::root(&mut route_graph, localizer, &settings)?;
+            let child = root.evaluate_child(
+                child_spinney.clone(),
                 &mut route_graph,
                 localizer,
                 &settings,
-                &mut Local4dProjectionContext::default(),
             )?;
-            let sectors = child.local_3d(&route_graph)?.direct()?.sectors()?;
+            let sectors = child.local_3d.direct()?.sectors()?;
             let mut hosts = sectors
                 .iter()
                 .flat_map(|sector| sector.active.iter_keys())
@@ -1152,10 +888,10 @@ mod tests {
                 for sector in sectors {
                     let reduced = route_graph
                         .full_filter()
-                        .subtract(child.subgraph())
+                        .subtract(child.node.subgraph())
                         .subtract(&route_graph.initial_state_cut);
                     let resnum = route_graph
-                        .numerator(&reduced, child.subgraph())?
+                        .numerator(&reduced, child.node.subgraph())?
                         .state
                         .expr
                         .multiply(route_graph.global_numerator()?)?;
@@ -1171,7 +907,7 @@ mod tests {
                         .map(|(_, atom)| atom * &resnum);
                     let outer = localizer.projected_cff(
                         &mut route_graph,
-                        child.subgraph(),
+                        child.node.subgraph(),
                         analysis_numerators,
                         CffGenerationContext::Standalone,
                     )?;
@@ -1179,7 +915,7 @@ mod tests {
                 }
             }
             let final_integrand = child
-                .final_integrand(&route_graph)?
+                .final_integrand
                 .iter()
                 .find(|(index, _)| *index == CutCFFIndex::new_all_none())
                 .ok_or_else(|| eyre!("the scalar-bubble child has no root residue"))?
@@ -1198,17 +934,19 @@ mod tests {
                     false,
                 ),
             );
-            let mut root = Approximation::new(Spinney::empty(&route_graph));
-            root.root(&mut route_graph, localizer, &settings)?;
-            let child = Approximation::new(child_spinney.clone());
-            let root_local = root.local_3d(&route_graph)?.direct()?.clone();
+            let root = EvaluatedNode::root(&mut route_graph, localizer, &settings)?;
+            let child = OwnedForestNode {
+                spinney: child_spinney.clone(),
+                topo_order: 0,
+            };
+            let root_local = root.local_3d.direct()?.clone();
             let local = Direct3dApproximation::new(localizer, &mut route_graph, &settings).run(
                 &root_local,
                 &IntegratedCts::root(),
                 &child,
-                &root,
+                &root.node,
                 &child,
-                &root,
+                &root.node,
             )?;
             Ok(FinalIntegrandBuilder::new(localizer, &settings)
                 .build_direct(&mut route_graph, &child, &local, &IntegratedCts::root())?
@@ -1328,32 +1066,22 @@ mod tests {
                 )
                 .with_energy_degree_bound_reports(&bound_reports),
             );
-            let mut root = Approximation::new(Spinney::empty(&route_graph));
-            root.root(&mut route_graph, localizer, &settings)?;
+            let root = EvaluatedNode::root(&mut route_graph, localizer, &settings)?;
             let root_integrand = root
-                .final_integrand(&route_graph)?
+                .final_integrand
                 .iter()
                 .find(|(index, _)| *index == CutCFFIndex::new_all_none())
                 .expect("the uncut root has one residue sector")
                 .1;
-            let mut child = Approximation::new(child_spinney.clone());
-            child.simple_approx = Some(
-                root.simple_approx
-                    .as_ref()
-                    .expect("the root approximation is initialized")
-                    .dependent(child.spinney.subgraph.clone()),
-            );
-            let vakint_settings = vakint::VakintSettings::default();
-            child.compute_4d(
-                &route_graph,
-                &graph.model,
-                (crate::utils::vakint()?, &vakint_settings),
-                &root,
+            let child = root.evaluate_child(
+                child_spinney.clone(),
+                &mut route_graph,
+                localizer,
                 &settings,
             )?;
             let projected_denominator_owners: Vec<Vec<usize>> = if from_expanded_4d {
                 child
-                    .local(&route_graph)?
+                    .local_4d
                     .active_sectors()
                     .iter()
                     .map(|sector| sector.physical_terms())
@@ -1370,15 +1098,8 @@ mod tests {
             } else {
                 Vec::new()
             };
-            child.compute_3d(
-                &root,
-                &mut route_graph,
-                localizer,
-                &settings,
-                &mut Local4dProjectionContext::default(),
-            )?;
             let integrand = child
-                .final_integrand(&route_graph)?
+                .final_integrand
                 .iter()
                 .find(|(index, _)| *index == CutCFFIndex::new_all_none())
                 .expect("the uncut self-energy has one residue sector")
@@ -1658,36 +1379,16 @@ mod tests {
                         true,
                     ),
                 );
-                let vakint_settings = vakint::VakintSettings::default();
-                let mut root = Approximation::new(Spinney::empty(&route_graph));
-                root.root(&mut route_graph, localizer, &settings)?;
-
-                let mut parent = root;
+                let mut parent = EvaluatedNode::root(&mut route_graph, localizer, &settings)?;
                 let mut finals = Vec::new();
                 for spinney in &spinneys {
-                    let mut current = Approximation::new(spinney.clone());
-                    current.simple_approx = Some(
-                        parent
-                            .simple_approx
-                            .as_ref()
-                            .expect("the parent approximation is initialized")
-                            .dependent(current.spinney.subgraph.clone()),
-                    );
-                    current.compute_4d(
-                        &route_graph,
-                        &graph.model,
-                        (crate::utils::vakint()?, &vakint_settings),
-                        &parent,
-                        &settings,
-                    )?;
-                    current.compute_3d(
-                        &parent,
+                    let current = parent.evaluate_child(
+                        spinney.clone(),
                         &mut route_graph,
                         localizer,
                         &settings,
-                        &mut Local4dProjectionContext::default(),
                     )?;
-                    let local = current.local_3d(&route_graph)?;
+                    let local = &current.local_3d;
                     if let Local3DCts::Direct(direct) = local {
                         let value = direct.branches()?.factorized_sum();
                         assert!(
@@ -1703,7 +1404,7 @@ mod tests {
                         );
                     }
                     let final_integrand = current
-                        .final_integrand(&route_graph)?
+                        .final_integrand
                         .iter()
                         .find(|(index, _)| *index == CutCFFIndex::new_all_none())
                         .ok_or_else(|| eyre!("the nested banana has no uncut final integrand"))?
@@ -2029,28 +1730,18 @@ mod tests {
                         true,
                     ),
                 );
-                let mut root = Approximation::new(Spinney::empty(&route_graph));
-                root.root(&mut route_graph, localizer, &settings)?;
-                let mut child = Approximation::new(child_spinney.clone());
-                child.simple_approx = Some(
-                    root.simple_approx
-                        .as_ref()
-                        .expect("the root approximation is initialized")
-                        .dependent(child.spinney.subgraph.clone()),
-                );
-                let vakint_settings = vakint::VakintSettings::default();
-                child.compute_4d(
-                    &route_graph,
-                    &graph.model,
-                    (crate::utils::vakint()?, &vakint_settings),
-                    &root,
+                let root = EvaluatedNode::root(&mut route_graph, localizer, &settings)?;
+                let child = root.evaluate_child(
+                    child_spinney.clone(),
+                    &mut route_graph,
+                    localizer,
                     &settings,
                 )?;
                 // The complete Taylor value keeps the natural propagator
                 // powers, factorized numerator, and physical edge owners.
-                let reduced = child.reduced_subgraph(&root);
+                let reduced = child.node.reduced_subgraph(&root.node);
                 let t_arg = route_graph
-                    .numerator(&reduced, root.subgraph())?
+                    .numerator(&reduced, root.node.subgraph())?
                     .to_d_dim(GS.dim)?
                     .get_single_atom()
                     .expect("the scalar child numerator is available")
@@ -2058,9 +1749,9 @@ mod tests {
                 let explicit_taylor_sum = route_graph
                     .uv_rescaled(
                         &reduced,
-                        route_graph.n_loops(child.subgraph()),
-                        child.lmb(),
-                        child.lmb(),
+                        route_graph.n_loops(child.node.subgraph()),
+                        child.node.lmb(),
+                        child.node.lmb(),
                         &t_arg,
                     )
                     .series(GS.rescale, Atom::Zero, 0)
@@ -2082,21 +1773,13 @@ mod tests {
                 .to_dots()?;
                 let explicit_taylor_sum =
                     cooking.uncook(explicit_taylor_sum.expression().as_view());
-                let local_atom =
-                    cooking.uncook(child.local(&route_graph)?.atom().expression().as_view());
+                let local_atom = cooking.uncook(child.local_4d.atom().expression().as_view());
                 assert!(
                     (local_atom.collect_factors() + explicit_taylor_sum.collect_factors())
                         .is_zero(),
                     "the local counterterm must equal the negative independently reconstructed Taylor sum"
                 );
-                child.compute_3d(
-                    &root,
-                    &mut route_graph,
-                    localizer,
-                    &settings,
-                    &mut Local4dProjectionContext::default(),
-                )?;
-                Ok(child.final_integrand(&route_graph)?.iter().collect())
+                Ok(child.final_integrand.iter().collect())
             };
             let direct = build_child(graph.clone(), &cutset, false)?;
             let expanded = build_child(graph.clone(), &cutset, true)?;

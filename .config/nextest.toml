@@ -145,7 +145,7 @@ test(=uv::approx::direct_3d::kernel::on_shell_soft_tests::complete_os_in_os_fore
     test(=slow::gamma_star_ddbar_top_bubble_child_only_has_two_power_soft_improvement) or
     test(=slow::gamma_star_ddbar_top_bubble_has_two_power_soft_improvement) or
     test(=slow::local_nested_soft_fixture_generates) or
-    test(=slow::soft_ir_4d_representations_layouts_and_forests_match) or
+    test(=slow::soft_ir_4d_representations_and_layouts_match) or
     test(=slow::paper_appendix_b1_ir_specialization_generates_and_profiles) or
     test(=slow::paper_figure_b1_double_triangle_is_a_non_vacuous_uv_fixture) or
     test(=slow::paper_figure_b1_massless_bubble_uses_a_complete_soft_wood) or
@@ -328,7 +328,7 @@ threads-required = "num-test-threads"
 # Mandatory soft-CT acceptances share generated-state directories. The slow
 # symbolic workload override above also reserves the worker for these cases.
 [[profile.default.overrides]]
-filter = "test(/^slow::(paper_figure_b1_massless_bubble_uses_a_complete_soft_wood|paper_figure_b1_double_triangle_is_a_non_vacuous_uv_fixture|local_nested_soft_fixture_generates|soft_ir_4d_representations_layouts_and_forests_match|paper_appendix_b1_ir_specialization_generates_and_profiles|gamma_star_ddbar_top_bubble_child_only_has_two_power_soft_improvement|gamma_star_ddbar_top_bubble_has_two_power_soft_improvement)$/)"
+filter = "test(/^slow::(paper_figure_b1_massless_bubble_uses_a_complete_soft_wood|paper_figure_b1_double_triangle_is_a_non_vacuous_uv_fixture|local_nested_soft_fixture_generates|soft_ir_4d_representations_and_layouts_match|paper_appendix_b1_ir_specialization_generates_and_profiles|gamma_star_ddbar_top_bubble_child_only_has_two_power_soft_improvement|gamma_star_ddbar_top_bubble_has_two_power_soft_improvement)$/)"
 test-group = "soft-ct-serial"
 
 [profile.ci_gammaloop]
@@ -490,7 +490,7 @@ test(=gamma_star_ttx::gamma_star_ttx_os_nlo_matches_the_analytic_inclusive_cross
     test(=slow::gamma_star_ddbar_top_bubble_child_only_has_two_power_soft_improvement) or
     test(=slow::gamma_star_ddbar_top_bubble_has_two_power_soft_improvement) or
     test(=slow::local_nested_soft_fixture_generates) or
-    test(=slow::soft_ir_4d_representations_layouts_and_forests_match) or
+    test(=slow::soft_ir_4d_representations_and_layouts_match) or
     test(=slow::paper_appendix_b1_ir_specialization_generates_and_profiles) or
     test(=slow::paper_figure_b1_double_triangle_is_a_non_vacuous_uv_fixture) or
     test(=slow::paper_figure_b1_massless_bubble_uses_a_complete_soft_wood) or

@@ -25,6 +25,7 @@ use linnet::half_edge::subgraph::{ModifySubSet, SubSetOps};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::representation::{Minkowski, RepName};
 use symbolica::{function, symbol};
+use typed_index_collections::TiVec;
 
 // #[debug_instrument(
 //     current = %current.log_display(),
@@ -78,6 +79,10 @@ impl ForestNodeLike for TestNode {
 
     fn dod(&self) -> i32 {
         self.dod
+    }
+
+    fn soft_taylor_order(&self) -> i32 {
+        self.dod - 1
     }
 
     fn renormalization_scheme(&self) -> ApproximationType {
@@ -1889,7 +1894,12 @@ fn local_3d_os_dispatch_rejects_a_nonfermionic_component() {
     let given = root_node(&graph);
     let orientation_pattern = OrientationPattern::default();
     let cutset = CutSet::empty(1);
-    let localizer = Localizer::new(&cutset, OrientationProjection::four_d(&orientation_pattern));
+    let orientations = TiVec::new();
+    let options = graph.denominator_only_cff_3d_expression_options();
+    let localizer = Localizer::new(
+        &cutset,
+        OrientationProjection::exact(&orientations, &options, &orientation_pattern, true),
+    );
     let settings = UVgenerationSettings {
         generate_integrated: false,
         ..Default::default()

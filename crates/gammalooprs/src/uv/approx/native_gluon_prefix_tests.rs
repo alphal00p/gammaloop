@@ -96,12 +96,7 @@ impl QcdMassReference {
                 {
                     continue;
                 }
-                ensure!(
-                    identifier
-                        .external_pdg_set
-                        .iter()
-                        .all(|pdg| pdg.abs() == 21)
-                );
+                ensure!(identifier.external_pdgs() == [21, 21]);
                 let flavour = *flavours.first().unwrap();
                 let child = OwnedForestNode {
                     spinney: spinney.clone(),

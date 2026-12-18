@@ -184,7 +184,7 @@ impl DirectResidueBranches {
         Vec<Atom>,
         Vec<(DirectResidueKey, Vec<Atom>)>,
     )> {
-        let orientations = orientation.exact_orientations()?;
+        let orientations = orientation.exact_orientations();
         let maps = self
             .iter_keys()
             .map(|(key, _)| {

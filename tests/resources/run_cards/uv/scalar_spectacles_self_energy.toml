@@ -21,7 +21,6 @@ check_esurface_at_generation = false
 
 [cli_settings.global.generation.uv]
 generate_integrated = true
-orchestrator = "hedge_poset"
 
 [[command_blocks]]
 name = "generate"

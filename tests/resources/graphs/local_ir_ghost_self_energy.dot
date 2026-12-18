@@ -1,0 +1,12 @@
+digraph local_ir_ghost_self_energy {
+  // The vertex that emits the outgoing ghost carries the external momentum, so
+  // the loop is linear by power counting while its leading soft term is linear
+  // in that momentum.
+  projector = "1/8*spenso::g(spenso::coad(8,gammalooprs::hedge(0,1)),spenso::coad(8,gammalooprs::hedge(1,1)))"
+  ext [style=invis]
+
+  ext -> v1:0 [id=0 particle=ghG]
+  v2:1 -> ext [id=1 particle=ghG]
+  v1:2 -> v2:3 [id=2 particle=ghG lmb_id=0]
+  v1:4 -> v2:5 [id=3 particle=g]
+}

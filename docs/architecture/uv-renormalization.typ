@@ -13,7 +13,7 @@ prescription paths are recorded explicitly under
 == Scope
 <scope>
 This document records the implemented UV-renormalization invariants
-shared by the legacy DAG-forest and hedge-poset orchestrators.
+of the hedge-poset forest backend.
 Historical revision comparisons, temporary log locations, and
 external-reference convention tables belong in tests or investigation
 records rather than in the current architecture.
@@ -129,34 +129,19 @@ signs; repeated `cind(0)` factors are independent temporal projections, not a du
 index occurring more than twice. Open tensor ports and powered scalar spectators
 remain owned by the shared tensor interface.
 
-== Orchestrators
-<orchestrators>
-`UVgenerationSettings::orchestrator` selects one of three execution
-modes:
+== Forest execution
+<forest-execution>
+UV generation has one forest backend, implemented in
+`crates/gammalooprs/src/uv/hedge_poset.rs`. `Wood` holds the admitted
+spinneys and the relations between them. `Wood::unfold` turns commuting UV
+operations into trace levels, and the resulting forest stores typed local,
+integrated and cut-dependent results in a compute store. Disconnected unions
+are ordinary nodes of this forest.
 
-- `legacy_dag_forest` computes the established `Approximation` DAG and
-  remains the reference implementation for connected graphs. It does not
-  compute disconnected UV unions; those require `hedge_poset`.
-- `hedge_poset` is the default. It unfolds commuting UV operations into
-  trace levels and stores their results in a compute store. It supports
-  disconnected unions.
-- `compare` computes both connected-graph backends, compares normalized
-  expressions, and returns the legacy result. It is a validation mode,
-  not a request to execute the returned integrand with the hedge-poset
-  backend.
-
-The backends share analytic operations and result types. Scheduling,
-dependency lookup, caching, and disconnected-component composition
-belong to the orchestrator because their traversal models differ.
-
-Comparison normalization sets the Lorentz dimension to four and reversibly cooks
-index syntax for checked `SymbolicTensor` admission. Colour simplification selects
-only colour identities but keeps the default `Fully` structural policy, which permits
-chain and trace collection. The following explicit metric/vector contraction disables
-chain and trace collection for that call. Scalar-product notation is then normalized
-and the original index encoding restored. Admission and normalization errors propagate
-to the comparison caller. No Dirac or epsilon identity is enabled by this normalization,
-and unrelated scalar coefficient factorization is retained.
+`Graph::parametric_integrands`, `Graph::renormalization_part` and computed
+UV-forest exports all use this backend. The orchestrator validates scheme
+assignments and selects the requested representations; the forest owns
+scheduling, dependency lookup, caching and disconnected-component composition.
 
 Exact finite-component certificates keep the tensor's external interface while
 contracting its finite entries. Scalar normalization extracts numeric content
@@ -217,21 +202,19 @@ Source-frame certificates compare the independently normalized operands;
 subtracting them first can itself recreate differing zero metadata.
 
 `Graph::parametric_integrands` supplies all requested three-dimensional
-representations in their configured order to the backend selected by the full
-generation settings. The graph owns this operation; the requested model remains
-an explicit input rather than being replaced by its stored model. Each backend
-unfolds its forest once and computes the requested local four-dimensional Taylor terms and
+representations in their configured order to the forest. The graph owns this
+operation; the requested model remains an explicit input rather than being
+replaced by its stored model. The forest is unfolded once and computes the requested local four-dimensional Taylor terms and
 integrated Vakint counterterms during the first selected representation pass.
-The hedge-poset owner makes this prefix explicit through `prepare_four_d` before
+The forest makes this prefix explicit through `prepare_four_d` before
 its cut-dependent `compute` call. No prefix executes for an empty representation
 list. Both phases contribute to the same measured shared-preparation time.
 Subsequent passes reuse those values and rebuild the cut-dependent 3D
 projection and final integrand for the selected representation. Each
 completed result is extracted before the next pass replaces the transient
-cut store. `compare` performs this shared preparation independently for
-each backend and compares the result for every requested representation.
+cut store.
 
-One bounded projection cache remains local to the graph and backend across
+One bounded projection cache remains local to the graph across
 all requested representations, so equal canonical Taylor sectors are reused.
 Exact source and native-generation cache identities retain the full generation
 options, including the representation and occurrence-local bounds. Each pass
@@ -280,7 +263,10 @@ the mass scheme. A canonical two-loop QCD gluon parent with a completed
 one-loop OS quark child has a separately certified vanishing integrated soft
 jet. Only that nested family may use the parent's signed vacuum remainder
 $-(U_2-U_2 S_1)[X]$ as its analytic input; its full local soft branch remains.
-The bare two-loop parent retains the ordinary full analytic input. The
+The bare two-loop parent retains the ordinary full analytic input. An MUV
+parent above an OS child also integrates its complete local expansion: the
+child's physical point scales with its mass, so the projector branches of a
+degree-zero parent recombine into the vacuum child. The
 ordered algebra, all-dimensional Ward derivation, independent mass/field
 references, and the separate exact, local-limit and integrated validation
 claims are maintained in
@@ -309,6 +295,87 @@ symbolic counterterm through production recursion. The corresponding
 `has_on_shell_ancestry` flag retains the completed OS history even when a later
 vacuum projection contains no explicit point; a containing IR operation must
 still satisfy its topology and actual-rule Ward certificate.
+
+=== Component classification and scheme selection
+<component-classification-and-scheme-selection>
+`classify_spinney` derives one `SpinneyClass` for each connected component
+and stores it on the `Spinney`; a disconnected union has none. The empty root
+of the forest is not a component: it carries the unsubtracted graph, and no
+prescription for `vacuum` components applies to it. The class holds
+the canonical identifier, degree, loops, boundary and internal masses, the
+presence of $gamma_5$, the component's role in QCD and the order of its soft
+expansion. It uses the dummy-free crown and the masses of the edges, including
+per-edge overrides.
+
+The identifier lists the PDG code of every boundary leg with all particles
+incoming, as a sorted multiset, together with the topology `vacuum`, `tadpole`,
+`self_energy` or `vertex(n)`. A self-conjugate particle has one code in both
+directions, while charge, fermion and ghost flow remain visible.
+
+`RenormalizationPrescriptionSettings::bind` translates the overrides to the
+codes of the model once. It rejects two entries that then select the same
+components, such as `[-21,21]` and `[21,21]`. The resulting `SchemeResolver`
+selects the scheme of each component in this order:
+
++ the most specific matching entry of `renormalization_prescription.overrides`,
+  where `internal_pdg_set` counts before `topology` and the first of equally
+  specific entries wins;
++ the rule of `renormalization_prescription.preset`, if it covers the role;
++ the prescription's default for the degree and boundary masses.
+
+The preset `qcd_hybrid` implements $T$ of
+#link("https://arxiv.org/abs/2203.11038")[arXiv:2203.11038], Eq. 4.26:
+
+#table(columns: (2.2fr, 0.8fr, 1.2fr),
+  table.header([Component], [Degree], [Scheme]),
+  [logarithmic vertex, $V_0$], [0], [`log_divergent`],
+  [$g g H$ and $overline(c) c H$, also in $V_0$], [0 or 1], [`log_divergent`],
+  [vertex of three vectors or ghosts, at most one massive, $V_1$], [1], [`IR`],
+  [massless vector or ghost self-energy], [1 or 2], [`IR`],
+  [massless fermion self-energy], [1], [`IR`],
+  [massive quark self-energy], [1], [`OS`],
+  [massive boson self-energy], [2], [unsupported: default],
+)
+
+Degrees in the table are those of `compute_dod`, which counts powers before
+the numerator algebra. The triangle $g g H$ has apparent degree one and true
+local degree zero. The preset selects the scheme by the true degree, but the
+Taylor operator and the validator still use the apparent one. A two-loop
+$g g H$ component over an on-shell top self-energy is therefore rejected as a
+positive-degree MUV parent over OS.
+
+The soft operator $tilde(T)_n$ of `IR` subtracts the Taylor terms up to order
+$n$ in the external momenta. `SpinneyClass::soft_taylor_order` holds $n$,
+because `compute_dod` counts loop momenta only. Usually $n$ is the degree minus
+one. In a ghost self-energy the vertex that emits the outgoing ghost also
+factors one external momentum out of the loop. Its degree is one, yet its
+leading soft term is linear and $n = 1$, as Eq. 4.26 requires. The hard operator
+acts at the degree itself, so UV convergence does not depend on $n$. The direct
+three-dimensional route truncates by the total homogeneity of the component,
+which includes the factored momentum, and retains the same orders.
+`ghost_self_energy_soft_subtraction_removes_the_linear_term` checks on every
+route that the linear term is present before and absent after subtraction.
+
+`on_shell_quarks` restricts `OS` to the listed species. The remaining massive
+quarks use `massive_power_divergent`. The massive-quark role and the OS
+operator share one eligibility predicate, so a component selected for `OS` by
+the preset has the ports the operator needs. The predicate requires the
+antiparticle of one leg on the other: a transition between two quarks of equal
+mass is not eligible.
+
+`Graph::uv_scheme_inventory` returns every connected component with its class,
+scheme and the rule that selected it, including components left unsubtracted.
+It is empty if `subtract_uv` is off. Inventories of several graphs merge; only
+the merged inventory can tell whether an override or an on-shell species was
+never used by the process. A species counts as used only if the preset put one
+of its self-energies on shell, not if an override decided the scheme.
+
+Classification does not imply admissibility. The inventory describes each
+component alone, while `validate_local_counterterm_schemes` decides whether
+nested and disjoint components can be subtracted together. With
+`on_shell_quarks = [5]`, a top self-energy that contains a gluon self-energy
+has the supported schemes `MUV` and `IR`, but generation refuses the wood: a
+MUV parent of positive degree has no soft branch to complete its IR child.
 
 == Nested soft-counterterm oracle
 <nested-soft-toy>
@@ -437,7 +504,7 @@ component pole projections and the product of component
 finite-counterterm projections.
 
 The aggregate is sufficient when every component uses the same terminal
-prescription. At terminal use, the hedge-poset backend nevertheless
+prescription. At terminal use, the forest nevertheless
 returns to the component nodes, selects each component\'s own pole or
 finite projection, and only then multiplies them. This also handles
 mixed prescriptions without storing scheme-specific variants of the
@@ -471,7 +538,7 @@ Multiplying complete per-component local results would also multiply the
 common root and can duplicate or incorrectly separate intertwined CFF
 structure.
 
-The hedge-poset backend therefore replays component-local operation
+The forest therefore replays component-local operation
 paths from their common root. At a union it:
 
 + obtains the replay states for every component;
@@ -605,9 +672,20 @@ For accepted tails, tables label the sparse terminal-zero evidence as `zero tail
   two-loop self-energy-insertion certificate: exact comparison of actual native
   propagator and vertex tensors, equal masses and color flow. Autogenerated
   metadata alone is insufficient. The certificate does not authorize arbitrary
-  modified numerators or a higher-loop mixed history. OS combined with MUV or
-  PolePart, and disconnected OS/non-OS pairs that occur in one wood, remain
-  rejected until their mixed analytic policy is established.
+  modified numerators or a higher-loop mixed history.
+- The projected local-4D route also admits an OS parent over a completed MUV
+  child of any degree, a degree-zero MUV parent over a completed OS child, and
+  disconnected OS/MUV and OS/IR pairs. Each disconnected factor is its complete
+  recursive counterterm, so the union contains local/local, local/frozen,
+  frozen/local and frozen/frozen products, and its terminal projections are
+  selected per component. Both direct 3D representations reject these
+  histories with an explicit diagnostic. A positive-degree MUV parent over OS
+  remains rejected until its soft branch is qualified, as does every
+  OS/PolePart combination, which would need pole-times-positive-epsilon
+  reconstruction.
+  The physical NNLO massive-bottom forward graphs generate only admitted mixed
+  relations; see the
+  #link("on-shell-counterterms.typ")[OS design and validation note].
 - Direct OS source replay admits a primitive one-loop component, the complete
   paired graph domain, or a proper two-loop component with exactly one
   classified connected proper descendant that is a degree-one one-loop OS
@@ -630,11 +708,6 @@ For accepted tails, tables label the sparse terminal-zero evidence as `zero tail
   #link("architecture-current.typ#3-2-three-dimensional-representations-and-numerator-energy-ownership")[the current architecture].
 - LTD is vacuum-only and uses the projected local-4D route. Direct local-3D Taylor
   subtraction and orientation-local evaluation remain CFF-only.
-- The legacy DAG executor constructs union-shaped nodes but does not
-  execute multi-parent unions. Disconnected generation therefore
-  requires the hedge-poset backend.
-- `compare` cannot validate disconnected unions until the legacy backend
-  has a corresponding execution path.
 - External systems such as RQFT may use different propagator or vertex
   sign conventions. Those graph-specific conversion factors are recorded
   next to the reference expressions in renormalization tests; they are

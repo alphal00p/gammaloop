@@ -492,20 +492,47 @@ mass gaps. An origin-based check does not cover a forced nonzero center or
 
 For the local three-dimensional UV path, `prescription = "IR"` selects the soft-improved
 operator `H_UV = U + S - U S`. Scope this prescription to the required components rather
-than applying it indiscriminately. For example, an exact signed single-gluon boundary flow
-can be selected in a run card by:
+than applying it indiscriminately. For example, gluon self-energies can be selected in a
+run card by:
 
 // docs-example: syntax
 ```toml
 [[cli_settings.global.generation.uv.renormalization_prescription.overrides]]
 prescription = "IR"
-ct_identifier = { external_pdg_set = [21] }
+ct_identifier = { external_pdg_set = [21, 21] }
 ```
 
-The boundary-flow set matches exactly: `[21]`, `[-21]` and `[-21,21]` select different
-components. An omitted internal-PDG set is a wildcard. Include the positive-degree
-containing components required by an IR child, so the reduced cograph has its corresponding
-parent `S-US` completion.
+`external_pdg_set` lists the PDG code of every boundary leg with all particles incoming, so
+an outgoing particle counts as its antiparticle. Codes repeat and their order is irrelevant:
+`[21,21]` is a gluon self-energy, `[21,21,21]` a three-gluon vertex, `[-6,6]` a top
+self-energy and `[-6,6,21]` a top-gluon vertex. A self-conjugate particle has one code. The
+optional `topology` (`"vacuum"`, `"tadpole"`, `"self_energy"` or `"vertex(n)"`) separates boundaries with
+equal legs, such as a gluon seagull and a gluon self-energy. An omitted `topology` or
+`internal_pdg_set` is a wildcard. Include the positive-degree containing components required
+by an IR child, so the reduced cograph has its corresponding parent `S-US` completion.
+
+For QCD corrections, one preset assigns the schemes of
+#link("https://arxiv.org/abs/2203.11038")[arXiv:2203.11038], Eq. 4.26, without listing
+particles:
+
+// docs-example: syntax
+```toml
+[cli_settings.global.generation.uv.renormalization_prescription]
+preset = "qcd_hybrid"
+on_shell_quarks = [6]
+```
+
+Massless gluon, photon, ghost and fermion self-energies and linear gauge or ghost vertices
+use `IR`, massive quark self-energies use `OS`, and logarithmic components use the
+`log_divergent` default. `on_shell_quarks` restricts `OS` to the listed positive PDG codes;
+omit it to select every massive quark. Overrides take precedence over the preset, and two
+overrides that select the same components are an error. Components outside the reference,
+such as W, Z and Higgs self-energies, keep the prescription's defaults.
+
+A massive quark left out of `on_shell_quarks` uses `massive_power_divergent`. If its
+self-energy contains a gluon self-energy, the `MUV` default cannot contain the `IR` child and
+generation reports an error. Put that quark on shell, or select compatible schemes by
+overrides.
 
 Check scheme preservation separately from local soft improvement: compare complete
 recursively assembled U and H_UV Laurent poles at the same masses and normalization,

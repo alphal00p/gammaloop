@@ -43,7 +43,6 @@ generate_integrated = true
 local_uv_cts_from_expanded_4d_integrands = true
 add_marker = false
 inner_products = true
-orchestrator = "hedge_poset"
 
 [[cli_settings.global.generation.uv.renormalization_prescription.overrides]]
 prescription = "OS"

@@ -57,10 +57,10 @@ use crate::uv::approx::{
 use crate::uv::export::{
     UVForestLocalProvenance, UVForestNodeExpression, UVForestNodeProvenance, UVForestProvenance,
 };
-use crate::uv::forest::ParametricIntegrands;
 use crate::uv::marker::UvMarker;
 use crate::uv::{
-    ApproximationType, RenormalizationPart, Spinney, UVgenerationSettings, UltravioletGraph,
+    ApproximationType, ParametricIntegrands, RenormalizationPart, Spinney, UVgenerationSettings,
+    UltravioletGraph,
 };
 use color_eyre::Result;
 use spenso::shadowing::symbolica_utils::{LogPrint, SpensoPrintSettings};
@@ -506,6 +506,9 @@ impl ForestNodeLike for ForestNode<'_> {
     fn dod(&self) -> i32 {
         self.spinney.dod
     }
+    fn soft_taylor_order(&self) -> i32 {
+        self.spinney.soft_taylor_order()
+    }
     fn renormalization_scheme(&self) -> crate::uv::ApproximationType {
         self.spinney.renormalization_scheme
     }
@@ -540,6 +543,10 @@ impl LogMessage for OwnedForestNode {
 impl ForestNodeLike for OwnedForestNode {
     fn dod(&self) -> i32 {
         self.spinney.dod
+    }
+
+    fn soft_taylor_order(&self) -> i32 {
+        self.spinney.soft_taylor_order()
     }
 
     fn renormalization_scheme(&self) -> crate::uv::ApproximationType {
@@ -1512,7 +1519,7 @@ impl Forests {
                     term_index,
                     residue_index,
                     numerator: numerator.clone(),
-                    forest_provenance: Some(provenance.clone()),
+                    forest_provenance: provenance.clone(),
                 });
             }
         }
@@ -1541,7 +1548,7 @@ impl Forests {
                     term_index: 0,
                     residue_index: crate::cff::CutCFFIndex::new_all_none(),
                     numerator: local_4d.atom().expression().clone(),
-                    forest_provenance: Some(self.node_export_4d_provenance(nidx, local_4d)),
+                    forest_provenance: self.node_export_4d_provenance(nidx, local_4d),
                 })
             })
             .collect()
@@ -1764,16 +1771,20 @@ impl Display for Forests {
 mod native_mass_inventory_tests;
 
 #[cfg(test)]
+#[path = "os_mixed_wood_tests.rs"]
+mod os_mixed_wood_tests;
+
+#[cfg(test)]
 mod tests {
     use crate::dot;
     use crate::graph::{FeynmanGraph, Graph};
     use crate::initialisation::test_initialise;
     use crate::processes::DotExportSettings;
+    use crate::uv::UltravioletGraph;
     use crate::uv::approx::integrated::native_mass_tests::QcdMassReference;
     use crate::uv::approx::local_4d::Local4dBranch;
     use crate::uv::settings::RenormalizationPrescriptionSettings;
     use crate::uv::uv_graph::UVE;
-    use crate::uv::{UltravioletGraph, Wood as OldWood};
     use crate::{initialisation, utils};
     use idenso::tensor::ContractSettings;
     use idenso::tensor::{AlgebraContraction, AlgebraSettings};
@@ -1894,32 +1905,8 @@ mod tests {
             )?;
 
             if project_local_4d {
-                let mut legacy = crate::uv::wood::CutWoods::new(
-                    CutStructure::empty(&graph),
-                    &graph,
-                    &model,
-                    &settings,
-                )?
-                .unfold(&graph);
-                let mut legacy_context = Local4dProjectionContext::default();
-                legacy.compute(
-                    &mut graph,
-                    crate::utils::vakint()?,
-                    OrientationProjection::exact_expression(
-                        &production,
-                        &options,
-                        &orientation_pattern,
-                        true,
-                    ),
-                    &settings.uv,
-                    true,
-                    &mut legacy_context,
-                )?;
-                let canonical_builds = [
-                    context.canonical_preparation_builds,
-                    legacy_context.canonical_preparation_builds,
-                ];
-                assert!(canonical_builds.iter().all(|count| *count > 0));
+                let canonical_builds = context.canonical_preparation_builds;
+                assert!(canonical_builds > 0);
                 for representation in [
                     three_dimensional_reps::RepresentationMode::Ltd,
                     three_dimensional_reps::RepresentationMode::Cff,
@@ -1941,45 +1928,24 @@ mod tests {
                         &orientation_pattern,
                         true,
                     );
-                    let before = [&context, &legacy_context].map(|context| {
-                        (
-                            context.shared_preparation_time,
-                            context.preparations.hits,
-                            context.source_preparation_builds,
+                    let preparation_time = context.shared_preparation_time;
+                    let preparation_hits = context.preparations.hits;
+                    let source_builds = context.source_preparation_builds;
+                    let native_generations = context.generation_cache.native_generations;
+                    let shared =
+                        forests.compute(&mut graph, orientation, &settings.uv, &mut context)?;
+                    assert_eq!(context.canonical_preparation_builds, canonical_builds);
+                    assert!(context.preparations.hits > preparation_hits);
+                    assert_eq!(shared, context.shared_preparation_time - preparation_time);
+                    if representation == three_dimensional_reps::RepresentationMode::Ltd {
+                        assert!(context.source_preparation_builds > source_builds);
+                        assert!(context.generation_cache.native_generations > native_generations);
+                    } else {
+                        assert_eq!(context.source_preparation_builds, source_builds);
+                        assert_eq!(
                             context.generation_cache.native_generations,
-                        )
-                    });
-                    let shared = [
-                        forests.compute(&mut graph, orientation, &settings.uv, &mut context)?,
-                        legacy.compute(
-                            &mut graph,
-                            crate::utils::vakint()?,
-                            orientation,
-                            &settings.uv,
-                            false,
-                            &mut legacy_context,
-                        )?,
-                    ];
-                    for (index, context) in [&context, &legacy_context].into_iter().enumerate() {
-                        assert_eq!(
-                            context.canonical_preparation_builds,
-                            canonical_builds[index]
+                            native_generations
                         );
-                        assert!(context.preparations.hits > before[index].1);
-                        assert_eq!(
-                            shared[index],
-                            context.shared_preparation_time - before[index].0
-                        );
-                        if representation == three_dimensional_reps::RepresentationMode::Ltd {
-                            assert!(context.source_preparation_builds > before[index].2);
-                            assert!(context.generation_cache.native_generations > before[index].3);
-                        } else {
-                            assert_eq!(context.source_preparation_builds, before[index].2);
-                            assert_eq!(
-                                context.generation_cache.native_generations,
-                                before[index].3
-                            );
-                        }
                     }
                 }
             }
@@ -2030,13 +1996,12 @@ mod tests {
         )?;
         assert_eq!(graphs.len(), 1);
         let graph = graphs.remove(0);
-        let identifier = CTIdentifier::new(BTreeSet::from([-6, 6]), Some(BTreeSet::from([6, 21])));
+        let identifier = CTIdentifier::new(vec![-6, 6], Some(BTreeSet::from([6, 21])));
         let settings = GenerationSettings {
             explicit_orientation_sum_only: true,
             uv: UVgenerationSettings {
                 generate_integrated: true,
                 local_uv_cts_from_expanded_4d_integrands: true,
-                orchestrator: crate::uv::UVOrchestrator::HedgePoset,
                 add_marker: false,
                 renormalization_prescription: RenormalizationPrescriptionSettings {
                     overrides: vec![CTRenormalizationRule::new(
@@ -2085,10 +2050,7 @@ mod tests {
             if !operation.key.is_empty() {
                 assert_eq!(source.renormalization_scheme, ApproximationType::OS);
                 assert_eq!(source.dod, 1);
-                assert_eq!(
-                    graph.ct_identifier(source.filter(), &graph.model),
-                    identifier
-                );
+                assert!(identifier.matches(&graph.ct_identifier(source.filter(), &graph.model)));
             }
         }
         assert_eq!(
@@ -2350,7 +2312,7 @@ mod tests {
                             "{}: {mode:?}, subtract_uv={subtract_uv}, vacuum_subtraction={vacuum_subtraction}",
                             graph.name
                         );
-                        // The shared filter also supplies the legacy executor.
+                        // The wood inventory is exactly the shared spinney filter.
                         let mut spinneys = graph.classified_spinneys(
                             &graph.full_filter(),
                             &graph.model,
@@ -2364,7 +2326,7 @@ mod tests {
                                 .map(|spinney| spinney.filter().clone())
                                 .collect::<BTreeSet<_>>(),
                             expected,
-                            "legacy {}: {mode:?}, subtract_uv={subtract_uv}, vacuum_subtraction={vacuum_subtraction}",
+                            "filter {}: {mode:?}, subtract_uv={subtract_uv}, vacuum_subtraction={vacuum_subtraction}",
                             graph.name
                         );
                     }
@@ -3384,11 +3346,6 @@ mod tests {
             },"scalars"
         )?;
 
-        let spinneys: Vec<_> = dumbell
-            .spinneys(&dumbell.full_filter())
-            .into_iter()
-            .filter_map(|a| Spinney::new(a, &dumbell, &dumbell.loop_momentum_basis).transpose())
-            .collect::<Result<_>>()?;
         let f = Wood::new(
             CutStructure::empty(&dumbell),
             &dumbell,
@@ -3435,9 +3392,6 @@ mod tests {
                 dumbell.dot(&d.subgraph)
             );
         }
-        let _ff = OldWood::from_spinneys(spinneys, &dumbell); //.unfold(&g, &g.loop_momentum_basis);
-
-        // println!("{}", ff.dot(&dumbell));
 
         let f = f.unfold();
         println!("{}", f);
@@ -3573,11 +3527,6 @@ mod tests {
             },"scalars"
         )?;
 
-        let spinneys: Vec<_> = dumbell
-            .spinneys(&dumbell.full_filter())
-            .into_iter()
-            .filter_map(|a| Spinney::new(a, &dumbell, &dumbell.loop_momentum_basis).transpose())
-            .collect::<Result<_>>()?;
         let f = Wood::new(
             CutStructure::empty(&dumbell),
             &dumbell,
@@ -3600,9 +3549,6 @@ mod tests {
                 dumbell.dot(&d.subgraph)
             );
         }
-        let _ff = OldWood::from_spinneys(spinneys, &dumbell); //.unfold(&g, &g.loop_momentum_basis);
-
-        // println!("{}", ff.dot(&dumbell));
 
         let f = f.unfold();
         println!("{}", f);
@@ -3634,11 +3580,6 @@ mod tests {
         ) {
             Ok(g) => {
                 let g: Graph = g;
-                let spinneys: Vec<_> = g
-                    .spinneys(&g.full_filter())
-                    .into_iter()
-                    .filter_map(|a| Spinney::new(a, &g, &g.loop_momentum_basis).transpose())
-                    .collect::<Result<_>>()?;
                 let f = Wood::new(
                     CutStructure::empty(&g),
                     &g,
@@ -3662,9 +3603,6 @@ mod tests {
                         g.dot_lmb_of(&d.subgraph, &d.lmb)
                     );
                 }
-                let _ff = OldWood::from_spinneys(spinneys, &g); //.unfold(&g, &g.loop_momentum_basis);
-
-                // println!("{}", ff.dot(&g));
 
                 let f = f.unfold();
                 f.debug_walk();
@@ -4959,11 +4897,6 @@ mod tests {
                 },"scalars"
             )?;
 
-            let spinneys: Vec<_> = dumbell
-                .spinneys(&dumbell.full_filter())
-                .into_iter()
-                .filter_map(|a| Spinney::new(a, &dumbell, &dumbell.loop_momentum_basis).transpose())
-                .collect::<Result<_>>()?;
             let f = Wood::new(
                 CutStructure::empty(&dumbell),
                 &dumbell,
@@ -4986,9 +4919,6 @@ mod tests {
                     dumbell.dot(&d.subgraph)
                 );
             }
-            let _ff = OldWood::from_spinneys(spinneys, &dumbell); //.unfold(&g, &g.loop_momentum_basis);
-
-            // println!("{}", ff.dot(&dumbell));
 
             let f = f.unfold();
             f.debug_walk();
@@ -5041,11 +4971,6 @@ mod tests {
                 },"scalars"
             )?;
 
-            let _spinneys: Vec<_> = dumbell
-                .spinneys(&dumbell.full_filter())
-                .into_iter()
-                .filter_map(|a| Spinney::new(a, &dumbell, &dumbell.loop_momentum_basis).transpose())
-                .collect::<Result<_>>()?;
             let f = Wood::new(
                 CutStructure::empty(&dumbell),
                 &dumbell,
