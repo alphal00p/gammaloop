@@ -151,6 +151,7 @@ impl Sketch {
                 details.insert("node", index);
                 details.insert("edges", incident);
                 NodeDrawing {
+                    highlight_ring: Vec::new(),
                     radius: VERTEX_RADIUS,
                     label_padding: Some(0.25),
                     label: None,
@@ -280,6 +281,7 @@ impl Sketch {
         }
 
         Scene {
+            highlights: Default::default(),
             graph: TypstGraphSpec {
                 name: self.name,
                 data: None,
@@ -501,6 +503,7 @@ pub(crate) fn skeleton_scene(
         ..Sketch::default()
     };
     let drawing = |label, details| EdgeDrawing {
+        highlight_strokes: Vec::new(),
         stroke: Stroke {
             paint: INK.to_owned(),
             width,
