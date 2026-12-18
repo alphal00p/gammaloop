@@ -1813,7 +1813,10 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # single-gamma5 traces, zeroes short single-gamma5 D-dim NDR words, wraps cyclic
 # chiral pairs before projector expansion, normalizes uniformly transposed Larin traces,
 # and preserves residual ordered wrappers; architectural contracts are unchanged.
-digest = "8ab7cfb6e9d3b4f0626a528c2af2b8fc0b5371e0"
+# Reviewed 2026-12-18: bis(4) traces with physical gamma0 now rotate (preserving ordered
+# trace reading cuts) and bubble repeated Lorentz pairs before formal-dimension fallback;
+# uncontracted mixed-dimension traces remain unreduced.
+digest = "156fd1c6f309d4c832d029e24e8c430b40f5c97a"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"

@@ -570,9 +570,18 @@ impl QcdMassReference {
                 }
             })
         };
+        let canonical_difference = difference.replace_map(|view, _, output| {
+            if let AtomView::Fun(value) = view
+                && value.get_symbol() == AGS.gamma
+                && value.get_nargs() == 3
+                && value.get(2) == selectors[0].as_view()
+            {
+                **output = function!(AGS.gamma0, value.get(0), value.get(1));
+            }
+        });
         assert_eq!(
             reverse(&embedded),
-            *difference,
+            canonical_difference,
             "literal source reconstruction precedes all Clifford algebra"
         );
         let embedded_tensor =
@@ -2804,7 +2813,14 @@ impl QcdMassReference {
                     // Keep the actual tuples in their original compact form.
                     let lower_energy = |atom: &Atom| {
                         atom.replace(function!(GS.on_shell_energy, W_.a_, W_.prop_))
-                            .with(Atom::var(W_.prop_).pow((1, 2)))
+                            .with_map(|matched| {
+                                matched
+                                    .get(W_.prop_)
+                                    .unwrap()
+                                    .to_atom()
+                                    .expand()
+                                    .pow((1, 2))
+                            })
                     };
                     let normalized = lower_energy(&scalar_tail(scalar)).collect_compact_factors();
                     eyre::ensure!(
@@ -2860,11 +2876,17 @@ impl QcdMassReference {
                                 }
                                 for candidate_sign in [1i64, -1] {
                                     let difference = body - Atom::num(candidate_sign) * candidate;
-                                    if normalize_phi_body(&difference)?.is_zero() {
+                                    let expanded_zero =
+                                        |atom: &Atom| atom.expand().expand().is_zero();
+                                    if normalize_phi_body(&difference)?.is_zero()
+                                        || expanded_zero(&difference)
+                                    {
                                         let wrong =
                                             normalize_phi_body(&(&difference + Atom::one()))?;
+                                        let wrong_delta = &wrong - Atom::one();
                                         ensure!(
-                                            normalize_phi_body(&(wrong - Atom::one()))?.is_zero(),
+                                            normalize_phi_body(&wrong_delta)?.is_zero()
+                                                || expanded_zero(&wrong_delta),
                                             "D09 signed body binding must prove the unit perturbation equals one"
                                         );
                                         representative = candidate.clone();
@@ -2875,7 +2897,11 @@ impl QcdMassReference {
                             }
                             eyre::ensure!(
                                 normalize_phi_body(&(body - Atom::num(sign) * &representative))?
-                                    .is_zero(),
+                                    .is_zero()
+                                    || (body - Atom::num(sign) * &representative)
+                                        .expand()
+                                        .expand()
+                                        .is_zero(),
                                 "D09 Phi row lacks its exact signed opaque-body binding"
                             );
                             let coefficient = Self::normalized_d09_phi_coefficient(&row.2)?;
@@ -4588,14 +4614,14 @@ impl QcdMassReference {
                         .loop_edges
                         .iter()
                         .copied()
-                        .eq([EdgeIndex(2)])
+                        .eq([EdgeIndex(3)])
                 );
             }
         }
         let expected_frames: &[&[EdgeIndex]] = match source {
-            D09VacuumSource::Bare => &[&[EdgeIndex(2), EdgeIndex(5)]],
-            D09VacuumSource::ProperLocal => &[&[EdgeIndex(2)], &[EdgeIndex(5)]],
-            D09VacuumSource::ProperFinite => &[&[EdgeIndex(5)]],
+            D09VacuumSource::Bare => &[&[EdgeIndex(3), EdgeIndex(6)]],
+            D09VacuumSource::ProperLocal => &[&[EdgeIndex(3)], &[EdgeIndex(6)]],
+            D09VacuumSource::ProperFinite => &[&[EdgeIndex(6)]],
         };
         eyre::ensure!(sector.active_components.len() == expected_frames.len());
         for ((_, _, frame), expected) in sector.active_components.iter().zip(expected_frames) {
@@ -4607,7 +4633,7 @@ impl QcdMassReference {
                     .eq(expected.iter().copied())
             );
         }
-        eyre::ensure!(sector.inherited_loop_edges == [EdgeIndex(2), EdgeIndex(5)]);
+        eyre::ensure!(sector.inherited_loop_edges == [EdgeIndex(3), EdgeIndex(6)]);
         eyre::ensure!(sector.scheme_integrand.is_some() && !retained_w.same_value(&sector.atom));
         let actual_open = &sector.atom;
         let (closing_duals, open_basis, open_kinetic): (
@@ -4839,7 +4865,7 @@ impl QcdMassReference {
             lmb.loop_edges
                 .iter()
                 .copied()
-                .eq([EdgeIndex(2), EdgeIndex(5)])
+                .eq([EdgeIndex(3), EdgeIndex(6)])
         );
 
         let frame = D09VacuumFrame {
@@ -5001,7 +5027,7 @@ impl QcdMassReference {
             };
             let bare = Full4dCts::from_factorized_local(&Local4dCts::root());
             let child_lmb = compatible_lmb(ctx, given, &root, &bare)?;
-            eyre::ensure!(child_lmb.loop_edges.iter().copied().eq([EdgeIndex(2)]));
+            eyre::ensure!(child_lmb.loop_edges.iter().copied().eq([EdgeIndex(3)]));
             let child_source = grow(&bare, ctx, given, &root)?;
             let signed_child_u = -t_raw(&child_source, ctx, given, &root, &child_lmb)?;
             eyre::ensure!(
@@ -5071,7 +5097,8 @@ impl QcdMassReference {
                         .map(|index| index.to_owned())
                         .collect::<Vec<_>>();
                     hard_carriers += 1;
-                    **output = GS.indexed_momentum(&function!(GS.emr_mom, 5), &indices) / &t;
+                    **output = lmb.loop_atom::<Atom>(EdgeIndex(4), GS.emr_mom, &indices, true) / &t
+                        + lmb.ext_atom::<Atom>(EdgeIndex(4), GS.emr_mom, &indices, true);
                 }
             });
             eyre::ensure!(hard_carriers > 0);
@@ -5194,6 +5221,102 @@ impl QcdMassReference {
                         |_| true,
                     )),
             )?;
+            let d_dim = Atom::var(GS.dim);
+            let rep_dim = (Minkowski {}).to_symbolic([&d_dim]);
+            let linear_momenta = |edge: EdgeIndex| -> Result<Vec<(i64, Atom)>> {
+                let expr = (lmb.loop_atom::<Atom>(edge, GS.emr_mom, &[], true)
+                    + lmb.ext_atom::<Atom>(edge, GS.emr_mom, &[], true))
+                .expand();
+                let mut terms = Vec::new();
+                let mut push_term = |view: AtomView<'_>| -> Result<()> {
+                    match view {
+                        AtomView::Fun(_) => terms.push((1, view.to_owned())),
+                        AtomView::Mul(product) => {
+                            let mut coeff = 1_i64;
+                            let mut base = None;
+                            for factor in product.iter() {
+                                if let Ok(n) = i64::try_from(factor) {
+                                    coeff *= n;
+                                } else {
+                                    let previous = base.replace(factor.to_owned());
+                                    eyre::ensure!(previous.is_none());
+                                }
+                            }
+                            terms.push((coeff, base.ok_or_else(|| eyre!("missing momentum"))?));
+                        }
+                        other => return Err(eyre!("unexpected routed momentum term: {other}")),
+                    }
+                    Ok(())
+                };
+                match expr.as_view() {
+                    AtomView::Add(sum) => {
+                        for term in sum.iter() {
+                            push_term(term)?;
+                        }
+                    }
+                    view => push_term(view)?,
+                }
+                Ok(terms)
+            };
+            let k_terms = linear_momenta(EdgeIndex(2))?;
+            let l_terms = linear_momenta(EdgeIndex(5))?;
+            let dot_linear = |left: &[(i64, Atom)], right: &[(i64, Atom)]| -> Atom {
+                let rep = std::slice::from_ref(&rep_dim);
+                Atom::sum(left.iter().flat_map(|(s1, v1)| {
+                    right.iter().map(move |(s2, v2)| {
+                        Atom::num(s1 * s2)
+                            * function!(
+                                SPENSO_TAG.dot,
+                                GS.indexed_momentum(v1, rep),
+                                GS.indexed_momentum(v2, rep)
+                            )
+                    })
+                }))
+            };
+            let slash_single = |momentum: &Atom| -> Result<SymbolicTensor<IndexedStructure>> {
+                let expression = open_kinetic.expression().replace_map(|view, _, output| {
+                    if let AtomView::Fun(p) = view
+                        && p.get_symbol() == GS.emr_mom
+                    {
+                        let indices = p
+                            .iter()
+                            .skip(1)
+                            .map(|index| index.to_owned())
+                            .collect::<Vec<_>>();
+                        **output = GS.indexed_momentum(momentum, &indices);
+                    }
+                });
+                let word = open_kinetic.with_checked_expression(expression)?;
+                Ok(word.map_representation_dimensions(|r, dimension| {
+                    if r == LibraryRep::from(Minkowski {}) {
+                        d_dim.clone()
+                    } else {
+                        dimension.to_owned()
+                    }
+                })?)
+            };
+            let slash_linear = |terms: &[(i64, Atom)]| -> Result<SymbolicTensor<IndexedStructure>> {
+                let mut sum = None::<SymbolicTensor<IndexedStructure>>;
+                for (sign, momentum) in terms {
+                    let word = slash_single(momentum)?;
+                    let signed =
+                        word.with_checked_expression(Atom::num(*sign) * word.expression())?;
+                    sum = Some(match sum {
+                        Some(acc) => acc.try_add(&signed)?,
+                        None => signed,
+                    });
+                }
+                sum.ok_or_else(|| eyre!("empty momentum terms"))
+            };
+            let slash_k = slash_linear(&k_terms)?;
+            let slash_l = slash_linear(&l_terms)?;
+            let expected_core = slash_l.with_checked_expression(
+                Atom::i()
+                    * coupling.pow(4)
+                    * Atom::num((4, 3)).pow(2)
+                    * (Atom::num(2) * dot_linear(&k_terms, &l_terms) * slash_l.expression()
+                        - dot_linear(&l_terms, &l_terms) * slash_k.expression()),
+            )?;
             for physical_four in [false, true] {
                 let source_cubic = prepare_numerator(&source_cubic, physical_four)?;
                 let d = if physical_four {
@@ -5201,48 +5324,9 @@ impl QcdMassReference {
                 } else {
                     Atom::var(GS.dim)
                 };
-                let rep = (Minkowski {}).to_symbolic([&d]);
-                let k = function!(GS.emr_mom, 2);
-                let l = function!(GS.emr_mom, 5);
-                let dot = |left: &Atom, right: &Atom| {
-                    function!(
-                        SPENSO_TAG.dot,
-                        GS.indexed_momentum(left, std::slice::from_ref(&rep)),
-                        GS.indexed_momentum(right, std::slice::from_ref(&rep))
-                    )
-                };
-                let slash = |momentum: &Atom| -> Result<SymbolicTensor<IndexedStructure>> {
-                    let expression = open_kinetic.expression().replace_map(|view, _, output| {
-                        if let AtomView::Fun(p) = view
-                            && p.get_symbol() == GS.emr_mom
-                        {
-                            let indices = p
-                                .iter()
-                                .skip(1)
-                                .map(|index| index.to_owned())
-                                .collect::<Vec<_>>();
-                            **output = GS.indexed_momentum(momentum, &indices);
-                        }
-                    });
-                    let word = open_kinetic.with_checked_expression(expression)?;
-                    Ok(word.map_representation_dimensions(|r, dimension| {
-                        if r == LibraryRep::from(Minkowski {}) {
-                            d.clone()
-                        } else {
-                            dimension.to_owned()
-                        }
-                    })?)
-                };
-                let slash_k = slash(&k)?;
-                let slash_l = slash(&l)?;
-                let expected = slash_l.with_checked_expression(
-                    Atom::i()
-                        * coupling.pow(4)
-                        * Atom::num((4, 3)).pow(2)
-                        * (&d - Atom::num(2)).pow(2)
-                        * (Atom::num(2) * dot(&k, &l) * slash_l.expression()
-                            - dot(&l, &l) * slash_k.expression()),
-                )?;
+                let expected = prepare_numerator(&expected_core, physical_four)?;
+                let expected = expected
+                    .with_checked_expression((&d - Atom::num(2)).pow(2) * expected.expression())?;
                 let difference = integrated::simplify(&source_cubic.try_sub(&expected)?)?
                     .simplify_algebra(&idenso::tensor::AlgebraSettings {
                         color: Some(
@@ -5250,6 +5334,10 @@ impl QcdMassReference {
                         ),
                         ..Default::default()
                     })?;
+                let difference = Self::reduce_parent_external_frame(
+                    "independent D09 bare cubic word retains positive odd k,l,l carrier signs",
+                    &difference,
+                )?;
                 Self::certify_finite_tagged_rows_zero(
                     "independent D09 bare cubic word retains positive odd k,l,l carrier signs",
                     difference,
@@ -5259,18 +5347,29 @@ impl QcdMassReference {
 
         let terms = FourDTerm::from_tensor(&retained_w)?;
         let expected_powers: &[[usize; 5]] = match source {
-            D09VacuumSource::Bare => &[[1, 1, 1, 1, 1], [1, 1, 1, 1, 2]],
-            D09VacuumSource::ProperLocal => &[
-                [1, 2, 1, 1, 1],
-                [1, 2, 1, 1, 2],
+            D09VacuumSource::Bare => &[
                 [1, 1, 1, 1, 1],
-                [1, 1, 1, 1, 2],
+                [1, 1, 1, 2, 1],
+                [1, 1, 2, 1, 1],
+                [2, 1, 1, 1, 1],
             ],
-            D09VacuumSource::ProperFinite => &[[0, 0, 1, 1, 1], [0, 0, 1, 1, 2]],
+            D09VacuumSource::ProperLocal => &[
+                [1, 1, 1, 1, 1],
+                [1, 1, 1, 2, 1],
+                [1, 1, 2, 1, 1],
+                [2, 1, 1, 1, 1],
+                [2, 1, 1, 2, 1],
+                [2, 1, 2, 1, 1],
+            ],
+            D09VacuumSource::ProperFinite => &[[0, 0, 1, 1, 1], [0, 0, 1, 2, 1], [0, 0, 2, 1, 1]],
         };
-        eyre::ensure!(terms.len() == expected_powers.len());
-        let k = function!(GS.emr_mom, 2);
-        let l = function!(GS.emr_mom, 5);
+        eyre::ensure!(
+            terms.len() == expected_powers.len(),
+            "unexpected D09 W term count: got {}, expected {}",
+            terms.len(),
+            expected_powers.len()
+        );
+        let k = function!(GS.emr_mom, 3);
         let rep = (Minkowski {}).new_rep(GS.dim).to_symbolic([]);
         let square = |q: &Atom| {
             function!(
@@ -5280,37 +5379,38 @@ impl QcdMassReference {
             )
         };
         let mut descriptors = Vec::new();
+        let mut observed_powers = Vec::new();
         for (ordinal, term) in terms.iter().enumerate() {
             let mut powers = [0usize; 5];
             for denominator in &term.denominators {
                 eyre::ensure!((2..=6).contains(&denominator.source_edge.0));
                 powers[denominator.source_edge.0 - 2] += 1;
-                let expected_momentum = match denominator.source_edge.0 {
-                    2 => k.clone(),
-                    3 if source == D09VacuumSource::Bare => {
-                        if denominator.momentum == &k - &l {
-                            &k - &l
-                        } else {
-                            &l - &k
-                        }
+                let expected_momentum = if denominator.source_edge == EdgeIndex(2)
+                    && source == D09VacuumSource::ProperLocal
+                {
+                    if denominator.momentum == k {
+                        k.clone()
+                    } else {
+                        -&k
                     }
-                    3 => {
-                        if denominator.momentum == k {
-                            k.clone()
-                        } else {
-                            -&k
-                        }
-                    }
-                    4 | 5 => l.clone(),
-                    _ => {
-                        if denominator.momentum == -&l {
-                            -&l
-                        } else {
-                            l.clone()
-                        }
+                } else {
+                    let routed =
+                        lmb.loop_atom::<Atom>(denominator.source_edge, GS.emr_mom, &[], true);
+                    if (denominator.momentum.clone() - &routed).expand().is_zero() {
+                        routed
+                    } else {
+                        (-routed).expand()
                     }
                 };
-                eyre::ensure!(denominator.momentum == expected_momentum);
+                eyre::ensure!(
+                    (denominator.momentum.clone() - &expected_momentum)
+                        .expand()
+                        .is_zero(),
+                    "unexpected D09 W denominator momentum on edge {:?}: got {}, expected {}",
+                    denominator.source_edge,
+                    denominator.momentum,
+                    expected_momentum
+                );
                 eyre::ensure!(denominator.mass_squared == Atom::var(GS.m_uv_expansion).pow(2));
                 let expected_polynomial =
                     square(&expected_momentum) - Atom::var(GS.m_uv_vacuum).pow(2);
@@ -5321,9 +5421,14 @@ impl QcdMassReference {
                     "D09 W changed the complete vacuum polynomial or prescription"
                 );
             }
-            eyre::ensure!(powers == expected_powers[ordinal]);
+            observed_powers.push(powers);
             descriptors.push(serde_json::json!({"term":ordinal,"source_edge_powers":powers}));
         }
+        observed_powers.sort();
+        eyre::ensure!(
+            observed_powers.as_slice() == expected_powers,
+            "unexpected D09 W edge-power multiset: got {observed_powers:?}, expected {expected_powers:?}"
+        );
 
         let integrator = integrated::Integrated::new(crate::utils::vakint()?, &backend);
         let mut traces = Vec::new();

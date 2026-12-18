@@ -2080,12 +2080,16 @@ impl DiracSimplifier<'_> {
         word: DiracWord<'_>,
         factors: &[DiracFactor<'_>],
     ) -> Option<Atom> {
-        let (_i, j) = Self::shortest_repeated_gamma_pair(factors)?;
+        let (i, j) = Self::shortest_repeated_gamma_pair(factors)?;
         if j == 0 {
             return None;
         }
 
-        Self::anticommute_adjacent_gamma_pair(word, factors, j - 1)
+        Self::anticommute_adjacent_gamma_pair(word, factors, j - 1).or_else(|| {
+            (j > i + 1)
+                .then(|| Self::anticommute_adjacent_gamma_pair(word, factors, i))
+                .flatten()
+        })
     }
 
     /// Applies the 4D Chisholm contractions around repeated endpoint gammas:
@@ -2855,11 +2859,18 @@ impl DiracSimplifier<'_> {
             }
         }
 
-        if factor_kinds.has_gamma0
-            && has_four_dimensional_trace_rep(rep)
-            && let Some(reduced) = self.contract_gamma_pair(trace_word, &factors)
-        {
-            return Some(reduced);
+        if factor_kinds.has_gamma0 && has_four_dimensional_trace_rep(rep) {
+            let rotated = if matches!(trace_word, DiracWord::OrderedTrace(_)) {
+                factors.clone()
+            } else {
+                Self::rotate_trace_to_repeated_pair(&factors)
+            };
+            if let Some(reduced) = self
+                .contract_gamma_pair(trace_word, &rotated)
+                .or_else(|| Self::bubble_repeated_gamma_towards_contraction(trace_word, &rotated))
+            {
+                return Some(reduced);
+            }
         }
 
         if factor_kinds.has_gamma0 && has_four_dimensional_trace_rep(rep) {

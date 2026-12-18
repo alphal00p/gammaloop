@@ -2654,10 +2654,11 @@ fn compatible_lmb<S: ForestNodeLike>(
     // parent coordinates in the reduced co-graph.  A parent acting on H must
     // instead preserve the expansion coordinates recorded by that completed
     // soft atom and therefore continues through the canonical path below.
-    if matches!(
+    if (matches!(
         current.renormalization_scheme(),
         ApproximationType::MUV | ApproximationType::PolePart
-    ) && !integrand.0.has_soft_ancestry
+    ) || (current.renormalization_scheme() == ApproximationType::IR && current.dod() == 0))
+        && !integrand.0.has_soft_ancestry
         && !integrand.0.has_on_shell_ancestry
     {
         let is_ordinary_compatible = |candidate: &LoopMomentumBasis| {
@@ -2988,7 +2989,11 @@ fn t_raw<S: ForestNodeLike>(
         "Checking the retained interface after a local Taylor operation"
     );
 
-    Ok(rescaled.with_algebra_result(evaluated)?)
+    // `series_preserving_factors` can synthesize new factored `Add` regions
+    // inside products (for example an `O(t^0)` sum `(MT*... - ...*p_OS)`
+    // multiplying a boosted OS projector); check the result so those internal
+    // contraction regions receive admitted tensor interfaces.
+    Ok(rescaled.with_checked_expression(evaluated)?)
 }
 
 fn tilde_t_raw<S: ForestNodeLike>(
@@ -3031,7 +3036,7 @@ fn tilde_taylor(
         file.output = %evaluated.to_plain_string(),
         "Checking the retained interface after a local Taylor operation"
     );
-    Ok(rescaled.with_algebra_result(evaluated)?)
+    Ok(rescaled.with_checked_expression(evaluated)?)
 }
 
 #[cfg(test)]
@@ -3304,7 +3309,8 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                     None => co_graph.insert(grow_factor(ctx, current, given)?).clone(),
                 };
                 let grown = finalize(sector.atom.clone().multiply(co_graph)?)?;
-                let soft_route = matches!(scheme, ApproximationType::IR | ApproximationType::OS)
+                let soft_route = (scheme == ApproximationType::IR && current.dod() > 0)
+                    || scheme == ApproximationType::OS
                     || sector.has_soft_ancestry
                     || sector.has_on_shell_ancestry;
                 let mut retained_loop_edges = sector
