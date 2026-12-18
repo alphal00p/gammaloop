@@ -1585,12 +1585,13 @@ def browser_smoke(
                                     outputY: outputBox.y}] : [];
                         })""")
                     if any(
-                        pair["codeBottom"] > pair["controlsY"] + 1
+                        pair["codeBottom"] > pair["outputY"] + 1
+                        or pair["controlsY"] < pair["codeY"] - 1
                         or pair["controlsBottom"] > pair["outputY"] + 1
                         for pair in pairs
                     ):
                         raise RuntimeError(
-                            f"{artifact.name} does not present source, controls, then output"
+                            f"{artifact.name} does not keep source and inline controls above output"
                         )
                 if docs and notebook.ready_value in {
                     "07_tensor_reduction_marimo",

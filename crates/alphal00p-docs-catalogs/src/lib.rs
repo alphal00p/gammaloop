@@ -20,7 +20,7 @@ use alphal00p_docs_schema::{
     DocScope, DocText, SourceLocation,
 };
 use eyre::{ContextCompat, Result, WrapErr, bail, ensure};
-use python_stub::python_declarations;
+use python_stub::{python_declarations, python_module_docstring};
 
 // Keep the proc-macro integration in this internal adapter crate so the
 // independently publishable product crates do not acquire documentation-only
@@ -987,11 +987,12 @@ fn python_scope(request: &CatalogRequest, workspace_root: &Path, stub: &Path) ->
         &request.component_id,
         format!("{} Python API", request.product_title),
     );
-    root.docs = Some(DocText::new(
-        DocFormat::PythonDocstring,
-        format!("Exports registered by {}.", request.package),
-    ));
-    root.summary = Some("Ordered Python module exports".to_owned());
+    // Only an authored module docstring describes the module; stubs without
+    // one get no generated stand-in.
+    if let Some(docs) = python_module_docstring(&source) {
+        root.summary = Some(first_sentence(&docs));
+        root.docs = Some(DocText::new(DocFormat::PythonDocstring, docs));
+    }
     let mut exports = DocScope::new("exports", "Module exports");
     for declaration in declarations {
         let supported = python_export_is_supported(&request.component_id, &declaration.name)?;

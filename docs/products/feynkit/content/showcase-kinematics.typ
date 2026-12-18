@@ -3,7 +3,7 @@
 #let showcase-kinematics = [
 = Kinematics and jets
 
-The `feynkit-kinematics` showcase makes the mostly-minus metric and component order explicit. It covers on-shell momenta, boosts and their inverses, rotations, rapidity, angular distances, and generalized-kt jet clustering.
+Work with on-shell momenta in the mostly-minus metric, apply boosts and their inverses, rotations, rapidity, angular distances, and generalized-kt jet clustering.
 
 #context if target() == "html" {
   html.elem("div", attrs: (
@@ -12,9 +12,9 @@ The `feynkit-kinematics` showcase makes the mostly-minus metric and component or
     "aria-label": "FeynKit: Kinematics and jets",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This notebook needs JavaScript and this documentation build's notebook assets.
-      Open the #source-link("examples/notebooks/feynkit/03_kinematics_and_jets_marimo.py", label: "notebook source")
-      to run the same example locally.
+      Enable JavaScript to edit this example here, or open the
+      #source-link("examples/notebooks/feynkit/03_kinematics_and_jets_marimo.py", label: "notebook source")
+      to run it locally.
     ]
   ]
 } else {

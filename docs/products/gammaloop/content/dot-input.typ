@@ -38,8 +38,8 @@ a warning that suggests the canonical spelling of a likely typo or older alias.
 Edit an amplitude or cross-section diagram with FeynKit. The notebook parses compact model-aware DOT
 into a `FeynmanDiagram` and uses its interactive renderer for the preview.
 
-The notebook loads automatically when it comes into view. The first visit downloads browser
-Python and its dependencies; rendering then runs locally in your browser.
+The notebook loads automatically when it comes into view. The first run downloads Python
+and the example packages.
 
 #context if target() == "html" {
   html.elem("div", attrs: (
@@ -48,9 +48,9 @@ Python and its dependencies; rendering then runs locally in your browser.
     "aria-label": "Physics DOT rendering notebook",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This interactive notebook requires JavaScript and this documentation build's notebook
-      assets. The #source-link("crates/linnet-py/examples/physics_render_settings.py", label: "physics rendering notebook source")
-      is also available to run locally.
+      Enable JavaScript to edit this example here, or open the
+      #source-link("crates/linnet-py/examples/physics_render_settings.py", label: "notebook source")
+      to run it locally.
     ]
   ]
 } else {

@@ -1,8 +1,6 @@
 schema = 3
-eyebrow = "The αLoop collaboration"
 title = "Software for perturbative quantum field theory"
 summary = "The αLoop collaboration develops methods for perturbative cross-section calculations, centred on Local Unitarity."
-libraries_summary = "Use the libraries independently, or together in GammaLoop."
 funding = "Research associated with Local Unitarity has been supported by the Swiss National Science Foundation."
 funding_url = "https://data.snf.ch/grants/grant/203335"
 graphs = [
@@ -24,48 +22,48 @@ id = "models"
 title = "Models and interactions"
 summary = "Define particles, parameters and interaction vertices, or load a UFO model."
 products = ["feynkit"]
-guide = { product = "feynkit", page = "tutorial" }
-examples = { product = "feynkit", page = "showcase-ufo" }
+guide = { product = "feynkit", page = "tutorial", label = "Model tutorial" }
+examples = { product = "feynkit", page = "showcase-ufo", label = "Load a UFO model" }
 
 [[topic]]
 id = "diagrams"
 title = "Diagrams and amplitudes"
 summary = "Generate diagrams, assign loop momenta, and construct symbolic numerators and amplitudes."
 products = ["feynkit", "linnet", "spenso"]
-guide = { product = "feynkit", page = "tutorial" }
-examples = { product = "feynkit", page = "showcase-models-and-diagrams" }
+guide = { product = "feynkit", page = "tutorial", label = "Diagram workflow" }
+examples = { product = "feynkit", page = "showcase-models-and-diagrams", label = "Models and diagrams" }
 
 [[topic]]
 id = "tensors"
 title = "Tensor algebra and reduction"
 summary = "Contract tensor networks, apply symbolic identities, and reduce covariant tensor numerators."
 products = ["spenso", "idenso", "feynkit"]
-guide = { product = "spenso", page = "quickstart" }
-examples = { product = "feynkit", page = "showcase-tensor-reduction" }
+guide = { product = "spenso", page = "quickstart", label = "Tensor quickstart" }
+examples = { product = "feynkit", page = "showcase-tensor-reduction", label = "Vacuum tensor reduction" }
 
 [[topic]]
 id = "integrals"
 title = "Loop integrals"
 summary = "Construct CFF and LTD representations, work with integral families, and evaluate vacuum integrals."
 products = ["feynkit", "vakint"]
-guide = { product = "feynkit", page = "integral-families" }
-examples = { product = "feynkit", page = "showcase-numerical-integration" }
+guide = { product = "feynkit", page = "integral-families", label = "Integral families" }
+examples = { product = "feynkit", page = "showcase-numerical-integration", label = "Compare CFF and LTD" }
 
 [[topic]]
 id = "graphs"
 title = "Graphs and drawing"
 summary = "Build half-edge graphs, run subgraph algorithms, and draw labeled graphs."
 products = ["linnet"]
-guide = { product = "linnet", page = "algorithms" }
-examples = { product = "linnet", page = "playground" }
+guide = { product = "linnet", page = "algorithms", label = "Graph algorithms" }
+examples = { product = "linnet", page = "playground", label = "Live playground" }
 
 [[topic]]
 id = "calculations"
 title = "Cross-section calculations"
 summary = "Generate processes and run numerical cross-section calculations using Local Unitarity."
 products = ["gammaloop"]
-guide = { product = "gammaloop", page = "quickstart" }
-examples = { product = "gammaloop", page = "tutorial" }
+guide = { product = "gammaloop", page = "quickstart", label = "Calculation quickstart" }
+examples = { product = "gammaloop", page = "tutorial", label = "First-state tutorial" }
 
 [[example]]
 title = "Generate a one-loop diagram"
@@ -86,17 +84,14 @@ target = { product = "feynkit", page = "showcase-numerical-integration" }
 runtime = "browser"
 
 [[pillar]]
-label = "01 · Physics"
 title = "Local Unitarity"
 summary = "Differential collider cross-sections with local cancellation of infrared singularities."
 
 [[pillar]]
-label = "02 · Structures"
 title = "Graphs and tensors"
 summary = "Half-edge graphs, typed tensors, symbolic identities, and executable contraction networks."
 
 [[pillar]]
-label = "03 · Integrals"
 title = "Symbolic evaluation"
 summary = "Controlled rewrite systems and vacuum-integral matching for reproducible calculations."
 

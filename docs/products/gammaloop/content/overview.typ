@@ -14,18 +14,8 @@ hadronic PDF convolution or a factorization scale. Begin with the
 #link("physics/")[physics scope and method] before translating a desired collider observable
 into a run card.
 
-The primary manual path is written for perturbative-QFT and collider physicists. GammaLoop
-is an application rather than a thin numerical library: model import, process generation,
-integrand construction, integration, observables, persistence, and diagnostics meet in one
-stateful workflow. Rust and Python details become relevant only when structured automation
-is needed.
-
-#callout("Primary interface", [
-  The command-line interface is the primary user interface. A run card creates a state,
-  executes commands, and leaves a reusable working directory. The Rust and Python APIs
-  load the same persisted state and expose selected structured operations; they do not define
-  a second, independent execution model.
-])
+A CLI run card creates a reusable working directory; the Rust and Python APIs load the same
+persisted state.
 
 == Choose a task
 

@@ -3,7 +3,7 @@
 #let showcase-cff = [
 = Cross-free families
 
-The `feynkit-cff` showcase starts from a one-loop scalar diagram. Edge IDs connect orientation constraints to the graph; each generated surface retains the energy and external-momentum data behind its Symbolica symbol.
+Start from a one-loop scalar diagram and build its Cross-Free Family representation. Edge IDs connect orientation constraints to the graph; each generated surface retains the energy and external-momentum data behind its Symbolica symbol.
 
 #context if target() == "html" {
   html.elem("div", attrs: (
@@ -12,9 +12,9 @@ The `feynkit-cff` showcase starts from a one-loop scalar diagram. Edge IDs conne
     "aria-label": "FeynKit: Cross-free families",
   ))[
     #html.elem("p", attrs: (class: "live-notebook-fallback"))[
-      This notebook needs JavaScript and this documentation build's notebook assets.
-      Open the #source-link("examples/notebooks/feynkit/02_cff_and_symbolica_marimo.py", label: "notebook source")
-      to run the same example locally.
+      Enable JavaScript to edit this example here, or open the
+      #source-link("examples/notebooks/feynkit/02_cff_and_symbolica_marimo.py", label: "notebook source")
+      to run it locally.
     ]
   ]
 } else {

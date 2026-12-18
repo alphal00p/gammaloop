@@ -493,31 +493,58 @@ fn python_docstring(lines: &[&str], start: usize, parent_indent: usize) -> (Stri
     if index >= lines.len() || indentation(lines[index]) <= parent_indent {
         return (String::new(), start);
     }
+    docstring_at(lines, index).unwrap_or((String::new(), start))
+}
+
+/// Returns the module docstring that precedes a stub's first statement.
+pub(crate) fn python_module_docstring(source: &str) -> Option<String> {
+    let lines = source.lines().collect::<Vec<_>>();
+    let start = lines.iter().position(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty() && !trimmed.starts_with('#')
+    })?;
+    docstring_at(&lines, start)
+        .map(|(docs, _)| docs)
+        .filter(|docs| !docs.is_empty())
+}
+
+/// Parses the triple-quoted docstring opening at `index`, returning its text
+/// and the line after it. An unterminated docstring, or one whose closing
+/// delimiter is followed by anything but whitespace or a comment, yields
+/// `None` so later declarations never leak into prose.
+fn docstring_at(lines: &[&str], mut index: usize) -> Option<(String, usize)> {
     let doc_indent = indentation(lines[index]);
-    let trimmed = lines[index].trim();
-    let Some((delimiter, body)) = triple_quoted_body(trimmed) else {
-        return (String::new(), start);
-    };
-    if let Some(body) = body.strip_suffix(delimiter) {
-        return (deduplicate_adjacent_paragraphs(body.trim()), index + 1);
+    let (delimiter, body) = triple_quoted_body(lines[index].trim())?;
+    if body.contains(delimiter) {
+        let body = docstring_closing_body(body, delimiter)?;
+        return Some((deduplicate_adjacent_paragraphs(body.trim()), index + 1));
     }
     let mut docs = vec![];
-    if !body.is_empty() {
+    if !body.trim().is_empty() {
         docs.push(body.trim().to_owned());
     }
     index += 1;
     while index < lines.len() {
         let line = strip_docstring_indent(lines[index], doc_indent);
-        if let Some(body) = line.trim_end().strip_suffix(delimiter) {
+        if line.contains(delimiter) {
+            let body = docstring_closing_body(line, delimiter)?;
             if !body.trim().is_empty() {
                 docs.push(body.trim_end().to_owned());
             }
-            return (finish_docstring(docs), index + 1);
+            return Some((finish_docstring(docs), index + 1));
         }
         docs.push(line.to_owned());
         index += 1;
     }
-    (finish_docstring(docs), index)
+    None
+}
+
+/// Returns the text before a closing delimiter that ends its statement, that
+/// is, one followed only by whitespace or a `#` comment.
+fn docstring_closing_body<'a>(line: &'a str, delimiter: &str) -> Option<&'a str> {
+    let (body, rest) = line.split_once(delimiter)?;
+    let rest = rest.trim_start();
+    (rest.is_empty() || rest.starts_with('#')).then_some(body)
 }
 
 fn strip_docstring_indent(line: &str, indent: usize) -> &str {
@@ -571,13 +598,15 @@ fn deduplicate_adjacent_paragraphs(docs: &str) -> String {
     rendered.join("\n\n")
 }
 
+/// Splits a line opening a (raw or unicode) triple-quoted string into its
+/// delimiter and the text after it.
 fn triple_quoted_body(line: &str) -> Option<(&'static str, &str)> {
-    for (prefix, delimiter) in [("r\"\"\"", "\"\"\""), ("\"\"\"", "\"\"\"")] {
-        if let Some(body) = line.strip_prefix(prefix) {
-            return Some((delimiter, body));
-        }
-    }
-    None
+    let unprefixed = line.strip_prefix(['r', 'R', 'u', 'U']).unwrap_or(line);
+    ["\"\"\"", "'''"].into_iter().find_map(|delimiter| {
+        unprefixed
+            .strip_prefix(delimiter)
+            .map(|body| (delimiter, body))
+    })
 }
 
 fn declaration_name(line: &str, prefix: &str) -> String {
@@ -719,6 +748,56 @@ def run(value: int) -> int:
         assert_eq!(declarations[0].name, "run");
         assert_eq!(declarations[1].name, "Engine");
         assert_eq!(first_sentence(&declarations[1].docs), "Runs work.");
+        assert_eq!(python_module_docstring(stub), None);
+    }
+
+    #[test]
+    fn parses_the_module_docstring_after_header_comments() {
+        let stub = "# generated\n# ruff: noqa\nr\"\"\"\nTensor tools.\n\nMore detail.\n\"\"\"\n\nimport builtins\n";
+        assert_eq!(
+            python_module_docstring(stub).as_deref(),
+            Some("Tensor tools.\n\nMore detail.")
+        );
+    }
+
+    #[test]
+    fn parses_single_quoted_triple_module_docstrings() {
+        let stub = "'''\nTensor tools.\n\nMore detail.\n'''\n\nimport builtins\n";
+        assert_eq!(
+            python_module_docstring(stub).as_deref(),
+            Some("Tensor tools.\n\nMore detail.")
+        );
+        let raw = "r'''Tensor tools.'''\n\ndef run() -> None: ...\n";
+        assert_eq!(
+            python_module_docstring(raw).as_deref(),
+            Some("Tensor tools.")
+        );
+    }
+
+    #[test]
+    fn module_docstring_closing_delimiter_may_carry_a_comment() {
+        for stub in [
+            "\"\"\"\nTensor tools.\n\"\"\"  # module summary\n\ndef run() -> None: ...\nclass Engine: ...\n",
+            "'''\nTensor tools.\n''' # module summary\n\ndef run() -> None: ...\nclass Engine: ...\n",
+            "\"\"\"Tensor tools.\"\"\"   \t# one line\ndef run() -> None: ...\n",
+        ] {
+            assert_eq!(
+                python_module_docstring(stub).as_deref(),
+                Some("Tensor tools."),
+                "{stub}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_module_docstrings_never_leak_declarations() {
+        for stub in [
+            "\"\"\"\nTensor tools.\n\ndef run() -> None: ...\nclass Engine: ...\n",
+            "'''\nTensor tools.\n\"\"\"\ndef run() -> None: ...\n",
+            "\"\"\"\nTensor tools.\n\"\"\" + suffix\ndef run() -> None: ...\n",
+        ] {
+            assert_eq!(python_module_docstring(stub), None, "{stub}");
+        }
     }
 
     #[test]

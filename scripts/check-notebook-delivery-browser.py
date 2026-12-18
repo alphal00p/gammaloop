@@ -180,7 +180,10 @@ with tempfile.TemporaryDirectory() as temporary:
                         "Generated 4,970 graphs"
                     )
                     states = page.evaluate("window.states")
-                    assert any("awaiting response headers" in state for state in states)
+                    assert any(
+                        "Downloading Python and example packages…" in state
+                        for state in states
+                    )
                     assert not any("receiving bytes" in state for state in states)
                     resources = page.evaluate("window.notebookProfile.workerResources")
                     native = [

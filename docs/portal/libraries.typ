@@ -6,13 +6,10 @@
   "Guides, Rust crates, and Python APIs for the αLoop software libraries.",
   active: "libraries",
 )[
-  #page-hero[
-    = Libraries for each part of the calculation
+  #page-hero(class: "portal-page-hero-compact")[
+    = Libraries
 
-    The αLoop collaboration develops libraries for perturbative quantum field theory.
-    Use the FeynKit, Linnet, Spenso, and GammaLoop library families independently or combine
-    them for your calculation. FeynKit brings together model, diagram, and symbolic-physics tools.
-    The #link("../#topics")[topic index] groups the documentation by what you want to calculate.
+    Working on αLoop itself? See the #link("../developers/")[Developer architecture notes].
   ]
   #project-grid[
     #for product in registry.product {
@@ -29,7 +26,7 @@
 
         #project-links(product.title)[
           #link(page-link((product: product.id, page: "quickstart"), root: "../"))[Get started]
-          #link(root + guide.route)[Guides]
+          #link(root + guide.route)[#guide.title]
           #link(root + "reference/rust/")[Rust API]
           #link(root + "reference/python/")[Python API]
         ]

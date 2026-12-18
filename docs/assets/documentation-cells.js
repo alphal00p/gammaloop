@@ -288,10 +288,12 @@ async function activate(pre, row, cell, all, c) {
   const toggle = document.createElement('button');
   toggle.type = 'button'; toggle.className = 'notebook-source-toggle';
   toggle.setAttribute('aria-expanded', 'false');
-  toggle.textContent = '</>'; toggle.title = 'Edit source'; toggle.setAttribute('aria-label', 'Edit source');
+  toggle.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m6 5-5 5 5 5M14 5l5 5-5 5M12 3l-4 14"/></svg>';
+  toggle.title = 'Edit source'; toggle.setAttribute('aria-label', 'Edit source');
   const run = document.createElement('button');
   run.type = 'button'; run.className = 'notebook-run';
-  run.textContent = '▷'; run.title = cell.language === 'typst' ? 'Compile example' : 'Run example';
+  run.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.5 16 10 6 16.5Z" fill="currentColor"/></svg>';
+  run.title = cell.language === 'typst' ? 'Compile example' : 'Run example';
   run.setAttribute('aria-label', run.title);
   const reset = document.createElement('button');
   reset.type = 'button'; reset.textContent = 'Reset';
@@ -305,6 +307,15 @@ async function activate(pre, row, cell, all, c) {
   const output = document.createElement('div'); output.className = 'documentation-cell-output'; output.setAttribute('aria-live', 'polite');
   container.append(controls, hints, output);
   let view;
+  // Reset is offered only when there is something to undo: edited source or
+  // the output of a completed run. It stays disabled while a run is pending.
+  const original = cell.execution || cell.source;
+  let running = false;
+  let completed = false;
+  const updateReset = () => {
+    reset.disabled = running || (!completed && (view?.state.doc.toString() ?? original) === original);
+  };
+  updateReset();
   async function edit() {
     if (view) {
       row.hidden = !row.hidden;
@@ -317,13 +328,15 @@ async function activate(pre, row, cell, all, c) {
     const cm = await api();
     const mount = document.createElement('div'); mount.className = 'documentation-editor';
     pre.after(mount);
-    view = new cm.EditorView({parent: mount, state: cm.EditorState.create({doc: cell.execution || cell.source, extensions: [
+    view = new cm.EditorView({parent: mount, state: cm.EditorState.create({doc: original, extensions: [
       cm.lineNumbers(), cm.highlightActiveLine(), cm.outsetGutter, cm.history(),
       ...(cell.language === 'python' ? [cm.python()] : [typstLanguage(cm)]),
       cm.syntaxHighlighting(cm.highlightStyle),
       cm.keymap.of([...cm.historyKeymap, ...cm.completionKeymap, {key: 'Mod-Enter', run: () => {run.click(); return true;}}]),
       cm.EditorView.updateListener.of(update => {
-        if (update.docChanged) pre.querySelector('code').textContent = update.state.doc.toString();
+        if (!update.docChanged) return;
+        pre.querySelector('code').textContent = update.state.doc.toString();
+        updateReset();
       }),
     ]})});
     views.set(cell.id, view);
@@ -343,13 +356,15 @@ async function activate(pre, row, cell, all, c) {
     finally { toggle.disabled = false; }
   });
   reset.addEventListener('click', () => {
-    if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: cell.execution || cell.source}});
+    completed = false;
+    if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: original}});
     renderOutput(output, []); status.textContent = ''; timing.textContent = '';
     delete container.dataset.cellState;
+    updateReset();
   });
   run.addEventListener('click', async () => {
     run.disabled = true; run.setAttribute('aria-busy', 'true');
-    reset.disabled = true;
+    running = true; updateReset();
     container.dataset.cellState = 'running';
     status.textContent = 'Loading…'; timing.textContent = '';
     try {
@@ -364,7 +379,10 @@ async function activate(pre, row, cell, all, c) {
       status.textContent = result.success ? 'Done' : 'Error';
       if (Number.isFinite(result.milliseconds)) timing.textContent = `${(result.milliseconds / 1000).toFixed(3)} s`;
     } catch (error) { status.textContent = error.message; container.dataset.cellState = 'error'; }
-    finally { run.disabled = false; reset.disabled = false; run.removeAttribute('aria-busy'); }
+    finally {
+      running = false; completed = true; updateReset();
+      run.disabled = false; run.removeAttribute('aria-busy');
+    }
   });
 }
 export async function initialize(configurationURL) {
@@ -377,7 +395,8 @@ export async function initialize(configurationURL) {
   const examples = [...document.querySelectorAll('.docs-article pre:has(> code[data-lang])')].filter(pre =>
     !pre.matches('.api-signature, .api-member-signature') &&
     pre.closest('.reference-copy-row') &&
-    !pre.closest('.reference-copy-row').classList.contains('code-frame') &&
+    !pre.closest('.documentation-cell') &&
+    !pre.closest('.reference-copy-row').nextElementSibling?.classList.contains('documentation-cell-reason') &&
     ['python', 'py', 'typst', 'typ'].includes(pre.querySelector('code').dataset.lang));
   if (!examples.length) return;
   const c = await config();

@@ -4,7 +4,6 @@ schema = 3
 id = "gammaloop"
 title = "GammaLoop"
 tagline = "Differential cross-sections with Local Unitarity"
-logo = "gammaloop"
 source = "docs/products/gammaloop/main.typ"
 citation = { title = "γLoop: Automated numerical calculations in perturbative quantum field theory with Local Unitarity", creators = ["Zeno Capatti", "Mathijs Fraaije", "Valentin Hirschi", "Lucien Huber", "Ben Ruijl"], year = 2023, repository = "https://github.com/alphal00p/gammaloop" }
 pages = [
@@ -79,7 +78,6 @@ python_components = [
 id = "spenso"
 title = "Spenso"
 tagline = "Typed tensors, symbolic structures, and executable tensor networks"
-logo = "spenso"
 source = "docs/products/spenso/main.typ"
 citation = { title = "Spenso", creators = ["Lucien Huber"], year = 2026, repository = "https://github.com/alphal00p/spenso", doi = "10.5281/zenodo.18248388" }
 pages = [
