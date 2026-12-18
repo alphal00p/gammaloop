@@ -93,6 +93,7 @@ use typed_index_collections::TiSlice;
 
 use self::axis_program::{AxisProgram, CPP_PRELUDE, ExportError, InputPhase};
 use self::lane_batch::{BATCH_SUFFIX, BatchKernel, LANES, MIN_INSTRUCTIONS};
+use self::monomial_basis::{compute_dag_monomial_decomp, dag_monomial_budget};
 use crate::{
     GammaLoopContext,
     cff::expression::OrientationID,
@@ -210,17 +211,22 @@ struct CachedMonomialSlice {
 
 #[derive(Clone)]
 struct CachedMonomialDecomp {
+    /// Bytes of the distinct component bodies with their formal-dependent
+    /// aliases substituted, which each call evaluates without the basis.
     raw_unique_bytes: usize,
     total_coeff_bytes: usize,
     slices: Vec<CachedMonomialSlice>,
+    /// Formal-free coefficient aliases, called by the cache alias indices
+    /// following the aliases of the family body.
+    extra_aliases: Vec<Atom>,
 }
 
 #[derive(Clone)]
 enum CachedMonomialEntry {
     NotPolynomial,
-    /// The body exceeds the decomposition budget, or would after substituting
-    /// its formal-dependent scalar aliases.
-    OverBudget,
+    /// The decomposition exceeds the size budget it was computed with, or
+    /// `usize::MAX` if the body cannot be decomposed within any budget.
+    OverBudget(usize),
     TooManyMonomials(usize),
     Ready(CachedMonomialDecomp),
     /// A decomposition which costs more than the calls it would replace, for
@@ -285,6 +291,9 @@ struct FamilyUse {
     captures_formals: bool,
     compact_budget: usize,
     collection_cache_enabled: bool,
+    /// Whether the evaluator keeps formal-free aliases as shared 0-arg
+    /// definitions, so that a monomial basis may reference aliases of its own.
+    allow_shared_aliases: bool,
 }
 
 impl FamilyUse {
@@ -334,22 +343,33 @@ impl CachedFamilyBody {
             return;
         };
         if usage.allows_monomial_basis() && !raw_entries.is_empty() {
-            let budget = if dimensions.is_empty() {
-                MONOMIAL_BASIS_MAX_SCALAR_BYTES
-            } else {
-                MONOMIAL_BASIS_MAX_COMPONENT_BYTES.saturating_mul(2)
-            };
             let current = match monomial_decomps.get(&usage.arg_domains) {
                 None => false,
                 Some(CachedMonomialEntry::TooManyMonomials(n)) => *n > usage.max_monomials(),
                 // A usage which takes the decomposition computes it again.
                 Some(CachedMonomialEntry::Rejected(footprint)) => !footprint.suits(usage),
+                // A usage with more calls may afford a larger decomposition.
+                Some(CachedMonomialEntry::OverBudget(failed)) => {
+                    !usage.allow_shared_aliases
+                        || dag_monomial_budget(raw_entries, aliases, usage) <= *failed
+                }
                 Some(_) => true,
             };
             if !current {
-                let outcome = match inline_formal_dependent_aliases(raw_entries, aliases, budget) {
-                    Some(entries) => compute_cached_monomial_decomp(&entries, usage),
-                    None => CachedMonomialEntry::OverBudget,
+                let outcome = if usage.allow_shared_aliases {
+                    compute_dag_monomial_decomp(raw_entries, aliases, usage)
+                } else {
+                    // Coefficient aliases need shared definitions: keep the
+                    // per-body bound and substitute formal-dependent aliases.
+                    let budget = if dimensions.is_empty() {
+                        MONOMIAL_BASIS_MAX_SCALAR_BYTES
+                    } else {
+                        MONOMIAL_BASIS_MAX_COMPONENT_BYTES.saturating_mul(2)
+                    };
+                    match inline_formal_dependent_aliases(raw_entries, aliases, budget) {
+                        Some(entries) => compute_dag_monomial_decomp(&entries, aliases, usage),
+                        None => CachedMonomialEntry::OverBudget(usize::MAX),
+                    }
                 };
                 // A rejected decomposition can be as large as the body itself.
                 let outcome = match outcome {
@@ -578,207 +598,6 @@ fn compute_cached_collected_entries(
     (collected_entries, unique_count, cache_hits)
 }
 
-#[derive(Debug)]
-enum MonomialCollectError {
-    NotPolynomial,
-    TooManyTerms(usize),
-}
-
-fn reduce_domain_exponent(exp: u32, domain: &FormalArgDomain) -> u32 {
-    if exp == 0 {
-        return 0;
-    }
-    match domain {
-        FormalArgDomain::UnitSign => exp % 2,
-        FormalArgDomain::TernarySign => {
-            if exp % 2 == 1 {
-                1
-            } else {
-                2
-            }
-        }
-        FormalArgDomain::Const(_) => 0,
-        FormalArgDomain::General => exp,
-    }
-}
-
-fn collect_monomials_with_domains(
-    atom: AtomView<'_>,
-    active_syms: &[Symbol],
-    active_sym_pos: &HashMap<Symbol, usize>,
-    active_domains: &[FormalArgDomain],
-    max_terms: usize,
-) -> std::result::Result<std::collections::BTreeMap<Vec<u32>, Atom>, MonomialCollectError> {
-    type PolyMap = std::collections::BTreeMap<Vec<u32>, Vec<Atom>>;
-
-    fn has_active(view: AtomView<'_>, active_sym_pos: &HashMap<Symbol, usize>) -> bool {
-        let mut found = false;
-        view.visitor(&mut |part| {
-            if let AtomView::Var(v) = part
-                && active_sym_pos.contains_key(&v.get_symbol())
-            {
-                found = true;
-                return false;
-            }
-            !found
-        });
-        found
-    }
-
-    fn collapse(map: PolyMap) -> std::collections::BTreeMap<Vec<u32>, Atom> {
-        let mut out = std::collections::BTreeMap::new();
-        for (exp, terms) in map {
-            let sum = Atom::add_many(terms);
-            if !sum.is_zero() {
-                out.insert(exp, sum);
-            }
-        }
-        out
-    }
-
-    fn mul_maps(
-        lhs: &std::collections::BTreeMap<Vec<u32>, Atom>,
-        rhs: &std::collections::BTreeMap<Vec<u32>, Atom>,
-        active_domains: &[FormalArgDomain],
-        max_terms: usize,
-    ) -> std::result::Result<std::collections::BTreeMap<Vec<u32>, Atom>, MonomialCollectError> {
-        let mut acc: PolyMap = std::collections::BTreeMap::new();
-        for (el, cl) in lhs {
-            for (er, cr) in rhs {
-                let mut e = Vec::with_capacity(el.len());
-                let mut total_deg = 0u32;
-                for ((&a, &b), dom) in el.iter().zip(er).zip(active_domains) {
-                    let sum = a
-                        .checked_add(b)
-                        .ok_or(MonomialCollectError::NotPolynomial)?;
-                    let red = reduce_domain_exponent(sum, dom);
-                    total_deg = total_deg
-                        .checked_add(red)
-                        .ok_or(MonomialCollectError::NotPolynomial)?;
-                    if total_deg > 64 {
-                        return Err(MonomialCollectError::NotPolynomial);
-                    }
-                    e.push(red);
-                }
-                acc.entry(e).or_default().push(cl * cr);
-                if acc.len() > max_terms {
-                    return Err(MonomialCollectError::TooManyTerms(acc.len()));
-                }
-            }
-        }
-        Ok(collapse(acc))
-    }
-
-    fn walk(
-        view: AtomView<'_>,
-        active_syms: &[Symbol],
-        active_sym_pos: &HashMap<Symbol, usize>,
-        active_domains: &[FormalArgDomain],
-        max_terms: usize,
-    ) -> std::result::Result<std::collections::BTreeMap<Vec<u32>, Atom>, MonomialCollectError> {
-        if let AtomView::Var(v) = view
-            && let Some(&pos) = active_sym_pos.get(&v.get_symbol())
-        {
-            let mut e = vec![0u32; active_syms.len()];
-            e[pos] = reduce_domain_exponent(1, &active_domains[pos]);
-            let mut out = std::collections::BTreeMap::new();
-            out.insert(e, Atom::num(1));
-            return Ok(out);
-        }
-        if !has_active(view, active_sym_pos) {
-            let mut out = std::collections::BTreeMap::new();
-            let owned = view.to_owned();
-            if !owned.is_zero() {
-                out.insert(vec![0u32; active_syms.len()], owned);
-            }
-            return Ok(out);
-        }
-        match view {
-            AtomView::Add(sum) => {
-                let mut acc: PolyMap = std::collections::BTreeMap::new();
-                for term in sum {
-                    let sub = walk(term, active_syms, active_sym_pos, active_domains, max_terms)?;
-                    for (e, c) in sub {
-                        acc.entry(e).or_default().push(c);
-                        if acc.len() > max_terms {
-                            return Err(MonomialCollectError::TooManyTerms(acc.len()));
-                        }
-                    }
-                }
-                Ok(collapse(acc))
-            }
-            AtomView::Mul(product) => {
-                let mut const_factors = Vec::new();
-                let mut poly_factors = Vec::new();
-                for factor in product {
-                    if !has_active(factor, active_sym_pos) {
-                        const_factors.push(factor.to_owned());
-                    } else {
-                        poly_factors.push(walk(
-                            factor,
-                            active_syms,
-                            active_sym_pos,
-                            active_domains,
-                            max_terms,
-                        )?);
-                    }
-                }
-                let mut acc = std::collections::BTreeMap::new();
-                let const_prod = if const_factors.is_empty() {
-                    Atom::num(1)
-                } else {
-                    Atom::mul_many(const_factors)
-                };
-                if const_prod.is_zero() {
-                    return Ok(acc);
-                }
-                acc.insert(vec![0u32; active_syms.len()], const_prod);
-                for factor_map in poly_factors {
-                    acc = mul_maps(&acc, &factor_map, active_domains, max_terms)?;
-                }
-                Ok(acc)
-            }
-            AtomView::Pow(power) => {
-                let (base, exp_view) = power.get_base_exp();
-                let exp =
-                    i64::try_from(exp_view).map_err(|_| MonomialCollectError::NotPolynomial)?;
-                if exp < 0 {
-                    return Err(MonomialCollectError::NotPolynomial);
-                }
-                if exp == 0 {
-                    let mut out = std::collections::BTreeMap::new();
-                    out.insert(vec![0u32; active_syms.len()], Atom::num(1));
-                    return Ok(out);
-                }
-                if let AtomView::Var(v) = base
-                    && let Some(&pos) = active_sym_pos.get(&v.get_symbol())
-                {
-                    if exp > 64 {
-                        return Err(MonomialCollectError::NotPolynomial);
-                    }
-                    let mut e = vec![0u32; active_syms.len()];
-                    e[pos] = reduce_domain_exponent(exp as u32, &active_domains[pos]);
-                    let mut out = std::collections::BTreeMap::new();
-                    out.insert(e, Atom::num(1));
-                    return Ok(out);
-                }
-                if exp > 8 {
-                    return Err(MonomialCollectError::NotPolynomial);
-                }
-                let base_map = walk(base, active_syms, active_sym_pos, active_domains, max_terms)?;
-                let mut acc = base_map.clone();
-                for _ in 1..exp {
-                    acc = mul_maps(&acc, &base_map, active_domains, max_terms)?;
-                }
-                Ok(acc)
-            }
-            _ => Err(MonomialCollectError::NotPolynomial),
-        }
-    }
-
-    walk(atom, active_syms, active_sym_pos, active_domains, max_terms)
-}
-
 /// Component bodies in which every remaining scalar alias is free of formals.
 ///
 /// Monomial extraction treats an alias call as a polynomial coefficient, which
@@ -867,197 +686,6 @@ fn inline_formal_dependent_aliases<'a>(
         .map(|(index, body)| Some((index.clone(), inliner.expand(body)?)))
         .collect::<Option<Vec<_>>>()
         .map(Cow::Owned)
-}
-
-fn compute_cached_monomial_decomp(
-    raw_entries: &[(Atom, Atom)],
-    usage: &FamilyUse,
-) -> CachedMonomialEntry {
-    let arg_domains = &usage.arg_domains;
-    let formal_vars = (0..usage.formal_count)
-        .map(|pos| Atom::var(cache_formal_var(pos)))
-        .collect::<Vec<_>>();
-    let const_replacements = formal_vars
-        .iter()
-        .zip(arg_domains)
-        .filter_map(|(formal, domain)| match domain {
-            FormalArgDomain::Const(val) => Some(Replacement::new(formal.to_pattern(), val.clone())),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let mut active_syms = Vec::new();
-    let mut active_vars = Vec::new();
-    let mut active_domains = Vec::new();
-    let mut active_sym_pos = HashMap::new();
-    for (pos, (formal, domain)) in formal_vars.iter().zip(arg_domains).enumerate() {
-        if !matches!(domain, FormalArgDomain::Const(_)) {
-            let sym = cache_formal_var(pos);
-            active_sym_pos.insert(sym, active_syms.len());
-            active_syms.push(sym);
-            active_vars.push(formal.clone());
-            active_domains.push(domain.clone());
-        }
-    }
-
-    let exps_to_monomial = |exps: &[u32]| -> Atom {
-        let mut factors = Vec::new();
-        for (var, &e) in active_vars.iter().zip(exps) {
-            if e == 1 {
-                factors.push(var.clone());
-            } else if e > 1 {
-                factors.push(var.pow(Atom::num(e as i64)));
-            }
-        }
-        if factors.is_empty() {
-            Atom::num(1)
-        } else {
-            Atom::mul_many(factors)
-        }
-    };
-
-    let mut unique_map = HashMap::<AtomView<'_>, usize>::new();
-    let mut unique_raw = Vec::new();
-    let mut entry_uid = Vec::with_capacity(raw_entries.len());
-    let mut raw_unique_bytes = 0usize;
-    for (_, body) in raw_entries {
-        if let Some(&uid) = unique_map.get(&body.as_view()) {
-            entry_uid.push(uid);
-        } else {
-            let uid = unique_raw.len();
-            unique_map.insert(body.as_view(), uid);
-            raw_unique_bytes = raw_unique_bytes.saturating_add(body.as_view().get_byte_size());
-            unique_raw.push(body);
-            entry_uid.push(uid);
-        }
-    }
-
-    let max_terms = usage.max_monomials().max(256);
-    let decompose_one =
-        |body: &Atom| -> std::result::Result<Vec<(Atom, Atom)>, MonomialCollectError> {
-            let specialized = if const_replacements.is_empty() {
-                body.clone()
-            } else {
-                body.replace_multiple(&const_replacements)
-            };
-            if active_syms.is_empty() {
-                return Ok(if specialized.is_zero() {
-                    Vec::new()
-                } else {
-                    vec![(Atom::num(1), specialized)]
-                });
-            }
-            let poly = collect_monomials_with_domains(
-                specialized.as_view(),
-                &active_syms,
-                &active_sym_pos,
-                &active_domains,
-                max_terms,
-            )?;
-            Ok(poly
-                .into_iter()
-                .map(|(exps, coeff)| (exps_to_monomial(&exps), coeff))
-                .collect())
-        };
-
-    let decomposed: Vec<std::result::Result<Vec<(Atom, Atom)>, MonomialCollectError>> =
-        if unique_raw.len() > 1 {
-            unique_raw.par_iter().map(|b| decompose_one(b)).collect()
-        } else {
-            unique_raw.iter().map(|b| decompose_one(b)).collect()
-        };
-
-    let mut max_overflow: Option<usize> = None;
-    for res in &decomposed {
-        match res {
-            Err(MonomialCollectError::NotPolynomial) => {
-                return CachedMonomialEntry::NotPolynomial;
-            }
-            Err(MonomialCollectError::TooManyTerms(n)) => {
-                max_overflow = Some(max_overflow.map_or(*n, |prev| prev.max(*n)));
-            }
-            Ok(_) => {}
-        }
-    }
-    if let Some(n) = max_overflow {
-        return CachedMonomialEntry::TooManyMonomials(n);
-    }
-
-    let mut monomial_map = std::collections::BTreeMap::<Atom, Vec<(Atom, Atom)>>::new();
-    for ((index, _), uid) in raw_entries.iter().zip(entry_uid) {
-        for (monomial, coeff) in decomposed[uid].as_ref().unwrap() {
-            if !coeff.is_zero() {
-                monomial_map
-                    .entry(monomial.clone())
-                    .or_default()
-                    .push((index.clone(), coeff.clone()));
-            }
-        }
-    }
-    if monomial_map.is_empty() {
-        return CachedMonomialEntry::NotPolynomial;
-    }
-    if monomial_map.len() > usage.max_monomials() {
-        return CachedMonomialEntry::TooManyMonomials(monomial_map.len());
-    }
-
-    // Deduplicate raw monomial coefficients across all slices and collect them in parallel.
-    let mut unique_coeff_map = HashMap::<Atom, usize>::new();
-    let mut unique_coeffs_raw = Vec::new();
-    let mut slice_plans = Vec::with_capacity(monomial_map.len());
-    for (monomial, comp_coeffs) in monomial_map {
-        let mut mapped = Vec::with_capacity(comp_coeffs.len());
-        for (index, coeff) in comp_coeffs {
-            let cid = match unique_coeff_map.get(&coeff) {
-                Some(&id) => id,
-                None => {
-                    let id = unique_coeffs_raw.len();
-                    unique_coeff_map.insert(coeff.clone(), id);
-                    unique_coeffs_raw.push(coeff);
-                    id
-                }
-            };
-            mapped.push((index, cid));
-        }
-        slice_plans.push((monomial, mapped));
-    }
-
-    let collect_within = |c: &Atom| -> Atom {
-        if c.as_view().get_byte_size() > usage.compact_budget {
-            c.clone()
-        } else {
-            c.collect_compact_factors()
-        }
-    };
-    let unique_coeffs_collected: Vec<Atom> = if unique_coeffs_raw.len() > 1 {
-        unique_coeffs_raw.par_iter().map(collect_within).collect()
-    } else {
-        unique_coeffs_raw.iter().map(collect_within).collect()
-    };
-
-    let mut total_coeff_bytes = 0usize;
-    let mut slices = Vec::with_capacity(slice_plans.len());
-    for (monomial, mapped) in slice_plans {
-        let mut seen = HashSet::<AtomView<'_>>::new();
-        let mut comp_coeffs = Vec::with_capacity(mapped.len());
-        for (index, cid) in mapped {
-            let coeff = &unique_coeffs_collected[cid];
-            if seen.insert(coeff.as_view()) {
-                total_coeff_bytes =
-                    total_coeff_bytes.saturating_add(coeff.as_view().get_byte_size());
-            }
-            comp_coeffs.push((index, coeff.clone()));
-        }
-        slices.push(CachedMonomialSlice {
-            monomial,
-            comp_coeffs,
-        });
-    }
-
-    CachedMonomialEntry::Ready(CachedMonomialDecomp {
-        raw_unique_bytes,
-        total_coeff_bytes,
-        slices,
-    })
 }
 
 fn is_color_rep(rep: LibraryRep) -> bool {
@@ -5642,6 +5270,7 @@ impl EvaluatorStack {
                     captures_formals: !captured_arguments.is_empty(),
                     compact_budget,
                     collection_cache_enabled,
+                    allow_shared_aliases: !settings.do_fn_map_replacements,
                 },
                 inlining,
                 formal_args,
@@ -5723,7 +5352,22 @@ impl EvaluatorStack {
                     collected_entries,
                     monomial_decomps,
                 } => {
-                    let alias_calls = aliases
+                    // `(body, required_formal_positions, is_shared)` of the
+                    // family aliases, followed by the formal-free coefficient
+                    // aliases of the monomial basis.
+                    let alias_definitions = aliases
+                        .iter()
+                        .map(|(body, positions, is_shared)| {
+                            (body, positions.as_slice(), *is_shared)
+                        })
+                        .chain(
+                            monomial_basis
+                                .into_iter()
+                                .flat_map(|decomp| &decomp.extra_aliases)
+                                .map(|body| (body, [].as_slice(), true)),
+                        )
+                        .collect::<Vec<_>>();
+                    let alias_calls = alias_definitions
                         .iter()
                         .enumerate()
                         .map(|(index, (_, positions, is_shared))| {
@@ -5733,7 +5377,7 @@ impl EvaluatorStack {
                             let emitted_positions = if *is_shared {
                                 Vec::new()
                             } else {
-                                positions.clone()
+                                positions.to_vec()
                             };
                             let call = FunctionBuilder::new(coefficient_symbol)
                                 .add_args(&alias_tags)
@@ -5762,9 +5406,13 @@ impl EvaluatorStack {
                             }
                         })
                     };
-                    for ((body, _, _), (alias_tags, call, positions, is_shared)) in
-                        aliases.iter().zip(&alias_calls)
+                    for ((body, formals, _), (alias_tags, call, positions, is_shared)) in
+                        alias_definitions.iter().zip(&alias_calls)
                     {
+                        // A monomial basis references no formal-dependent alias.
+                        if monomial_basis.is_some() && !formals.is_empty() {
+                            continue;
+                        }
                         generated.push(FnMapEntry {
                             inlining: if *is_shared {
                                 InliningPolicy::Always
@@ -5845,10 +5493,16 @@ impl EvaluatorStack {
                             monomials = num_monomials,
                             raw_unique_bytes = decomp.raw_unique_bytes,
                             total_coeff_bytes = decomp.total_coeff_bytes,
+                            extra_aliases = decomp.extra_aliases.len(),
                             open_interface = !dimensions.is_empty(),
                             "Decomposed repeated polynomial numerator family into zero-argument monomial slices"
                         );
-                        Atom::add_many(slice_terms)
+                        // An exactly cancelling body has no slices.
+                        if slice_terms.is_empty() {
+                            Atom::Zero
+                        } else {
+                            Atom::add_many(slice_terms)
+                        }
                     } else {
                         if raw_entries.len() >= 64
                             || monomial_decomps.contains_key(&usage.arg_domains)
@@ -5859,7 +5513,7 @@ impl EvaluatorStack {
                                     ("too_many_monomials", *n)
                                 }
                                 Some(CachedMonomialEntry::NotPolynomial) => ("not_polynomial", 0),
-                                Some(CachedMonomialEntry::OverBudget) => ("budget_exceeded", 0),
+                                Some(CachedMonomialEntry::OverBudget(_)) => ("budget_exceeded", 0),
                                 Some(CachedMonomialEntry::Ready(decomp)) => {
                                     ("footprint_or_count", decomp.slices.len())
                                 }
@@ -8090,6 +7744,7 @@ impl_eager_evaluator_float!(SamplingFloat, evaluator => evaluator.sampling_fixed
 
 pub(crate) mod axis_program;
 pub(crate) mod lane_batch;
+mod monomial_basis;
 
 #[cfg(test)]
 mod hyperbolic_tests;
@@ -14636,38 +14291,34 @@ mod tests {
         ));
     }
 
-    /// Closed family `(s1 p0 + p1)(s2 p2 + p3)(s3 p4 + p5) g_{mu nu} g^{nu mu}`
-    /// called on `rows`, evaluated at `x`.
-    fn evaluate_three_sign_family(
+    /// Closed family `body g_{mu nu} g^{nu mu}` of the sign formals `s_k`,
+    /// with `body = prod_k (s_k p_{2k} + p_{2k+1})` by default, called on
+    /// `rows` with weights `w x^w`. Returns the value at `x` in double and
+    /// quadruple precision.
+    fn evaluate_sign_family<R: AsRef<[i64]>>(
         name: &str,
-        polynomials: &[Atom; 6],
+        polynomials: &[Atom],
         x: &Atom,
-        rows: &[[i64; 3]],
+        rows: &[R],
         xv: f64,
-    ) -> (ParamBuilder, f64) {
+        inlining: InliningPolicy,
+        body: impl Fn(&[Atom]) -> Atom,
+    ) -> (ParamBuilder, f64, f64) {
         let family = symbol!(format!("evaluator_test::{name}_family").as_str());
-        let formals = [1, 2, 3]
-            .map(|index| Atom::var(symbol!(format!("evaluator_test::{name}_s{index}").as_str())));
+        let formals = (1..=polynomials.len() / 2)
+            .map(|index| Atom::var(symbol!(format!("evaluator_test::{name}_s{index}").as_str())))
+            .collect::<Vec<_>>();
         let metric = spenso::network::library::symbolic::ETS.metric;
         let [mu, nu] = [331, 332].map(|id| function!(symbol!("spenso::mink"), 4, id));
-        let body = formals
-            .iter()
-            .zip(polynomials.chunks(2))
-            .fold(Atom::num(1), |body, (formal, pair)| {
-                body * (formal * &pair[0] + &pair[1])
-            });
         let definition = Arc::new(
             NumeratorDefinition::try_from(FnMapEntry {
                 inlining: InliningPolicy::Always,
                 is_alias: false,
-                lhs: function!(
-                    family,
-                    0,
-                    formals[0].clone(),
-                    formals[1].clone(),
-                    formals[2].clone()
-                ),
-                rhs: body * function!(metric, &mu, &nu) * function!(metric, &nu, &mu),
+                lhs: FunctionBuilder::new(family)
+                    .add_arg(Atom::num(0))
+                    .add_args(&formals)
+                    .finish(),
+                rhs: body(&formals) * function!(metric, &mu, &nu) * function!(metric, &nu, &mu),
                 tags: vec![Atom::num(0)],
                 args: formals
                     .iter()
@@ -14680,9 +14331,11 @@ mod tests {
             .iter()
             .zip(1i64..)
             .fold(Atom::Zero, |root, (row, weight)| {
-                root + Atom::num(weight)
-                    * x.pow(weight)
-                    * function!(family, 0, row[0], row[1], row[2])
+                let call = FunctionBuilder::new(family)
+                    .add_arg(Atom::num(0))
+                    .add_args(row.as_ref().iter().map(|sign| Atom::num(*sign)))
+                    .finish();
+                root + Atom::num(weight) * x.pow(weight) * call
             });
         let mut builder = ParamBuilder::new_empty();
         builder.pairs.additional_params = [x.clone()].into_iter().collect();
@@ -14694,7 +14347,7 @@ mod tests {
             &[definition],
             &settings,
             symbol!(format!("evaluator_test::{name}_scalar").as_str()),
-            InliningPolicy::Always,
+            inlining,
         )
         .unwrap();
         let mut evaluator = GenericEvaluator::new_from_builder(
@@ -14705,27 +14358,56 @@ mod tests {
             &settings,
         )
         .unwrap();
-        let value = <f64 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&[
+        let double = <f64 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&[
             Complex::new_re(F(xv)),
         ])
         .re
         .0;
-        (prepared, value)
+        let quad = <f128 as GenericEvaluatorFloat>::get_evaluator_single(&mut evaluator)(&[
+            Complex::new_re(F::<f128>::from_f64(xv)),
+        ])
+        .re
+        .to_f64();
+        (prepared, double, quad)
     }
 
-    /// Value of the root built by [`evaluate_three_sign_family`].
-    fn three_sign_family_value(polynomials: [f64; 6], rows: &[[i64; 3]], xv: f64) -> f64 {
+    /// `prod_k (s_k p_{2k} + p_{2k+1})` over the sign formals `s_k`.
+    fn sign_product(formals: &[Atom], polynomials: &[Atom]) -> Atom {
+        formals
+            .iter()
+            .zip(polynomials.chunks(2))
+            .fold(Atom::num(1), |body, (formal, pair)| {
+                body * (formal * &pair[0] + &pair[1])
+            })
+    }
+
+    /// Value of the root built by [`evaluate_sign_family`], given the value
+    /// of the body for each row.
+    fn sign_family_value<R: AsRef<[i64]>>(
+        rows: &[R],
+        xv: f64,
+        body: impl Fn(&[f64]) -> f64,
+    ) -> f64 {
         rows.iter()
             .zip(1i32..)
             .map(|(row, weight)| {
-                let body = row
+                let signs = row
+                    .as_ref()
                     .iter()
-                    .zip(polynomials.chunks(2))
-                    .map(|(&sign, pair)| sign as f64 * pair[0] + pair[1])
-                    .product::<f64>();
-                4.0 * weight as f64 * xv.powi(weight) * body
+                    .map(|sign| *sign as f64)
+                    .collect::<Vec<_>>();
+                4.0 * weight as f64 * xv.powi(weight) * body(&signs)
             })
             .sum()
+    }
+
+    /// Value of [`sign_product`] for `signs`.
+    fn sign_product_value(signs: &[f64], polynomials: &[f64]) -> f64 {
+        signs
+            .iter()
+            .zip(polynomials.chunks(2))
+            .map(|(sign, pair)| sign * pair[0] + pair[1])
+            .product()
     }
 
     #[test]
@@ -14735,21 +14417,34 @@ mod tests {
         let polynomials = [1, 2, 3, 5, 7, 11].map(|c| (&x + c).pow(2) + c);
         let rows = [[1, 1, -1], [1, -1, 1], [-1, 1, 1], [-1, -1, -1]];
         let xv = 0.3;
-        let (prepared, actual) =
-            evaluate_three_sign_family("wide_basis", &polynomials, &x, &rows, xv);
+        let (prepared, actual, _) = evaluate_sign_family(
+            "wide_basis",
+            &polynomials,
+            &x,
+            &rows,
+            xv,
+            InliningPolicy::Always,
+            |formals| sign_product(formals, &polynomials),
+        );
         // Four calls share the eight coefficients of `s1^a s2^b s3^c`, which
         // take no arguments, instead of evaluating the body four times.
         assert_eq!(prepared.reps.len(), 8);
         assert!(prepared.reps.iter().all(|entry| entry.args.is_empty()));
-        let expected = three_sign_family_value(
-            [1.0, 2.0, 3.0, 5.0, 7.0, 11.0].map(|c: f64| (xv + c).powi(2) + c),
-            &rows,
-            xv,
-        );
+        let values = [1.0, 2.0, 3.0, 5.0, 7.0, 11.0].map(|c: f64| (xv + c).powi(2) + c);
+        let expected = sign_family_value(&rows, xv, |signs| sign_product_value(signs, &values));
         assert!(
             (actual - expected).abs() <= 1e-12 * expected.abs(),
             "actual={actual}, expected={expected}"
         );
+    }
+
+    /// Monomial-basis components among the definitions of `prepared`.
+    fn monomial_basis_components(prepared: &ParamBuilder) -> Vec<&FnMapEntry> {
+        prepared
+            .reps
+            .iter()
+            .filter(|entry| entry.tags.len() == 3 && entry.tags[1] >= Atom::num(1_000_000))
+            .collect()
     }
 
     #[test]
@@ -14766,13 +14461,16 @@ mod tests {
         );
         let rows = [[1, 1, -1], [1, -1, 1], [-1, 1, 1], [-1, -1, -1]];
         let xv = 0.3;
-        let (prepared, actual) =
-            evaluate_three_sign_family("aliased_basis", &polynomials, &x, &rows, xv);
-        let components = prepared
-            .reps
-            .iter()
-            .filter(|entry| entry.tags.len() == 3 && entry.tags[1] >= Atom::num(1_000_000))
-            .collect::<Vec<_>>();
+        let (prepared, actual, _) = evaluate_sign_family(
+            "aliased_basis",
+            &polynomials,
+            &x,
+            &rows,
+            xv,
+            InliningPolicy::Always,
+            |formals| sign_product(formals, &polynomials),
+        );
+        let components = monomial_basis_components(&prepared);
         assert_eq!(
             components.len(),
             8,
@@ -14784,16 +14482,64 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(components.iter().all(|entry| entry.args.is_empty()));
-        let expected = three_sign_family_value(
-            [1.0, 2.0, 3.0, 5.0, 7.0, 11.0]
-                .map(|c: f64| c + (1..=400).map(|k| (c + k as f64) * xv.powi(k)).sum::<f64>()),
-            &rows,
-            xv,
-        );
+        let values = [1.0, 2.0, 3.0, 5.0, 7.0, 11.0]
+            .map(|c: f64| c + (1..=400).map(|k| (c + k as f64) * xv.powi(k)).sum::<f64>());
+        let expected = sign_family_value(&rows, xv, |signs| sign_product_value(signs, &values));
         assert!(
             (actual - expected).abs() <= 1e-10 * expected.abs(),
             "actual={actual}, expected={expected}"
         );
+    }
+
+    #[test]
+    fn seven_sign_family_with_aliased_factors_keeps_values_in_double_and_quad_precision() {
+        test_initialise().unwrap();
+        let x = Atom::var(symbol!("evaluator_test::seven_sign_x"));
+        // Network-aliased factors: `(s1 p0 + p1) sum_k (s_k p_2k + p_2k+1)`
+        // has fourteen monomials, cheaper than 24 calls of the body.
+        let constants = (1..=14).collect::<Vec<i64>>();
+        let polynomials = constants
+            .iter()
+            .map(|c| (1..=300).fold(Atom::num(*c), |sum, k| sum + Atom::num(c + k) * x.pow(k)))
+            .collect::<Vec<_>>();
+        let body = |formals: &[Atom]| {
+            let factor = |k: usize| &formals[k] * &polynomials[2 * k] + &polynomials[2 * k + 1];
+            factor(0) * (1..7).fold(Atom::Zero, |sum, k| sum + factor(k))
+        };
+        let rows = (0..128i64)
+            .map(|bits| (bits * 37) % 128)
+            .take(24)
+            .map(|bits| {
+                (0..7)
+                    .map(|k| if bits >> k & 1 == 1 { -1 } else { 1 })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let xv = 0.3;
+        let values = constants
+            .iter()
+            .map(|c| {
+                let c = *c as f64;
+                c + (1..=300).map(|k| (c + k as f64) * xv.powi(k)).sum::<f64>()
+            })
+            .collect::<Vec<_>>();
+        let expected = sign_family_value(&rows, xv, |signs| {
+            let factor = |k: usize| signs[k] * values[2 * k] + values[2 * k + 1];
+            factor(0) * (1..7).map(factor).sum::<f64>()
+        });
+        for inlining in [InliningPolicy::Never, InliningPolicy::Always] {
+            let (prepared, double, quad) =
+                evaluate_sign_family("seven_sign", &polynomials, &x, &rows, xv, inlining, body);
+            let components = monomial_basis_components(&prepared);
+            assert_eq!(components.len(), 14, "{inlining:?}");
+            assert!(components.iter().all(|entry| entry.args.is_empty()));
+            for (precision, actual) in [("double", double), ("quad", quad)] {
+                assert!(
+                    (actual - expected).abs() <= 1e-10 * expected.abs(),
+                    "{inlining:?} {precision}: actual={actual}, expected={expected}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -444,7 +444,7 @@ impl<T, F: FnMut(&Atom) -> bool> AliasingStore<T, F> {
 /// Splits `atom` into a numeric coefficient and a remainder whose leading term
 /// has a positive sign, so that `c * e` and `-c * e` share the remainder `e`.
 #[cfg(feature = "symbolica")]
-fn split_numeric_prefix(atom: AtomView<'_>) -> (Atom, Atom) {
+pub fn split_numeric_prefix(atom: AtomView<'_>) -> (Atom, Atom) {
     let (mut coefficient, core) = match atom {
         AtomView::Mul(product) => {
             let mut coefficient = Atom::num(1);
