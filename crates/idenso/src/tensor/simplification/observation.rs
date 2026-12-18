@@ -11,6 +11,7 @@ use crate::shorthands::schoonschip::DotNormalizer;
 use crate::shorthands::schoonschip::SimplificationCandidates;
 use crate::tensor::inference::InterfaceInference;
 use ahash::{AHashMap, AHashSet, RandomState};
+use spenso::shadowing;
 use spenso::structure::partial::{
     PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
 };
@@ -866,11 +867,17 @@ impl DomainObservations {
             if function.get_symbol().is_scalar()
                 || function.get_symbol().has_tag(&SPENSO_TAG.tensor)
                 || function.get_symbol().has_tag(&SPENSO_TAG.rank1)
-                || [SPENSO_TAG.chain, SPENSO_TAG.trace, SPENSO_TAG.bracket,
-                    SPENSO_TAG.scalar, SPENSO_TAG.pure_scalar, SPENSO_TAG.dot, ETS.metric,
-                    *spenso::shadowing::SYM, *spenso::shadowing::ANTISYM,
-                    *spenso::shadowing::CYCLIC, *spenso::shadowing::ORDERED]
-                    .contains(&function.get_symbol()))
+                || [
+                    SPENSO_TAG.chain,
+                    SPENSO_TAG.trace,
+                    SPENSO_TAG.bracket,
+                    SPENSO_TAG.scalar,
+                    SPENSO_TAG.pure_scalar,
+                    SPENSO_TAG.dot,
+                    ETS.metric,
+                ]
+                .contains(&function.get_symbol())
+                || shadowing::is_factor_container(function.get_symbol()))
     }
 
     fn scan_in(source: &Arc<Atom>) -> Self {

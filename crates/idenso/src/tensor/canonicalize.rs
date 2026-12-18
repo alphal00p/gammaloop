@@ -8,9 +8,7 @@
 //! carry source leaf facts through those known dummy substitutions.
 use super::composition::{self, ExplicitIndexOccurrences};
 use super::inference::{InterfaceInference, LeafInference, TensorInferenceError};
-use super::{
-    PrivateIndexOwners, SymbolicNet, SymbolicNetExt, SymbolicNetParse, SymbolicTensor, TensorProofs,
-};
+use super::{PrivateIndexOwners, SymbolicNet, SymbolicNetExt, SymbolicTensor, TensorProofs};
 use crate::{CanonicalizationError, IndexTooling, NetworkToolingError};
 use ahash::{AHashMap, AHashSet, AHasher};
 use linnet::half_edge::builder::{HedgeData, HedgeGraphBuilder};
@@ -27,8 +25,7 @@ use spenso::network::graph::{NetworkEdge, NetworkLeaf, NetworkNode, NetworkOp};
 use spenso::network::library::DummyLibrary;
 use spenso::network::parsing::{LeafInterfaceCache, ParseSettings, StrictTensorFilter};
 use spenso::network::store::{NetworkStoreAccess, TensorScalarStore};
-use spenso::network::tags::SPENSO_TAG;
-use spenso::shadowing;
+use spenso::shadowing::ORDERED;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::dimension::Dimension;
 use spenso::structure::partial::{PartialStructure, PartialStructureExt};
@@ -41,319 +38,13 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::ops::ControlFlow;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 use symbolica::id::{AliasedAtom, Pattern, Replacement};
 use symbolica::symbol;
 
-static ORDERED_TRACE_CUT: LazyLock<Symbol> =
-    LazyLock::new(|| SPENSO_TAG.tensor_symbol("idenso::ordered_trace_cut"));
-
-/// Break cyclic symmetry on ordered traces during graph canonicalization by
-/// inserting a directed synthetic cut tensor at the reading point.
-pub(crate) fn insert_ordered_trace_cuts(value: AtomView<'_>) -> Atom {
-    if !value.contains_symbol(*shadowing::ORDERED) {
-        return value.to_owned();
-    }
-    match value {
-        AtomView::Add(add) => Atom::sum(add.iter().map(insert_ordered_trace_cuts)),
-        AtomView::Mul(mul) => Atom::product(mul.iter().map(insert_ordered_trace_cuts)),
-        AtomView::Pow(pow) => {
-            let (base, exp) = pow.get_base_exp();
-            insert_ordered_trace_cuts(base).pow(insert_ordered_trace_cuts(exp))
-        }
-        AtomView::Fun(fun) => {
-            let head = fun.get_symbol();
-            if SPENSO_TAG.is_scalar_metadata(head) {
-                return value.to_owned();
-            }
-            if shadowing::is_ordered_trace(fun)
-                && let Some((rep, factors)) = shadowing::trace_parts(fun)
-            {
-                let cut = FunctionBuilder::new(*ORDERED_TRACE_CUT)
-                    .add_arg(Atom::var(SPENSO_TAG.chain_in))
-                    .add_arg(Atom::var(SPENSO_TAG.chain_out))
-                    .finish();
-                let mut cyclic_factors = Vec::with_capacity(factors.len() + 1);
-                cyclic_factors.push(cut);
-                cyclic_factors.extend(factors.into_iter().map(insert_ordered_trace_cuts));
-                return shadowing::trace(rep.to_owned(), cyclic_factors);
-            }
-            let mut rebuilt = FunctionBuilder::new(head);
-            for arg in fun.iter() {
-                rebuilt = rebuilt.add_arg(insert_ordered_trace_cuts(arg));
-            }
-            rebuilt.finish()
-        }
-        _ => value.to_owned(),
-    }
-}
-
-fn collect_rep_slots(
-    value: AtomView<'_>,
-    rep: &Representation<LibraryRep>,
-    dual: &Representation<LibraryRep>,
-    slots: &mut Vec<Slot<LibraryRep, AbstractIndex>>,
-) {
-    if let Ok(slot) = Slot::<LibraryRep, AbstractIndex>::try_from(value) {
-        if (slot.rep() == *rep || slot.rep() == *dual) && !slots.contains(&slot) {
-            slots.push(slot);
-        }
-        return;
-    }
-    match value {
-        AtomView::Add(add) => {
-            for term in add.iter() {
-                collect_rep_slots(term, rep, dual, slots);
-            }
-        }
-        AtomView::Mul(mul) => {
-            for factor in mul.iter() {
-                collect_rep_slots(factor, rep, dual, slots);
-            }
-        }
-        AtomView::Pow(pow) => {
-            let (base, _) = pow.get_base_exp();
-            collect_rep_slots(base, rep, dual, slots);
-        }
-        AtomView::Fun(fun) => {
-            let head = fun.get_symbol();
-            if SPENSO_TAG.is_scalar_metadata(head)
-                || head == SPENSO_TAG.chain
-                || head == SPENSO_TAG.trace
-                || head == SPENSO_TAG.dot
-            {
-                return;
-            }
-            for arg in fun.iter() {
-                collect_rep_slots(arg, rep, dual, slots);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn replace_chain_slots(value: AtomView<'_>, in_atom: AtomView<'_>, out_atom: AtomView<'_>) -> Atom {
-    if value == in_atom {
-        return Atom::var(SPENSO_TAG.chain_in);
-    }
-    if value == out_atom {
-        return Atom::var(SPENSO_TAG.chain_out);
-    }
-    match value {
-        AtomView::Add(add) => Atom::sum(
-            add.iter()
-                .map(|term| replace_chain_slots(term, in_atom, out_atom)),
-        ),
-        AtomView::Mul(mul) => Atom::product(
-            mul.iter()
-                .map(|factor| replace_chain_slots(factor, in_atom, out_atom)),
-        ),
-        AtomView::Pow(pow) => {
-            let (base, exp) = pow.get_base_exp();
-            replace_chain_slots(base, in_atom, out_atom).pow(exp.to_owned())
-        }
-        AtomView::Fun(fun) => {
-            let head = fun.get_symbol();
-            if SPENSO_TAG.is_scalar_metadata(head)
-                || head == SPENSO_TAG.chain
-                || head == SPENSO_TAG.trace
-                || head == SPENSO_TAG.dot
-            {
-                return value.to_owned();
-            }
-            let mut rebuilt = FunctionBuilder::new(head);
-            for arg in fun.iter() {
-                rebuilt = rebuilt.add_arg(replace_chain_slots(arg, in_atom, out_atom));
-            }
-            rebuilt.finish()
-        }
-        _ => value.to_owned(),
-    }
-}
-
-type OrderedTraceStep = (
-    usize,
-    Slot<LibraryRep, AbstractIndex>,
-    Slot<LibraryRep, AbstractIndex>,
-);
-
-fn find_ordered_trace_path(
-    current: Slot<LibraryRep, AbstractIndex>,
-    stop: Slot<LibraryRep, AbstractIndex>,
-    factor_slots: &[Vec<Slot<LibraryRep, AbstractIndex>>],
-    used: &mut [bool],
-    path: &mut Vec<OrderedTraceStep>,
-) -> bool {
-    for (idx, slots) in factor_slots.iter().enumerate() {
-        if used[idx] || !slots.contains(&current) {
-            continue;
-        }
-        used[idx] = true;
-        for &out_slot in slots {
-            if out_slot.rep() != stop.rep() || out_slot == current {
-                continue;
-            }
-            path.push((idx, current, out_slot));
-            if out_slot == stop
-                || find_ordered_trace_path(out_slot.dual(), stop, factor_slots, used, path)
-            {
-                return true;
-            }
-            path.pop();
-        }
-        used[idx] = false;
-    }
-    false
-}
-
-/// Reconstruct `spenso::trace(rep, spenso::ordered(...))` from directed
-/// canonicalized cut markers.
-pub(crate) fn restore_ordered_trace_cuts(
-    value: AtomView<'_>,
-) -> Result<Atom, CanonicalizationError> {
-    if !value.contains_symbol(*ORDERED_TRACE_CUT) {
-        return Ok(value.to_owned());
-    }
-    match value {
-        AtomView::Add(add) => {
-            let mut terms = Vec::with_capacity(add.get_nargs());
-            for term in add.iter() {
-                terms.push(restore_ordered_trace_cuts(term)?);
-            }
-            Ok(Atom::sum(terms))
-        }
-        AtomView::Pow(pow) => {
-            let (base, exp) = pow.get_base_exp();
-            Ok(restore_ordered_trace_cuts(base)?.pow(restore_ordered_trace_cuts(exp)?))
-        }
-        AtomView::Fun(fun) => {
-            let head = fun.get_symbol();
-            if SPENSO_TAG.is_scalar_metadata(head) {
-                return Ok(value.to_owned());
-            }
-            if head == *ORDERED_TRACE_CUT {
-                let args: Vec<_> = fun.iter().collect();
-                if let [cut_in, cut_out] = args.as_slice()
-                    && let (Ok(in_slot), Ok(out_slot)) = (
-                        Slot::<LibraryRep, AbstractIndex>::try_from(*cut_in),
-                        Slot::<LibraryRep, AbstractIndex>::try_from(*cut_out),
-                    )
-                    && in_slot == out_slot.dual()
-                {
-                    return Ok(shadowing::trace_ordered(
-                        in_slot.rep().to_symbolic([]),
-                        std::iter::empty::<Atom>(),
-                    ));
-                }
-                return Err(CanonicalizationError::Prepare {
-                    reason: "dangling ordered trace cut marker after canonicalization".into(),
-                });
-            }
-            let mut rebuilt = FunctionBuilder::new(head);
-            for arg in fun.iter() {
-                rebuilt = rebuilt.add_arg(restore_ordered_trace_cuts(arg)?);
-            }
-            Ok(rebuilt.finish())
-        }
-        AtomView::Mul(mul) => {
-            let mut factors = Vec::with_capacity(mul.get_nargs());
-            for factor in mul.iter() {
-                if matches!(
-                    factor,
-                    AtomView::Fun(fun) if fun.get_symbol() == *ORDERED_TRACE_CUT
-                ) {
-                    factors.push(factor.to_owned());
-                    continue;
-                }
-                let restored = restore_ordered_trace_cuts(factor)?;
-                if let AtomView::Mul(inner) = restored.as_view() {
-                    factors.extend(inner.iter().map(|atom| atom.to_owned()));
-                } else {
-                    factors.push(restored);
-                }
-            }
-            while let Some(cut_idx) = factors.iter().position(|factor| {
-                matches!(
-                    factor.as_view(),
-                    AtomView::Fun(fun) if fun.get_symbol() == *ORDERED_TRACE_CUT
-                )
-            }) {
-                let cut = factors.remove(cut_idx);
-                let AtomView::Fun(fun) = cut.as_view() else {
-                    unreachable!();
-                };
-                let args: Vec<_> = fun.iter().collect();
-                let [cut_in, cut_out] = args.as_slice() else {
-                    return Err(CanonicalizationError::Prepare {
-                        reason: "malformed ordered trace cut marker".into(),
-                    });
-                };
-                let in_slot =
-                    Slot::<LibraryRep, AbstractIndex>::try_from(*cut_in).map_err(|error| {
-                        CanonicalizationError::Prepare {
-                            reason: format!("invalid ordered trace cut slot `{cut_in}`: {error}"),
-                        }
-                    })?;
-                let out_slot =
-                    Slot::<LibraryRep, AbstractIndex>::try_from(*cut_out).map_err(|error| {
-                        CanonicalizationError::Prepare {
-                            reason: format!("invalid ordered trace cut slot `{cut_out}`: {error}"),
-                        }
-                    })?;
-                let rep = in_slot.rep();
-                let dual = rep.dual();
-                let start = out_slot.dual();
-                let stop = in_slot.dual();
-                if start == stop {
-                    factors.push(shadowing::trace_ordered(
-                        rep.to_symbolic([]),
-                        std::iter::empty::<Atom>(),
-                    ));
-                    continue;
-                }
-                let factor_slots: Vec<Vec<_>> = factors
-                    .iter()
-                    .map(|factor| {
-                        let mut slots = Vec::new();
-                        collect_rep_slots(factor.as_view(), &rep, &dual, &mut slots);
-                        slots
-                    })
-                    .collect();
-                let mut used = vec![false; factors.len()];
-                let mut path = Vec::new();
-                if !find_ordered_trace_path(start, stop, &factor_slots, &mut used, &mut path) {
-                    return Err(CanonicalizationError::Prepare {
-                        reason:
-                            "could not reconstruct ordered trace factors after canonicalization"
-                                .into(),
-                    });
-                }
-                let mut chain_factors = Vec::with_capacity(path.len());
-                for &(idx, f_in, f_out) in &path {
-                    let in_atom = f_in.to_atom();
-                    let out_atom = f_out.to_atom();
-                    chain_factors.push(replace_chain_slots(
-                        factors[idx].as_view(),
-                        in_atom.as_view(),
-                        out_atom.as_view(),
-                    ));
-                }
-                let mut remaining = Vec::with_capacity(factors.len() - path.len() + 1);
-                for (idx, factor) in factors.into_iter().enumerate() {
-                    if !used[idx] {
-                        remaining.push(factor);
-                    }
-                }
-                remaining.push(shadowing::trace_ordered(rep.to_symbolic([]), chain_factors));
-                factors = remaining;
-            }
-            Ok(Atom::product(factors))
-        }
-        _ => Ok(value.to_owned()),
-    }
-}
+pub(crate) mod ordered_trace;
 
 impl SymbolicTensor<PartialStructure> {
     /// Canonically label internal indices while retaining the ordered external interface.
@@ -373,18 +64,11 @@ impl SymbolicTensor<PartialStructure> {
         if self.expression.is_zero() {
             return Ok(self.clone());
         }
-        if self.expression.contains_symbol(*shadowing::ORDERED) {
-            let cut_expression = insert_ordered_trace_cuts(self.expression.as_view());
+        if self.expression.contains_symbol(*ORDERED) {
             let settings =
                 ParseSettings::default().with_strict_tensor_filter(StrictTensorFilter::Tagged);
-            let network = cut_expression
-                .as_view()
-                .parse_to_symbolic_net::<Aind>(&settings)
-                .map_err(|error| NetworkToolingError::Parse {
-                    reason: error.to_string(),
-                })?;
-            let (canonical_cut, _) = Self::canonize_parsed(network, new_dummy, None)?;
-            let restored = restore_ordered_trace_cuts(canonical_cut.as_view())?;
+            let restored =
+                ordered_trace::canonize_atom(self.expression.as_view(), &settings, new_dummy)?;
             return Ok(SymbolicTensor::new(restored, self.structure.clone())?);
         }
         let (proofs, leaves) = self.producer_context();

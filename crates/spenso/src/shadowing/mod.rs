@@ -36,8 +36,8 @@ pub use collect::{
     COLLECT, Collectable, TensorCollectExt, TensorCollectFilter, TermLeaf, TermTape,
 };
 pub use projectors::{
-    ANTISYM, CYCLIC, FactorProjector, ORDERED, ProjectorExpander, SYM, antisym, cyclic, ordered,
-    sym,
+    ANTISYM, CYCLIC, FactorProjector, ORDERED, ProjectorExpander, SYM, antisym, cyclic,
+    is_factor_container, ordered, sym,
 };
 pub(crate) use projectors::{expand_chain_like_projector, projector_factor};
 pub use trace::{

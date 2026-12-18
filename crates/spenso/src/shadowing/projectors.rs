@@ -82,6 +82,15 @@ where
     projector(*ORDERED, factors)
 }
 
+/// Whether `symbol` is one of Spenso's chain/trace factor containers
+/// (`sym`, `antisym`, `cyclic`, or `ordered`).
+pub fn is_factor_container(symbol: Symbol) -> bool {
+    (symbol.is_symmetric() && symbol == *SYM)
+        || (symbol.is_antisymmetric() && symbol == *ANTISYM)
+        || (symbol.is_cyclesymmetric() && symbol == *CYCLIC)
+        || symbol == *ORDERED
+}
+
 fn normalize_cyclic_projector(view: AtomView<'_>, out: &mut Settable<Atom>) {
     let AtomView::Fun(fun) = view else {
         return;

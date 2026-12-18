@@ -11641,7 +11641,7 @@ def trace(representation: Representation, *factors: TensorExpression | Expressio
     """
 
 @typing.overload
-def trace(representation: Representation, factor: Tensor | TensorNetwork | FactorProjector[TensorNetwork], /, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], cyclic: typing.Optional[bool] = None, reading_point: typing.Optional[int] = None) -> TensorNetwork:
+def trace(representation: Representation, factor: Tensor | TensorNetwork | FactorProjector[TensorNetwork], /, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
     r"""
     Close an ordered product along a representation channel.
 
@@ -11679,7 +11679,7 @@ def trace(representation: Representation, factor: Tensor | TensorNetwork | Facto
     """
 
 @typing.overload
-def trace(representation: Representation, first: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], second: Tensor | TensorNetwork | FactorProjector[TensorNetwork], /, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], cyclic: typing.Optional[bool] = None, reading_point: typing.Optional[int] = None) -> TensorNetwork:
+def trace(representation: Representation, first: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], second: Tensor | TensorNetwork | FactorProjector[TensorNetwork], /, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
     r"""
     Close an ordered product along a representation channel.
 

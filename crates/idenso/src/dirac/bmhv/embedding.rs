@@ -8,7 +8,7 @@ use crate::tensor::composition::ExplicitIndexOccurrences;
 use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::ParseState;
 use spenso::network::tags::SPENSO_TAG;
-use spenso::shadowing::{ANTISYM, CYCLIC, ORDERED, SYM};
+use spenso::shadowing;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::PartialStructure;
 use spenso::structure::slot::ParseableAind;
@@ -30,7 +30,7 @@ impl LinearPort {
             Some(Self::Lorentz)
         } else if (head == SPENSO_TAG.chain && position >= 2)
             || (head == SPENSO_TAG.trace && position >= 1)
-            || [*CYCLIC, *ORDERED, *SYM, *ANTISYM].contains(&head)
+            || shadowing::is_factor_container(head)
         {
             Some(Self::Matrix)
         } else {
@@ -288,7 +288,7 @@ impl<'a> MomentumEmbedding<'a> {
             AtomView::Fun(f) => match port {
                 LinearPort::Lorentz => self.spaces.compact_vector_space(node).is_some(),
                 LinearPort::Matrix => {
-                    if [*CYCLIC, *ORDERED, *SYM, *ANTISYM].contains(&f.get_symbol()) {
+                    if shadowing::is_factor_container(f.get_symbol()) {
                         return f.iter().any(|factor| self.is_carrier(factor, port));
                     }
                     let endpoint = |symbol| {

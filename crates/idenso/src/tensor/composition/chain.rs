@@ -1,6 +1,7 @@
 //! Ordered symbolic products with explicit endpoints and their scalar contractions.
 
 use std::collections::HashMap;
+use std::iter;
 use std::slice;
 use std::sync::Arc;
 
@@ -340,7 +341,7 @@ impl SymbolicTensor<PartialStructure> {
     ) -> Result<Self, TensorCompositionError> {
         let Some((first, factors)) = factors.split_first() else {
             return Self::from_produced_parts(
-                SPENSO_TAG.trace(representation.to_symbolic([]), std::iter::empty::<Atom>()),
+                SPENSO_TAG.trace(representation.to_symbolic([]), iter::empty::<Atom>()),
                 PartialStructure::from_logical_slots([]),
             )
             .map_err(|error| TensorCompositionError::InvalidResultInterface(error.to_string()));
@@ -448,7 +449,7 @@ impl SymbolicTensor<PartialStructure> {
                 )));
             }
             return Self::from_produced_parts(
-                SPENSO_TAG.trace(representation.to_symbolic([]), std::iter::empty::<Atom>()),
+                SPENSO_TAG.trace(representation.to_symbolic([]), iter::empty::<Atom>()),
                 PartialStructure::from_logical_slots([]),
             )
             .map_err(|error| TensorCompositionError::InvalidResultInterface(error.to_string()));

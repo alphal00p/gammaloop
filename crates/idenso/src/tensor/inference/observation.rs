@@ -18,7 +18,7 @@ use ahash::AHashMap;
 use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::{AtomStructureExt, ChainNestingError, StrictTensorFilter};
 use spenso::network::tags::SPENSO_TAG;
-use spenso::shadowing::{ANTISYM, CYCLIC, ORDERED, SYM};
+use spenso::shadowing;
 use spenso::structure::TensorStructure;
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
 use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
@@ -158,7 +158,7 @@ impl InterfaceInference {
             if SPENSO_TAG.is_scalar_metadata(symbol) {
                 return false;
             }
-            if symbol == *SYM || symbol == *ANTISYM || symbol == *CYCLIC || symbol == *ORDERED {
+            if shadowing::is_factor_container(symbol) {
                 return true;
             }
             if symbol.has_tag(&SPENSO_TAG.tensor)

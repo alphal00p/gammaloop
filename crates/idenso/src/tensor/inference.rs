@@ -28,7 +28,7 @@ use spenso::network::parsing::{
 };
 use spenso::network::tags::SPENSO_TAG;
 use spenso::shadowing;
-use spenso::shadowing::{ANTISYM, CYCLIC, ORDERED, SYM};
+use spenso::shadowing::{CYCLIC, ORDERED};
 #[cfg(debug_assertions)]
 use spenso::structure::StructureContract;
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
@@ -3423,10 +3423,7 @@ impl SymbolicTensor<PartialStructure> {
                             || symbol == SPENSO_TAG.trace
                             || arg_evals.iter().any(|ev| ev.has_tensor_symbol);
                         let has_structured_syntax = if symbol == SPENSO_TAG.bracket
-                            || symbol == *SYM
-                            || symbol == *ANTISYM
-                            || symbol == *CYCLIC
-                            || symbol == *ORDERED
+                            || shadowing::is_factor_container(symbol)
                         {
                             arg_evals.iter().any(|ev| ev.has_structured_syntax)
                         } else if symbol == SPENSO_TAG.chain
@@ -3650,10 +3647,7 @@ impl SymbolicTensor<PartialStructure> {
                                         slice::from_ref(&arg_evals[0].interface),
                                     )?
                                 } else {
-                                    if (symbol == *SYM
-                                        || symbol == *ANTISYM
-                                        || symbol == *CYCLIC
-                                        || symbol == *ORDERED)
+                                    if shadowing::is_factor_container(symbol)
                                         && !arg_evals.iter().any(|ev| ev.has_structured_syntax)
                                     {
                                         return Err(TensorInferenceError::invalid(
@@ -5703,8 +5697,8 @@ impl InterfaceInference {
                 || symbol == SPENSO_TAG.dot
                 || symbol.get_normalization_function().is_none()
                 || symbol == AIND_SYMBOLS.dind
-                || symbol == *shadowing::CYCLIC
-                || symbol == *shadowing::ORDERED
+                || symbol == *CYCLIC
+                || symbol == *ORDERED
                 || symbol == ETS.proj
                 || symbol == DIMENSION_SYMBOLS.slice)
     }
@@ -5861,8 +5855,8 @@ impl InterfaceInference {
                 || symbol == SPENSO_TAG.dot
                 || symbol.get_normalization_function().is_none()
                 || symbol == AIND_SYMBOLS.dind
-                || symbol == *shadowing::CYCLIC
-                || symbol == *shadowing::ORDERED
+                || symbol == *CYCLIC
+                || symbol == *ORDERED
                 || symbol == ETS.proj
                 || symbol == DIMENSION_SYMBOLS.slice)
     }
@@ -7382,7 +7376,7 @@ impl InterfaceInference {
             let symbol = function.get_symbol();
             let arguments = function.iter().collect::<Vec<_>>();
             let unmaterialized_tensor_leaf = Self::is_unmaterialized_tensor_leaf(atom);
-            if symbol == *SYM || symbol == *ANTISYM || symbol == *CYCLIC || symbol == *ORDERED {
+            if shadowing::is_factor_container(symbol) {
                 let mut interfaces = Vec::new();
                 for argument in arguments {
                     if !Self::has_structured_syntax(argument) {
@@ -7728,10 +7722,7 @@ impl InterfaceInference {
             || matches!(
                 value,
                 AtomView::Fun(projector)
-                    if projector.get_symbol() == *shadowing::SYM
-                        || projector.get_symbol() == *shadowing::ANTISYM
-                        || projector.get_symbol() == *shadowing::CYCLIC
-                        || projector.get_symbol() == *shadowing::ORDERED
+                    if shadowing::is_factor_container(projector.get_symbol())
             )
     }
 

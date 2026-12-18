@@ -2149,6 +2149,7 @@ mod tests {
     use super::*;
     use crate::network::tags::mathml::expression;
     use crate::network::tags::tensor_print;
+    use crate::shadowing;
     use crate::structure::dimension::Dimension;
     use crate::structure::representation::{IndexPalette, LibraryRep, Minkowski, RepName};
     use crate::{dind, euc, lor, mink};
@@ -4634,7 +4635,7 @@ mod tests {
     #[test]
     fn ordered_trace_prints_with_reading_point_bar() {
         let p = vector!("p");
-        let ordered = crate::shadowing::trace_ordered(
+        let ordered = shadowing::trace_ordered(
             euc!(4),
             [
                 function!(

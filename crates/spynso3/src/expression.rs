@@ -4323,17 +4323,17 @@ impl TensorExpression {
         cyclic: Option<bool>,
         reading_point: Option<usize>,
     ) -> PyResult<Py<Self>> {
-        let ordered = resolve_trace_order(cyclic, reading_point)?;
+        let order = resolve_trace_order(cyclic, reading_point)?;
         let value = Self::structured(&self_);
-        let traced = match (channel, ordered) {
-            (Some((input, output)), None) => {
+        let traced = match (channel, order) {
+            (Some((input, output)), TraceOrder::Cyclic) => {
                 value.trace_ports(composition::MatrixChannel { input, output })
             }
-            (None, None) => value.trace_unique(),
-            (Some((input, output)), Some(point)) => {
+            (None, TraceOrder::Cyclic) => value.trace_unique(),
+            (Some((input, output)), TraceOrder::Ordered(point)) => {
                 value.trace_ports_ordered(composition::MatrixChannel { input, output }, point)
             }
-            (None, Some(point)) => value.trace_unique_ordered(point),
+            (None, TraceOrder::Ordered(point)) => value.trace_unique_ordered(point),
         };
         traced
             .map_err(|error| PyValueError::new_err(error.to_string()))
@@ -5161,17 +5161,20 @@ fn chain(
         .map(TensorDispatch::Expression)
 }
 
-fn resolve_trace_order(
-    cyclic: Option<bool>,
-    reading_point: Option<usize>,
-) -> PyResult<Option<usize>> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TraceOrder {
+    Cyclic,
+    Ordered(usize),
+}
+
+fn resolve_trace_order(cyclic: Option<bool>, reading_point: Option<usize>) -> PyResult<TraceOrder> {
     match (cyclic, reading_point) {
         (Some(true), Some(_)) => Err(PyValueError::new_err(
             "reading_point cannot be combined with cyclic=True",
         )),
-        (Some(false), point) => Ok(Some(point.unwrap_or(0))),
-        (None, Some(point)) => Ok(Some(point)),
-        (Some(true) | None, None) => Ok(None),
+        (Some(false), point) => Ok(TraceOrder::Ordered(point.unwrap_or(0))),
+        (None, Some(point)) => Ok(TraceOrder::Ordered(point)),
+        (Some(true) | None, None) => Ok(TraceOrder::Cyclic),
     }
 }
 
@@ -5194,7 +5197,7 @@ symbolic_function_overload!(
         import typing
 
         @overload
-        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], factor: typing.Union[Tensor, TensorNetwork], /, *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"], cyclic: typing.Optional[bool] = None, reading_point: typing.Optional[int] = None) -> pyo3_stub_gen.RustType["SpensoNet"]:
+        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], factor: typing.Union[Tensor, TensorNetwork], /, *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"]) -> pyo3_stub_gen.RustType["SpensoNet"]:
             """Close an ordered factor sequence into a trace.
 
             Examples
@@ -5213,7 +5216,7 @@ symbolic_function_overload!(
             factors : pyo3_stub_gen.RustType['ConvertibleToSpensoNet']
                 Ordered tensor factors. Symbolic operands produce a TensorExpression; any component tensor or network promotes the result to a TensorNetwork."""
         @overload
-        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], first: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"], second: typing.Union[Tensor, TensorNetwork], /, *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"], cyclic: typing.Optional[bool] = None, reading_point: typing.Optional[int] = None) -> pyo3_stub_gen.RustType["SpensoNet"]:
+        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], first: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"], second: typing.Union[Tensor, TensorNetwork], /, *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"]) -> pyo3_stub_gen.RustType["SpensoNet"]:
             """Close an ordered factor sequence into a trace.
 
             Examples
@@ -5263,9 +5266,9 @@ fn trace(
     cyclic: Option<bool>,
     reading_point: Option<usize>,
 ) -> PyResult<TensorDispatch> {
-    let ordered = resolve_trace_order(cyclic, reading_point)?;
+    let order = resolve_trace_order(cyclic, reading_point)?;
     if factors.iter().any(|factor| is_concrete_network(&factor)) {
-        if ordered.is_some() {
+        if matches!(order, TraceOrder::Ordered(_)) {
             return Err(PyValueError::new_err(
                 "non-cyclic ordered traces are only supported for symbolic TensorExpressions",
             ));
@@ -5299,9 +5302,9 @@ fn trace(
         .iter()
         .map(|factor| structured_operand(&factor, "trace()"))
         .collect::<PyResult<Vec<_>>>()?;
-    let traced = match ordered {
-        None => SymbolicTensor::trace(representation.representation, &factors),
-        Some(point) => {
+    let traced = match order {
+        TraceOrder::Cyclic => SymbolicTensor::trace(representation.representation, &factors),
+        TraceOrder::Ordered(point) => {
             SymbolicTensor::trace_ordered(representation.representation, &factors, point)
         }
     };
