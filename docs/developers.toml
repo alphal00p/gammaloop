@@ -1342,7 +1342,9 @@ anchor = "pub trait IndexTooling {"
 # Reviewed 2026-12-18: raw canonicalization preserves non-cyclic ordered traces
 # (`spenso::ordered`) via `ordered_trace::canonize_atom`; other IndexTooling
 # operations and syntax ownership are unchanged.
-digest = "a6bb57f5dc9c2c73a24d39bbdb2bbec83c4dd272"
+# No-impact attestation 2026-12-18: the private BMHV word-memo canonical vector
+# symbol registers after Larin; IndexTooling syntax and rewrites are unchanged.
+digest = "70592de235195a6576987727e95a11c01b4a84cf"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1532,7 +1534,9 @@ anchor = "pub trait IndexTooling {"
 # Reviewed 2026-12-18: raw canonicalization preserves non-cyclic ordered traces
 # (`spenso::ordered`) via `ordered_trace::canonize_atom`; other IndexTooling
 # operations and ownership are unchanged.
-digest = "a6bb57f5dc9c2c73a24d39bbdb2bbec83c4dd272"
+# No-impact attestation 2026-12-18: the private BMHV word-memo canonical vector
+# symbol registers after Larin; IndexTooling ownership and API are unchanged.
+digest = "70592de235195a6576987727e95a11c01b4a84cf"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1753,7 +1757,11 @@ anchor = "pub struct AlgebraSettings {"
 # into Dirac, BMHV, and epsilon passes under one shared ReductionPolicy.
 # Reviewed 2026-12-16: a metric or projection Π is a prerequisite, not an identity
 # seed, as the Idenso note describes.
-digest = "370796674d8acf886f943108a254f070a21c181a"
+# No-impact attestation 2026-12-18: AlgebraSettings derives Hash and the planner
+# threads a per-call BMHV WordMemo into unlimited BMHV tensor_step calls, with an
+# isolated non-reentrant entry point for individual words; scheduling, budgets,
+# and ReductionPolicy semantics are unchanged.
+digest = "59a4d3ab0b2558102eb79d082dd6e8b00f73ed26"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
