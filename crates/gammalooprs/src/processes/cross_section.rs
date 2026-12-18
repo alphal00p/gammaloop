@@ -3709,32 +3709,6 @@ impl CrossSectionGraph {
         left.has_equivalent_embedding(right, all_lmbs)
     }
 
-    /// Whether the current model and default kinematics leave room for `association` to exist,
-    /// whatever `check_esurface_at_generation` selects for counterterm generation.
-    ///
-    /// A non-cut threshold which cannot open, such as `t t~ t t~` below `4 m_t`, has no
-    /// counterterm pole to close, so it must not pull the cut thresholds of its side into a
-    /// subtraction that `skip_thresholds_that_are_cuts` asked to omit.
-    fn threshold_can_exist(
-        &self,
-        context: &CutThresholdResolutionContext,
-        association: &ThresholdCountertermAssociation,
-    ) -> bool {
-        association
-            .classify_for_model(
-                &self.graph,
-                context.cut,
-                context.model,
-                &self.graph.param_builder,
-                context.runtime_settings,
-                context
-                    .settings
-                    .threshold_subtraction
-                    .esurface_existence_threshold,
-            )
-            .is_eligible_for_generation(true)
-    }
-
     /// Resolves the configured counterterm variants of one cut-side threshold candidate and
     /// classifies them, together with the legacy side subspace, for generation.
     fn resolve_cut_side_threshold(
@@ -4064,9 +4038,11 @@ impl CrossSectionGraph {
                         continue;
                     }
                     let resolved = self.resolve_cut_side_threshold(&cut_context, candidate)?;
-                    if resolved.has_active_variant(settings)
-                        && self.threshold_can_exist(&cut_context, &candidate.association)
-                    {
+                    // Only the generated variant statuses decide whether a side is open, so the
+                    // generated structure depends on the current masses and kinematics exactly
+                    // when `check_esurface_at_generation` asks for it: otherwise a side closes only
+                    // for topologically inactive thresholds and stays valid at every point.
+                    if resolved.has_active_variant(settings) {
                         sides_with_active_non_cut_threshold.insert(candidate.side);
                     }
                     *resolution = Some(resolved);
@@ -4075,10 +4051,9 @@ impl CrossSectionGraph {
 
             for (candidate, resolution) in side_candidates.into_iter().zip(resolutions) {
                 // A threshold that is a physical cut cancels against the real emission and is
-                // skipped on request, unless a subtracted non-cut threshold that can open shares
-                // its cut side: the latter's counterterm then needs it in the same overlap
-                // structure, or the cut threshold leaves a pole where it crosses the projected
-                // non-cut threshold.
+                // skipped on request, unless a subtracted non-cut threshold shares its cut side:
+                // the latter's counterterm then needs it in the same overlap structure, or the cut
+                // threshold leaves a pole where it crosses the projected non-cut threshold.
                 if skip_cut_thresholds
                     && candidate.is_physical_cut
                     && !sides_with_active_non_cut_threshold.contains(&candidate.side)

@@ -43,6 +43,12 @@ const GL638_DOT: &str =
 const SINGLET_TWO_GLUON_TT_DOT: &str = include_str!(
     "../../../../../tests/resources/graphs/ir_safe_thresholds/singlet_two_gluon_tt.dot"
 );
+const SINGLET_TWO_HIGGS_TT_DOT: &str = include_str!(
+    "../../../../../tests/resources/graphs/ir_safe_thresholds/singlet_two_higgs_tt.dot"
+);
+const ASYMMETRIC_HIGGS_GLUON_VERTICES_TT_DOT: &str = include_str!(
+    "../../../../../tests/resources/graphs/ir_safe_thresholds/asymmetric_higgs_gluon_vertices_tt.dot"
+);
 const EMPTY_DIRECTIVES: &str = "schema_version = 1\n";
 const GL297_FORCE_CUTS: &[&[&str]] = &[
     &["e2", "e11", "e14"],
@@ -300,22 +306,28 @@ edges = [2, 4, 10, 13]
 "#;
 
 fn runtime_settings() -> RuntimeSettings {
-    toml::from_str(
+    runtime_settings_at(1000.0)
+}
+
+/// Back-to-back massless beams along `z` with the centre-of-mass energy `e_cm`.
+fn runtime_settings_at(e_cm: f64) -> RuntimeSettings {
+    let beam = e_cm / 2.0;
+    toml::from_str(&format!(
         r#"
 [kinematics]
-e_cm = 1000.0
+e_cm = {e_cm:?}
 
 [kinematics.externals]
 type = "constant"
 
 [kinematics.externals.data]
 momenta = [
-  [500.0, 0.0, 0.0, 500.0],
-  [500.0, 0.0, 0.0, -500.0],
+  [{beam:?}, 0.0, 0.0, {beam:?}],
+  [{beam:?}, 0.0, 0.0, -{beam:?}],
 ]
 helicities = ["summed_averaged", "summed_averaged"]
-"#,
-    )
+"#
+    ))
     .unwrap()
 }
 
@@ -384,6 +396,15 @@ fn preprocess_fixture_with_settings(
     directives: &str,
     settings: &GenerationSettings,
 ) -> CrossSection {
+    preprocess_fixture_at(dot, directives, settings, &runtime_settings())
+}
+
+fn preprocess_fixture_at(
+    dot: &str,
+    directives: &str,
+    settings: &GenerationSettings,
+    runtime: &RuntimeSettings,
+) -> CrossSection {
     test_initialise().unwrap();
     let model = load_generic_model("sm");
     let mut graph: Graph = crate::graph::Graph::from_dot(dot, &model)
@@ -399,16 +420,9 @@ fn preprocess_fixture_with_settings(
             .unwrap();
     let mut cross_section =
         CrossSection::from_graph_list("NNLO_fixture".to_string(), vec![graph]).unwrap();
-    let runtime = runtime_settings();
     let pool = fixture_pool();
     cross_section
-        .preprocess(
-            &model,
-            &process_definition,
-            settings,
-            (&runtime).into(),
-            &pool,
-        )
+        .preprocess(&model, &process_definition, settings, runtime.into(), &pool)
         .unwrap();
     cross_section
 }
@@ -906,11 +920,12 @@ fn gl297_selected_orientation_resolves_forced_one_loop_subspaces_with_full_uv() 
         .unwrap();
 }
 
-/// The sorted threshold energies associated with either side of the physical cut `cut_edges`.
-fn cut_threshold_energies(
+/// The sorted threshold energies associated with the left and the right side of the physical
+/// cut `cut_edges`.
+fn cut_side_threshold_energies(
     cross_section: &CrossSection,
     cut_edges: &[usize],
-) -> BTreeSet<Vec<usize>> {
+) -> [BTreeSet<Vec<usize>>; 2] {
     let graph = &cross_section.supergraphs[0];
     let (cut_id, _) = graph
         .cuts
@@ -926,83 +941,250 @@ fn cut_threshold_energies(
         })
         .unwrap_or_else(|| panic!("the fixture has the physical cut {cut_edges:?}"));
     let associations = &graph.derived_data.cut_threshold_associations[cut_id];
-    associations
-        .left
-        .iter()
-        .chain(&associations.right)
-        .map(|association| {
-            let mut energies = graph.graph.surface_cache.esurface_cache[association.esurface_id]
-                .energies
-                .iter()
-                .map(|edge| edge.0)
-                .collect::<Vec<_>>();
-            energies.sort();
-            energies
-        })
+    [&associations.left, &associations.right].map(|side| {
+        side.iter()
+            .map(|association| {
+                let mut energies = graph.graph.surface_cache.esurface_cache
+                    [association.esurface_id]
+                    .energies
+                    .iter()
+                    .map(|edge| edge.0)
+                    .collect::<Vec<_>>();
+                energies.sort();
+                energies
+            })
+            .collect()
+    })
+}
+
+/// The sorted threshold energies associated with either side of the physical cut `cut_edges`.
+fn cut_threshold_energies(
+    cross_section: &CrossSection,
+    cut_edges: &[usize],
+) -> BTreeSet<Vec<usize>> {
+    cut_side_threshold_energies(cross_section, cut_edges)
+        .into_iter()
+        .flatten()
         .collect()
+}
+
+/// Generation settings that close cut sides on request, with or without the current-model
+/// E-surface check.
+fn cut_side_closure_settings(
+    skip_thresholds_that_are_cuts: bool,
+    check_esurface_at_generation: bool,
+) -> GenerationSettings {
+    let mut settings = GenerationSettings::default();
+    settings.threshold_subtraction.skip_thresholds_that_are_cuts = skip_thresholds_that_are_cuts;
+    settings.threshold_subtraction.check_esurface_at_generation = check_esurface_at_generation;
+    settings.uv.generate_integrated = false;
+    settings
+}
+
+/// Runs `test` on a thread with a stack large enough for fixture generation.
+fn with_fixture_stack(name: &str, test: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name(name.to_string())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(test)
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 /// Two top triangles joined by two gluons: the `g g` threshold of either triangle is not a
 /// physical cut, while its `t t~` and `t t~ g` thresholds are. Skipping the latter on the
 /// `t t~` cuts that carry the `g g` threshold left a pole of its counterterm (GL031 of the NNLO
-/// `Z*` singlets), so they are kept there and skipped on the cut sides without one. The
-/// `t t~ t t~` threshold of a `t t~ g` cut side is not a cut either, but would need its massless
-/// gluon to split into `t t~`, so it never opens and leaves the cut thresholds skipped.
+/// `Z*` singlets), so they are kept there. The `t t~ t t~` threshold of a `t t~ g` cut side is
+/// not a cut either, but would need its massless gluon to split into `t t~`. Only
+/// `check_esurface_at_generation` lets the current masses prove that it never opens, and so
+/// close its cut side. Without the check, generation must not depend on the model, so the
+/// threshold is subtracted and keeps the cut thresholds of its side.
 #[test]
 fn cut_thresholds_are_kept_beside_a_same_side_non_cut_threshold() {
-    std::thread::Builder::new()
-        .name("same-side-cut-threshold-closure".to_string())
-        .stack_size(64 * 1024 * 1024)
-        .spawn(|| {
-            let preprocess = |skip_thresholds_that_are_cuts| {
-                let mut settings = GenerationSettings::default();
-                settings.threshold_subtraction.skip_thresholds_that_are_cuts =
-                    skip_thresholds_that_are_cuts;
-                settings.uv.generate_integrated = false;
+    with_fixture_stack("same-side-cut-threshold-closure", || {
+        let two_body = [[2, 3], [5, 6]].map(Vec::from);
+        let three_body = [[2, 8, 10], [3, 8, 9], [5, 9, 11], [6, 10, 11]].map(Vec::from);
+        let without_cuts = |thresholds: BTreeSet<Vec<usize>>| {
+            thresholds
+                .into_iter()
+                .filter(|threshold| {
+                    !two_body.contains(threshold) && !three_body.contains(threshold)
+                })
+                .collect::<BTreeSet<_>>()
+        };
+        let two_gluon = vec![9, 10];
+
+        for check in [false, true] {
+            let preprocess = |skip| {
                 preprocess_fixture_with_settings(
                     SINGLET_TWO_GLUON_TT_DOT,
                     EMPTY_DIRECTIVES,
-                    &settings,
+                    &cut_side_closure_settings(skip, check),
                 )
             };
             let skipping = preprocess(true);
             let keeping = preprocess(false);
-            let two_body = [[2, 3], [5, 6]].map(Vec::from);
-            let three_body = [[2, 8, 10], [3, 8, 9], [5, 9, 11], [6, 10, 11]].map(Vec::from);
-            let without_cuts = |thresholds: BTreeSet<Vec<usize>>| {
-                thresholds
-                    .into_iter()
-                    .filter(|threshold| {
-                        !two_body.contains(threshold) && !three_body.contains(threshold)
-                    })
-                    .collect::<BTreeSet<_>>()
-            };
-            let two_gluon = vec![9, 10];
 
             for cut in &two_body {
                 let kept = cut_threshold_energies(&keeping, cut);
-                assert!(kept.contains(&two_gluon), "cut {cut:?}: {kept:?}");
-                assert_ne!(without_cuts(kept.clone()), kept, "cut {cut:?}");
-                assert_eq!(cut_threshold_energies(&skipping, cut), kept, "cut {cut:?}");
+                assert!(
+                    kept.contains(&two_gluon),
+                    "check {check}, cut {cut:?}: {kept:?}"
+                );
+                assert_ne!(
+                    without_cuts(kept.clone()),
+                    kept,
+                    "check {check}, cut {cut:?}"
+                );
+                assert_eq!(
+                    cut_threshold_energies(&skipping, cut),
+                    kept,
+                    "check {check}, cut {cut:?}"
+                );
             }
             for cut in &three_body {
                 let kept = cut_threshold_energies(&keeping, cut);
-                assert!(!kept.contains(&two_gluon), "cut {cut:?}: {kept:?}");
                 assert!(
-                    kept.iter().any(|threshold| threshold.len() == 4),
-                    "cut {cut:?}: {kept:?}"
+                    !kept.contains(&two_gluon),
+                    "check {check}, cut {cut:?}: {kept:?}"
                 );
-                assert_ne!(without_cuts(kept.clone()), kept, "cut {cut:?}");
+                assert_eq!(
+                    kept.iter().any(|threshold| threshold.len() == 4),
+                    !check,
+                    "check {check}, cut {cut:?}: {kept:?}"
+                );
+                assert_ne!(
+                    without_cuts(kept.clone()),
+                    kept,
+                    "check {check}, cut {cut:?}"
+                );
+                let expected = if check { without_cuts(kept) } else { kept };
                 assert_eq!(
                     cut_threshold_energies(&skipping, cut),
-                    without_cuts(kept),
-                    "cut {cut:?}"
+                    expected,
+                    "check {check}, cut {cut:?}"
                 );
             }
-        })
-        .unwrap()
-        .join()
-        .unwrap();
+        }
+    });
+}
+
+/// The `H H` threshold of the Higgs variant of the singlet triangles is not a cut and only
+/// opens above `2 m_H = 250 GeV`. Without `check_esurface_at_generation`, a process generated
+/// below that, saved and loaded must keep the cut thresholds beside it on the `t t~` cuts. Run
+/// above `2 m_H`, the open `H H` threshold needs them in its overlap structure.
+#[test]
+fn cut_side_closure_does_not_depend_on_the_generation_kinematics() {
+    with_fixture_stack("cut-side-closure-generation-kinematics", || {
+        let two_body = [[2, 3], [5, 6]].map(Vec::from);
+        let three_body = [[2, 8, 10], [3, 8, 9], [5, 9, 11], [6, 10, 11]].map(Vec::from);
+        let without_cuts = |thresholds: &BTreeSet<Vec<usize>>| {
+            thresholds
+                .iter()
+                .filter(|threshold| {
+                    !two_body.contains(threshold) && !three_body.contains(threshold)
+                })
+                .cloned()
+                .collect::<BTreeSet<_>>()
+        };
+        let two_higgs = vec![9, 10];
+        let preprocess = |check, e_cm| {
+            preprocess_fixture_at(
+                SINGLET_TWO_HIGGS_TT_DOT,
+                EMPTY_DIRECTIVES,
+                &cut_side_closure_settings(true, check),
+                &runtime_settings_at(e_cm),
+            )
+        };
+
+        // The current-model check sees the closed `H H` threshold below `2 m_H` and skips the
+        // cut thresholds beside it: the generation point really is closed.
+        let checked_closed = preprocess(true, 200.0);
+        for cut in &two_body {
+            let thresholds = cut_threshold_energies(&checked_closed, cut);
+            assert!(
+                !thresholds.contains(&two_higgs),
+                "cut {cut:?}: {thresholds:?}"
+            );
+            assert_eq!(without_cuts(&thresholds), thresholds, "cut {cut:?}");
+        }
+
+        let mut closed = preprocess(false, 200.0);
+        let open = preprocess(false, 1000.0);
+        let save_root = TemporaryDirectory::new("closed-cut-side-closure");
+        closed.save(&save_root.0, true).unwrap();
+        let mut state_bytes = Vec::new();
+        State::export(&mut state_bytes).unwrap();
+        let state_map = State::import(&mut Cursor::new(state_bytes), None).unwrap();
+        let model = Arc::new(load_generic_model("sm"));
+        let context = GammaLoopContextContainer {
+            model: &model,
+            state_map: &state_map,
+        };
+        let loaded = CrossSection::load(save_root.0.join("NNLO_fixture"), context).unwrap();
+
+        for cut in two_body.iter().chain(&three_body) {
+            assert_eq!(
+                cut_side_threshold_energies(&loaded, cut),
+                cut_side_threshold_energies(&open, cut),
+                "cut {cut:?}"
+            );
+        }
+        for cut in &two_body {
+            let thresholds = cut_threshold_energies(&loaded, cut);
+            assert!(
+                thresholds.contains(&two_higgs),
+                "cut {cut:?}: {thresholds:?}"
+            );
+            assert_ne!(without_cuts(&thresholds), thresholds, "cut {cut:?}");
+        }
+    });
+}
+
+/// On the `t t~` cut `[9, 10]`, a Higgs vertex correction on one side has the non-cut
+/// `t t~ H` thresholds, while every threshold of the gluon vertex correction on the other side
+/// is a cut. The open non-cut threshold keeps the cut thresholds of its own side, but must not
+/// pull in those of the opposite side.
+#[test]
+fn a_non_cut_threshold_keeps_only_the_cut_thresholds_of_its_side() {
+    with_fixture_stack("asymmetric-cut-side-closure", || {
+        let cut = [9, 10];
+        let physical_cuts = [
+            vec![2, 3],
+            vec![5, 6],
+            vec![9, 10],
+            vec![5, 10, 11],
+            vec![6, 9, 11],
+        ];
+        let higgs_side_non_cut = [vec![2, 8, 10], vec![3, 8, 9]];
+        let is_cut = |threshold: &Vec<usize>| physical_cuts.contains(threshold);
+        let preprocess = |skip| {
+            preprocess_fixture_with_settings(
+                ASYMMETRIC_HIGGS_GLUON_VERTICES_TT_DOT,
+                EMPTY_DIRECTIVES,
+                &cut_side_closure_settings(skip, false),
+            )
+        };
+        let kept = cut_side_threshold_energies(&preprocess(false), &cut);
+        let skipped = cut_side_threshold_energies(&preprocess(true), &cut);
+
+        let higgs_side = kept
+            .iter()
+            .position(|side| {
+                higgs_side_non_cut
+                    .iter()
+                    .any(|threshold| side.contains(threshold))
+            })
+            .unwrap_or_else(|| panic!("no side has a t t~ H threshold: {kept:?}"));
+        let gluon_side = 1 - higgs_side;
+        assert!(kept[higgs_side].iter().any(is_cut), "{kept:?}");
+        assert!(kept[gluon_side].iter().any(is_cut), "{kept:?}");
+        assert!(kept[gluon_side].iter().all(is_cut), "{kept:?}");
+
+        assert_eq!(skipped[higgs_side], kept[higgs_side]);
+        assert!(skipped[gluon_side].is_empty(), "{skipped:?}");
+    });
 }
 
 #[test]

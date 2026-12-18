@@ -54,6 +54,13 @@ miss the common interior. The recovered center has a minimum margin of about
 
 `GL638_legacy_multipliers.toml` is the expanded-expression oracle for the compact
 function-map regression. `triple_dotted_bubble.dot` exercises raised residues.
+`singlet_two_gluon_tt.dot` joins two top triangles by two gluons, so its `g g` threshold is a
+non-cut threshold beside the `t t~` cuts. `singlet_two_higgs_tt.dot` replaces the gluons with
+Higgs bosons, so its `H H` threshold opens only above `2 m_H`. That checks that generation
+stays independent of the kinematics it was run at. On the `t t~` cut `[9, 10]` of
+`asymmetric_higgs_gluon_vertices_tt.dot`, one side has a Higgs vertex correction, whose
+`t t~ H` threshold is not a cut. The other side has a gluon vertex correction, whose thresholds
+are all cuts. This checks that cut sides close independently.
 Keep these independent fixtures when changing the production examples.
 
 See the canonical [threshold metadata guide](../../../../docs/products/gammaloop/content/threshold-subtraction.typ)

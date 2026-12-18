@@ -1,0 +1,34 @@
+digraph asymmetric_higgs_gluon_vertices_tt{
+    final_state = "t,t~|t,t~,g";
+    num = "1";
+    overall_factor = "1";
+    overall_factor_evaluated = "1";
+    projector = "u(1,spenso::bis(4,hedge(1,1)))*ubar(1,spenso::bis(4,hedge(23,1)))*v(0,spenso::bis(4,hedge(22,1)))*vbar(0,spenso::bis(4,hedge(0,1)))";
+
+	0 [int_id="V_134"];
+	1 [int_id="V_134"];
+	2 [int_id="V_141"];
+	3 [int_id="V_141"];
+	4 [int_id="V_137"];
+	5 [int_id="V_137"];
+	6 [int_id="V_98"];
+	7 [int_id="V_98"];
+	exte0	 [style=invis];
+	exte0	-> 7:0	 [id=0 dir=back  is_cut="22" particle="e+"];
+	exte1	 [style=invis];
+	exte1	-> 7:1	 [id=1  is_cut="23" particle="e-"];
+	0:2	-> 2:3	 [id=2  particle="t"];
+	3:4	-> 0:5	 [id=3  lmb_id="0" particle="t"];
+	0:6	-> 7:7	 [id=4 dir=none  particle="a"];
+	4:8	-> 1:9	 [id=5  lmb_id="1" particle="t"];
+	1:10	-> 5:11	 [id=6  particle="t"];
+	1:12	-> 6:13	 [id=7 dir=none  particle="a"];
+	2:14	-> 3:15	 [id=8 dir=none  particle="H"];
+	2:16	-> 4:17	 [id=9  particle="t"];
+	5:18	-> 3:19	 [id=10  lmb_id="2" particle="t"];
+	4:20	-> 5:21	 [id=11 dir=none  particle="g"];
+	exte12	 [style=invis];
+	6:22	-> exte12	 [id=12 dir=back  is_cut="22" particle="e+"];
+	exte13	 [style=invis];
+	6:23	-> exte13	 [id=13  is_cut="23" particle="e-"];
+}
