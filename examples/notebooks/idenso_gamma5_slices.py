@@ -979,7 +979,7 @@ def _(
                         larin_axial_reduced[_convention],
                     ),
                     _arrow(
-                        "Explicit Larin pseudoscalar γ⁵_L",
+                        "Explicit Larin pseudoscalar γ₅,L(d)",
                         larin_pseudo_trace,
                         evaluate("two_gamma5_trace_d", "larin", _convention),
                     ),

@@ -3,7 +3,7 @@ mod powers;
 use super::*;
 use crate::dirac::{GammaScheme, GammaSimplifySettings};
 use crate::epsilon;
-use crate::representations::Bispinor;
+use crate::representations::{Bispinor, ColorFundamental};
 use crate::tensor::AlgebraSettings;
 use crate::tensor::composition::MatrixChannel;
 use crate::test_support;
@@ -14,7 +14,7 @@ use spenso::network::tags::SPENSO_TAG;
 use spenso::shadowing::{FactorProjector, ORDERED};
 use spenso::structure::abstract_index::AIND_SYMBOLS;
 use spenso::structure::partial::PartialStructureExt;
-use spenso::structure::representation::Representation;
+use spenso::structure::representation::{LibraryRep, Representation};
 use spenso::structure::slot::IsAbstractSlot;
 use spenso::{chain, trace, vector_symbol};
 use std::collections::HashMap;
@@ -482,4 +482,211 @@ fn ordered_trace_stays_ordered_during_partial_larin_lowering() {
         "expected ordered trace after partial Larin lowering, got {}",
         partial.expression()
     );
+}
+
+/// Raw Larin markers validate their arity, continuation dimension, and port
+/// representations at admission just like built-in gamma and gamma5 heads.
+#[test]
+fn raw_larin_markers_validate_builtin_signatures() {
+    test_support::test_initialize();
+    let axial = Larin::axial_symbol();
+    let pseudo = Larin::pseudoscalar_symbol();
+    let d = Atom::var(name("D"));
+    let mu = slot("mu");
+
+    // Valid raw markers (explicit slots and placeholders).
+    let valid_axial = function!(axial, bis!(4, name("i")), bis!(4, name("j")), &mu);
+    let valid_pseudo = function!(pseudo, &d, bis!(4, name("i")), bis!(4, name("j")));
+    assert_eq!(SymbolicTensor::infer(valid_axial).unwrap().rank(), 3);
+    assert_eq!(SymbolicTensor::infer(valid_pseudo).unwrap().rank(), 2);
+
+    // Malformed markers must be rejected at admission.
+    let invalid = [
+        // Wrong arity.
+        function!(axial, bis!(4, name("i")), bis!(4, name("j"))),
+        function!(pseudo, bis!(4, name("i")), bis!(4, name("j"))),
+        // Non-4D bispinors.
+        function!(axial, bis!(2, name("i")), bis!(2, name("j")), &mu),
+        function!(pseudo, &d, bis!(2, name("i")), bis!(2, name("j"))),
+        // Non-Minkowski Lorentz port on axial current.
+        function!(
+            axial,
+            bis!(4, name("i")),
+            bis!(4, name("j")),
+            bis!(4, name("k"))
+        ),
+        // Chain placeholder or slot in the pseudoscalar dimension position.
+        function!(
+            pseudo,
+            SPENSO_TAG.chain_in,
+            SPENSO_TAG.chain_out,
+            bis!(4, name("i"))
+        ),
+        function!(pseudo, &mu, bis!(4, name("i")), bis!(4, name("j"))),
+    ];
+    for atom in invalid {
+        assert!(
+            SymbolicTensor::infer(atom.clone()).is_err(),
+            "expected admission error for malformed Larin marker {atom}"
+        );
+    }
+}
+
+/// Uniformly transposed traces with Larin markers reverse cleanly before Larin
+/// lowering, while mixed orientations remain opaque.
+#[test]
+fn uniformly_transposed_larin_traces_normalize_and_mixed_stay_opaque() {
+    test_support::test_initialize();
+    let axial = Larin::axial_symbol();
+    let pseudo = Larin::pseudoscalar_symbol();
+    let d = Atom::var(name("D"));
+    let reversed_axial = trace!(
+        bis!(4);
+        [
+            function!(axial, SPENSO_TAG.chain_out, SPENSO_TAG.chain_in, slot("mu")),
+            function!(AGS.gamma, SPENSO_TAG.chain_out, SPENSO_TAG.chain_in, slot("nu")),
+            function!(AGS.gamma, SPENSO_TAG.chain_out, SPENSO_TAG.chain_in, slot("rho")),
+            function!(AGS.gamma, SPENSO_TAG.chain_out, SPENSO_TAG.chain_in, slot("sigma"))
+        ]
+    );
+    let forward_reversed_axial = trace!(
+        bis!(4);
+        [
+            gamma!(slot("sigma")),
+            gamma!(slot("rho")),
+            gamma!(slot("nu")),
+            function!(axial, SPENSO_TAG.chain_in, SPENSO_TAG.chain_out, slot("mu"))
+        ]
+    );
+    assert_eq!(
+        SymbolicTensor::infer(reversed_axial)
+            .unwrap()
+            .simplify_algebra(&larin_settings(false))
+            .unwrap()
+            .into_expression(),
+        SymbolicTensor::infer(forward_reversed_axial)
+            .unwrap()
+            .simplify_algebra(&larin_settings(false))
+            .unwrap()
+            .into_expression()
+    );
+
+    let reversed_pseudo = trace!(
+        bis!(4);
+        [
+            function!(pseudo, &d, SPENSO_TAG.chain_out, SPENSO_TAG.chain_in),
+            function!(pseudo, &d, SPENSO_TAG.chain_out, SPENSO_TAG.chain_in)
+        ]
+    );
+    let reduced_pseudo = SymbolicTensor::infer(reversed_pseudo)
+        .unwrap()
+        .simplify_algebra(&larin_settings(true))
+        .unwrap()
+        .into_expression();
+    assert_eq!((reduced_pseudo - larin_norm() / 6).expand(), Atom::Zero);
+
+    // Mixed orientation stays unlowered.
+    let mixed = trace!(
+        bis!(4);
+        [
+            function!(pseudo, &d, SPENSO_TAG.chain_out, SPENSO_TAG.chain_in),
+            function!(pseudo, &d, SPENSO_TAG.chain_in, SPENSO_TAG.chain_out)
+        ]
+    );
+    let kept = SymbolicTensor::infer(mixed)
+        .unwrap()
+        .simplify_algebra(&larin_settings(true))
+        .unwrap()
+        .into_expression();
+    assert!(
+        kept.contains_symbol(pseudo),
+        "mixed trace must stay opaque: {kept}"
+    );
+}
+
+/// Non-Larin schemes preserve explicitly Larin-marked insertions rather than
+/// silently rewriting them under another prescription.
+#[test]
+fn non_larin_schemes_preserve_explicit_larin_markers() {
+    test_support::test_initialize();
+    let dim: Dimension = name("D").into();
+    let spin = Bispinor {}.new_rep(4).to_lib();
+    let pseudo = Larin::pseudoscalar(dim).unwrap();
+    let trace = SymbolicTensor::trace(spin, &[pseudo.clone(), pseudo]).unwrap();
+    for scheme in [
+        GammaScheme::FourDimensional,
+        GammaScheme::Ndr,
+        GammaScheme::Kks,
+    ] {
+        let reduced = trace
+            .simplify_algebra(&AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::default().with_scheme(scheme)),
+                ..Default::default()
+            })
+            .unwrap()
+            .into_expression();
+        assert!(
+            reduced.contains_symbol(Larin::pseudoscalar_symbol()),
+            "scheme {scheme:?} must preserve explicit Larin marker: {reduced}"
+        );
+    }
+}
+
+/// Dimension remapping preserves valid Larin pseudoscalars through asymmetric
+/// dual-split reconstruction and rejects remapping four-dimensional spinors on
+/// Larin markers to another dimension.
+#[test]
+fn dimension_remapping_preserves_larin_pseudoscalar_and_enforces_four_dim_spinors() {
+    test_support::test_initialize();
+    let dim: Dimension = name("D").into();
+    let pseudo = Larin::pseudoscalar(dim).unwrap();
+    let axial = Larin::axial_current(dim).unwrap();
+    let bispinor = LibraryRep::from(Bispinor {});
+
+    // P2: mapping bis(4) -> bis(2) on standalone Larin markers must be rejected.
+    for marker in [&pseudo, &axial] {
+        let mapped = marker.map_representation_dimensions(|rep, current| {
+            if rep == bispinor {
+                Atom::num(2)
+            } else {
+                current.to_owned()
+            }
+        });
+        assert!(
+            mapped.is_err(),
+            "mapping bis(4) to bis(2) on {} must fail",
+            marker.expression()
+        );
+    }
+
+    // P1: an asymmetric dual split forces interface reconstruction; both a
+    // standalone pseudoscalar and one inside a trace must keep their scalar
+    // dimension prefix valid.
+    let color = ColorFundamental {}.new_rep(3);
+    let color_dual = color.dual();
+    let color_pair = function!(
+        tensor_symbol!("larin_test::dual_spectator"),
+        color.to_symbolic([Atom::var(name("c1"))]),
+        color_dual.to_symbolic([Atom::var(name("c2"))])
+    );
+    let color_base = LibraryRep::from(ColorFundamental {});
+    let spin = Bispinor {}.new_rep(4).to_lib();
+    let traced = SymbolicTensor::trace(spin, &[pseudo.clone(), pseudo.clone()]).unwrap();
+    for expr in [
+        &color_pair * indexed(pseudo, &["i", "j"]),
+        &color_pair * traced.into_expression(),
+    ] {
+        let admitted = SymbolicTensor::infer(expr).unwrap();
+        let remapped = admitted.map_representation_dimensions(|rep, current| {
+            if rep == color_base {
+                Atom::num(4)
+            } else {
+                current.to_owned()
+            }
+        });
+        assert!(
+            remapped.is_ok(),
+            "asymmetric dual split with Larin pseudoscalar must succeed: {remapped:?}"
+        );
+    }
 }

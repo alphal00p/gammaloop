@@ -9,7 +9,8 @@ use crate::tensor::SymbolicTensor;
 use crate::tensor::inference::TensorInferenceError;
 use spenso::network::library::symbolic::{ETS, ExplicitKey};
 use spenso::network::parsing::ParseState;
-use spenso::network::tags;
+use spenso::network::tags::{self, SPENSO_TAG};
+use spenso::structure::Canonicalized;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::dimension::Dimension;
 use spenso::structure::partial::PartialStructure;
@@ -18,6 +19,7 @@ use spenso::structure::slot::ParseableAind;
 use spenso::{symbolica_init_lazy_static, tensor_symbol};
 use symbolica::atom::representation::FunView;
 use symbolica::atom::{Atom, AtomView, Symbol};
+use symbolica::function;
 
 /// Lorentz-dimension contribution of a non-chiral spectator factor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +78,33 @@ impl Larin {
         [LARIN.axial, LARIN.pseudo]
     }
 
-    /// Build the symmetrized axial current `[γμ,γ5]/2` as `ε(μ,a,b,c) γa γb γc / 6`.
+    pub(crate) fn axial_symbol() -> Symbol {
+        LARIN.axial
+    }
+
+    pub(crate) fn pseudoscalar_symbol() -> Symbol {
+        LARIN.pseudo
+    }
+
+    pub(crate) fn axial_structure(
+        dimension: Dimension,
+    ) -> Canonicalized<ExplicitKey<AbstractIndex>> {
+        dirac::gamma_matrix_structure(LARIN.axial, dimension)
+    }
+
+    pub(crate) fn pseudoscalar_structure(
+        dimension: Dimension,
+    ) -> Canonicalized<ExplicitKey<AbstractIndex>> {
+        ExplicitKey::from_iter(
+            [Bispinor {}.new_rep(4); 2],
+            LARIN.pseudo,
+            Some(vec![dimension.to_symbolic()]),
+        )
+    }
+
+    /// Build the symmetrized axial current `[γμ,γ5]/2` as `c * ε(μ,a,b,c) γa γb γc / 6`,
+    /// where `c` is [`EpsilonConvention::minkowski_linear_factor`] (`1` for the default
+    /// `ImaginaryMinus` convention, `-1` for `ImaginaryPlus`, `∓i` for real conventions).
     /// Its unresolved axes are the spinor row, spinor column and Lorentz index.
     /// This constructor identifies the current before a cyclic trace loses
     /// information about which ordinary gamma belonged to the axial vertex.
@@ -96,7 +124,7 @@ impl Larin {
     pub fn axial_current(
         dimension: Dimension,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
-        SymbolicTensor::from_signature(&dirac::gamma_matrix_structure(LARIN.axial, dimension))
+        SymbolicTensor::from_signature(&Self::axial_structure(dimension))
     }
 
     /// Build a pseudoscalar γ5 as `c * ε(a,b,c,d) γa γb γc γd / 24`, with two
@@ -120,11 +148,7 @@ impl Larin {
     pub fn pseudoscalar(
         dimension: Dimension,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
-        SymbolicTensor::from_signature(&ExplicitKey::from_iter(
-            [Bispinor {}.new_rep(4); 2],
-            LARIN.pseudo,
-            Some(vec![dimension.to_symbolic()]),
-        ))
+        SymbolicTensor::from_signature(&Self::pseudoscalar_structure(dimension))
     }
 
     fn marker<'a>(matrix: FunView<'a>) -> Option<(DiracWord<'a>, Dimension, Option<AtomView<'a>>)> {
@@ -153,6 +177,35 @@ impl Larin {
         matches!(factor, AtomView::Fun(matrix)
             if matches!(Self::marker(matrix), Some((DiracWord::Chain(start, end), _, _))
                 if simplify::has_forward_chain_endpoints(start, end)))
+    }
+
+    /// Rewrites a reversed Larin marker (`out, in`) in a trace into its forward
+    /// (`in, out`) orientation.
+    pub(super) fn forward_from_transposed(factor: AtomView<'_>) -> Option<Atom> {
+        let AtomView::Fun(matrix) = factor else {
+            return None;
+        };
+        let (DiracWord::Chain(start, end), dimension, external) = Self::marker(matrix)? else {
+            return None;
+        };
+        if !simplify::has_forward_chain_endpoints(end, start) {
+            return None;
+        }
+        Some(if let Some(index) = external {
+            function!(
+                LARIN.axial,
+                SPENSO_TAG.chain_in,
+                SPENSO_TAG.chain_out,
+                index
+            )
+        } else {
+            function!(
+                LARIN.pseudo,
+                dimension.to_symbolic(),
+                SPENSO_TAG.chain_in,
+                SPENSO_TAG.chain_out
+            )
+        })
     }
 
     /// A leaf written with actual spinor ports can reduce without joining

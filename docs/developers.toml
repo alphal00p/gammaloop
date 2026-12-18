@@ -1657,7 +1657,10 @@ end_anchor = "    /// Scope explicit indices"
 # in the Idenso note.
 # Reviewed 2026-12-18: `spenso::ordered` is recognized via `shadowing::is_factor_container`
 # alongside `spenso::cyclic`; dimension mapping semantics are unchanged.
-digest = "70b332aabd2f88dd78e9b2e2305d7a29375f1c54"
+# Reviewed 2026-12-18: dimension-remapping rebuilds preserve `larin_pseudoscalar`'s leading
+# scalar dimension prefix and re-validate both Larin markers when four-dimensional bispinors
+# change; dimension mapping semantics are unchanged.
+digest = "5c5a612f89dae10d9b84dc3ffd9c4930938e3ef0"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/contract.rs"
@@ -1803,9 +1806,9 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # Reviewed 2026-12-18: simplify_trace_node threads DiracWord through intermediate trace
 # helpers so non-cyclic ordered traces preserve their reading cut, handles 4D Gamma0 in
 # single-gamma5 traces, zeroes short single-gamma5 D-dim NDR words, wraps cyclic
-# chiral pairs before projector expansion, and preserves residual ordered wrappers;
-# architectural contracts are unchanged.
-digest = "462beaa1ed2348b94a154d25b8183dbfca08556c"
+# chiral pairs before projector expansion, normalizes uniformly transposed Larin traces,
+# and preserves residual ordered wrappers; architectural contracts are unchanged.
+digest = "8ab7cfb6e9d3b4f0626a528c2af2b8fc0b5371e0"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"

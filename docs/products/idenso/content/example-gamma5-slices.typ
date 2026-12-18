@@ -55,7 +55,7 @@ version's WebAssembly wheels.
   `4(-ḡ^(μν) + ĝ^(μν))` through `Π`; its physical projection is `-4 g^(μν)` in `mink(4)`.
   KKS reads an odd loop from a chosen matrix, rendering the non-cyclic reading point `|` in
   `Tr(| ...)` and showing the resulting `d T` and `(8 - d) T`. Under Larin, the explicit
-  `larin_axial_current` (`Γ₅,L`) and `larin_pseudoscalar` (`γ⁵_L`) constructors lower under the
+  `larin_axial_current` (`Γ₅,L`) and `larin_pseudoscalar` (`γ₅,L(d)`) constructors lower under the
   selected epsilon convention, and closed-form epsilon contractions are checked in `d` dimensions,
   on the `d[0:4]` slice, and in `SU(3)` color.
 - The BMHV calculation sandwiches the axial Ward-identity combination

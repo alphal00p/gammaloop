@@ -2632,6 +2632,28 @@ impl DiracSimplifier<'_> {
     /// Generic dimensions build the factored pairing polynomial directly.
     /// Four-dimensional words of length at most fourteen use shorter generated
     /// kernels; longer 4D words recurse until those kernels apply.
+    fn forward_from_transposed_trace_factor(factor: AtomView<'_>) -> Option<Atom> {
+        if let Some(marker) = Larin::forward_from_transposed(factor) {
+            return Some(marker);
+        }
+        let AtomView::Fun(word) = factor else {
+            return None;
+        };
+        if word.get_symbol() == AGS.gamma
+            && word.get_nargs() == 3
+            && has_forward_chain_endpoints(word.get(1), word.get(0))
+        {
+            Some(gamma_factor(word.get(2)))
+        } else if word.get_symbol() == AGS.gamma5
+            && word.get_nargs() == 2
+            && has_forward_chain_endpoints(word.get(1), word.get(0))
+        {
+            Some(gamma5_factor())
+        } else {
+            None
+        }
+    }
+
     fn simplify_trace_node(self, f: FunView, dummies: &ParseState<AbstractIndex>) -> Option<Atom> {
         let ordered = shadowing::is_ordered_trace(f);
         let (rep, factors) = shadowing::trace_parts(f)?;
@@ -2646,36 +2668,21 @@ impl DiracSimplifier<'_> {
         }
 
         // Tr(Aᵀ ... Zᵀ) = Tr(Z ... A). Normalize uniformly reversed
-        // gamma/gamma5 words before scheme dispatch so BMHV sees the forward
-        // orientation as well; mixed words and open chains retain their
-        // existing opaque treatment. Normalize the local factor views, so
+        // gamma/gamma5/Larin words before scheme dispatch so BMHV and Larin see
+        // the forward orientation as well; mixed words and open chains retain
+        // their existing opaque treatment. Normalize the local factor views, so
         // surrounding scalar callbacks see the evaluated result in this same
         // pass rather than an intermediate forward trace.
         let transposed = (!factors.is_empty()
-            && matches!(rep, AtomView::Fun(spin) if spin.get_symbol() == *BISPINOR_SYMBOL)
-            && factors.iter().all(|factor| {
-                matches!(factor, AtomView::Fun(word)
-                    if ((word.get_symbol() == AGS.gamma && word.get_nargs() == 3)
-                        || (word.get_symbol() == AGS.gamma5 && word.get_nargs() == 2))
-                        && has_forward_chain_endpoints(
-                            word.iter().nth(1).unwrap(), word.iter().next().unwrap()))
-            }))
+            && matches!(rep, AtomView::Fun(spin) if spin.get_symbol() == *BISPINOR_SYMBOL))
         .then(|| {
             factors
                 .iter()
                 .rev()
-                .map(|factor| {
-                    let AtomView::Fun(word) = factor else {
-                        unreachable!()
-                    };
-                    if word.get_symbol() == AGS.gamma {
-                        gamma_factor(word.iter().nth(2).unwrap())
-                    } else {
-                        gamma5_factor()
-                    }
-                })
-                .collect::<Vec<_>>()
-        });
+                .map(|&factor| Self::forward_from_transposed_trace_factor(factor))
+                .collect::<Option<Vec<_>>>()
+        })
+        .flatten();
         let factors = transposed
             .as_ref()
             .map(|word| word.iter().map(Atom::as_view).collect())

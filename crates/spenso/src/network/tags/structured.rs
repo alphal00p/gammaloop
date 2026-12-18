@@ -114,7 +114,7 @@ const BUILTIN_HEADS: [(&str, HeadSource<'static>); 7] = [
     (
         "spenso::larin_axial_current",
         HeadSource {
-            plain: "Γ₅,L",
+            plain: "Γ_(5,L)",
             latex: r"\Gamma_{5,L}",
             typst: "Γ_(5,L)",
             mathml: "<msub><mi>Γ</mi><mrow><mn>5</mn><mo>,</mo><mi>L</mi></mrow></msub>",
@@ -123,7 +123,7 @@ const BUILTIN_HEADS: [(&str, HeadSource<'static>); 7] = [
     (
         "spenso::larin_pseudoscalar",
         HeadSource {
-            plain: "γ⁵_L",
+            plain: "γ_(5,L)",
             latex: r"\gamma_{5,L}",
             typst: "γ_(5,L)",
             mathml: "<msub><mi>γ</mi><mrow><mn>5</mn><mo>,</mo><mi>L</mi></mrow></msub>",
@@ -1364,7 +1364,7 @@ impl<'a> TensorNotation<'a> {
         (position, argument): Positioned<'_>,
     ) -> Option<Column> {
         let row = match (symbol.get_name(), count, position) {
-            ("spenso::t", 3, 2) => IndexRow::Bottom,
+            ("spenso::t", 3, 2) | ("spenso::larin_pseudoscalar", 3, 1 | 2) => IndexRow::Bottom,
             ("spenso::gamma" | "spenso::larin_axial_current" | "spenso::t" | "spenso::f", 3, _)
             | ("spenso::gamma0" | "spenso::gamma5" | "spenso::projp" | "spenso::projm", 2, _) => {
                 IndexRow::Top
@@ -1842,7 +1842,11 @@ impl<'a> TensorNotation<'a> {
         {
             return None;
         }
-        let number = self.leading_number(symbol, &arguments);
+        let number = if symbol.get_name() == "spenso::larin_pseudoscalar" && arguments.len() == 3 {
+            None
+        } else {
+            self.leading_number(symbol, &arguments)
+        };
         let numbered = number.is_some();
         let mut head = self.head(symbol, number);
         if symbol == ETS.metric {
@@ -2043,6 +2047,17 @@ impl<'a> TensorNotation<'a> {
     ) -> Option<PrintFragment> {
         let count = arguments.len();
         let mut arguments = arguments[usize::from(numbered)..].to_vec();
+        // `larin_pseudoscalar(dim, s1, s2)` carries its continuation dimension
+        // in stored slot 0 rather than as a tensor index.
+        if symbol.get_name() == "spenso::larin_pseudoscalar"
+            && count == 3
+            && let Some(dim_index) = arguments.iter().position(|(stored, _)| *stored == 0)
+        {
+            let (dim_position, _) = arguments.remove(dim_index);
+            if self.settings.with_dim {
+                head = self.applied(head, PrintFragment::arg(dim_position));
+            }
+        }
         let lorentz = (symbol.get_name() == "spenso::gamma" && count == 3)
             .then(|| {
                 let lorentz = Self::lorentz_port(&arguments);
@@ -4680,5 +4695,99 @@ mod tests {
         let mathml = export(&ordered, &mathml_options, &DEFAULT)
             .unwrap_or_else(|rejection| panic!("{rejection}"));
         assert!(mathml.contains("<mo>|</mo>"), "mathml: {mathml}");
+    }
+
+    #[test]
+    fn larin_pseudoscalar_separates_dimension_from_spinor_indices() {
+        let pseudo = builtin!("larin_pseudoscalar");
+        let dim_d = variable("d");
+        let with_dim = qualified_settings();
+        let without_dim = SpensoPrintSettings::typst();
+
+        for (dim, plain_dim, latex_dim, typst_dim) in [
+            (dim_d.clone(), "d", "d", "d"),
+            (Atom::num(4), "4", "4", "4"),
+        ] {
+            let open = function!(pseudo, &dim, euc!(4, variable("i")), euc!(4, variable("j")));
+            let [plain, latex, typst] = flat(&open, with_dim, "ports");
+            assert!(
+                plain.starts_with(&format!("γ_(5,L)({plain_dim})")),
+                "plain: {plain}"
+            );
+            assert!(
+                latex.starts_with(&format!(r"\gamma_{{5,L}}({latex_dim})")),
+                "latex: {latex}"
+            );
+            assert!(
+                typst.contains(&format!("γ_(5,L)({typst_dim})")),
+                "typst: {typst}"
+            );
+
+            let [plain_no_dim, latex_no_dim, typst_no_dim] = flat(&open, without_dim, "ports");
+            assert!(
+                !plain_no_dim.contains(&format!("({plain_dim})")),
+                "plain: {plain_no_dim}"
+            );
+            assert!(plain_no_dim.starts_with("γ_(5,L)"), "plain: {plain_no_dim}");
+            assert!(
+                !latex_no_dim.contains(&format!("({latex_dim})")),
+                "latex: {latex_no_dim}"
+            );
+            assert!(
+                !typst_no_dim.contains(&format!("({typst_dim})")),
+                "typst: {typst_no_dim}"
+            );
+
+            let in_trace = trace([function!(
+                pseudo,
+                &dim,
+                Atom::var(SPENSO_TAG.chain_in),
+                Atom::var(SPENSO_TAG.chain_out)
+            )]);
+            let [tr_plain, tr_latex, tr_typst] = flat(&in_trace, with_dim, "ports");
+            assert!(
+                tr_plain.contains(&format!("γ_(5,L)({plain_dim})")),
+                "plain: {tr_plain}"
+            );
+            assert!(
+                tr_latex.contains(&format!(r"\gamma_{{5,L}}({latex_dim})")),
+                "latex: {tr_latex}"
+            );
+            assert!(
+                tr_typst.contains(&format!("γ_(5,L)({typst_dim})")),
+                "typst: {tr_typst}"
+            );
+
+            let [tr_plain_no, tr_latex_no, tr_typst_no] = flat(&in_trace, without_dim, "ports");
+            assert_eq!(tr_plain_no, "Tr(γ_(5,L))");
+            assert_eq!(tr_latex_no, r"\mathrm{Tr}(\gamma_{5,L})");
+            assert_eq!(tr_typst_no, r#"upright("Tr")(γ_(5,L))"#);
+
+            let mathml_options = with_settings(RenderOptions::mathml(), with_dim, "ports");
+            let mathml = export(&in_trace, &mathml_options, &DEFAULT)
+                .unwrap_or_else(|rejection| panic!("{rejection}"));
+            assert!(
+                mathml.contains("<mo>(</mo>") && mathml.contains("<mo>)</mo>"),
+                "mathml: {mathml}"
+            );
+        }
+
+        // Bare spinor names without representation map positions 1 and 2 to
+        // bottom indices and keep position 0 as the dimension parameter.
+        let bare = function!(pseudo, &dim_d, variable("i"), variable("j"));
+        let [bare_plain, bare_latex, bare_typst] = flat(&bare, with_dim, "ports");
+        assert!(
+            bare_plain.contains("γ_(5,L)(d)_(i,j)"),
+            "plain: {bare_plain}"
+        );
+        assert!(
+            bare_latex.contains(r"\gamma_{5,L}(d)_{i\,j}"),
+            "latex: {bare_latex}"
+        );
+        assert!(
+            bare_typst.contains("γ_(5,L)(d)_(i thin j)")
+                || bare_typst.contains(r#"class("normal",γ_(5,L)(d))_(i thin j)"#),
+            "typst: {bare_typst}"
+        );
     }
 }

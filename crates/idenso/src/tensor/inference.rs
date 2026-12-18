@@ -10,7 +10,7 @@ use super::regions::AdmittedInterfaces;
 use super::simplification::observation::DomainObservations;
 use super::{PrivateIndexOwners, SymbolicTensor, TensorProofs, composition};
 use crate::color::CS;
-use crate::dirac::AGS;
+use crate::dirac::{AGS, Larin};
 use crate::epsilon::EPSILON_SYMBOL;
 #[cfg(feature = "reference-cases")]
 use crate::reference_cases::timing;
@@ -2668,7 +2668,9 @@ impl SymbolicTensor<PartialStructure> {
                     .get(&bispinor_four)
                     .is_some_and(|&dim| dim != Dimension::Concrete(4))
                     && (expression.contains_symbol(AGS.gamma)
-                        || expression.contains_symbol(AGS.sigma))));
+                        || expression.contains_symbol(AGS.sigma)
+                        || expression.contains_symbol(Larin::axial_symbol())
+                        || expression.contains_symbol(Larin::pseudoscalar_symbol()))));
         let mut rebuilt_root = None;
         if needs_interface_rebuild {
             let mapped_root = InterfaceInference::merge_explicit_interface_sequence(
@@ -3082,13 +3084,22 @@ impl SymbolicTensor<PartialStructure> {
         }
 
         fn resolve_builtin_args<'a>(
+            symbol: Symbol,
             arguments: &[AtomView<'a>],
             matcher: &mut SlotMatcher,
             root_bytes: &[u8],
             evals: &AHashMap<NodeSpan<'_>, NodeEval>,
         ) -> InferenceResult<Vec<AtomOrView<'a>>> {
             let mut resolved = Vec::with_capacity(arguments.len());
-            for &arg in arguments {
+            let port_arguments = if symbol == Larin::pseudoscalar_symbol()
+                && let [dimension_arg, rest @ ..] = arguments
+            {
+                resolved.push(AtomOrView::View(*dimension_arg));
+                rest
+            } else {
+                arguments
+            };
+            for &arg in port_arguments {
                 if InterfaceInference::is_chain_placeholder(arg)
                     || matcher.parse::<LibraryRep, AbstractIndex>(arg).is_ok()
                     || matcher.parse_representation::<LibraryRep>(arg).is_ok()
@@ -3182,7 +3193,7 @@ impl SymbolicTensor<PartialStructure> {
                             .map(AtomCore::as_atom_view)
                             .collect::<Vec<_>>();
                         let resolved =
-                            resolve_builtin_args(&sub_views, matcher, root_bytes, evals)?;
+                            resolve_builtin_args(symbol, &sub_views, matcher, root_bytes, evals)?;
                         let resolved_views = resolved
                             .iter()
                             .map(AtomCore::as_atom_view)
@@ -3667,6 +3678,7 @@ impl SymbolicTensor<PartialStructure> {
                                     .any(InterfaceInference::is_chain_placeholder);
                                 if !has_placeholders {
                                     let resolved = resolve_builtin_args(
+                                        symbol,
                                         &arguments,
                                         &mut matcher,
                                         root_bytes,
@@ -6139,6 +6151,8 @@ impl InterfaceInference {
             || symbol == AGS.projm
             || symbol == AGS.projp
             || symbol == AGS.sigma
+            || symbol == Larin::axial_symbol()
+            || symbol == Larin::pseudoscalar_symbol()
             || symbol == CS.f
             || symbol == CS.t
     }
@@ -6170,7 +6184,37 @@ impl InterfaceInference {
             return Ok(None);
         }
 
-        let ports = arguments
+        let invalid = |factory: &'static str, signature: &'static str| {
+            TensorInferenceError::InvalidBuiltinSignature { factory, signature }
+        };
+        // `larin_pseudoscalar(dim, i, j)` carries its continuation dimension as
+        // a leading scalar metadata argument before the two spinor ports.
+        let (pseudoscalar_dimension, port_arguments) = if symbol == Larin::pseudoscalar_symbol() {
+            let signature = "one dimension and two four-dimensional bispinor ports";
+            let [dimension_arg, spinor_ports @ ..] = arguments else {
+                return Err(invalid("larin_pseudoscalar", signature));
+            };
+            if spinor_ports.len() != 2
+                || Self::is_chain_placeholder(*dimension_arg)
+                || self
+                    .slots
+                    .parse::<LibraryRep, AbstractIndex>(*dimension_arg)
+                    .is_ok()
+                || self
+                    .slots
+                    .parse_representation::<LibraryRep>(*dimension_arg)
+                    .is_ok()
+            {
+                return Err(invalid("larin_pseudoscalar", signature));
+            }
+            let dimension = Dimension::try_from(*dimension_arg)
+                .map_err(|_| invalid("larin_pseudoscalar", signature))?;
+            (Some(dimension), spinor_ports)
+        } else {
+            (None, arguments)
+        };
+
+        let ports = port_arguments
             .iter()
             .map(|argument| {
                 if Self::is_chain_placeholder(*argument) {
@@ -6234,9 +6278,6 @@ impl InterfaceInference {
                         .find(|port| port.rep == representation)
                 })
                 .map(|port| port.dim)
-        };
-        let invalid = |factory: &'static str, signature: &'static str| {
-            TensorInferenceError::InvalidBuiltinSignature { factory, signature }
         };
 
         let (factory, signature, expected): (
@@ -6334,6 +6375,22 @@ impl InterfaceInference {
                     ),
                 ),
             )
+        } else if symbol == Larin::axial_symbol() {
+            (
+                "larin_axial_current",
+                "one Minkowski and two four-dimensional bispinor ports",
+                Some(Larin::axial_structure(
+                    dimension(Minkowski {}.into()).unwrap_or(Dimension::Concrete(1)),
+                )),
+            )
+        } else if symbol == Larin::pseudoscalar_symbol() {
+            (
+                "larin_pseudoscalar",
+                "one dimension and two four-dimensional bispinor ports",
+                Some(Larin::pseudoscalar_structure(
+                    pseudoscalar_dimension.expect("pseudoscalar dimension was validated"),
+                )),
+            )
         } else if symbol == CS.f {
             (
                 "f",
@@ -6358,7 +6415,7 @@ impl InterfaceInference {
         };
 
         let ports = ports.map_err(|_| invalid(factory, signature))?;
-        let placeholders = arguments
+        let placeholders = port_arguments
             .iter()
             .enumerate()
             .filter_map(|(position, argument)| {
@@ -6694,8 +6751,16 @@ impl InterfaceInference {
 
                 if let Some(structure) = &builtin
                     && !symbol.has_tag(&SPENSO_TAG.rank1)
-                    && arguments.iter().all(|argument| self.slots.parse::<LibraryRep, AbstractIndex>(*argument)
-                        .is_ok_and(|slot| !matches!(slot.aind(), AbstractIndex::Open { .. })))
+                    && let prefix = structure
+                        .canonical()
+                        .additional_args
+                        .as_ref()
+                        .map_or(0, Vec::len)
+                    && arguments[prefix..].iter().all(|argument| {
+                        self.slots
+                            .parse::<LibraryRep, AbstractIndex>(*argument)
+                            .is_ok_and(|slot| !matches!(slot.aind(), AbstractIndex::Open { .. }))
+                    })
                 {
                     // The builtin signature established every explicit port.
                     // Slots own their metadata, so neither generic leaf ordering
@@ -7086,7 +7151,13 @@ impl InterfaceInference {
         arguments: &[AtomView<'_>],
         structure: &Canonicalized<ExplicitKey<AbstractIndex>>,
     ) -> PartialStructure {
-        let canonical_ports = arguments
+        let prefix = structure
+            .canonical()
+            .additional_args
+            .as_ref()
+            .map_or(0, Vec::len);
+        let port_arguments = &arguments[prefix..];
+        let canonical_ports = port_arguments
             .iter()
             .enumerate()
             .map(|(position, argument)| {
@@ -7108,7 +7179,7 @@ impl InterfaceInference {
         );
         // Compact arguments are contracted vectors, and chain placeholders
         // are wiring labels. Neither exposes an external tensor port.
-        let logical_ports = if arguments
+        let logical_ports = if port_arguments
             .iter()
             .any(|argument| Self::is_chain_placeholder(*argument))
         {
@@ -7118,7 +7189,7 @@ impl InterfaceInference {
         };
         let interface = PartialStructure::from_logical_slots(logical_ports.into_iter().flatten());
         if self.purpose == ObservationPurpose::Publish {
-            let written = arguments
+            let written = port_arguments
                 .iter()
                 .filter_map(|argument| {
                     if Self::is_chain_placeholder(*argument)
