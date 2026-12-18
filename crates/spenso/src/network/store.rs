@@ -1,9 +1,17 @@
+#[cfg(feature = "symbolica")]
+use std::collections::HashMap;
 use std::fmt::Debug;
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "symbolica")]
+use symbolica::atom::{Atom, AtomView};
 
 use crate::structure::slot::AbsInd;
 
+#[cfg(feature = "symbolica")]
+use super::ScalarAliases;
+#[cfg(feature = "symbolica")]
+use super::tags::scalar_store_alias;
 use super::{
     graph::{NetworkGraph, ScalarRef},
     profile::{self, Counter, Timer},
@@ -330,6 +338,182 @@ impl<T, S> NetworkStoreAccess for NetworkStoreOverlay<'_, T, S> {
     ) {
         // Workers borrow the shared base and can hold references outside their
         // operation graph. Reclamation belongs to the joined, merged wave.
+    }
+}
+
+/// Tensors whose symbolic components can be replaced in place.
+///
+/// [`AliasingStore`] uses this to store oversized components of intermediate
+/// contraction results once, as scalar aliases.
+#[cfg(feature = "symbolica")]
+pub trait AliasTensorComponents {
+    /// Whether the stored components together occupy at least `min_bytes`.
+    /// Implementations stop counting once the bound is reached.
+    fn components_reach_bytes(&self, min_bytes: usize) -> bool;
+
+    /// Visits every stored component in flat-index order, so that callers
+    /// assigning handles in visiting order number them deterministically.
+    fn for_each_component_mut(&mut self, visit: impl FnMut(&mut Atom));
+}
+
+/// A [`NetworkStore`] which stores oversized components of every tensor it
+/// receives as scalar aliases.
+///
+/// Contraction copies each component of an intermediate tensor into every
+/// result component it contributes to, so nested contractions of factorized
+/// sums grow geometrically as trees. This store keeps such a component once,
+/// as a scalar definition, and puts `coefficient * scalar_store_alias(index)`
+/// in the tensor instead, which turns the result into an exact DAG. Equal
+/// components share one definition, and a component and its negation share
+/// it with opposite signs, so that exact cancellations survive aliasing.
+///
+/// Tensors smaller than `min_tensor_bytes` are stored unchanged, as are
+/// components smaller than `min_component_bytes`, components which are not
+/// sums, products or powers, and components rejected by `should_alias`.
+#[cfg(feature = "symbolica")]
+#[doc(hidden)]
+pub struct AliasingStore<T, F> {
+    store: NetworkStore<T, Atom>,
+    aliases: ScalarAliases,
+    /// Alias index of every aliased definition, keyed by that definition.
+    definitions: HashMap<Atom, usize>,
+    min_tensor_bytes: usize,
+    min_component_bytes: usize,
+    should_alias: F,
+}
+
+#[cfg(feature = "symbolica")]
+impl<T, F: FnMut(&Atom) -> bool> AliasingStore<T, F> {
+    /// Wraps `store`, whose existing aliases `aliases` records. Components
+    /// equal to an existing alias definition reuse that alias.
+    pub fn new(
+        store: NetworkStore<T, Atom>,
+        aliases: ScalarAliases,
+        min_tensor_bytes: usize,
+        min_component_bytes: usize,
+        should_alias: F,
+    ) -> Self {
+        let definitions = aliases
+            .aliased_indices()
+            .map(|index| (store.scalar[index].clone(), index))
+            .collect();
+        Self {
+            store,
+            aliases,
+            definitions,
+            min_tensor_bytes,
+            min_component_bytes,
+            should_alias,
+        }
+    }
+
+    /// Returns the store and its aliases, including the component aliases.
+    pub fn into_parts(self) -> (NetworkStore<T, Atom>, ScalarAliases) {
+        (self.store, self.aliases)
+    }
+
+    fn alias_component(&mut self, component: &mut Atom) {
+        let view = component.as_view();
+        if !matches!(view, AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_))
+            || view.get_byte_size() < self.min_component_bytes
+            || !(self.should_alias)(component)
+        {
+            return;
+        }
+        let (coefficient, definition) = split_numeric_prefix(view);
+        let index = match self.definitions.get(&definition) {
+            Some(index) => *index,
+            None => {
+                let index = self.store.scalar.len();
+                self.aliases.observe_alias_at(index, &definition);
+                self.store.scalar.push(definition.clone());
+                self.store
+                    .scalar_aliases
+                    .resize_with(index, Default::default);
+                self.store
+                    .scalar_aliases
+                    .push(Some(scalar_store_alias(index)));
+                self.definitions.insert(definition, index);
+                index
+            }
+        };
+        *component = coefficient * scalar_store_alias(index);
+    }
+}
+
+/// Splits `atom` into a numeric coefficient and a remainder whose leading term
+/// has a positive sign, so that `c * e` and `-c * e` share the remainder `e`.
+#[cfg(feature = "symbolica")]
+fn split_numeric_prefix(atom: AtomView<'_>) -> (Atom, Atom) {
+    let (mut coefficient, core) = match atom {
+        AtomView::Mul(product) => {
+            let mut coefficient = Atom::num(1);
+            let mut factors = Vec::with_capacity(product.get_nargs());
+            for factor in product.iter() {
+                if let AtomView::Num(_) = factor {
+                    coefficient *= factor.to_owned();
+                } else {
+                    factors.push(factor);
+                }
+            }
+            match factors.as_slice() {
+                [factor] => (coefficient, factor.to_owned()),
+                _ => (coefficient, Atom::mul_many(&factors)),
+            }
+        }
+        _ => (Atom::num(1), atom.to_owned()),
+    };
+    let is_negative_number = |view: AtomView<'_>| matches!(view, AtomView::Num(number) if number.get_coeff_view().to_owned().is_negative());
+    if let AtomView::Add(sum) = core.as_view()
+        && sum.iter().next().is_some_and(|term| match term {
+            AtomView::Mul(product) => product.iter().any(is_negative_number),
+            _ => is_negative_number(term),
+        })
+    {
+        // Negating every term keeps the order of a sum, whose terms are
+        // sorted independently of their coefficients.
+        let negated = Atom::add_many(sum.iter().map(|term| -term).collect::<Vec<_>>());
+        coefficient = -coefficient;
+        return (coefficient, negated);
+    }
+    (coefficient, core)
+}
+
+#[cfg(feature = "symbolica")]
+impl<T: AliasTensorComponents, F: FnMut(&Atom) -> bool> NetworkStoreAccess for AliasingStore<T, F> {
+    type Tensor = T;
+    type Scalar = Atom;
+
+    fn tensor(&self, index: usize) -> &T {
+        self.store.tensor(index)
+    }
+
+    fn scalar(&self, index: usize) -> &Atom {
+        self.store.scalar(index)
+    }
+
+    fn scalar_ref(&self, scalar: ScalarRef) -> &Atom {
+        self.store.scalar_ref(scalar)
+    }
+
+    fn push_tensor(&mut self, mut tensor: T) -> usize {
+        // Small tensors, including every tensor of most networks, stay
+        // untouched without visiting their components twice.
+        if tensor.components_reach_bytes(self.min_tensor_bytes) {
+            tensor.for_each_component_mut(|component| self.alias_component(component));
+        }
+        self.store.push_tensor(tensor)
+    }
+
+    fn push_scalar(&mut self, scalar: Atom) -> usize {
+        self.store.push_scalar(scalar)
+    }
+
+    fn retain_graph_tensors<K: Debug, FK: Debug, Aind: AbsInd>(
+        &mut self,
+        graph: &mut NetworkGraph<K, FK, Aind>,
+    ) {
+        self.store.retain_graph_tensors(graph);
     }
 }
 
@@ -877,5 +1061,137 @@ mod tests {
             panic!("expected a trace")
         };
         assert_eq!(*value, 5.0);
+    }
+
+    #[cfg(feature = "symbolica")]
+    #[test]
+    fn numeric_prefix_split_shares_one_definition_between_signs() {
+        use symbolica::{atom::AtomCore, parse};
+
+        use super::split_numeric_prefix;
+
+        for expression in ["x*y+3", "(x-y)*(a+b)-2*z", "-7*(x+1)^2*(y+2)", "(x+1)^3"] {
+            let expression = parse!(expression);
+            let (coefficient, core) = split_numeric_prefix(expression.as_view());
+            let (negated_coefficient, negated_core) =
+                split_numeric_prefix((-&expression).as_view());
+            assert_eq!(core, negated_core, "{expression}");
+            assert_eq!(negated_coefficient, -&coefficient);
+            assert!((coefficient * core - &expression).expand().is_zero());
+        }
+    }
+
+    #[cfg(feature = "symbolica")]
+    #[test]
+    fn component_aliasing_keeps_chain_contractions_exact() {
+        use std::collections::HashMap;
+
+        use symbolica::atom::{Atom, AtomCore};
+        use symbolica::symbol;
+
+        use crate::network::library::panicing::ErroringLibrary;
+        use crate::network::library::{DummyKey, DummyLibrary, DummyLibraryTensor};
+        use crate::network::{ExecutionResult, Network, Sequential, SmallestDegree};
+        use crate::structure::OrderedStructure;
+        use crate::structure::concrete_index::FlatIndex;
+        use crate::structure::representation::{Euclidean, RepName};
+        use crate::tensors::data::{DataTensor, SparseTensor};
+        use crate::tensors::parametric::ParamTensor;
+
+        type Tensor = ParamTensor<OrderedStructure<Euclidean>>;
+        type Net = Network<NetworkStore<Tensor, Atom>, DummyKey, DummyKey>;
+        type LibTensor = DummyLibraryTensor<Tensor>;
+        type Lib = DummyLibrary<Tensor, DummyKey>;
+        type FnLib = ErroringLibrary<DummyKey>;
+        const MIN_TENSOR_BYTES: usize = 256;
+        const MIN_COMPONENT_BYTES: usize = 64;
+
+        let lib = Lib::new();
+        let fn_lib = FnLib::new();
+        let guard = symbol!("spenso_alias_test::guard");
+        // A 3x3 matrix between slots `ids` whose entries are linear in `name`.
+        let matrix = |name: &str, ids: [usize; 2], scale: Atom| {
+            let variable = Atom::var(symbol!(format!("spenso_alias_test::{name}").as_str()));
+            let structure =
+                OrderedStructure::new(ids.iter().map(|id| Euclidean {}.new_slot(3, *id)).collect())
+                    .into_canonical();
+            let elements = (0..9)
+                .map(|entry| {
+                    let value = &scale * (&variable + Atom::num(entry as i64 + 1));
+                    (FlatIndex::from(entry), value)
+                })
+                .collect::<HashMap<_, _>>();
+            Net::from_tensor(ParamTensor::composite(DataTensor::Sparse(SparseTensor {
+                elements,
+                zero: Atom::Zero,
+                structure,
+            })))
+        };
+        let chain = |first_scale: Atom, last_scale: Atom| {
+            matrix("a", [1, 2], first_scale)
+                * matrix("b", [2, 3], Atom::num(1))
+                * matrix("c", [3, 4], Atom::num(1))
+                * matrix("d", [4, 5], last_scale)
+        };
+        let components = |net: &Net| -> Vec<Atom> {
+            match net.result_tensor::<LibTensor, Lib>(&lib).unwrap() {
+                ExecutionResult::Val(tensor) => tensor.into_owned().tensor.to_bare_dense().data,
+                ExecutionResult::Zero => Vec::new(),
+                ExecutionResult::One => panic!("a contracted chain is a tensor"),
+            }
+        };
+        let execute = |network: &Net, min_tensor_bytes: usize| {
+            let mut network = network.clone();
+            let mut aliases = network.alias_scalar_refs(|_, _| false);
+            network
+                .execute_with_component_aliasing::<Sequential, SmallestDegree, LibTensor, Lib, FnLib, _>(
+                    &lib,
+                    &fn_lib,
+                    &mut aliases,
+                    min_tensor_bytes,
+                    MIN_COMPONENT_BYTES,
+                    |component: &Atom| !component.contains_symbol(guard),
+                )
+                .unwrap();
+            (network, aliases)
+        };
+
+        let guarded = Atom::var(guard);
+        for last_scale in [Atom::num(1), guarded] {
+            let network = chain(Atom::num(1), last_scale);
+            let mut plain = network.clone();
+            plain
+                .execute::<Sequential, SmallestDegree, LibTensor, Lib, FnLib>(&lib, &fn_lib)
+                .unwrap();
+            let expected = components(&plain);
+
+            // Tensors below the size gate are stored exactly as they come.
+            let (unaliased, aliases) = execute(&network, usize::MAX);
+            assert_eq!(aliases.component_aliases(), 0);
+            assert_eq!(components(&unaliased), expected);
+
+            let (aliased, aliases) = execute(&network, MIN_TENSOR_BYTES);
+            assert!(aliases.component_aliases() > 0);
+            let actual = components(&aliased);
+            assert_eq!(actual.len(), expected.len());
+            for (actual, expected) in actual.iter().zip(&expected) {
+                assert!(actual.as_view().get_byte_size() < expected.as_view().get_byte_size());
+                let resolved = aliases.resolve_atom(&aliased.store, actual.clone());
+                assert!((resolved - expected).expand().is_zero());
+            }
+            // Guarded components stay visible: no definition hides the guard.
+            for index in aliases.aliased_indices() {
+                assert!(!aliased.store.scalar[index].contains_symbol(guard));
+            }
+        }
+
+        // A chain and its negation share every definition with opposite signs:
+        // the negated final factor surfaces as the leading sign of each
+        // aliased result component, so the difference cancels exactly.
+        let cancelling = chain(Atom::num(1), Atom::num(1)) + chain(Atom::num(1), Atom::num(-1));
+        let (cancelled, aliases) = execute(&cancelling, MIN_TENSOR_BYTES);
+        assert!(aliases.component_aliases() > 0);
+        let cancelled = components(&cancelled);
+        assert!(cancelled.iter().all(|component| component.is_zero()));
     }
 }

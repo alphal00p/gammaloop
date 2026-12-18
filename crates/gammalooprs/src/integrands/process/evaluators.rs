@@ -14,6 +14,8 @@ use linnet::half_edge::{
     typed_vec::IndexLike,
 };
 use rayon::prelude::*;
+use smallvec::SmallVec;
+use spenso::network::tags::scalar_store_alias;
 use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::{OrderedStructure, ScalarStructure};
 
@@ -59,6 +61,7 @@ use std::cell::Cell;
 use std::cmp::Reverse;
 use std::fs;
 use std::fs::File;
+use std::hash::BuildHasher;
 use std::io::{BufWriter, IntoInnerError, Seek, Write};
 use std::iter;
 use std::mem;
@@ -125,6 +128,10 @@ use super::{
 };
 
 const NETWORK_SCALAR_ALIAS_MIN_BYTES: usize = 4096;
+/// Smallest intermediate contraction result whose components of at least
+/// [`NETWORK_SCALAR_ALIAS_MIN_BYTES`] are stored once as scalar aliases.
+/// Smaller tensors, including those of most numerators, stay unchanged.
+const COMPONENT_ALIAS_MIN_TENSOR_BYTES: usize = 64 * 1024;
 /// Compact factor collection repeatedly traverses and rebuilds its entire input.
 /// Larger bodies keep their exact contracted form instead.
 const COMPACT_FACTOR_COLLECTION_MAX_BYTES: usize = 4 << 20;
@@ -1874,6 +1881,159 @@ fn collect_compact_factors_within_budget(body: AtomView<'_>) -> Atom {
     }
 }
 
+/// Formal argument positions of a numerator family, as a bitset which keeps
+/// up to 128 positions inline.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct FormalPositionSet(SmallVec<[u64; 2]>);
+
+impl FormalPositionSet {
+    fn insert(&mut self, position: usize) {
+        let word = position / 64;
+        if self.0.len() <= word {
+            self.0.resize(word + 1, 0);
+        }
+        self.0[word] |= 1 << (position % 64);
+    }
+
+    fn union_with(&mut self, other: &Self) {
+        if self.0.len() < other.0.len() {
+            self.0.resize(other.0.len(), 0);
+        }
+        for (word, other) in self.0.iter_mut().zip(&other.0) {
+            *word |= other;
+        }
+    }
+
+    /// Positions in increasing order.
+    fn to_sorted_vec(&self) -> Vec<usize> {
+        (0..self.0.len() * 64)
+            .filter(|position| self.0[position / 64] >> (position % 64) & 1 == 1)
+            .collect()
+    }
+}
+
+/// The scalar aliases reachable from the components of a contracted family,
+/// with the formal positions each one requires directly or through others.
+struct ReachableAliases {
+    /// Reachable handles in sorted order. A handle's position is its index.
+    handles: Vec<Atom>,
+    /// Sorted formal positions required by each handle, including captured ones.
+    required_formals: Vec<Vec<usize>>,
+}
+
+impl ReachableAliases {
+    /// Contraction leaves definitions behind which no component references,
+    /// for example after a cancellation, so only the reachable ones are kept.
+    fn new<H: BuildHasher>(
+        roots: &[AtomView<'_>],
+        aliases: &HashMap<Atom, Atom, H>,
+        formal_positions: &HashMap<Atom, usize>,
+        max_formal_bytes: usize,
+        captured: &HashSet<usize>,
+    ) -> Self {
+        let max_handle_bytes = aliases
+            .keys()
+            .map(|handle| handle.as_view().get_data().len())
+            .max()
+            .unwrap_or(0);
+        // Formals and handles directly referenced by `view`.
+        let scan = |view: AtomView<'_>| {
+            let mut formals = FormalPositionSet::default();
+            let mut handles = Vec::new();
+            view.visitor(&mut |part| {
+                let data = part.get_data();
+                if data.len() <= max_formal_bytes
+                    && let Some(position) = formal_positions.get(data)
+                {
+                    formals.insert(*position);
+                    false
+                } else if data.len() <= max_handle_bytes
+                    && let Some((handle, _)) = aliases.get_key_value(data)
+                {
+                    handles.push(handle);
+                    false
+                } else {
+                    true
+                }
+            });
+            (formals, handles)
+        };
+
+        // Depth-first post-order puts every alias after those it references.
+        let mut index_of = HashMap::<&Atom, usize>::new();
+        let mut nodes = Vec::<(&Atom, FormalPositionSet, Vec<&Atom>)>::new();
+        let mut post_order = Vec::new();
+        for root in roots {
+            for start in scan(*root).1 {
+                if index_of.contains_key(start) {
+                    continue;
+                }
+                let (formals, children) = scan(aliases[start].as_view());
+                index_of.insert(start, nodes.len());
+                nodes.push((start, formals, children));
+                let mut stack = vec![(nodes.len() - 1, 0usize)];
+                while let Some(top) = stack.last_mut() {
+                    let node = top.0;
+                    let next = nodes[node].2.get(top.1).copied();
+                    top.1 += 1;
+                    let Some(child) = next else {
+                        post_order.push(node);
+                        stack.pop();
+                        continue;
+                    };
+                    if !index_of.contains_key(child) {
+                        let (formals, children) = scan(aliases[child].as_view());
+                        index_of.insert(child, nodes.len());
+                        nodes.push((child, formals, children));
+                        stack.push((nodes.len() - 1, 0));
+                    }
+                }
+            }
+        }
+
+        let mut captured_formals = FormalPositionSet::default();
+        for position in captured {
+            captured_formals.insert(*position);
+        }
+        let mut required = nodes
+            .iter()
+            .map(|(_, formals, _)| {
+                let mut required = captured_formals.clone();
+                required.union_with(formals);
+                required
+            })
+            .collect::<Vec<_>>();
+        // One pass in post-order is complete for a DAG; repeat only if a
+        // reference cycle changed an alias already visited.
+        loop {
+            let mut changed = false;
+            for &node in &post_order {
+                let mut merged = required[node].clone();
+                for child in &nodes[node].2 {
+                    merged.union_with(&required[index_of[child]]);
+                }
+                if merged != required[node] {
+                    required[node] = merged;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        let mut order = (0..nodes.len()).collect::<Vec<_>>();
+        order.sort_unstable_by(|left, right| nodes[*left].0.cmp(nodes[*right].0));
+        Self {
+            handles: order.iter().map(|node| nodes[*node].0.clone()).collect(),
+            required_formals: order
+                .iter()
+                .map(|node| required[*node].to_sorted_vec())
+                .collect(),
+        }
+    }
+}
+
 /// Numerator components rewritten over shared caller-scope definitions.
 struct SharedComponentSubexpressions {
     /// Rewritten component bodies, in input order.
@@ -1909,6 +2069,7 @@ impl SharedComponentSubexpressions {
             handle,
             ids: HashMap::new(),
             definitions: Vec::new(),
+            visited: HashMap::new(),
         };
         let reduced = bodies
             .iter()
@@ -1976,16 +2137,20 @@ impl SharedComponentSubexpressions {
 ///
 /// Each candidate is keyed by its rewritten form, whose children are already
 /// handles. Hashing therefore never revisits a repeated subtree, keeping the
-/// pass linear in the size of the contracted component tree.
-struct ComponentSubexpressionInterner<'a> {
+/// pass linear in the size of the contracted component tree. Inputs seen
+/// before are not rewritten again: contraction copies one subtree into many
+/// components. The memo is only queried, so handle numbering stays in
+/// traversal order.
+struct ComponentSubexpressionInterner<'a, 'v> {
     is_boundary: &'a dyn Fn(AtomView<'_>) -> bool,
     handle: Symbol,
     ids: HashMap<Atom, usize>,
     definitions: Vec<Atom>,
+    visited: HashMap<AtomView<'v>, Atom>,
 }
 
-impl ComponentSubexpressionInterner<'_> {
-    fn reduce(&mut self, view: AtomView<'_>) -> Atom {
+impl<'v> ComponentSubexpressionInterner<'_, 'v> {
+    fn reduce(&mut self, view: AtomView<'v>) -> Atom {
         // Smaller subtrees contain no candidate, and keys and functions are opaque.
         if !matches!(view, AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_))
             || view.get_byte_size() < SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES
@@ -1993,6 +2158,15 @@ impl ComponentSubexpressionInterner<'_> {
         {
             return view.to_owned();
         }
+        if let Some(reduced) = self.visited.get(&view) {
+            return reduced.clone();
+        }
+        let reduced = self.reduce_candidate(view);
+        self.visited.insert(view, reduced.clone());
+        reduced
+    }
+
+    fn reduce_candidate(&mut self, view: AtomView<'v>) -> Atom {
         let reduced = match view {
             AtomView::Add(sum) => {
                 let mut terms = Vec::with_capacity(sum.get_nargs());
@@ -2973,6 +3147,7 @@ impl EvaluatorStack {
             atom_index,
             settings,
             tensor_map,
+            None,
             |net, scalar_aliases, term_index, layout| {
                 eyre::ensure!(
                     layout.order() == 0,
@@ -3068,6 +3243,7 @@ impl EvaluatorStack {
         atom_index: usize,
         settings: &EvaluatorSettings,
         tensor_map: Option<&ParsingTensorMap<'_>>,
+        boundaries: Option<&HashSet<AtomView<'_>>>,
         mut finish: impl FnMut(
             &ParsingNet,
             &ScalarAliases,
@@ -3123,86 +3299,101 @@ impl EvaluatorStack {
             elapsed_ms = atom_started.elapsed().as_secs_f64() * 1000.0,
             "Admitted evaluator tensor input"
         );
-        let execute = |net: &mut ParsingNet| -> Result<()> {
+        // Contraction copies each intermediate component into every result
+        // component it contributes to, so nested factorized sums grow as trees.
+        // Store oversized components once as aliases, unless pattern replacement
+        // must see lexically complete bodies. Evaluator inputs stay visible.
+        let max_boundary_bytes = boundaries
+            .and_then(|keys| keys.iter().map(|key| key.get_data().len()).max())
+            .unwrap_or(0);
+        let should_alias = |component: &Atom| {
+            Self::retain_component_scalar_alias(component)
+                && boundaries.is_none_or(|keys| {
+                    let view = component.as_view();
+                    view.get_data().len() > max_boundary_bytes || !keys.contains(&view)
+                })
+        };
+        let execute = |net: &mut ParsingNet, aliases: &mut ScalarAliases| -> Result<()> {
+            let lib = TENSORLIB.read().unwrap();
+            macro_rules! run {
+                ($execution_strategy:ty, $contraction_strategy:ty) => {
+                    if settings.do_fn_map_replacements {
+                        net.execute::<$execution_strategy, $contraction_strategy, _, _, _>(
+                            lib.deref(),
+                            FUN_LIB.deref(),
+                        )
+                    } else {
+                        net.execute_with_component_aliasing::<
+                                                $execution_strategy,
+                                                $contraction_strategy,
+                                                _,
+                                                _,
+                                                _,
+                                                _,
+                                            >(
+                                                lib.deref(),
+                                                FUN_LIB.deref(),
+                                                aliases,
+                                                COMPONENT_ALIAS_MIN_TENSOR_BYTES,
+                                                NETWORK_SCALAR_ALIAS_MIN_BYTES,
+                                                &should_alias,
+                                            )
+                    }
+                };
+            }
             macro_rules! execute_min_result_rank {
                 ($execution_strategy:ty) => {
                     match settings.tensor_network_contraction_order {
-                        TensorNetworkContractionOrder::IntermediateCost => net
-                            .execute::<$execution_strategy, MinIntermediateCost, _, _, _>(
-                                TENSORLIB.read().unwrap().deref(),
-                                FUN_LIB.deref(),
-                            ),
-                        TensorNetworkContractionOrder::SparseAtomAware => net
-                            .execute::<$execution_strategy, MinResultRank, _, _, _>(
-                                TENSORLIB.read().unwrap().deref(),
-                                FUN_LIB.deref(),
-                            ),
-                        TensorNetworkContractionOrder::AtomAware => net
-                            .execute::<$execution_strategy, MinResultRankWith<
-                                { PAIR_SCORE_ATOM_AWARE },
-                                { DEFAULT_EXACT_JOIN_LIMIT },
-                            >, _, _, _>(
-                                TENSORLIB.read().unwrap().deref(), FUN_LIB.deref()
-                            ),
-                        TensorNetworkContractionOrder::ResultRankOnly => net
-                            .execute::<$execution_strategy, MinResultRankWith<
+                        TensorNetworkContractionOrder::IntermediateCost => {
+                            run!($execution_strategy, MinIntermediateCost)
+                        }
+                        TensorNetworkContractionOrder::SparseAtomAware => {
+                            run!($execution_strategy, MinResultRank)
+                        }
+                        TensorNetworkContractionOrder::AtomAware => run!(
+                            $execution_strategy,
+                            MinResultRankWith<{ PAIR_SCORE_ATOM_AWARE }, { DEFAULT_EXACT_JOIN_LIMIT }>
+                        ),
+                        TensorNetworkContractionOrder::ResultRankOnly => run!(
+                            $execution_strategy,
+                            MinResultRankWith<
                                 { PAIR_SCORE_RESULT_RANK_ONLY },
                                 { DEFAULT_EXACT_JOIN_LIMIT },
-                            >, _, _, _>(
-                                TENSORLIB.read().unwrap().deref(), FUN_LIB.deref()
-                            ),
-                        TensorNetworkContractionOrder::EntryAware => net
-                            .execute::<$execution_strategy, MinResultRankWith<
-                                { PAIR_SCORE_ENTRY_AWARE },
-                                { DEFAULT_EXACT_JOIN_LIMIT },
-                            >, _, _, _>(
-                                TENSORLIB.read().unwrap().deref(), FUN_LIB.deref()
-                            ),
+                            >
+                        ),
+                        TensorNetworkContractionOrder::EntryAware => run!(
+                            $execution_strategy,
+                            MinResultRankWith<{ PAIR_SCORE_ENTRY_AWARE }, { DEFAULT_EXACT_JOIN_LIMIT }>
+                        ),
                     }
                 };
             }
 
             match settings.spenso_execution_mode {
                 (ExecutionMode::Sequential, ContractionMode::SmallestDegree) => {
-                    net.execute::<Sequential, SmallestDegree, _, _, _>(
-                        TENSORLIB.read().unwrap().deref(),
-                        FUN_LIB.deref(),
-                    )?;
+                    run!(Sequential, SmallestDegree)?;
                 }
                 (ExecutionMode::Sequential, ContractionMode::MinResultRank) => {
                     execute_min_result_rank!(Sequential)?;
                 }
                 (ExecutionMode::SequentialRef, ContractionMode::SmallestDegree) => {
-                    net.execute::<SequentialRef, SmallestDegree, _, _, _>(
-                        TENSORLIB.read().unwrap().deref(),
-                        FUN_LIB.deref(),
-                    )?;
+                    run!(SequentialRef, SmallestDegree)?;
                 }
                 (ExecutionMode::SequentialRef, ContractionMode::MinResultRank) => {
                     execute_min_result_rank!(SequentialRef)?;
                 }
                 (ExecutionMode::SequentialExtract, ContractionMode::SmallestDegree) => {
-                    net.execute::<SequentialExtract, SmallestDegree, _, _, _>(
-                        TENSORLIB.read().unwrap().deref(),
-                        FUN_LIB.deref(),
-                    )?;
+                    run!(SequentialExtract, SmallestDegree)?;
                 }
                 (ExecutionMode::SequentialExtract, ContractionMode::MinResultRank) => {
                     execute_min_result_rank!(SequentialExtract)?;
                 }
                 _ => {
-                    net.execute::<Sequential, SmallestDegree, _, _, _>(
-                        TENSORLIB.read().unwrap().deref(),
-                        FUN_LIB.deref(),
-                    )?;
+                    run!(Sequential, SmallestDegree)?;
                 }
             }
 
-            // println!("Executing ", net.dot_pretty());
-            net.execute::<SequentialRef, SmallestDegree, _, _, _>(
-                TENSORLIB.read().unwrap().deref(),
-                FUN_LIB.deref(),
-            )?;
+            run!(SequentialRef, SmallestDegree)?;
 
             Ok(())
         };
@@ -3241,7 +3432,7 @@ impl EvaluatorStack {
         // Component-network scalar storage remains independent of symbolic
         // tensor reduction. The finishers scope those scalar references once.
         let term_index = 0;
-        let scalar_aliases =
+        let mut scalar_aliases =
             net.alias_scalar_refs(|_, scalar| Self::retain_component_scalar_alias(scalar));
         let closed_sum_boundaries = net.graph.contract_ready_sum_boundaries();
         crate::debug_tags!(#generation, #profile, #compile, #term, #summary;
@@ -3252,7 +3443,7 @@ impl EvaluatorStack {
             elapsed_ms = atom_started.elapsed().as_secs_f64() * 1000.0,
             "Prepared finite tensor contractions through retained sums"
         );
-        execute(&mut net)?;
+        execute(&mut net, &mut scalar_aliases)?;
         let result = finish(&net, &scalar_aliases, term_index, &layout).map_err(|error| {
             error.with_note(|| format!("Network looks like: {}", net.dot_pretty()))
         });
@@ -3260,6 +3451,7 @@ impl EvaluatorStack {
             stage = "evaluator_stack_parse_atom_done",
             atom_index,
             success = result.is_ok(),
+            intermediate_component_aliases = scalar_aliases.component_aliases(),
             result_bytes = result.as_ref().map_or(0, AliasedAtom::get_byte_size),
             elapsed_ms = atom_started.elapsed().as_secs_f64() * 1000.0,
             "Evaluator timing milestone"
@@ -5209,6 +5401,7 @@ impl EvaluatorStack {
                     family_index,
                     settings,
                     None,
+                    Some(&parameter_keys),
                     |net, scalar_aliases, _term_index, layout| {
                         let tensor = match net.result_tensor(TENSORLIB.read().unwrap().deref())? {
                             ExecutionResult::One => {
@@ -5227,7 +5420,7 @@ impl EvaluatorStack {
                                 built_body = Some(CachedFamilyBody::ScalarConst(Atom::Zero));
                                 return Ok(Atom::Zero.into());
                             }
-                            ExecutionResult::Val(tensor) => tensor.into_owned(),
+                            ExecutionResult::Val(tensor) => tensor,
                         };
                         let representations = tensor.external_reps_iter().collect::<Vec<_>>();
                         let dimensions = layout
@@ -5287,16 +5480,37 @@ impl EvaluatorStack {
                             );
                             shared
                         });
-                        let shared_handles = shared_components
-                            .iter()
-                            .flat_map(|shared| &shared.definitions)
-                            .map(|(handle, _)| handle.clone())
+                        // Component aliases of the contraction are caller-scope
+                        // definitions, like shared component subexpressions.
+                        let mut shared_handles = scalar_aliases
+                            .aliased_indices()
+                            .filter(|index| scalar_aliases.is_component_alias(*index))
+                            .map(scalar_store_alias)
                             .collect::<HashSet<_>>();
                         if let Some(shared) = &shared_components {
+                            shared_handles.extend(
+                                shared.definitions.iter().map(|(handle, _)| handle.clone()),
+                            );
                             aliases.extend(shared.definitions.iter().cloned());
                         }
-                        let mut handles = aliases.keys().cloned().collect::<Vec<_>>();
-                        handles.sort();
+                        let component_bodies = populated_components
+                            .iter()
+                            .enumerate()
+                            .map(|(position, (_, body))| match &shared_components {
+                                Some(shared) => shared.bodies[position].as_view(),
+                                None => *body,
+                            })
+                            .collect::<Vec<_>>();
+                        let ReachableAliases {
+                            handles,
+                            required_formals,
+                        } = ReachableAliases::new(
+                            &component_bodies,
+                            &aliases,
+                            &formal_positions,
+                            max_formal_bytes,
+                            base_captured,
+                        );
                         let handle_positions = handles
                             .iter()
                             .cloned()
@@ -5308,44 +5522,6 @@ impl EvaluatorStack {
                             .map(|handle| handle.as_view().get_data().len())
                             .max()
                             .unwrap_or(0);
-                        let dependencies = |body: &Atom| {
-                            let mut arguments = base_captured.clone();
-                            let mut referenced_aliases = HashSet::new();
-                            body.visitor(&mut |view| {
-                                if view.get_data().len() <= max_formal_bytes
-                                    && let Some(index) = formal_positions.get(view.get_data())
-                                {
-                                    arguments.insert(*index);
-                                    false
-                                } else if view.get_data().len() <= max_handle_bytes
-                                    && let Some(index) = handle_positions.get(view.get_data())
-                                {
-                                    referenced_aliases.insert(*index);
-                                    false
-                                } else {
-                                    true
-                                }
-                            });
-                            (arguments, referenced_aliases)
-                        };
-                        let (mut alias_arguments, alias_dependencies): (Vec<_>, Vec<_>) = handles
-                            .iter()
-                            .map(|handle| dependencies(&aliases[handle]))
-                            .unzip();
-                        for _ in 0..handles.len() {
-                            let mut changed = false;
-                            for index in 0..handles.len() {
-                                let mut required = alias_arguments[index].clone();
-                                for dependency in &alias_dependencies[index] {
-                                    required.extend(alias_arguments[*dependency].iter().copied());
-                                }
-                                changed |= required != alias_arguments[index];
-                                alias_arguments[index] = required;
-                            }
-                            if !changed {
-                                break;
-                            }
-                        }
                         let canonicalize = |atom: &Atom| -> Atom {
                             if formal_positions.is_empty() && handle_positions.is_empty() {
                                 return atom.clone();
@@ -5362,14 +5538,9 @@ impl EvaluatorStack {
                                 }
                             })
                         };
-                        let cached_aliases = handles
-                            .iter()
-                            .enumerate()
-                            .map(|(idx, handle)| {
+                        let cache_alias =
+                            |(idx, (handle, positions)): (usize, (&Atom, &Vec<usize>))| {
                                 let raw = &aliases[handle];
-                                let mut positions =
-                                    alias_arguments[idx].iter().copied().collect::<Vec<_>>();
-                                positions.sort_unstable();
                                 let body = if raw == handle {
                                     function!(alias_sym, idx)
                                 } else {
@@ -5377,17 +5548,29 @@ impl EvaluatorStack {
                                         raw.as_view(),
                                     ))
                                 };
-                                (body, positions, shared_handles.contains(handle))
-                            })
-                            .collect::<Vec<_>>();
-                        let mut raw_entries = Vec::with_capacity(populated_components.len());
-                        for (position, (flat_index, body)) in
-                            populated_components.iter().enumerate()
-                        {
-                            let body = match &shared_components {
-                                Some(shared) => shared.bodies[position].as_view(),
-                                None => *body,
+                                (body, positions.clone(), shared_handles.contains(handle))
                             };
+                        // Factor collection dominates for the many aliases of an
+                        // oversized family; the order of the results is fixed.
+                        let cached_aliases = if handles.len() > 32 {
+                            handles
+                                .par_iter()
+                                .zip(&required_formals)
+                                .enumerate()
+                                .map(cache_alias)
+                                .collect::<Vec<_>>()
+                        } else {
+                            handles
+                                .iter()
+                                .zip(&required_formals)
+                                .enumerate()
+                                .map(cache_alias)
+                                .collect::<Vec<_>>()
+                        };
+                        let mut raw_entries = Vec::with_capacity(populated_components.len());
+                        for ((flat_index, _), body) in
+                            populated_components.iter().zip(component_bodies)
+                        {
                             let logical_index: DualConciousExpandedIndex = layout
                                 .canonical_to_logical(&tensor.co_expanded_index(*flat_index)?)
                                 .into();
@@ -12547,46 +12730,55 @@ mod tests {
         };
 
         for (input, is_zero) in [(&source, false), (&zero, true)] {
-            EvaluatorStack::preprocess_tensor(input, 0, &settings, None, |net, _, _, layout| {
-                let library = TENSORLIB.read().unwrap();
-                let ExecutionResult::Val(tensor) = net.result_tensor(library.deref())? else {
-                    panic!("an open matrix, including zero, must retain both axes");
-                };
-                assert_eq!(layout.order(), 2);
-                assert_eq!(
-                    layout
-                        .canonical_to_logical(&tensor.external_structure())
-                        .into_iter()
-                        .map(|slot| slot.to_atom())
-                        .collect::<Vec<_>>(),
-                    expected_slots,
-                );
-                let components = tensor
-                    .iter_expanded()
-                    .map(|(indices, body)| (layout.canonical_to_logical(&indices), body.to_owned()))
-                    .collect::<HashMap<_, _>>();
-                if is_zero {
-                    assert!(components.values().all(Atom::is_zero));
-                } else {
-                    // The logical axes are (nu, mu), so these two distinct
-                    // components must not be transposed by scalar rewriting.
-                    let nu_one_mu_two = GS.emr_vec(EdgeIndex(7), GS.cind(2))
-                        * GS.emr_vec(EdgeIndex(8), GS.cind(1))
-                        / Atom::num(2);
-                    let nu_two_mu_one = GS.emr_vec(EdgeIndex(7), GS.cind(1))
-                        * GS.emr_vec(EdgeIndex(8), GS.cind(2))
-                        / Atom::num(2);
-                    assert_ne!(nu_one_mu_two, nu_two_mu_one);
-                    assert_eq!(components[&vec![1, 2]], nu_one_mu_two);
-                    assert_eq!(components[&vec![2, 1]], nu_two_mu_one);
-                    assert!(
-                        components
-                            .values()
-                            .all(|body| !body.contains_symbol(CS.idx))
+            EvaluatorStack::preprocess_tensor(
+                input,
+                0,
+                &settings,
+                None,
+                None,
+                |net, _, _, layout| {
+                    let library = TENSORLIB.read().unwrap();
+                    let ExecutionResult::Val(tensor) = net.result_tensor(library.deref())? else {
+                        panic!("an open matrix, including zero, must retain both axes");
+                    };
+                    assert_eq!(layout.order(), 2);
+                    assert_eq!(
+                        layout
+                            .canonical_to_logical(&tensor.external_structure())
+                            .into_iter()
+                            .map(|slot| slot.to_atom())
+                            .collect::<Vec<_>>(),
+                        expected_slots,
                     );
-                }
-                Ok(Atom::Zero.into())
-            })
+                    let components = tensor
+                        .iter_expanded()
+                        .map(|(indices, body)| {
+                            (layout.canonical_to_logical(&indices), body.to_owned())
+                        })
+                        .collect::<HashMap<_, _>>();
+                    if is_zero {
+                        assert!(components.values().all(Atom::is_zero));
+                    } else {
+                        // The logical axes are (nu, mu), so these two distinct
+                        // components must not be transposed by scalar rewriting.
+                        let nu_one_mu_two = GS.emr_vec(EdgeIndex(7), GS.cind(2))
+                            * GS.emr_vec(EdgeIndex(8), GS.cind(1))
+                            / Atom::num(2);
+                        let nu_two_mu_one = GS.emr_vec(EdgeIndex(7), GS.cind(1))
+                            * GS.emr_vec(EdgeIndex(8), GS.cind(2))
+                            / Atom::num(2);
+                        assert_ne!(nu_one_mu_two, nu_two_mu_one);
+                        assert_eq!(components[&vec![1, 2]], nu_one_mu_two);
+                        assert_eq!(components[&vec![2, 1]], nu_two_mu_one);
+                        assert!(
+                            components
+                                .values()
+                                .all(|body| !body.contains_symbol(CS.idx))
+                        );
+                    }
+                    Ok(Atom::Zero.into())
+                },
+            )
             .unwrap();
         }
     }

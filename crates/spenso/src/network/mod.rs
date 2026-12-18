@@ -43,7 +43,11 @@ use std::borrow::Cow;
 #[cfg(feature = "symbolica")]
 use std::collections::HashMap;
 use std::fmt::Display;
+#[cfg(feature = "symbolica")]
+use std::mem;
 use std::ops::{Add, AddAssign, Div, Mul, MulAssign, Neg, Sub, SubAssign};
+#[cfg(feature = "symbolica")]
+use store::{AliasTensorComponents, AliasingStore};
 use store::{
     NetworkStore, NetworkStoreAccess, NetworkStoreOverlay, TensorScalarStore,
     TensorScalarStoreMapping,
@@ -1773,10 +1777,19 @@ pub struct Network<S, LibKey, FunKey, Aind = AbstractIndex> {
     pub state: NetworkState,
 }
 
+/// Scalar-store entries whose components are referenced through
+/// [`scalar_store_alias`] handles instead of their definitions.
+///
+/// [`Network::alias_scalar_refs`] marks network scalars, and
+/// [`Network::execute_with_component_aliasing`] appends the definitions of
+/// oversized intermediate tensor components.
 #[cfg(feature = "symbolica")]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ScalarAliases {
     aliased_originals: Vec<bool>,
+    /// Scalars of the network when its references were aliased. Later aliases
+    /// stand for intermediate tensor components.
+    network_scalars: usize,
     aliases_created: usize,
     aliased_terms: usize,
     aliased_bytes: usize,
@@ -1788,16 +1801,19 @@ impl ScalarAliases {
     fn new(scalars: usize) -> Self {
         Self {
             aliased_originals: vec![false; scalars],
-            aliases_created: 0,
-            aliased_terms: 0,
-            aliased_bytes: 0,
-            max_aliased_bytes: 0,
+            network_scalars: scalars,
+            ..Self::default()
         }
     }
 
-    fn observe_alias(&mut self, index: usize, scalar: &Atom) {
+    /// Records that the scalar at `index`, possibly beyond every scalar seen
+    /// so far, is referenced through its alias handle.
+    pub fn observe_alias_at(&mut self, index: usize, scalar: &Atom) {
         let view = scalar.as_view();
         let bytes = view.get_byte_size();
+        if self.aliased_originals.len() <= index {
+            self.aliased_originals.resize(index + 1, false);
+        }
         self.aliased_originals[index] = true;
         self.aliases_created += 1;
         self.aliased_terms += scalar.nterms();
@@ -1827,6 +1843,21 @@ impl ScalarAliases {
 
     pub fn is_aliased(&self, index: usize) -> bool {
         self.aliased_originals.get(index).copied().unwrap_or(false)
+    }
+
+    /// Whether the alias at `index` stands for an intermediate tensor
+    /// component rather than for a scalar of the original network.
+    pub fn is_component_alias(&self, index: usize) -> bool {
+        index >= self.network_scalars && self.is_aliased(index)
+    }
+
+    /// Number of intermediate tensor components stored as aliases.
+    pub fn component_aliases(&self) -> usize {
+        self.aliased_originals
+            .get(self.network_scalars..)
+            .map_or(0, |aliased| {
+                aliased.iter().filter(|aliased| **aliased).count()
+            })
     }
 
     pub fn aliased_indices(&self) -> impl Iterator<Item = usize> + '_ {
@@ -1895,7 +1926,7 @@ impl<T, K: Debug, FK: Debug, Aind: AbsInd> Network<NetworkStore<T, Atom>, K, FK,
 
         for (index, scalar) in self.store.scalar.iter().enumerate() {
             if should_alias(index, scalar) {
-                aliases.observe_alias(index, scalar);
+                aliases.observe_alias_at(index, scalar);
                 self.store.scalar_aliases[index] = Some(scalar_store_alias(index));
             } else {
                 self.store.scalar_aliases[index] = None;
@@ -1914,6 +1945,69 @@ impl<T, K: Debug, FK: Debug, Aind: AbsInd> Network<NetworkStore<T, Atom>, K, FK,
 
     pub fn aliased_atom(&self, aliases: &ScalarAliases, root: Atom) -> AliasedAtom {
         aliases.to_aliased_atom(&self.store, root)
+    }
+
+    /// Executes this network like [`Self::execute`], storing oversized
+    /// components of intermediate tensors once as scalar aliases.
+    ///
+    /// Every tensor of at least `min_tensor_bytes` replaces each sum, product
+    /// or power component of at least `min_component_bytes` accepted by
+    /// `should_alias` with `coefficient * scalar_store_alias(index)`. Its
+    /// definition is appended to the scalar store and recorded in `aliases`,
+    /// which must describe this network's existing aliases. Equal components
+    /// share a definition, also with existing aliases, and so do a component
+    /// and its negation, so exact cancellations survive. Resolve results with
+    /// [`ScalarAliases::resolve_atom`] or [`Self::aliased_atom`].
+    ///
+    /// # Errors
+    ///
+    /// Has the same non-transactional failure behavior as [`Self::execute`].
+    /// The aliases created before a failure remain valid.
+    #[allow(clippy::result_large_err, clippy::too_many_arguments)]
+    pub fn execute_with_component_aliasing<Strat, C, LT, L, FL, F>(
+        &mut self,
+        lib: &L,
+        fn_lib: &FL,
+        aliases: &mut ScalarAliases,
+        min_tensor_bytes: usize,
+        min_component_bytes: usize,
+        should_alias: F,
+    ) -> Result<(), TensorNetworkError<K, FK>>
+    where
+        Strat: ExecutionStrategy<AliasingStore<T, F>, FL, L, K, FK, Aind>,
+        C: ContractionStrategy<AliasingStore<T, F>, L, K, FK, Aind>,
+        AliasingStore<T, F>: ExecuteOp<FL, L, K, FK, Aind, Tensor = T, Scalar = Atom>,
+        L: Library<T::Structure, Key = K, Value = Canonicalized<LT>> + Sync,
+        FL: FunctionLibrary<T, Atom, Key = FK>,
+        LT: LibraryTensor<WithIndices = T>,
+        F: FnMut(&Atom) -> bool,
+        T: HasStructure
+            + AliasTensorComponents
+            + Clone
+            + Ref
+            + FastTensorSum
+            + ScalarMul<Atom, Output = T>
+            + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
+        K: Display + Clone,
+        FK: Display + Clone,
+    {
+        let mut store = AliasingStore::new(
+            mem::take(&mut self.store),
+            mem::take(aliases),
+            min_tensor_bytes,
+            min_component_bytes,
+            should_alias,
+        );
+        let executed = execute_in_store::<Strat, C, _, _, _, _, _, _>(
+            &mut store,
+            &mut self.graph,
+            lib,
+            fn_lib,
+        );
+        (self.store, *aliases) = store.into_parts();
+        executed?;
+        self.state = self.graph.state();
+        Ok(())
     }
 }
 
@@ -5137,46 +5231,75 @@ where
             + for<'a> AddAssign<<T as Ref>::Ref<'a>>,
         Sc: Clone,
     {
-        if self.graph.has_bound_ports() {
-            return Err(
-                eyre::eyre!("materialize bound tensor ports before component execution").into(),
-            );
-        }
-        {
-            let _span = profile::span(Timer::MergeOps);
-            profile::bump(Counter::MergeOps, 1);
-            self.merge_ops();
-        }
-        if self.store.execute_self_loop_traces(&mut self.graph, lib)? {
-            self.store.retain_graph_tensors(&mut self.graph);
-        }
-        Strat::execute_all::<C>(&mut self.store, &mut self.graph, lib, fn_lib)?;
-        // Automatic deferral is internal to execution. Keep the ordinary
-        // terminal result available through result(), including sums below a
-        // negation or a product. Explicit lazy execution retains its opt-in API.
-        if !profile::lazy_tensor_sums()
-            && let Ok((NetworkNode::Leaf(leaf), root, _)) = self.graph.result()
-        {
-            let materialized = match leaf {
-                NetworkLeaf::TensorSum(indices) => {
-                    Some(materialize_tensor_sum(&mut self.store, indices, None))
-                }
-                NetworkLeaf::ScaledTensorSum(terms) => {
-                    Some(materialize_scaled_tensors(&mut self.store, terms, None))
-                }
-                _ => None,
-            };
-            if let Some(leaf) = materialized {
-                self.graph.graph[root] = NetworkNode::Leaf(leaf);
-                self.graph.invalidate_logical_layout(root);
-                self.store
-                    .set_stored_leaf_order(&mut self.graph, root, None)?;
-            }
-        }
-        self.store.retain_graph_tensors(&mut self.graph);
+        execute_in_store::<Strat, C, _, _, _, _, _, _>(
+            &mut self.store,
+            &mut self.graph,
+            lib,
+            fn_lib,
+        )?;
         self.state = self.graph.state();
         Ok(())
     }
+}
+
+/// Executes `graph` against `store`, the shared body of [`Network::execute`]
+/// and [`Network::execute_with_component_aliasing`].
+#[allow(clippy::result_large_err)]
+fn execute_in_store<Strat, C, Store, L, FL, K, FK, Aind>(
+    store: &mut Store,
+    graph: &mut NetworkGraph<K, FK, Aind>,
+    lib: &L,
+    fn_lib: &FL,
+) -> Result<(), TensorNetworkError<K, FK>>
+where
+    Strat: ExecutionStrategy<Store, FL, L, K, FK, Aind>,
+    C: ContractionStrategy<Store, L, K, FK, Aind>,
+    Store: ExecuteOp<FL, L, K, FK, Aind>,
+    Store::Tensor: Clone
+        + Ref
+        + FastTensorSum
+        + ScalarMul<Store::Scalar, Output = Store::Tensor>
+        + for<'a> AddAssign<<Store::Tensor as Ref>::Ref<'a>>,
+    Store::Scalar: Clone,
+    K: Display + Clone + Debug,
+    FK: Display + Clone + Debug,
+    Aind: AbsInd,
+{
+    if graph.has_bound_ports() {
+        return Err(
+            eyre::eyre!("materialize bound tensor ports before component execution").into(),
+        );
+    }
+    {
+        let _span = profile::span(Timer::MergeOps);
+        profile::bump(Counter::MergeOps, 1);
+        graph.merge_ops();
+    }
+    if store.execute_self_loop_traces(graph, lib)? {
+        store.retain_graph_tensors(graph);
+    }
+    Strat::execute_all::<C>(store, graph, lib, fn_lib)?;
+    // Automatic deferral is internal to execution. Keep the ordinary
+    // terminal result available through result(), including sums below a
+    // negation or a product. Explicit lazy execution retains its opt-in API.
+    if !profile::lazy_tensor_sums()
+        && let Ok((NetworkNode::Leaf(leaf), root, _)) = graph.result()
+    {
+        let materialized = match leaf {
+            NetworkLeaf::TensorSum(indices) => Some(materialize_tensor_sum(store, indices, None)),
+            NetworkLeaf::ScaledTensorSum(terms) => {
+                Some(materialize_scaled_tensors(store, terms, None))
+            }
+            _ => None,
+        };
+        if let Some(leaf) = materialized {
+            graph.graph[root] = NetworkNode::Leaf(leaf);
+            graph.invalidate_logical_layout(root);
+            store.set_stored_leaf_order(graph, root, None)?;
+        }
+    }
+    store.retain_graph_tensors(graph);
+    Ok(())
 }
 
 fn execute_next_self_loop_trace<LT, L, K, FK, Aind, Store>(

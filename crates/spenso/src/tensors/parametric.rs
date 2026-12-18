@@ -35,6 +35,8 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use to_param::ToAtom;
 
+use crate::network::store::AliasTensorComponents;
+
 use crate::{
     algebra::algebraic_traits::{IsZero, RefZero},
     algebra::complex::Complex,
@@ -535,6 +537,39 @@ where
         ParamTensor {
             tensor: tensor.into(),
             param_type: ParamOrComposite::Composite,
+        }
+    }
+}
+
+impl<S: TensorStructure> AliasTensorComponents for ParamTensor<S> {
+    fn components_reach_bytes(&self, min_bytes: usize) -> bool {
+        let mut total = 0usize;
+        let mut reaches = |component: &Atom| {
+            total = total.saturating_add(component.as_view().get_byte_size());
+            total >= min_bytes
+        };
+        match &self.tensor {
+            DataTensor::Dense(dense) => dense.data.iter().any(&mut reaches),
+            DataTensor::Sparse(sparse) => sparse.elements.values().any(&mut reaches),
+        }
+    }
+
+    fn for_each_component_mut(&mut self, mut visit: impl FnMut(&mut Atom)) {
+        match &mut self.tensor {
+            DataTensor::Dense(dense) => dense.data.iter_mut().for_each(visit),
+            DataTensor::Sparse(sparse) => {
+                // Hash map order is random; alias numbering must not be.
+                let mut indices = sparse.elements.keys().copied().collect::<Vec<_>>();
+                indices.sort_unstable();
+                for index in indices {
+                    visit(
+                        sparse
+                            .elements
+                            .get_mut(&index)
+                            .expect("a collected index is stored"),
+                    );
+                }
+            }
         }
     }
 }
@@ -2092,6 +2127,58 @@ where
 // a reproducible crossover is found; explicit Parallel still exercises the path.
 const GROUPED_ATOM_SUM_AUTO_PARALLEL: bool = false;
 
+/// Result components of a grouped Atom contraction.
+///
+/// Serial finishing sums each component as soon as its products are known,
+/// so only one component's products are alive at a time. Rayon finishing
+/// buffers the products of every component and sums them together.
+struct GroupedAtomSums<I> {
+    result: SparseTensor<Atom, I>,
+    /// Products of every component, present when Rayon finishes them.
+    pending: Option<Vec<(FlatIndex, Vec<Atom>)>>,
+}
+
+impl<I> GroupedAtomSums<I> {
+    fn new(structure: I) -> Self {
+        let parallel = crate::symbolic_parallelism::SymbolicParallelism::rayon_enabled_for(|| {
+            GROUPED_ATOM_SUM_AUTO_PARALLEL
+        });
+        Self {
+            result: SparseTensor {
+                zero: Atom::Zero,
+                elements: Default::default(),
+                structure,
+            },
+            pending: parallel.then(Vec::new),
+        }
+    }
+
+    fn push(&mut self, index: FlatIndex, terms: Vec<Atom>) {
+        match &mut self.pending {
+            Some(pending) => pending.push((index, terms)),
+            None => {
+                let value = grouped_atom_sum(terms);
+                if !value.as_view().is_zero() {
+                    self.result.elements.insert(index, value);
+                }
+            }
+        }
+    }
+
+    fn finish(mut self) -> SparseTensor<Atom, I> {
+        if let Some(pending) = self.pending {
+            self.result.elements = pending
+                .into_par_iter()
+                .filter_map(|(index, terms)| {
+                    let value = grouped_atom_sum(terms);
+                    (!value.as_view().is_zero()).then_some((index, value))
+                })
+                .collect();
+        }
+        self.result
+    }
+}
+
 fn grouped_sparse_atom_single_contract<I>(
     left: &SparseTensor<Atom, I>,
     right: &SparseTensor<Atom, I>,
@@ -2103,7 +2190,7 @@ where
     I: TensorStructure + Clone + StructureContract,
 {
     let metric = left.external_structure()[left_axis.0].rep().negative()?;
-    let mut grouped = Vec::<(FlatIndex, Vec<Atom>)>::new();
+    let mut grouped = GroupedAtomSums::new(final_structure);
     let mut result_index = 0usize;
 
     let self_iter = left.fiber_class(left_axis.into()).iter();
@@ -2149,7 +2236,7 @@ where
             }
 
             if !terms.is_empty() {
-                grouped.push((result_index.into(), terms));
+                grouped.push(result_index.into(), terms);
             }
             result_index += 1;
             fiber_a.reset();
@@ -2157,23 +2244,7 @@ where
         other_iter.reset();
     }
 
-    let finish_group = |(index, terms)| {
-        let value = grouped_atom_sum(terms);
-        (!value.as_view().is_zero()).then_some((index, value))
-    };
-    let elements = if crate::symbolic_parallelism::SymbolicParallelism::rayon_enabled_for(|| {
-        GROUPED_ATOM_SUM_AUTO_PARALLEL
-    }) {
-        grouped.into_par_iter().filter_map(finish_group).collect()
-    } else {
-        grouped.into_iter().filter_map(finish_group).collect()
-    };
-
-    Ok(SparseTensor {
-        zero: Atom::Zero,
-        elements,
-        structure: final_structure,
-    })
+    Ok(grouped.finish())
 }
 
 fn grouped_atom_multi_contract<I>(
@@ -2186,7 +2257,7 @@ where
 {
     let (permutation, self_matches, other_matches) =
         matched_left_fibers(left.structure(), right.structure()).unwrap();
-    let mut grouped = Vec::<(FlatIndex, Vec<Atom>)>::new();
+    let mut grouped = GroupedAtomSums::new(final_structure);
     let mut result_index = 0usize;
 
     let self_iter = left
@@ -2213,7 +2284,7 @@ where
                 .collect::<Vec<_>>();
 
             if !terms.is_empty() {
-                grouped.push((result_index.into(), terms));
+                grouped.push(result_index.into(), terms);
             }
             result_index += 1;
             fiber_a.reset();
@@ -2221,23 +2292,7 @@ where
         other_iter.reset();
     }
 
-    let finish_group = |(index, terms)| {
-        let value = grouped_atom_sum(terms);
-        (!value.as_view().is_zero()).then_some((index, value))
-    };
-    let elements = if crate::symbolic_parallelism::SymbolicParallelism::rayon_enabled_for(|| {
-        GROUPED_ATOM_SUM_AUTO_PARALLEL
-    }) {
-        grouped.into_par_iter().filter_map(finish_group).collect()
-    } else {
-        grouped.into_iter().filter_map(finish_group).collect()
-    };
-
-    let result = SparseTensor {
-        zero: Atom::Zero,
-        elements,
-        structure: final_structure,
-    };
+    let result = grouped.finish();
     Ok(match (left, right) {
         (DataTensor::Sparse(_), DataTensor::Sparse(_)) => DataTensor::Sparse(result),
         _ => DataTensor::Dense(result.to_dense()),
