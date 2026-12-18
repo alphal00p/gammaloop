@@ -640,10 +640,13 @@ def _(
 
 @app.cell
 def _(
+    AUTO,
     CONVENTIONS,
     LINEAR_FACTOR,
+    Representation,
     SCHEMES,
     TensorExpression,
+    bar,
     benchmarks,
     chain,
     d,
@@ -656,7 +659,7 @@ def _(
     mink4,
     scheme_options,
     spin,
-    AUTO,
+    trace,
 ):
     # Every scheme agrees on the four-dimensional axial trace; only the epsilon
     # normalization changes its prefactor.
@@ -705,6 +708,38 @@ def _(
     _larin_open = _open["larin"].to_expression().format_plain()
     assert _larin_open.count("spenso::epsilon") == 2
     assert "spenso::gamma5" not in _larin_open
+    # Explicit Larin constructors Γ_{5,L}^μ and γ_{5,L} display with dedicated
+    # structured notation and lower under the active epsilon convention.
+    _larin_axial = TensorExpression.larin_axial_current(d)
+    _larin_pseudo = TensorExpression.larin_pseudoscalar(d)
+    larin_axial_trace = trace(
+        spin,
+        _larin_axial(AUTO, AUTO, full("mu")),
+        *(gamma_d(AUTO, AUTO, full(label)) for label in ("nu", "rho", "sigma")),
+    )
+    larin_pseudo_trace = trace(
+        spin,
+        _larin_pseudo,
+        gamma_d(AUTO, AUTO, full("mu")),
+        _larin_pseudo,
+        gamma_d(AUTO, AUTO, full("nu")),
+    )
+    _eps_d_all = TensorExpression.levi_civita(full, rank=4)(
+        "mu", "nu", "rho", "sigma"
+    )
+    larin_axial_reduced = {}
+    for _convention in CONVENTIONS:
+        _reduced_axial = larin_axial_trace.simplify_algebra(
+            **scheme_options("larin", _convention)
+        )
+        assert _difference(
+            _reduced_axial, -LINEAR_FACTOR[_convention] * _eps_d_all
+        ) == 0, _convention
+        larin_axial_reduced[_convention] = _reduced_axial
+    _reduced_pseudo = larin_pseudo_trace.simplify_algebra(
+        **scheme_options("larin", epsilon=True)
+    )
+    assert _difference(_reduced_pseudo, _larin_factor * _metric_d) == 0
     # BMHV: the split through Π and its physical projection.
     _bmhv_two = _two["bmhv"].to_expression().format_plain()
     assert "spenso::Π" in _bmhv_two
@@ -715,8 +750,28 @@ def _(
     # Pair contractions follow the convention: ε ε = +24 for the imaginary
     # normalizations (ε^{0123} = ±i) and -24 for the real ones (ε^{0123} = ±1),
     # because (±i)^2 = -1 flips the sign of an even product relative to (±1)^2 = +1.
+    _eps_d = TensorExpression.levi_civita(full, rank=4)
+    _eps_bar = TensorExpression.levi_civita(bar, rank=4)
+    _cof3 = Representation.cof(3)
+    _eps_col = TensorExpression.levi_civita(_cof3, rank=3)
+    _eps_col_dual = TensorExpression.levi_civita(_cof3.dual(), rank=3)
+    _eps_d_pair = _eps_d("x", "y", "a", "b") * _eps_d("y", "c", "x", "d")
+    _eps_bar_pair = _eps_bar("x", "y", "z", "a") * _eps_bar("z", "x", "b", "y")
+    _eps_col_pair = _eps_col("i", "j", "k") * _eps_col_dual("i", "j", "l")
+    _g_d = TensorExpression.g(full)
+    _g_bar = TensorExpression.g(bar)
+    _col_expected = 2 * TensorExpression.g(_cof3("k"), _cof3.dual()("l"))
+    _PAIR_SIGN = {
+        "imaginary_minus": 1,
+        "imaginary_plus": 1,
+        "real_plus": -1,
+        "real_minus": -1,
+    }
+
     epsilon_pair = {}
+    epsilon_contractions = {}
     for _convention in CONVENTIONS:
+        _sign = _PAIR_SIGN[_convention]
         epsilon_pair[_convention] = (
             (epsilon4 * epsilon4)
             .simplify_algebra(
@@ -724,13 +779,44 @@ def _(
             )
             .to_expression()
         )
+        _d_reduced = _eps_d_pair.simplify_algebra(
+            gamma=False, color=False, epsilon=True, epsilon_convention=_convention
+        )
+        _bar_reduced = _eps_bar_pair.simplify_algebra(
+            gamma=False, color=False, epsilon=True, epsilon_convention=_convention
+        )
+        _col_reduced = _eps_col_pair.simplify_algebra(
+            gamma=False, color=False, epsilon=True, epsilon_convention=_convention
+        )
+        assert _difference(
+            _d_reduced,
+            _sign
+            * (d - 3)
+            * (d - 2)
+            * (_g_d("a", "c") * _g_d("b", "d") - _g_d("a", "d") * _g_d("b", "c")),
+        ) == 0, _convention
+        assert _difference(_bar_reduced, -6 * _sign * _g_bar("a", "b")) == 0, (
+            _convention
+        )
+        assert _difference(_col_reduced, _col_expected) == 0, _convention
+        epsilon_contractions[_convention] = {
+            "larin_d": (_eps_d_pair, _d_reduced),
+            "slice_4": (_eps_bar_pair, _bar_reduced),
+            "color_su3": (_eps_col_pair, _col_reduced),
+        }
     assert epsilon_pair == {
         "imaginary_minus": 24,
         "imaginary_plus": 24,
         "real_plus": -24,
         "real_minus": -24,
     }
-    return (epsilon_pair,)
+    return (
+        epsilon_contractions,
+        epsilon_pair,
+        larin_axial_reduced,
+        larin_axial_trace,
+        larin_pseudo_trace,
+    )
 
 
 @app.cell
@@ -766,18 +852,23 @@ def _(AUTO, d, full, gamma5, gamma_d, spin, trace):
     # pair gives (8 - d) T. Both are 4 T in four dimensions.
     assert kks_coefficient(0) == d
     assert (kks_coefficient(2) - (8 - d)).expand() == 0
-    return (kks_coefficient,)
+    return kks_coefficient, kks_line
 
 
 @app.cell(hide_code=True)
 def _(
     benchmarks,
     d,
+    epsilon_contractions,
     epsilon_convention,
     epsilon_pair,
     evaluate,
     gamma_scheme,
     kks_coefficient,
+    kks_line,
+    larin_axial_reduced,
+    larin_axial_trace,
+    larin_pseudo_trace,
     math,
     mo,
     reading_point,
@@ -831,6 +922,22 @@ def _(
                 gap=0.25,
             )
         )
+    def _arrow(label, before, after):
+        return mo.vstack(
+            [
+                mo.md(f"**{label}**"),
+                mo.hstack(
+                    [math(before), mo.md("$\\longrightarrow$"), math(after)],
+                    justify="start",
+                    align="center",
+                    gap=1,
+                    wrap=True,
+                ),
+            ],
+            gap=0.25,
+        )
+
+    _eps_examples = epsilon_contractions[_convention]
     _extras = [
         mo.callout(
             mo.md(_notes[_scheme]), kind="neutral", title=f"gamma_scheme = {_scheme!r}"
@@ -840,8 +947,48 @@ def _(
             f"$\\varepsilon_{{\\mu\\nu\\rho\\sigma}}\\varepsilon^{{\\mu\\nu\\rho\\sigma}}$ "
             f"is **{epsilon_pair[_convention]}**."
         ),
+        mo.accordion(
+            {
+                "Closed-form epsilon contractions (d dims, 4D slice, SU(3))": mo.vstack(
+                    [
+                        _arrow(
+                            "Symbolic d dimensions (2 shared dummies, rising factorial)",
+                            *_eps_examples["larin_d"],
+                        ),
+                        _arrow(
+                            "Four-dimensional slice d[0:4] (3 shared dummies)",
+                            *_eps_examples["slice_4"],
+                        ),
+                        _arrow(
+                            "Dual SU(3) color representations (2 shared dummies)",
+                            *_eps_examples["color_su3"],
+                        ),
+                    ],
+                    gap=0.9,
+                )
+            }
+        ),
     ]
+    if _scheme == "larin":
+        _extras.append(
+            mo.vstack(
+                [
+                    _arrow(
+                        "Explicit Larin axial current Γ₅,L",
+                        larin_axial_trace,
+                        larin_axial_reduced[_convention],
+                    ),
+                    _arrow(
+                        "Explicit Larin pseudoscalar γ⁵_L",
+                        larin_pseudo_trace,
+                        evaluate("two_gamma5_trace_d", "larin", _convention),
+                    ),
+                ],
+                gap=0.75,
+            )
+        )
     if _scheme == "kks":
+        _ordered_trace = kks_line.trace(reading_point=reading_point.value)
         _coefficient = kks_coefficient(reading_point.value)
         assert _coefficient.replace(d, 4).expand() == 4
         _extras.append(
@@ -849,16 +996,18 @@ def _(
                 [
                     mo.md(
                         "Read $[\\gamma_5, \\gamma^a, \\gamma_a, \\gamma^p, \\gamma^q, "
-                        "\\gamma^r, \\gamma^s]$ from a chosen matrix. Relative to the "
-                        "reading $T$ of $[\\gamma_5, \\gamma^p, \\gamma^q, \\gamma^r, "
-                        "\\gamma^s]$ at zero:"
+                        "\\gamma^r, \\gamma^s]$ from a chosen matrix (`|` marks the "
+                        "non-cyclic reading point). Relative to the reading $T$ of "
+                        "$[\\gamma_5, \\gamma^p, \\gamma^q, \\gamma^r, \\gamma^s]$ at zero:"
                     ),
                     reading_point,
+                    math(_ordered_trace),
                     mo.md(
                         f"$\\mathrm{{KKS}}_{{{reading_point.value}}} = "
                         f"({_coefficient.to_latex()})\\, T$"
                     ),
-                ]
+                ],
+                gap=0.5,
             )
         )
     mo.vstack([*_rows, *_extras], gap=1.25)
@@ -1136,10 +1285,20 @@ def _(
 
 
 @app.cell(hide_code=True)
-def _(SCHEMES, epsilon_pair, kks_coefficient, mo, projected, restricted):
+def _(
+    SCHEMES,
+    epsilon_contractions,
+    epsilon_pair,
+    kks_coefficient,
+    larin_axial_reduced,
+    mo,
+    projected,
+    restricted,
+):
     # Depend on every checking cell, so the marker appears only after all pass.
     assert restricted == [11.0, 12.0, 13.0]
-    assert len(epsilon_pair) == 4 and callable(kks_coefficient)
+    assert len(epsilon_pair) == 4 and len(epsilon_contractions) == 4
+    assert len(larin_axial_reduced) == 4 and callable(kks_coefficient)
     assert projected.to_expression() != 0
     mo.Html(
         '<span data-notebook-ready="idenso_gamma5_slices">'

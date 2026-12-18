@@ -53,8 +53,11 @@ version's WebAssembly wheels.
   anticommuting, NDR and KKS schemes give `-4 g^(μν)`, and Larin gives
   `(d-1)(d-2)(d-3)(d-8)/6 g^(μν)`, which is `-4 g^(μν)` at `d = 4`. BMHV gives
   `4(-ḡ^(μν) + ĝ^(μν))` through `Π`; its physical projection is `-4 g^(μν)` in `mink(4)`.
-  KKS reads an odd loop from a chosen matrix, and the notebook shows the resulting `d T` and
-  `(8 - d) T`.
+  KKS reads an odd loop from a chosen matrix, rendering the non-cyclic reading point `|` in
+  `Tr(| ...)` and showing the resulting `d T` and `(8 - d) T`. Under Larin, the explicit
+  `larin_axial_current` (`Γ₅,L`) and `larin_pseudoscalar` (`γ⁵_L`) constructors lower under the
+  selected epsilon convention, and closed-form epsilon contractions are checked in `d` dimensions,
+  on the `d[0:4]` slice, and in `SU(3)` color.
 - The BMHV calculation sandwiches the axial Ward-identity combination
   `(k̸ + p̸)γ5 + γ5 k̸` between `γ^a` and `γ_a`. The split leaves `(2 - dh) p̸̄γ5` together with
   hatted `p̸̂` and `k̸̂` terms. Declaring `p` four-dimensional removes `p̸̂`. Embedding `k̂` through
