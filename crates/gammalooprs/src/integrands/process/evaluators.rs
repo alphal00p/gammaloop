@@ -62,7 +62,7 @@ use std::cmp::Reverse;
 use std::fs;
 use std::fs::File;
 use std::hash::BuildHasher;
-use std::io::{BufWriter, IntoInnerError, Seek, Write};
+use std::io::{BufWriter, IntoInnerError, Result as IoResult, Seek, Write};
 use std::iter;
 use std::mem;
 use std::ops::Neg;
@@ -80,8 +80,8 @@ use symbolica::atom::representation::FunView;
 use symbolica::coefficient::CoefficientView;
 use symbolica::evaluate::Slot::{Const, Out, Param, Temp};
 use symbolica::evaluate::{
-    ComplexEvaluatorSettings, ExportedCode, ExportedInstructions, InlineASM, InliningPolicy,
-    Instruction, JITCompiledEvaluator,
+    ComplexEvaluatorSettings, ExportedCode, ExportedInstructions, InliningPolicy, Instruction,
+    JITCompiledEvaluator,
 };
 use symbolica::get_symbol;
 use symbolica::{
@@ -91,7 +91,7 @@ use symbolica::{
 use tracing::{debug, info, instrument};
 use typed_index_collections::TiSlice;
 
-use self::axis_program::{AxisProgram, CPP_PRELUDE, ExportError, InputPhase};
+use self::axis_program::{AxisProgram, CPP_PRELUDE, ExportError, HAS_ELF_SYSV_X64, InputPhase};
 use self::lane_batch::{BATCH_SUFFIX, BatchKernel, LANES, MIN_INSTRUCTIONS};
 use self::monomial_basis::{compute_dag_monomial_decomp, dag_monomial_budget};
 use crate::{
@@ -6726,8 +6726,8 @@ impl GenericEvaluator {
         let compile_options = frozen_mode
             .to_symbolica_compile_options()
             .ok_or_else(|| eyre!("Frozen mode {frozen_mode} is not externally compiled"))?;
-        let has_x64_assembly = matches!(frozen_mode, FrozenCompilationMode::Assembly(_))
-            && InlineASM::default() == InlineASM::X64;
+        let has_x64_assembly =
+            matches!(frozen_mode, FrozenCompilationMode::Assembly(_)) && HAS_ELF_SYSV_X64;
         let axis_program = has_x64_assembly.then(|| self.axis_program()).flatten();
         let assembly_path = match axis_program {
             Some(program) => {
@@ -6780,7 +6780,8 @@ impl GenericEvaluator {
     /// `function_name`, which calls it. A large program also gets a four-point
     /// entry point. Returns the path of the assembly, unless the program has no
     /// native code. The assembly is written as it is generated, so that little
-    /// of it is held in memory.
+    /// of it is held in memory. Neither file remains after a failure, nor the
+    /// assembly of a program without native code.
     fn write_axis_source(
         program: &AxisProgram,
         cpp_path: &Path,
@@ -6788,12 +6789,11 @@ impl GenericEvaluator {
     ) -> Result<Option<PathBuf>> {
         let name = Complex::<f64>::construct_function_name(function_name);
         let assembly_path = cpp_path.with_extension("s");
-        let mut assembly = BufWriter::new(File::create(&assembly_path)?);
+        let (assembly_file, assembly) = PartialFile::create(&assembly_path)?;
+        let mut assembly = BufWriter::new(assembly);
         let scalar = match program.export_x64(&name, &mut assembly) {
             Ok(entry) => entry,
             Err(ExportError::Unsuitable(reason)) => {
-                drop(assembly);
-                fs::remove_file(&assembly_path)?;
                 crate::debug_tags!(#generation, #compile, #summary;
                     reason = %reason,
                     "Evaluator stays in complex arithmetic"
@@ -6832,12 +6832,14 @@ impl GenericEvaluator {
             assembly_bytes,
             "Evaluator assembly written"
         );
-        let mut wrapper = File::create(cpp_path)?;
+        let (wrapper_file, mut wrapper) = PartialFile::create(cpp_path)?;
         wrapper.write_all(CPP_PRELUDE.as_bytes())?;
         wrapper.write_all(scalar.cpp.as_bytes())?;
         if let Some(batch) = batch {
             wrapper.write_all(batch.cpp.as_bytes())?;
         }
+        wrapper_file.keep();
+        assembly_file.keep();
         Ok(Some(assembly_path))
     }
 
@@ -7435,6 +7437,36 @@ impl GenericEvaluator {
         let mut evaluator = evaluator;
         evaluator.activate_eager();
         Ok(evaluator)
+    }
+}
+
+/// A file being written, which is removed when dropped unless it is kept, so
+/// that no partial file outlives a failure.
+struct PartialFile<'a> {
+    path: &'a Path,
+    kept: bool,
+}
+
+impl<'a> PartialFile<'a> {
+    /// Create the file at `path`, which is removed again when the returned
+    /// guard is dropped before it is kept.
+    fn create(path: &'a Path) -> IoResult<(Self, File)> {
+        let file = File::create(path)?;
+        Ok((Self { path, kept: false }, file))
+    }
+
+    /// Keep the file, which is complete.
+    fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for PartialFile<'_> {
+    fn drop(&mut self) {
+        if !self.kept {
+            // The failure which abandons the file is reported instead.
+            let _ = fs::remove_file(self.path);
+        }
     }
 }
 
@@ -14409,6 +14441,68 @@ mod tests {
             .zip(polynomials.chunks(2))
             .map(|(sign, pair)| sign * pair[0] + pair[1])
             .product()
+    }
+
+    /// Only the footprint of a rejected monomial basis stays in the cache. A
+    /// usage with as few calls keeps it; one with enough calls to take the
+    /// basis computes it again.
+    #[test]
+    fn rejected_monomial_basis_is_recomputed_for_more_calls() {
+        test_initialise().unwrap();
+        let formal = Atom::var(cache_formal_var(0));
+        let a = Atom::var(symbol!("evaluator_test::rejected_basis_a"));
+        let b = Atom::var(symbol!("evaluator_test::rejected_basis_b"));
+        let domains = vec![FormalArgDomain::General];
+        let usage = |unique_calls| FamilyUse {
+            family_index: 0,
+            formal_count: 1,
+            arg_domains: domains.clone(),
+            unique_calls,
+            captures_formals: false,
+            compact_budget: COMPACT_FACTOR_COLLECTION_MAX_BYTES,
+            collection_cache_enabled: false,
+            allow_shared_aliases: false,
+        };
+        // Coefficients of ten times the size of the body: too large for three
+        // calls, but not for ten.
+        let footprint = MonomialFootprint {
+            monomials: 2,
+            raw_unique_bytes: 1,
+            total_coeff_bytes: 10,
+        };
+        let (few, many) = (usage(MONOMIAL_BASIS_MIN_UNIQUE_CALLS), usage(10));
+        assert!(!footprint.suits(&few) && footprint.suits(&many));
+        let mut body = CachedFamilyBody::Tensor {
+            dimensions: Vec::new(),
+            logical_slots: Vec::new(),
+            aliases: Vec::new(),
+            raw_entries: vec![(Atom::num(0), &formal * &a + formal.pow(Atom::num(2)) * &b)],
+            collected_entries: None,
+            monomial_decomps: HashMap::from([(
+                domains.clone(),
+                CachedMonomialEntry::Rejected(footprint),
+            )]),
+        };
+        let entry = |body: &CachedFamilyBody| match body {
+            CachedFamilyBody::Tensor {
+                monomial_decomps, ..
+            } => monomial_decomps[&domains].clone(),
+            CachedFamilyBody::ScalarConst(_) => unreachable!("the body is a tensor"),
+        };
+
+        body.reduce(&few);
+        let CachedMonomialEntry::Rejected(kept) = entry(&body) else {
+            panic!("a usage with as few calls keeps the rejection");
+        };
+        assert_eq!(kept.total_coeff_bytes, footprint.total_coeff_bytes);
+        assert!(body.accepted_monomial_basis(&few).is_none());
+
+        body.reduce(&many);
+        let CachedMonomialEntry::Ready(decomp) = entry(&body) else {
+            panic!("a usage with more calls computes the basis again");
+        };
+        assert_eq!(decomp.slices.len(), 2);
+        assert!(body.accepted_monomial_basis(&many).is_some());
     }
 
     #[test]

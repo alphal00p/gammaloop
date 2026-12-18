@@ -28,6 +28,21 @@ use super::Function;
 /// displacements.
 pub(super) const BIAS: isize = 128;
 
+/// Whether the target assembles and links the generated code: x86-64 with ELF
+/// objects and the System V calling convention, as on Linux and the BSDs. The
+/// assembly uses ELF directives and relocations, such as `.type`, `.hidden` and
+/// `@PLT`, which neither Mach-O nor COFF assemblers accept, and Windows passes
+/// arguments in other registers.
+pub(crate) const HAS_ELF_SYSV_X64: bool = cfg!(all(
+    target_arch = "x86_64",
+    any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )
+));
+
 /// C++ headers of the wrappers of the generated functions.
 pub(in crate::integrands::process::evaluators) const CPP_PRELUDE: &str =
     "#include <cmath>\n#include <complex>\n#include <cstddef>\n#include <cstdint>\n";
@@ -48,6 +63,7 @@ pub(in crate::integrands::process::evaluators) enum ExportError {
 }
 
 /// The C++ entry point of a function whose body is written as assembly.
+#[derive(Clone, Debug)]
 pub(in crate::integrands::process::evaluators) struct EntryPoint {
     /// Source of the entry point, with the declaration of the body and the
     /// trampolines of the library functions which it calls.
@@ -227,14 +243,25 @@ impl<'a> Assembly<'a> {
         ));
     }
 
+    /// Abandon the body because of `error`. A failed write is reported
+    /// instead, since the stream then holds an incomplete body whatever else
+    /// went wrong.
+    pub(super) fn abandon(self, error: ExportError) -> ExportError {
+        self.error.map_or(error, ExportError::Io)
+    }
+
     /// Return from the body, which is followed by its `constants`, aligned to
-    /// `alignment` bytes. Returns the C++ declarations of the body and of the
-    /// trampolines which it calls.
+    /// `alignment` bytes, a power of two. Returns the C++ declarations of the
+    /// body and of the trampolines which it calls.
     pub(super) fn finish(
         mut self,
         constants: &[u64],
         alignment: usize,
     ) -> Result<String, ExportError> {
+        debug_assert!(
+            alignment.is_power_of_two(),
+            "constants are aligned to a power of two, not {alignment}"
+        );
         let body = self.body_name();
         self.instruction(format_args!("addq $8, %rsp"));
         self.write(format_args!(

@@ -37,6 +37,7 @@ use spenso::algebra::complex::Complex;
 use spenso::algebra::complex::symbolica_traits::CompiledComplexEvaluatorSpenso;
 use symbolica::evaluate::{CompiledCode, EvaluatorLoader};
 
+use super::axis_program::HAS_ELF_SYSV_X64;
 pub(crate) use super::axis_program::LANES;
 
 /// Suffix of the name of the four-point entry point.
@@ -130,12 +131,15 @@ fn epoch() -> u64 {
     EPOCH.with(Cell::get)
 }
 
-/// Whether this process may evaluate four points per call: the processor
-/// supports AVX2 and FMA, and `GAMMALOOP_LANE_BATCH` does not turn it off.
+/// Whether this process may evaluate four points per call: the target
+/// assembles the generated four-point code, the processor supports AVX2 and
+/// FMA, and `GAMMALOOP_LANE_BATCH` does not turn it off.
 pub(crate) fn is_supported() -> bool {
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
     *SUPPORTED.get_or_init(|| {
-        is_requested(env::var("GAMMALOOP_LANE_BATCH").ok().as_deref()) && has_avx2_fma()
+        HAS_ELF_SYSV_X64
+            && is_requested(env::var("GAMMALOOP_LANE_BATCH").ok().as_deref())
+            && has_avx2_fma()
     })
 }
 

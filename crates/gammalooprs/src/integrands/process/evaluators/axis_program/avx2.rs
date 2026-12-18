@@ -50,15 +50,17 @@ impl AxisProgram {
     /// program at four points, to `assembly`. Returns the C++ entry
     /// point, which has the interface of a complex Symbolica evaluator
     /// and calls the body. Programs whose memory lies beyond 32-bit
-    /// displacements are rejected, and so are programs of fewer than
-    /// `minimum_instructions` instructions.
+    /// displacements are rejected, those of their inputs, outputs and
+    /// constants before anything is written, and so are programs of fewer than
+    /// `minimum_instructions` instructions. A failed write is reported as such,
+    /// rather than any later reason to reject the program.
     pub(in crate::integrands::process::evaluators) fn export_avx2(
         &self,
         function_name: &str,
         minimum_instructions: usize,
         assembly: &mut dyn Write,
     ) -> Result<EntryPoint, ExportError> {
-        Generator::new(self, function_name, assembly).run(minimum_instructions)
+        Generator::new(self, function_name, assembly)?.run(minimum_instructions)
     }
 }
 
@@ -127,7 +129,11 @@ struct Generator<'a> {
 }
 
 impl<'a> Generator<'a> {
-    fn new(program: &'a AxisProgram, function_name: &'a str, out: &'a mut dyn Write) -> Self {
+    fn new(
+        program: &'a AxisProgram,
+        function_name: &'a str,
+        out: &'a mut dyn Write,
+    ) -> Result<Self, ExportError> {
         let count = program.operations.len();
         let mut is_live = vec![false; count];
         let outputs = program.outputs.iter().flatten();
@@ -163,11 +169,15 @@ impl<'a> Generator<'a> {
             values.push(program.constants[index].to_bits());
         }
         let leading = LEADING_CONSTANTS.into_iter().flat_map(|bits| [bits; LANES]);
-        Self {
+        let constants = leading.chain(values).collect_vec();
+        check_displacements(program.input_count, 2 * UNIT, "input memory")?;
+        check_displacements(program.outputs.len(), 2 * UNIT, "output memory")?;
+        check_displacements(constants.len(), 8, "constant memory")?;
+        Ok(Self {
             program,
             function_name,
             assembly: Assembly::begin(out, function_name),
-            constants: leading.chain(values).collect(),
+            constants,
             scalar_constants,
             uses,
             locations: vec![[Location::default(); 2]; count],
@@ -175,7 +185,7 @@ impl<'a> Generator<'a> {
             pinned: [false; REGISTERS],
             free_memory: BTreeSet::new(),
             memory: 0,
-        }
+        })
     }
 
     fn run(mut self, minimum_instructions: usize) -> Result<EntryPoint, ExportError> {
@@ -210,17 +220,16 @@ impl<'a> Generator<'a> {
         self.line("vzeroupper");
         let instructions = self.assembly.instructions();
         if instructions < minimum_instructions {
-            return Err(ExportError::Unsuitable(format!(
+            return Err(self.assembly.abandon(ExportError::Unsuitable(format!(
                 "the program needs {instructions} instructions, fewer than the {minimum_instructions} which pay for evaluating four points per call"
-            )));
+            ))));
         }
 
         let input_count = program.input_count;
         let output_count = program.outputs.len();
-        check_displacements(input_count, 2 * UNIT, "input memory")?;
-        check_displacements(output_count, 2 * UNIT, "output memory")?;
-        check_displacements(self.constants.len(), 8, "constant memory")?;
-        check_displacements(self.memory, UNIT, "scratch memory")?;
+        if let Err(error) = check_displacements(self.memory, UNIT, "scratch memory") {
+            return Err(self.assembly.abandon(error));
+        }
         let declarations = self.assembly.finish(&self.constants, UNIT)?;
 
         let lane_inputs = LANES * input_count;
@@ -454,16 +463,16 @@ extern "C" __attribute__((target("avx2,fma"))) void {function_name}(const std::c
         };
         let left_real = self.register(Part::real(left));
         let left_imaginary = self.register(Part::imaginary(left));
+        // Each component of the second factor is read twice from one place, so
+        // that a constant is broadcast once.
+        let right_real = self.source(Part::real(right));
+        let right_imaginary = self.source(Part::imaginary(right));
         let real = self.allocate();
-        let source = self.source(Part::real(right));
-        self.emit("vmulpd", &source, Some(left_real), real);
-        let source = self.source(Part::imaginary(right));
-        self.emit("vfnmadd231pd", &source, Some(left_imaginary), real);
+        self.emit("vmulpd", &right_real, Some(left_real), real);
+        self.emit("vfnmadd231pd", &right_imaginary, Some(left_imaginary), real);
         let imaginary = self.allocate();
-        let source = self.source(Part::imaginary(right));
-        self.emit("vmulpd", &source, Some(left_real), imaginary);
-        let source = self.source(Part::real(right));
-        self.emit("vfmadd231pd", &source, Some(left_imaginary), imaginary);
+        self.emit("vmulpd", &right_imaginary, Some(left_real), imaginary);
+        self.emit("vfmadd231pd", &right_real, Some(left_imaginary), imaginary);
         [real, imaginary]
     }
 

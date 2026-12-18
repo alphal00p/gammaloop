@@ -32,13 +32,15 @@ impl AxisProgram {
     /// interface of a complex Symbolica evaluator, to `assembly`. Returns the
     /// C++ entry point, which calls the body, so that a stored
     /// library loads like any other one. Programs whose memory lies beyond
-    /// 32-bit displacements are rejected.
+    /// 32-bit displacements are rejected, those of their inputs, outputs and
+    /// constants before anything is written. A failed write is reported as
+    /// such, rather than any later reason to reject the program.
     pub(in crate::integrands::process::evaluators) fn export_x64(
         &self,
         function_name: &str,
         assembly: &mut dyn Write,
     ) -> Result<EntryPoint, ExportError> {
-        Generator::new(self, function_name, assembly).run()
+        Generator::new(self, function_name, assembly)?.run()
     }
 }
 
@@ -71,7 +73,11 @@ struct Generator<'a> {
 }
 
 impl<'a> Generator<'a> {
-    fn new(program: &'a AxisProgram, function_name: &'a str, out: &'a mut dyn Write) -> Self {
+    fn new(
+        program: &'a AxisProgram,
+        function_name: &'a str,
+        out: &'a mut dyn Write,
+    ) -> Result<Self, ExportError> {
         let count = program.operations.len();
         let mut is_live = vec![false; count];
         let outputs = program.outputs.iter().flatten();
@@ -103,7 +109,10 @@ impl<'a> Generator<'a> {
             scalar_constants[index] = constants.len();
             constants.push(program.constants[index].to_bits());
         }
-        Self {
+        check_displacements(program.input_count, 16, "input memory")?;
+        check_displacements(program.outputs.len(), 16, "output memory")?;
+        check_displacements(constants.len(), 8, "constant memory")?;
+        Ok(Self {
             program,
             function_name,
             assembly: Assembly::begin(out, function_name),
@@ -117,7 +126,7 @@ impl<'a> Generator<'a> {
             free_pairs: BTreeSet::new(),
             free_scalars: BTreeSet::new(),
             memory: 0,
-        }
+        })
     }
 
     fn run(mut self) -> Result<EntryPoint, ExportError> {
@@ -150,10 +159,9 @@ impl<'a> Generator<'a> {
 
         let input_count = program.input_count;
         let output_count = program.outputs.len();
-        check_displacements(input_count, 16, "input memory")?;
-        check_displacements(output_count, 16, "output memory")?;
-        check_displacements(self.constants.len(), 8, "constant memory")?;
-        check_displacements(self.memory, 8, "scratch memory")?;
+        if let Err(error) = check_displacements(self.memory, 8, "scratch memory") {
+            return Err(self.assembly.abandon(error));
+        }
         let instructions = self.assembly.instructions();
         let declarations = self.assembly.finish(&self.constants, 16)?;
         // One more pair leaves room to align the scratch memory.

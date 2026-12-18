@@ -32,6 +32,7 @@ mod assembly;
 mod avx2;
 mod x64;
 
+pub(crate) use assembly::HAS_ELF_SYSV_X64;
 pub(super) use assembly::{CPP_PRELUDE, ExportError};
 pub(crate) use avx2::LANES;
 
@@ -701,6 +702,7 @@ impl<'a> Lowering<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Error as IoError, Result as IoResult, Write};
     use std::path::PathBuf;
     use std::{env, fs, io, process};
 
@@ -716,7 +718,7 @@ mod tests {
     use crate::settings::global::{FrozenCompilationMode, GammaloopCompileOptions};
     use crate::utils::hyperdual_utils::{DualOrNot, simple_n_deriv_shape};
 
-    use super::assembly::Base;
+    use super::assembly::{Assembly, BIAS, Base, check_displacements};
     use super::*;
 
     /// Kinematics `x`, `y`, a selector `s`, couplings `g` on the imaginary and
@@ -902,7 +904,9 @@ mod tests {
 
     /// Evaluate one to four points per call, each lane at a different point, and
     /// compare with the interpreter. The library of an axis program evaluates
-    /// them together wherever the processor allows it.
+    /// them together wherever the target and the processor allow it. Elsewhere,
+    /// including x86-64 without ELF and the System V calling convention, the
+    /// library has no four-point entry point and each point is evaluated alone.
     fn assert_batch_agreement(
         evaluator: &mut GenericEvaluator,
         points: &[Vec<Complex<F<f64>>>],
@@ -916,6 +920,7 @@ mod tests {
                 "{name}: four-point entry point"
             );
         }
+        assert!(HAS_ELF_SYSV_X64 || evaluator.batch_f64.as_ref().is_none());
         let size = evaluator.compute_out_size();
         for lanes in 1..=LANES {
             for start in 0..points.len() {
@@ -1338,20 +1343,158 @@ mod tests {
             operations: Vec::new(),
             outputs: Vec::new(),
         };
+        // The program is rejected before anything is written.
+        let mut written = Vec::new();
         for error in [
-            program.export_x64("distant", &mut io::sink()).err(),
-            program.export_avx2("distant", 0, &mut io::sink()).err(),
+            program.export_x64("distant", &mut written).err(),
+            program.export_avx2("distant", 0, &mut written).err(),
         ] {
             let error = error.expect("the program is rejected");
             assert!(matches!(error, ExportError::Unsuitable(_)), "{error}");
             assert!(error.to_string().contains("32-bit"), "{error}");
         }
+        assert!(written.is_empty());
+    }
+
+    /// A stream on which every write fails.
+    struct FailingWriter;
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _: &[u8]) -> IoResult<usize> {
+            Err(IoError::other("the stream is full"))
+        }
+
+        fn flush(&mut self) -> IoResult<()> {
+            Ok(())
+        }
+    }
+
+    /// The product of the input pair with each constant pair, and of its real
+    /// part with each scalar constant.
+    fn constant_products(constants: usize, constant_pairs: usize) -> AxisProgram {
+        let real = Operand::Input {
+            index: 0,
+            imaginary: false,
+        };
+        let operations = (0..constant_pairs)
+            .map(|index| {
+                Operation::PairProduct(Operand::InputPair(0), Operand::ConstantPair(index))
+            })
+            .chain(
+                (0..constants)
+                    .map(|index| Operation::Product(vec![real, Operand::Constant(index)])),
+            )
+            .collect_vec();
+        let outputs = (0..constant_pairs)
+            .map(Operand::Pair)
+            .chain((constant_pairs..operations.len()).map(Operand::Scalar))
+            .map(|operand| Some(Rotated::new(operand)))
+            .collect();
+        AxisProgram {
+            input_count: 1,
+            constants: (0..constants).map(|index| index as f64 + 1.5).collect(),
+            constant_pairs: (0..constant_pairs)
+                .map(|index| [index as f64 + 0.25, -(index as f64) - 0.75])
+                .collect(),
+            operations,
+            outputs,
+        }
+    }
+
+    /// A failed write is reported, also when the program would be rejected for
+    /// another reason once written.
+    #[test]
+    fn failed_writes_are_reported() {
+        let program = constant_products(2, 1);
+        for error in [
+            program.export_x64("failing", &mut FailingWriter).err(),
+            program.export_avx2("failing", 0, &mut FailingWriter).err(),
+            program
+                .export_avx2("failing", usize::MAX, &mut FailingWriter)
+                .err(),
+        ] {
+            let error = error.expect("the write fails");
+            assert!(matches!(error, ExportError::Io(_)), "{error}");
+        }
+        let error = program
+            .export_avx2("short", usize::MAX, &mut io::sink())
+            .expect_err("the program is too short");
+        assert!(matches!(error, ExportError::Unsuitable(_)), "{error}");
+        // A failed write also outranks scratch memory beyond 32-bit displacements.
+        let distant = check_displacements(usize::MAX, 8, "scratch memory")
+            .expect_err("the memory is beyond 32-bit displacements");
+        let error = Assembly::begin(&mut FailingWriter, "failing").abandon(distant);
+        assert!(matches!(error, ExportError::Io(_)), "{error}");
+    }
+
+    /// The four-point body stores each constant of the program once, after the
+    /// masks, which are repeated for every point, and broadcasts it where an
+    /// instruction needs it. The first 20 lie within one displacement byte.
+    #[test]
+    fn four_point_constants_are_stored_once_and_broadcast() {
+        let program = constant_products(21, 0);
+        let (_, assembly) = export(&program, "broadcast_batch4", true);
+        let table = assembly
+            .lines()
+            .skip_while(|line| !line.ends_with("_constants:"))
+            .filter_map(|line| line.trim().strip_prefix(".quad "))
+            .flat_map(|values| values.split(", "))
+            .map(|value| u64::from_str_radix(value.trim_start_matches("0x"), 16).unwrap())
+            .collect_vec();
+        let (masks, values) = table.split_at(3 * LANES);
+        assert!(masks.chunks(LANES).all(|mask| mask.iter().all_equal()));
+        assert_eq!(
+            values,
+            program.constants.iter().map(|c| c.to_bits()).collect_vec()
+        );
+
+        let broadcasts = assembly
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("vbroadcastsd "))
+            .map(|operands| {
+                let (address, _) = operands.split_once(", ").unwrap();
+                let displacement =
+                    address.strip_suffix(&format!("({})", Base::Constants.register()));
+                displacement.unwrap().parse::<isize>().unwrap()
+            })
+            .collect_vec();
+        let leading_bytes = (3 * 8 * LANES) as isize;
+        let expected = (0..21)
+            .map(|position| leading_bytes + 8 * position - BIAS)
+            .collect_vec();
+        assert_eq!(broadcasts, expected);
+        let short = broadcasts
+            .iter()
+            .filter(|&&displacement| displacement <= 127);
+        assert_eq!(short.count(), 20);
+    }
+
+    /// A product with a constant pair broadcasts each of its components once,
+    /// although each is read twice.
+    #[test]
+    fn constant_pairs_are_broadcast_once_per_product() {
+        let program = constant_products(0, 1);
+        let (_, assembly) = export(&program, "pair_batch4", true);
+        let broadcasts = assembly.matches("vbroadcastsd ").count();
+        assert_eq!(broadcasts, 2, "{assembly}");
+        let arithmetic = ["vmulpd ", "vfmadd231pd ", "vfnmadd231pd "]
+            .map(|instruction| assembly.matches(instruction).count());
+        assert_eq!(arithmetic, [2, 1, 1], "{assembly}");
     }
 
     /// Both entry points compile, assemble and link without warnings, with
     /// library calls, spilled values and outputs which no operation computes.
-    /// The generated assembly is that of x86-64.
-    #[cfg(target_arch = "x86_64")]
+    /// The generated assembly is that of x86-64 with ELF objects and the
+    /// System V calling convention: this condition is [`HAS_ELF_SYSV_X64`].
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(
+            target_os = "linux",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        )
+    ))]
     #[test]
     fn generated_code_compiles_without_warnings() {
         let mut outputs = EXPRESSIONS.map(str::to_owned).to_vec();
