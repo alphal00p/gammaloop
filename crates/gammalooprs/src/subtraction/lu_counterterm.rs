@@ -70,10 +70,9 @@ use crate::{
         runtime::UVLocalisationSettings,
     },
     subtraction::{
-        RaisedPoleDamper, RstarTDependenceEvaluator, RstarTDependenceInput,
+        DamperNumber, RaisedPoleDamper, RstarTDependenceEvaluator, RstarTDependenceInput,
         evaluate_integrated_ct_normalisation, evaluate_integrated_ct_normalisation_dual,
-        evaluate_raised_pole_damper, evaluate_raised_pole_damper_dual, evaluate_uv_damper,
-        evaluate_uv_damper_dual,
+        evaluate_raised_pole_damper, evaluate_uv_damper, evaluate_uv_damper_dual,
         overlap_subspace::{self, OverlapGroup, OverlapInput, OverlapKinematics, OverlapStructure},
     },
     utils::{
@@ -158,30 +157,51 @@ struct RaisedPoleDampers<T: FloatLike> {
 }
 
 impl<T: FloatLike> RaisedPoleDampers<T> {
+    /// The dampers at the radii of `params`, whose `lu_derivative_order` LU derivatives they
+    /// carry, see [`evaluate_raised_pole_damper`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if only one of the radius and `r*` is dual: an `r*` projection derives both from the
+    /// same LU derivative order.
     fn new(
-        radius: &F<T>,
-        radius_star: &F<T>,
+        params: &ThresholdParams<T>,
         e_cm: &F<T>,
         settings: &UVLocalisationSettings,
+        lu_derivative_order: usize,
     ) -> Self {
-        let evaluate = |radius: &F<T>| {
-            evaluate_raised_pole_damper(radius, radius_star, e_cm, settings).map(DualOrNot::NonDual)
-        };
-        Self {
-            plus: evaluate(radius),
-            minus: evaluate(&-radius.clone()),
+        match (&params.radius, &params.radius_star) {
+            (DualOrNot::NonDual(radius), DualOrNot::NonDual(radius_star)) => Self::at(
+                radius,
+                radius_star,
+                e_cm,
+                settings,
+                lu_derivative_order,
+                DualOrNot::NonDual,
+            ),
+            (DualOrNot::Dual(radius), DualOrNot::Dual(radius_star)) => Self::at(
+                radius,
+                radius_star,
+                e_cm,
+                settings,
+                lu_derivative_order,
+                DualOrNot::Dual,
+            ),
+            _ => panic!("an r* projection has a dual radius exactly when its r* is dual"),
         }
     }
 
-    fn new_dual(
-        radius: &HyperDual<F<T>>,
-        radius_star: &HyperDual<F<T>>,
+    fn at<X: DamperNumber<T>>(
+        radius: &X,
+        radius_star: &X,
         e_cm: &F<T>,
         settings: &UVLocalisationSettings,
+        lu_derivative_order: usize,
+        wrap: fn(X) -> DualOrNot<F<T>>,
     ) -> Self {
-        let evaluate = |radius: &HyperDual<F<T>>| {
-            evaluate_raised_pole_damper_dual(radius, radius_star, e_cm, settings)
-                .map(DualOrNot::Dual)
+        let evaluate = |radius: &X| {
+            evaluate_raised_pole_damper(radius, radius_star, e_cm, settings, lu_derivative_order)
+                .map(wrap)
         };
         Self {
             plus: evaluate(radius),
@@ -204,7 +224,13 @@ impl<T: FloatLike> RaisedPoleDampers<T> {
 /// The inputs one threshold side contributes to an LU threshold helper.
 struct ThresholdHelperSide<'a, T: FloatLike> {
     params: &'a ThresholdParams<T>,
-    raised_pole_dampers: &'a RaisedPoleDampers<T>,
+    /// The raised-pole inputs, evaluated by the first helper with raised poles on this side:
+    /// simple-pole helpers never read them.
+    raised_pole_dampers: &'a OnceCell<RaisedPoleDampers<T>>,
+    e_cm: &'a F<T>,
+    uv_localisation: &'a UVLocalisationSettings,
+    /// The number of LU derivatives every input of this side carries.
+    lu_derivative_order: usize,
 }
 
 impl<T: FloatLike> ThresholdHelperSide<'_, T> {
@@ -224,6 +250,24 @@ impl<T: FloatLike> ThresholdHelperSide<'_, T> {
         ] {
             extend_plain_helper_real_params(params, value, t_variable);
         }
+    }
+
+    /// Appends the raised-pole inputs of this side, evaluating them on first use.
+    fn extend_raised_helper_params(
+        &self,
+        params: &mut Vec<Complex<F<T>>>,
+        t_variable: Option<usize>,
+    ) {
+        self.raised_pole_dampers
+            .get_or_init(|| {
+                RaisedPoleDampers::new(
+                    self.params,
+                    self.e_cm,
+                    self.uv_localisation,
+                    self.lu_derivative_order,
+                )
+            })
+            .extend_helper_params(params, t_variable);
     }
 }
 
@@ -698,8 +742,7 @@ fn evaluate_threshold_helper_single<
     side.extend_plain_helper_params(&mut helper_params, t_variable);
     // The only inputs a helper may expect beyond these are the raised-pole inputs of its side.
     if helper.input_len() > helper_params.len() {
-        side.raised_pole_dampers
-            .extend_helper_params(&mut helper_params, t_variable);
+        side.extend_raised_helper_params(&mut helper_params, t_variable);
     }
     assert_threshold_helper_arity(helper, &helper_params, cut_cff_index);
 
@@ -800,8 +843,7 @@ fn evaluate_threshold_helper_iterated<
         ] {
             let order = order.expect("an iterated LU threshold helper has both threshold orders");
             if order >= 2 {
-                side.raised_pole_dampers
-                    .extend_helper_params(&mut helper_params, t_variable);
+                side.extend_raised_helper_params(&mut helper_params, t_variable);
             }
         }
     }
@@ -4514,15 +4556,14 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             )),
         };
 
-        let raised_pole_dampers =
-            RaisedPoleDampers::new(&radius, &radius_star, e_cm, uv_localisation_settings);
         let value_of_multi_channeling_factor =
             DualOrNot::NonDual(self.non_dual_multichanneling_factor(&rstar_sample));
 
         RstarProjection {
             rstar_sample,
             threshold_params,
-            raised_pole_dampers,
+            raised_pole_dampers: OnceCell::new(),
+            lu_derivative_order: 0,
             value_of_multi_channeling_factor,
         }
     }
@@ -4572,12 +4613,14 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 &geometry.radius_star,
                 e_cm,
                 uv_localisation_settings,
+                order,
             )),
             uv_damp_minus: DualOrNot::Dual(evaluate_uv_damper_dual(
                 &-geometry.radius.clone(),
                 &geometry.radius_star,
                 e_cm,
                 uv_localisation_settings,
+                order,
             )),
             h_function: DualOrNot::Dual(evaluate_integrated_ct_normalisation_dual(
                 &geometry.radius,
@@ -4593,12 +4636,6 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             )),
         };
 
-        let raised_pole_dampers = RaisedPoleDampers::new_dual(
-            &geometry.radius,
-            &geometry.radius_star,
-            e_cm,
-            uv_localisation_settings,
-        );
         let value_of_multi_channeling_factor = DualOrNot::Dual(real_dual_to_complex(
             self.dual_multichanneling_factor(&geometry),
         ));
@@ -4608,7 +4645,8 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             projection: Cow::Owned(RstarProjection {
                 rstar_sample,
                 threshold_params,
-                raised_pole_dampers,
+                raised_pole_dampers: OnceCell::new(),
+                lu_derivative_order: order,
                 value_of_multi_channeling_factor,
             }),
         }
@@ -4662,12 +4700,14 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
                 &geometry.radius_star,
                 e_cm,
                 uv_localisation_settings,
+                lu_order,
             )),
             uv_damp_minus: DualOrNot::Dual(evaluate_uv_damper_dual(
                 &-geometry.radius.clone(),
                 &geometry.radius_star,
                 e_cm,
                 uv_localisation_settings,
+                lu_order,
             )),
             h_function: DualOrNot::Dual(evaluate_integrated_ct_normalisation_dual(
                 &geometry.radius,
@@ -4683,12 +4723,6 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             )),
         };
 
-        let raised_pole_dampers = RaisedPoleDampers::new_dual(
-            &geometry.radius,
-            &geometry.radius_star,
-            e_cm,
-            uv_localisation_settings,
-        );
         let value_of_multi_channeling_factor = DualOrNot::Dual(real_dual_to_complex(
             self.dual_multichanneling_factor(&geometry),
         ));
@@ -4698,7 +4732,8 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
             projection: Cow::Owned(RstarProjection {
                 rstar_sample,
                 threshold_params,
-                raised_pole_dampers,
+                raised_pole_dampers: OnceCell::new(),
+                lu_derivative_order: lu_order,
                 value_of_multi_channeling_factor,
             }),
         }
@@ -4710,7 +4745,11 @@ impl<'a, T: FloatLike> RstarSolution<'a, T> {
 struct RstarProjection<T: FloatLike> {
     rstar_sample: MomentumSample<T>,
     threshold_params: ThresholdParams<T>,
-    raised_pole_dampers: RaisedPoleDampers<T>,
+    /// The raised-pole inputs, evaluated on first use: helpers without raised poles never read
+    /// them.
+    raised_pole_dampers: OnceCell<RaisedPoleDampers<T>>,
+    /// The number of LU derivatives the dual radii and dampers carry.
+    lu_derivative_order: usize,
     value_of_multi_channeling_factor: DualOrNot<Complex<F<T>>>,
 }
 
@@ -4722,9 +4761,21 @@ struct RstarSample<'solution, 'a, T: FloatLike> {
 impl<'solution, 'a, T: FloatLike> RstarSample<'solution, 'a, T> {
     /// The inputs this projection contributes to an LU threshold helper.
     fn helper_side(&self) -> ThresholdHelperSide<'_, T> {
+        let counterterm_builder = self
+            .rstar_solution
+            .esurface_ct_builder
+            .overlap_builder
+            .counterterm_builder;
         ThresholdHelperSide {
             params: &self.projection.threshold_params,
             raised_pole_dampers: &self.projection.raised_pole_dampers,
+            e_cm: &counterterm_builder.e_cm,
+            uv_localisation: &counterterm_builder
+                .settings
+                .subtraction
+                .local_ct_settings
+                .uv_localisation,
+            lu_derivative_order: self.projection.lu_derivative_order,
         }
     }
 
@@ -5325,9 +5376,10 @@ mod tests {
         use symbolica::domains::dual::HyperDual;
         use symbolica::evaluate::{FunctionMap, OptimizationSettings};
 
+        use std::cell::OnceCell;
+
         use super::super::{
-            RaisedPoleDampers, ThresholdHelperEvaluationContext, ThresholdHelperSide,
-            evaluate_threshold_helper_single,
+            ThresholdHelperEvaluationContext, ThresholdHelperSide, evaluate_threshold_helper_single,
         };
         use crate::cff::CutCFFIndex;
         use crate::initialisation::test_initialise;
@@ -5405,8 +5457,7 @@ mod tests {
                 gaussian_width: 1.5,
                 ..Default::default()
             };
-            let raised_pole_dampers =
-                RaisedPoleDampers::new(&radius, &radius_star, &e_cm, &settings);
+            let raised_pole_dampers = OnceCell::new();
             let mut evaluation_meta_data = EvaluationMetaData::new_empty();
             let mut evaluate = |helper: &mut GenericEvaluator| {
                 evaluate_threshold_helper_single(
@@ -5420,6 +5471,9 @@ mod tests {
                     ThresholdHelperSide {
                         params: &threshold_params,
                         raised_pole_dampers: &raised_pole_dampers,
+                        e_cm: &e_cm,
+                        uv_localisation: &settings,
+                        lu_derivative_order: 0,
                     },
                 )
                 .into_legacy()
@@ -5435,8 +5489,9 @@ mod tests {
                 legacy_value,
                 f64::get_evaluator_single(&mut legacy)(&inputs)
             );
-            let [plus, minus] = [radius, -radius]
-                .map(|radius| evaluate_raised_pole_damper(&radius, &radius_star, &e_cm, &settings));
+            let [plus, minus] = [radius, -radius].map(|radius| {
+                evaluate_raised_pole_damper(&radius, &radius_star, &e_cm, &settings, 0)
+            });
             inputs.extend([plus.damp, minus.damp, plus.slope, minus.slope].map(Complex::new_re));
             assert_eq!(
                 current_value,
