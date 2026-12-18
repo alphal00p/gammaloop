@@ -13,14 +13,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rayon::prelude::*;
 use smallvec::{SmallVec, smallvec};
-use spenso::network::store::split_numeric_prefix;
+use spenso::network::store::{is_aliasable_compound, split_numeric_prefix};
 use symbolica::prelude::*;
 
 use crate::numerator::symbolica_ext::NumeratorAtomExt;
 
 use super::{
     CachedMonomialDecomp, CachedMonomialEntry, CachedMonomialSlice, FamilyUse, FormalArgDomain,
-    cache_alias_symbol, cache_formal_var,
+    cache_alias_symbol, cache_formal_var, contains_branch_guard,
 };
 
 /// Largest input of a decomposition: the distinct component bodies and the
@@ -352,20 +352,44 @@ impl<'a> DagCollector<'a> {
         (active, constant)
     }
 
+    /// The value of the alias `index`, which depends only on constant formals.
+    fn constant_alias_value(&self, index: usize) -> Option<&Atom> {
+        self.polynomials
+            .get(&index)
+            .expect("aliases are decomposed before their users")
+            .get(&self.constant_exponents())
+    }
+
     /// The value of a body free of active formals.
-    fn constant(&self, view: AtomView<'_>, substitute: bool) -> Polynomial {
+    fn constant(&self, view: AtomView<'_>, substitute: bool) -> Result<Polynomial, CollectError> {
         let value = if substitute {
+            // Bound the substituted value before building it: aliases of
+            // constant formals which call each other several times would
+            // otherwise unfold exponentially.
+            let mut bytes = view.get_byte_size();
+            view.visitor(&mut |part| {
+                let substituted = match part {
+                    AtomView::Var(var) => self.constants.get(&var.get_symbol()),
+                    _ => self
+                        .formal_dependent_alias(part)
+                        .and_then(|index| self.constant_alias_value(index)),
+                };
+                if let Some(value) = substituted {
+                    bytes = bytes.saturating_add(value.as_view().get_byte_size());
+                    return false;
+                }
+                bytes <= self.budget
+            });
+            if bytes > self.budget {
+                return Err(CollectError::OverBudget);
+            }
             view.replace_map(|part, _, out| {
                 if let AtomView::Var(var) = part
                     && let Some(value) = self.constants.get(&var.get_symbol())
                 {
                     out.set_from_view(&value.as_view());
                 } else if let Some(index) = self.formal_dependent_alias(part) {
-                    let polynomial = self
-                        .polynomials
-                        .get(&index)
-                        .expect("aliases are decomposed before their users");
-                    match polynomial.get(&self.constant_exponents()) {
+                    match self.constant_alias_value(index) {
                         Some(value) => out.set_from_view(&value.as_view()),
                         None => out.set_from_view(&Atom::Zero.as_view()),
                     }
@@ -374,11 +398,14 @@ impl<'a> DagCollector<'a> {
         } else {
             view.to_owned()
         };
+        if value.as_view().get_byte_size() > self.budget {
+            return Err(CollectError::OverBudget);
+        }
         let mut polynomial = Polynomial::new();
         if !value.is_zero() {
             polynomial.insert(self.constant_exponents(), value);
         }
-        polynomial
+        Ok(polynomial)
     }
 
     fn monomial(&self, position: usize, exp: u32) -> Polynomial {
@@ -435,7 +462,8 @@ impl<'a> DagCollector<'a> {
     }
 
     /// Store each compound coefficient of at least `min_bytes` once as a
-    /// coefficient alias, sharing it with its negation.
+    /// coefficient alias, sharing it with its negation. Coefficients with a
+    /// branch guard stay inline.
     fn share_coefficients(
         &mut self,
         polynomial: &mut Polynomial,
@@ -446,12 +474,15 @@ impl<'a> DagCollector<'a> {
         }
         for coefficient in polynomial.values_mut() {
             let view = coefficient.as_view();
-            if !matches!(view, AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_))
-                || view.get_byte_size() < min_bytes
-            {
+            if !is_aliasable_compound(view, min_bytes) || contains_branch_guard(view) {
                 continue;
             }
             let (scale, definition) = split_numeric_prefix(view);
+            // A large rational factor of a small expression or of an alias
+            // call would leave a trivial wrapper as the definition.
+            if !is_aliasable_compound(definition.as_view(), min_bytes) {
+                continue;
+            }
             let id = match self.coefficient_alias_ids.get(&definition) {
                 Some(id) => *id,
                 None => {
@@ -489,7 +520,7 @@ impl<'a> DagCollector<'a> {
         }
         let (active, substitute) = self.classify(view);
         if !active {
-            return Ok(self.constant(view, substitute));
+            return self.constant(view, substitute);
         }
         match view {
             AtomView::Add(sum) => {
@@ -508,15 +539,29 @@ impl<'a> DagCollector<'a> {
                 let constant_exponents = self.constant_exponents();
                 let mut constants = Vec::new();
                 let mut factors = Vec::new();
+                // A vanishing factor does not make the other factors
+                // polynomials, whatever their canonical order.
+                let mut vanishes = false;
                 for factor in product.iter() {
                     let polynomial = self.collect(factor)?;
-                    if polynomial.is_empty() {
-                        return Ok(Polynomial::new());
+                    vanishes |= polynomial.is_empty();
+                    if vanishes {
+                        continue;
                     }
                     match polynomial.get(&constant_exponents) {
                         Some(constant) if polynomial.len() == 1 => constants.push(constant.clone()),
                         _ => factors.push(polynomial),
                     }
+                }
+                if vanishes {
+                    return Ok(Polynomial::new());
+                }
+                let constant = product_of(&constants);
+                if factors.is_empty() {
+                    if constant.as_view().get_byte_size() > self.budget {
+                        return Err(CollectError::OverBudget);
+                    }
+                    return Ok(BTreeMap::from([(constant_exponents, constant)]));
                 }
                 if factors.len() >= 2 {
                     // Products of large coefficients would copy each of
@@ -525,7 +570,11 @@ impl<'a> DagCollector<'a> {
                         self.share_coefficients(factor, COEFFICIENT_ALIAS_MIN_BYTES)?;
                     }
                 }
-                let mut polynomial = BTreeMap::from([(constant_exponents, product_of(&constants))]);
+                let mut polynomial = BTreeMap::from([(constant_exponents, constant)]);
+                if factors.iter().any(|factor| factor.len() >= 2) {
+                    // So would a large constant factor of several monomials.
+                    self.share_coefficients(&mut polynomial, COEFFICIENT_ALIAS_MIN_BYTES)?;
+                }
                 for factor in &factors {
                     polynomial = self.multiply(&polynomial, factor)?;
                 }
@@ -599,7 +648,9 @@ fn product_of(factors: &[Atom]) -> Atom {
 /// coefficients become formal-free coefficient aliases with the indices
 /// following `aliases`, so that the decomposition stays a DAG. Only then:
 /// separate definitions evaluate a small basis more slowly than its collected
-/// coefficients. The result references no formal-dependent alias. Sharing a
+/// coefficients, so a basis within the budget keeps them unless the
+/// coefficient aliases make it smaller. Coefficients with a branch guard are
+/// never aliased. The result references no formal-dependent alias. Sharing a
 /// definition with its negation can cancel a body exactly; its basis is then
 /// empty, and the family vanishes for every call.
 pub(super) fn compute_dag_monomial_decomp(
@@ -619,10 +670,26 @@ pub(super) fn compute_dag_monomial_decomp(
         CachedMonomialEntry::Ready(decomp) => !decomp.footprint().suits(usage),
         _ => false,
     };
-    if usage.allow_shared_aliases && needs_coefficient_aliases {
-        decompose(entries, aliases, usage, &reached, true)
-    } else {
-        plain
+    if !usage.allow_shared_aliases || !needs_coefficient_aliases {
+        return plain;
+    }
+    plain.or_smaller(decompose(entries, aliases, usage, &reached, true))
+}
+
+impl CachedMonomialEntry {
+    /// This plain decomposition or its retry with coefficient aliases,
+    /// `aliased`. Coefficient aliases need not shrink a basis, so a ready
+    /// basis is kept unless `aliased` is a smaller one.
+    fn or_smaller(self, aliased: Self) -> Self {
+        match (self, aliased) {
+            (Self::Ready(plain), Self::Ready(aliased))
+                if aliased.total_coeff_bytes < plain.total_coeff_bytes =>
+            {
+                Self::Ready(aliased)
+            }
+            (plain @ Self::Ready(_), _) => plain,
+            (_, aliased) => aliased,
+        }
     }
 }
 
@@ -854,8 +921,10 @@ mod tests {
     use spenso::tensors::parametric::ParamTensor;
 
     use super::*;
+    use crate::cff::expression::OrientationID;
     use crate::initialisation::test_initialise;
     use crate::integrands::process::evaluators::CachedFamilyBody;
+    use crate::utils::GS;
 
     /// A family of `formals` sign formals called with `unique_calls` tuples.
     fn sign_usage(formals: usize, unique_calls: usize) -> FamilyUse {
@@ -1066,40 +1135,47 @@ mod tests {
             product * (formal(k) * variable("y", k) + variable("z", k))
         });
         let entries = vec![(Atom::num(0), body)];
-        let mut family = CachedFamilyBody::Tensor {
-            dimensions: Vec::new(),
-            logical_slots: Vec::new(),
-            aliases: Vec::new(),
-            raw_entries: entries.clone(),
-            collected_entries: None,
-            monomial_decomps: HashMap::new(),
-        };
-        let few_calls = sign_usage(4, 3);
-        let many_calls = sign_usage(4, 24);
-        let few_budget = dag_monomial_budget(&entries, &[], &few_calls);
-        assert!(dag_monomial_budget(&entries, &[], &many_calls) > few_budget);
+        // Evaluators which do not share aliases retry with more calls too.
+        for allow_shared_aliases in [true, false] {
+            let mut family = CachedFamilyBody::Tensor {
+                dimensions: Vec::new(),
+                logical_slots: Vec::new(),
+                aliases: Vec::new(),
+                raw_entries: entries.clone(),
+                collected_entries: None,
+                monomial_decomps: HashMap::new(),
+            };
+            let usage = |unique_calls| FamilyUse {
+                allow_shared_aliases,
+                ..sign_usage(4, unique_calls)
+            };
+            let few_calls = usage(3);
+            let many_calls = usage(24);
+            let few_budget = dag_monomial_budget(&entries, &[], &few_calls);
+            assert!(dag_monomial_budget(&entries, &[], &many_calls) > few_budget);
 
-        family.reduce(&few_calls);
-        let CachedFamilyBody::Tensor {
-            monomial_decomps,
-            collected_entries,
-            ..
-        } = &family
-        else {
-            unreachable!()
-        };
-        assert!(matches!(
-            monomial_decomps.get(&few_calls.arg_domains),
-            Some(CachedMonomialEntry::OverBudget(budget)) if *budget == few_budget
-        ));
-        assert!(collected_entries.is_some());
-        assert!(family.accepted_monomial_basis(&few_calls).is_none());
+            family.reduce(&few_calls);
+            let CachedFamilyBody::Tensor {
+                monomial_decomps,
+                collected_entries,
+                ..
+            } = &family
+            else {
+                unreachable!()
+            };
+            assert!(matches!(
+                monomial_decomps.get(&few_calls.arg_domains),
+                Some(CachedMonomialEntry::OverBudget(budget)) if *budget == few_budget
+            ));
+            assert!(collected_entries.is_some());
+            assert!(family.accepted_monomial_basis(&few_calls).is_none());
 
-        family.reduce(&many_calls);
-        let decomposition = family
-            .accepted_monomial_basis(&many_calls)
-            .expect("a usage with more calls affords the decomposition");
-        assert_eq!(decomposition.slices.len(), 16);
+            family.reduce(&many_calls);
+            let decomposition = family
+                .accepted_monomial_basis(&many_calls)
+                .expect("a usage with more calls affords the decomposition");
+            assert_eq!(decomposition.slices.len(), 16);
+        }
     }
 
     #[test]
@@ -1351,5 +1427,288 @@ mod tests {
                     .collect()
             },
         );
+    }
+
+    /// Exponents of a monomial in the active formals.
+    fn exponents(values: &[u8]) -> Exponents {
+        values.iter().copied().collect()
+    }
+
+    /// The value of `polynomial` with the coefficient `aliases` resolved.
+    fn polynomial_value(collector: &DagCollector<'_>, polynomial: &Polynomial) -> Atom {
+        let value = polynomial
+            .iter()
+            .fold(Atom::Zero, |sum, (exponents, coefficient)| {
+                sum + collector.monomial_atom(exponents) * coefficient
+            });
+        let resolved = collector
+            .aliases
+            .iter()
+            .map(|(body, _, _)| body.clone())
+            .chain(collector.coefficient_aliases.iter().cloned())
+            .collect::<Vec<_>>();
+        substitute(&value, &resolve_definitions(&resolved, &[]), &[])
+    }
+
+    #[test]
+    fn coefficients_with_branch_guards_are_never_aliased() {
+        test_initialise().unwrap();
+        let x = Atom::var(symbol!("monomial_basis_test::guard_x"));
+        let y = Atom::var(symbol!("monomial_basis_test::guard_y"));
+        let polynomial =
+            |c: i64| (1..=12).fold(Atom::num(c), |sum, k| sum + Atom::num(c + k) * x.pow(k));
+        let guards = [
+            function!(OrientationID::symbol(), 3),
+            function!(GS.theta, &x - &y),
+            function!(GS.orientation_delta, &y),
+            function!(Symbol::IF, &x - &y, 1, 0),
+        ];
+        // Three calls cannot afford the products of the large factors, so
+        // they become coefficient aliases, except the guarded one.
+        let usage = sign_usage(3, 3);
+        for guard in guards {
+            let body = (formal(0) * polynomial(1) + &guard * polynomial(2))
+                * (formal(1) * polynomial(3) + polynomial(4))
+                * (formal(2) * polynomial(5) + polynomial(6));
+            let entries = vec![(Atom::num(0), body)];
+            let CachedMonomialEntry::Ready(decomposition) =
+                compute_dag_monomial_decomp(&entries, &[], &usage)
+            else {
+                panic!("coefficient aliases fit the budget of three calls")
+            };
+            assert!(!decomposition.extra_aliases.is_empty());
+            for definition in &decomposition.extra_aliases {
+                assert!(!contains_branch_guard(definition.as_view()), "{definition}");
+            }
+            assert!(
+                decomposition
+                    .slices
+                    .iter()
+                    .flat_map(|slice| &slice.comp_coeffs)
+                    .any(|(_, coefficient)| contains_branch_guard(coefficient.as_view())),
+                "the guarded factor stays in the coefficients"
+            );
+            assert_reproduces(
+                &decomposition,
+                &[],
+                &[(x.clone(), rational(3, 7)), (y.clone(), rational(-5, 11))],
+                &sign_tuples(3, 8),
+                |values| {
+                    entries
+                        .iter()
+                        .map(|(index, body)| (index.clone(), substitute(body, &[], values)))
+                        .collect()
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn aliases_of_constant_formals_stay_within_the_budget() {
+        test_initialise().unwrap();
+        const DEPTH: usize = 48;
+        let x = Atom::var(symbol!("monomial_basis_test::constant_x"));
+        let y = Atom::var(symbol!("monomial_basis_test::constant_y"));
+        // Alias k calls alias k - 1 twice and depends only on the constant
+        // formal 0, so substituting the values would unfold 2^48 copies.
+        let mut aliases = vec![(formal(0) * &x + 1, vec![0], true)];
+        for k in 1..=DEPTH {
+            let shift = Atom::num(k as i64);
+            let body = alias(k - 1) * (&x + &shift) + alias(k - 1) * (&y - &shift);
+            aliases.push((body, vec![0], true));
+        }
+        let entries = vec![(Atom::num(0), alias(DEPTH) * formal(1) + formal(1) * &x)];
+        let mut usage = sign_usage(2, 24);
+        usage.arg_domains[0] = FormalArgDomain::Const(rational(3, 7));
+        usage.allow_shared_aliases = false;
+        assert!(matches!(
+            compute_dag_monomial_decomp(&entries, &aliases, &usage),
+            CachedMonomialEntry::OverBudget(budget) if budget < usize::MAX
+        ));
+
+        // Coefficient aliases keep the values of the aliases shared.
+        usage.allow_shared_aliases = true;
+        let CachedMonomialEntry::Ready(decomposition) =
+            compute_dag_monomial_decomp(&entries, &aliases, &usage)
+        else {
+            panic!("coefficient aliases keep the constant aliases within the budget")
+        };
+        assert!(!decomposition.extra_aliases.is_empty());
+        assert_formal_free(&decomposition, &aliases);
+        let definitions = aliases
+            .iter()
+            .map(|(body, _, _)| body.clone())
+            .collect::<Vec<_>>();
+        // The constant formal takes its value before the sign tuples.
+        assert_reproduces(
+            &decomposition,
+            &aliases,
+            &[
+                (formal(0), rational(3, 7)),
+                (x, rational(2, 5)),
+                (y, rational(-5, 11)),
+            ],
+            &sign_tuples(2, 4),
+            |values| {
+                let resolved = resolve_definitions(&definitions, values);
+                entries
+                    .iter()
+                    .map(|(index, body)| (index.clone(), substitute(body, &resolved, values)))
+                    .collect()
+            },
+        );
+    }
+
+    #[test]
+    fn constant_products_stay_within_the_budget() {
+        test_initialise().unwrap();
+        let x = Atom::var(symbol!("monomial_basis_test::product_x"));
+        let y = Atom::var(symbol!("monomial_basis_test::product_y"));
+        let left = (1..=8).fold(Atom::num(1), |sum, k| sum + Atom::num(k) * x.pow(k));
+        let right = (1..=8).fold(Atom::num(1), |sum, k| sum + Atom::num(k) * y.pow(k));
+        // The square of a sign formal is one, so every factor is constant.
+        let body = formal(0).pow(2) * &left * &right;
+        let product = &left * &right;
+        let budget = left
+            .as_view()
+            .get_byte_size()
+            .max(right.as_view().get_byte_size());
+        assert!(product.as_view().get_byte_size() > budget);
+        let usage = sign_usage(1, 24);
+        let no_aliases = Vec::new();
+        let mut collector = DagCollector::new(&no_aliases, &usage, budget, false);
+        assert!(matches!(
+            collector.collect(body.as_view()),
+            Err(CollectError::OverBudget)
+        ));
+        let budget = product.as_view().get_byte_size();
+        let mut collector = DagCollector::new(&no_aliases, &usage, budget, false);
+        assert_eq!(
+            collector.collect(body.as_view()).unwrap(),
+            Polynomial::from([(exponents(&[0]), product)])
+        );
+    }
+
+    #[test]
+    fn vanishing_factor_does_not_hide_a_non_polynomial_factor() {
+        test_initialise().unwrap();
+        // The square of a sign formal is one, so these factors vanish.
+        let aliases = vec![(formal(0).pow(2) - 1, vec![0], true)];
+        let vanishing = [formal(0).pow(2) - 1, formal(1).pow(2) - 1, alias(0)];
+        let inverses = [
+            formal(0) - 1,
+            formal(1) - 1,
+            formal(0) - Atom::var(symbol!("monomial_basis_test::vanishing_a")),
+            formal(1) - Atom::var(symbol!("monomial_basis_test::vanishing_z")),
+        ]
+        .map(|denominator| denominator.pow(-1));
+        let usage = sign_usage(2, 24);
+        let mut vanishing_first = HashSet::new();
+        for zero in &vanishing {
+            for inverse in &inverses {
+                let body = zero * inverse;
+                let AtomView::Mul(product) = body.as_view() else {
+                    panic!("{body} is a product")
+                };
+                vanishing_first.insert(product.iter().next() == Some(zero.as_view()));
+                let entries = vec![(Atom::num(0), body.clone())];
+                assert!(
+                    matches!(
+                        compute_dag_monomial_decomp(&entries, &aliases, &usage),
+                        CachedMonomialEntry::NotPolynomial
+                    ),
+                    "{body}"
+                );
+            }
+        }
+        // The result does not depend on the canonical order of the factors.
+        assert_eq!(vanishing_first.len(), 2);
+    }
+
+    #[test]
+    fn coefficient_aliases_replace_a_ready_basis_only_if_smaller() {
+        let ready = |total_coeff_bytes| {
+            CachedMonomialEntry::Ready(CachedMonomialDecomp {
+                raw_unique_bytes: 1,
+                total_coeff_bytes,
+                slices: Vec::new(),
+                extra_aliases: Vec::new(),
+            })
+        };
+        let ready_bytes = |entry: CachedMonomialEntry| match entry {
+            CachedMonomialEntry::Ready(decomposition) => Some(decomposition.total_coeff_bytes),
+            _ => None,
+        };
+        let over_budget = CachedMonomialEntry::OverBudget;
+        assert_eq!(ready_bytes(ready(10).or_smaller(over_budget(10))), Some(10));
+        assert_eq!(
+            ready_bytes(ready(10).or_smaller(CachedMonomialEntry::NotPolynomial)),
+            Some(10)
+        );
+        assert_eq!(ready_bytes(ready(10).or_smaller(ready(12))), Some(10));
+        assert_eq!(ready_bytes(ready(10).or_smaller(ready(10))), Some(10));
+        assert_eq!(ready_bytes(ready(10).or_smaller(ready(8))), Some(8));
+        assert_eq!(ready_bytes(over_budget(10).or_smaller(ready(12))), Some(12));
+        assert!(matches!(
+            over_budget(10).or_smaller(over_budget(20)),
+            CachedMonomialEntry::OverBudget(20)
+        ));
+    }
+
+    #[test]
+    fn large_constant_factor_of_several_monomials_is_aliased_once() {
+        test_initialise().unwrap();
+        let x = Atom::var(symbol!("monomial_basis_test::prefactor_x"));
+        let y = Atom::var(symbol!("monomial_basis_test::prefactor_y"));
+        let constant = (1..=12).fold(Atom::num(1), |sum, k| sum + Atom::num(k + 1) * x.pow(k));
+        assert!(constant.as_view().get_byte_size() >= COEFFICIENT_ALIAS_MIN_BYTES);
+        let body = &constant * (formal(0) * &y + formal(1) * &x + 1);
+        let usage = sign_usage(2, 24);
+        let no_aliases = Vec::new();
+        let mut collector = DagCollector::new(&no_aliases, &usage, MAX_DAG_BYTES, true);
+        let polynomial = collector.collect(body.as_view()).unwrap();
+        assert_eq!(polynomial.len(), 3);
+        assert_eq!(collector.coefficient_aliases.len(), 1);
+        for coefficient in polynomial.values() {
+            assert!(
+                coefficient.as_view().get_byte_size() < constant.as_view().get_byte_size(),
+                "{coefficient}"
+            );
+        }
+        let value = polynomial_value(&collector, &polynomial);
+        assert!((value - body).expand().is_zero());
+    }
+
+    #[test]
+    fn large_rational_factors_of_small_coefficients_are_not_aliased() {
+        test_initialise().unwrap();
+        let x = Atom::var(symbol!("monomial_basis_test::rational_x"));
+        let large = Atom::num(10).pow(400) / Atom::num(3).pow(400);
+        assert!(matches!(large.as_view(), AtomView::Num(_)));
+        let compound = (1..=12).fold(Atom::num(1), |sum, k| sum + Atom::num(k + 1) * x.pow(k));
+        // Alias 0 is free of formals: its call is a coefficient.
+        let aliases = vec![(x.pow(2) + 1, vec![], true)];
+        let small = &large * (&x + 1);
+        let call = &large * alias(0);
+        for wrapper in [&small, &call] {
+            assert!(is_aliasable_compound(
+                wrapper.as_view(),
+                COEFFICIENT_ALIAS_MIN_BYTES
+            ));
+        }
+        let usage = sign_usage(2, 24);
+        let mut collector = DagCollector::new(&aliases, &usage, MAX_DAG_BYTES, true);
+        let mut polynomial = Polynomial::from([
+            (exponents(&[0, 0]), small.clone()),
+            (exponents(&[1, 0]), call.clone()),
+            (exponents(&[0, 1]), &large * &compound),
+        ]);
+        collector
+            .share_coefficients(&mut polynomial, COEFFICIENT_ALIAS_MIN_BYTES)
+            .unwrap();
+        assert_eq!(collector.coefficient_aliases, [compound]);
+        assert_eq!(polynomial[&exponents(&[0, 0])], small);
+        assert_eq!(polynomial[&exponents(&[1, 0])], call);
+        assert_eq!(polynomial[&exponents(&[0, 1])], &large * alias(1));
     }
 }

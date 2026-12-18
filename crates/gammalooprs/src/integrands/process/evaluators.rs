@@ -343,21 +343,11 @@ impl CachedFamilyBody {
             return;
         };
         if usage.allows_monomial_basis() && !raw_entries.is_empty() {
-            let current = match monomial_decomps.get(&usage.arg_domains) {
-                None => false,
-                Some(CachedMonomialEntry::TooManyMonomials(n)) => *n > usage.max_monomials(),
-                // A usage which takes the decomposition computes it again.
-                Some(CachedMonomialEntry::Rejected(footprint)) => !footprint.suits(usage),
-                // A usage with more calls may afford a larger decomposition.
-                Some(CachedMonomialEntry::OverBudget(failed)) => {
-                    !usage.allow_shared_aliases
-                        || dag_monomial_budget(raw_entries, aliases, usage) <= *failed
-                }
-                Some(_) => true,
-            };
-            if !current {
-                let outcome = if usage.allow_shared_aliases {
-                    compute_dag_monomial_decomp(raw_entries, aliases, usage)
+            // The entries the decomposition for `usage` starts from, `None`
+            // if they exceed every budget.
+            let source_entries = || {
+                if usage.allow_shared_aliases {
+                    Some(Cow::Borrowed(raw_entries.as_slice()))
                 } else {
                     // Coefficient aliases need shared definitions: keep the
                     // per-body bound and substitute formal-dependent aliases.
@@ -366,10 +356,31 @@ impl CachedFamilyBody {
                     } else {
                         MONOMIAL_BASIS_MAX_COMPONENT_BYTES.saturating_mul(2)
                     };
-                    match inline_formal_dependent_aliases(raw_entries, aliases, budget) {
-                        Some(entries) => compute_dag_monomial_decomp(&entries, aliases, usage),
-                        None => CachedMonomialEntry::OverBudget(usize::MAX),
-                    }
+                    inline_formal_dependent_aliases(raw_entries, aliases, budget)
+                }
+            };
+            let mut source = None;
+            let current = match monomial_decomps.get(&usage.arg_domains) {
+                None => false,
+                Some(CachedMonomialEntry::TooManyMonomials(n)) => *n > usage.max_monomials(),
+                // A usage which takes the decomposition computes it again.
+                Some(CachedMonomialEntry::Rejected(footprint)) => !footprint.suits(usage),
+                // A usage with more calls may afford a larger decomposition.
+                Some(CachedMonomialEntry::OverBudget(failed)) => {
+                    *failed == usize::MAX
+                        || source
+                            .insert(source_entries())
+                            .as_deref()
+                            .is_none_or(|entries| {
+                                dag_monomial_budget(entries, aliases, usage) <= *failed
+                            })
+                }
+                Some(_) => true,
+            };
+            if !current {
+                let outcome = match source.unwrap_or_else(source_entries) {
+                    Some(entries) => compute_dag_monomial_decomp(&entries, aliases, usage),
+                    None => CachedMonomialEntry::OverBudget(usize::MAX),
                 };
                 // A rejected decomposition can be as large as the body itself.
                 let outcome = match outcome {
@@ -505,6 +516,20 @@ fn cache_alias_symbol() -> Symbol {
     static CACHE_ALIAS_SYMBOL: std::sync::LazyLock<Symbol> =
         std::sync::LazyLock::new(|| symbol!("gammalooprs::numerator_cache_alias"; Scalar));
     *CACHE_ALIAS_SYMBOL
+}
+
+/// Whether `view` contains an orientation, threshold or conditional branch
+/// guard. Guards are never hidden in alias handles, so that they keep
+/// enclosing their complete branch.
+fn contains_branch_guard(view: AtomView<'_>) -> bool {
+    [
+        OrientationID::symbol(),
+        GS.theta,
+        GS.orientation_delta,
+        Symbol::IF,
+    ]
+    .into_iter()
+    .any(|guard| view.contains_symbol(guard))
 }
 
 fn compute_cached_collected_entries(
@@ -1818,15 +1843,7 @@ impl<'v> ComponentSubexpressionInterner<'_, 'v> {
             _ => unreachable!("only sums, products and powers are reduced"),
         };
         // Guards are never hidden in handles, so the rewritten form shows them.
-        if [
-            OrientationID::symbol(),
-            GS.theta,
-            GS.orientation_delta,
-            Symbol::IF,
-        ]
-        .into_iter()
-        .any(|guard| reduced.contains_symbol(guard))
-        {
+        if contains_branch_guard(reduced.as_view()) {
             return reduced;
         }
         let index = match self.ids.get(&reduced) {
@@ -2137,16 +2154,7 @@ impl EvaluatorStack {
         candidates.sort_unstable_by_key(|(view, _)| *view);
         let mut replacements = HashMap::new();
         for (view, count) in candidates {
-            if count < 2
-                || [
-                    OrientationID::symbol(),
-                    GS.theta,
-                    GS.orientation_delta,
-                    Symbol::IF,
-                ]
-                .into_iter()
-                .any(|guard| view.contains_symbol(guard))
-            {
+            if count < 2 || contains_branch_guard(view) {
                 continue;
             }
             // Symbolica also Horners alias bodies. Preserve exact parameter/tag
@@ -2856,14 +2864,7 @@ impl EvaluatorStack {
         // Keep guards visible until they enclose the complete branch, including
         // neighboring inverses.
         scalar.as_view().get_byte_size() >= NETWORK_SCALAR_ALIAS_MIN_BYTES
-            && [
-                OrientationID::symbol(),
-                GS.theta,
-                GS.orientation_delta,
-                Symbol::IF,
-            ]
-            .into_iter()
-            .all(|selector| !scalar.contains_symbol(selector))
+            && !contains_branch_guard(scalar.as_view())
     }
 
     fn preprocess_tensor(

@@ -369,7 +369,9 @@ pub trait AliasTensorComponents {
 ///
 /// Tensors smaller than `min_tensor_bytes` are stored unchanged, as are
 /// components smaller than `min_component_bytes`, components which are not
-/// sums, products or powers, and components rejected by `should_alias`.
+/// sums, products or powers, and components rejected by `should_alias`. The
+/// same bounds apply to the definition left after splitting off the numeric
+/// coefficient.
 #[cfg(feature = "symbolica")]
 #[doc(hidden)]
 pub struct AliasingStore<T, F> {
@@ -413,14 +415,17 @@ impl<T, F: FnMut(&Atom) -> bool> AliasingStore<T, F> {
     }
 
     fn alias_component(&mut self, component: &mut Atom) {
-        let view = component.as_view();
-        if !matches!(view, AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_))
-            || view.get_byte_size() < self.min_component_bytes
+        if !is_aliasable_compound(component.as_view(), self.min_component_bytes)
             || !(self.should_alias)(component)
         {
             return;
         }
-        let (coefficient, definition) = split_numeric_prefix(view);
+        let (coefficient, definition) = split_numeric_prefix(component.as_view());
+        // A large coefficient of a small expression or of an alias handle
+        // would leave a trivial wrapper as the definition.
+        if !is_aliasable_compound(definition.as_view(), self.min_component_bytes) {
+            return;
+        }
         let index = match self.definitions.get(&definition) {
             Some(index) => *index,
             None => {
@@ -439,6 +444,14 @@ impl<T, F: FnMut(&Atom) -> bool> AliasingStore<T, F> {
         };
         *component = coefficient * scalar_store_alias(index);
     }
+}
+
+/// Whether `atom` is a sum, product or power of at least `min_bytes`, which
+/// is worth storing once as an alias definition.
+#[cfg(feature = "symbolica")]
+pub fn is_aliasable_compound(atom: AtomView<'_>, min_bytes: usize) -> bool {
+    matches!(atom, AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_))
+        && atom.get_byte_size() >= min_bytes
 }
 
 /// Splits `atom` into a numeric coefficient and a remainder whose leading term
@@ -866,6 +879,27 @@ mod tests {
         TensorScalarStore,
     };
 
+    #[cfg(feature = "symbolica")]
+    use symbolica::atom::{Atom, AtomCore, AtomView};
+    #[cfg(feature = "symbolica")]
+    use symbolica::parse;
+
+    #[cfg(feature = "symbolica")]
+    use crate::network::ScalarAliases;
+    #[cfg(feature = "symbolica")]
+    use crate::network::tags::scalar_store_alias;
+    #[cfg(feature = "symbolica")]
+    use crate::structure::OrderedStructure;
+    #[cfg(feature = "symbolica")]
+    use crate::structure::representation::{Euclidean, RepName};
+    #[cfg(feature = "symbolica")]
+    use crate::tensors::data::{DataTensor, DenseTensor};
+    #[cfg(feature = "symbolica")]
+    use crate::tensors::parametric::ParamTensor;
+
+    #[cfg(feature = "symbolica")]
+    use super::{AliasingStore, is_aliasable_compound};
+
     #[test]
     fn ordered_retention_moves_payloads_and_keeps_scalar_alias_pairs() {
         let store = NetworkStore {
@@ -1193,5 +1227,45 @@ mod tests {
         assert!(aliases.component_aliases() > 0);
         let cancelled = components(&cancelled);
         assert!(cancelled.iter().all(|component| component.is_zero()));
+    }
+
+    #[cfg(feature = "symbolica")]
+    #[test]
+    fn large_rational_factors_of_small_components_are_not_aliased() {
+        type Tensor = ParamTensor<OrderedStructure<Euclidean>>;
+        const MIN_BYTES: usize = 64;
+        let large = Atom::num(10).pow(400) / Atom::num(3).pow(400);
+        assert!(matches!(large.as_view(), AtomView::Num(_)));
+        let compound = parse!("1+2*x+3*x^2+4*x^3+5*x^4+6*x^5+7*x^6+8*x^7");
+        let small = &large * parse!("x+1");
+        let handle = &large * scalar_store_alias(7);
+        for wrapper in [&small, &handle] {
+            assert!(is_aliasable_compound(wrapper.as_view(), MIN_BYTES));
+        }
+        assert!(is_aliasable_compound(compound.as_view(), MIN_BYTES));
+        let structure = OrderedStructure::new(vec![Euclidean {}.new_slot(3, 1)]).into_canonical();
+        let components = vec![small.clone(), handle.clone(), &large * &compound];
+        let tensor = Tensor::composite(DataTensor::Dense(
+            DenseTensor::from_storage_data(components, structure).unwrap(),
+        ));
+        let mut store = AliasingStore::new(
+            NetworkStore::<Tensor, Atom>::default(),
+            ScalarAliases::default(),
+            0,
+            MIN_BYTES,
+            |_: &Atom| true,
+        );
+        let index = store.push_tensor(tensor);
+        let DataTensor::Dense(aliased) = &store.tensor(index).tensor else {
+            panic!("a dense tensor stays dense")
+        };
+        // Only the large definition becomes an alias.
+        assert_eq!(
+            aliased.data,
+            [small, handle, &large * scalar_store_alias(0)]
+        );
+        let (store, aliases) = store.into_parts();
+        assert_eq!(aliases.component_aliases(), 1);
+        assert_eq!(store.scalar, [compound]);
     }
 }
