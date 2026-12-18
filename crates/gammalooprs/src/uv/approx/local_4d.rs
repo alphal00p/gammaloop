@@ -2845,40 +2845,94 @@ fn compatible_lmb<S: ForestNodeLike>(
     // component. Start from the sub-basis induced by the graph's canonical
     // full route instead, extending the actual child loop generators whenever
     // this sub-basis does not already contain them.
+    // A frozen child is already integrated and keeps only a spatial
+    // localizer, so no contour integrates the energy of its loop coordinate.
+    // Prefer a chart which routes no edge outside the frozen children through
+    // such a coordinate; the frozen energy then never enters the remaining
+    // residues. The edges of a frozen child are its tree and loop edges.
+    let (frozen_edges, frozen_loop_edges) = integrand
+        .0
+        .all()
+        .flat_map(|sector| &sector.frozen_lmbs)
+        .fold(
+            (BTreeSet::new(), BTreeSet::new()),
+            |(mut edges, mut loops), lmb| {
+                edges.extend(
+                    graph
+                        .iter_edges_of(&lmb.tree)
+                        .filter_map(|(pair, edge, _)| pair.is_paired().then_some(edge)),
+                );
+                edges.extend(lmb.loop_edges.iter().copied());
+                loops.extend(lmb.loop_edges.iter().copied());
+                (edges, loops)
+            },
+        );
+    let frozen_routing = |candidate: &LoopMomentumBasis| {
+        graph
+            .iter_edges_of(current.subgraph())
+            .filter(|(pair, edge, _)| pair.is_paired() && !frozen_edges.contains(edge))
+            .map(|(_, edge, _)| {
+                candidate
+                    .loop_edges
+                    .iter_enumerated()
+                    .filter(|(index, loop_edge)| {
+                        frozen_loop_edges.contains(*loop_edge)
+                            && !candidate.edge_signatures[edge].internal[*index].is_zero()
+                    })
+                    .count()
+            })
+            .sum::<usize>()
+    };
     let external: SuBitGraph = graph.external_filter();
     let full_internal = graph.full_filter().subtract(&external);
-    if current.subgraph() == &full_internal
+    let canonical = if current.subgraph() == &full_internal
         && graph.n_loops(&full_internal) == graph.loop_momentum_basis.loop_edges.len()
     {
-        if is_compatible(&graph.loop_momentum_basis) && is_homogeneous(&graph.loop_momentum_basis) {
-            return Ok(graph.loop_momentum_basis.clone());
-        }
-    } else if let Ok(canonical) = graph.try_compatible_sub_lmb(
-        current.subgraph(),
-        graph.dummy_less_full_crown(current.subgraph()),
-        &graph.loop_momentum_basis,
-    ) && is_compatible(&canonical)
-        && is_homogeneous(&canonical)
+        Some(graph.loop_momentum_basis.clone())
+    } else {
+        graph
+            .try_compatible_sub_lmb(
+                current.subgraph(),
+                graph.dummy_less_full_crown(current.subgraph()),
+                &graph.loop_momentum_basis,
+            )
+            .ok()
+    }
+    .filter(|canonical| is_compatible(canonical) && is_homogeneous(canonical));
+    if let Some(canonical) = &canonical
+        && frozen_routing(canonical) == 0
     {
-        return Ok(canonical);
+        return Ok(canonical.clone());
     }
 
     // Restrict spanning-forest bases to homogeneous changes that retain the
-    // inherited generators, then pick a
+    // inherited generators. Among those routing the fewest edges through a
+    // frozen loop coordinate the canonical sub-basis wins; otherwise pick a
     // stable edge-lexicographic minimum rather than depending on traversal
     // order when several bases preserve the completed child coordinates.
-    graph
+    let enumerated = graph
         .generate_loop_momentum_bases_of(current.subgraph())
         .into_iter()
         .filter(|candidate| is_compatible(candidate) && is_homogeneous(candidate))
         .min_by_key(|candidate| {
-            candidate
-                .loop_edges
-                .iter()
-                .map(|edge| usize::from(*edge))
-                .collect::<Vec<_>>()
-        })
-        .ok_or_else(|| {
+            (
+                frozen_routing(candidate),
+                candidate
+                    .loop_edges
+                    .iter()
+                    .map(|edge| usize::from(*edge))
+                    .collect::<Vec<_>>(),
+            )
+        });
+    match (canonical, enumerated) {
+        (Some(canonical), Some(enumerated))
+            if frozen_routing(&enumerated) >= frozen_routing(&canonical) =>
+        {
+            Some(canonical)
+        }
+        (canonical, enumerated) => enumerated.or(canonical),
+    }
+    .ok_or_else(|| {
             eyre!(
                 "no homogeneous loop momentum basis for component {} preserves nested expansion coordinates {:?}",
                 current.subgraph().string_label(),

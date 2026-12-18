@@ -137,13 +137,14 @@ impl DeferredSourceOwners {
             * (std::mem::size_of::<EdgeIndex>() + 32)
     }
 
-    /// Whether a payload belongs entirely to the later contour. The hard Taylor
-    /// roles depend on the child's loops alone, whereas a physical carrier on a
-    /// child-owned edge can be a crown momentum routed through this source.
-    fn keeps_payload(&self, owner: EdgeIndex, role: UvMomentumProvenanceRole) -> bool {
-        self.owners.contains(&owner)
-            && (self.fixed_point_owners.contains(&owner)
-                || role != UvMomentumProvenanceRole::PhysicalSourceFixed)
+    /// Whether a payload belongs unconditionally to the later contour, without
+    /// inspecting its routing. Only a component evaluated at its own fixed
+    /// point qualifies. Every other payload of a later owner, whatever its
+    /// provenance role, is lifted into this source exactly when its routing
+    /// depends on this source's loops: in a quotient chart a hard Taylor
+    /// momentum on a child-owned edge can carry a parent loop coordinate too.
+    fn keeps_payload(&self, owner: EdgeIndex) -> bool {
+        self.owners.contains(&owner) && self.fixed_point_owners.contains(&owner)
     }
 
     /// The unindexed momentum by which this source refers to a later loop
@@ -2429,7 +2430,7 @@ impl<'a> GraphThreeDSource<'a> {
                 )
                 && self.uv_edges.contains(&owner)
                 && !owners.contains(&owner)
-                && !self.deferred_owners.keeps_payload(owner, role)
+                && !self.deferred_owners.keeps_payload(owner)
             {
                 missing.insert((owner, hard));
             } else if let Some(edge) = self.bare_deferred_energy(view) {
@@ -2578,7 +2579,7 @@ impl<'a> GraphThreeDSource<'a> {
                         | UvMomentumProvenanceRole::DenominatorDerived
                         | UvMomentumProvenanceRole::PhysicalSourceFixed
                 )
-                && !self.deferred_owners.keeps_payload(owner, role)
+                && !self.deferred_owners.keeps_payload(owner)
                 && let Some(lift) = replacements.get(&(owner, hard))
             {
                 let indices = momentum
@@ -7876,6 +7877,104 @@ mod tests {
         )?
         .with_fixed_external_momenta(&BTreeMap::from([(external, point)]))?;
         physical_source.certify_denominator_reconstruction(&[])?;
+        Ok(())
+    }
+
+    /// In a soft chart whose parent loop lies on a child edge, a hard Taylor
+    /// momentum owned by a later child can carry the parent loop coordinate.
+    /// Its provenance role does not exempt it: the parent part is lifted into
+    /// this source's occurrences, while a payload depending on the child loop
+    /// alone stays with the later contour.
+    #[test]
+    fn deferred_taylor_payload_lifts_its_parent_loop() -> Result<()> {
+        test_initialise()?;
+        let graph: Graph = dot!(digraph deferred_taylor_payload { graph [projector=1]
+            edge [particle="scalar_1" num=1];
+            node [num=1];
+            a -> b [id=0 lmb_id=0];
+            a -> b [id=1 lmb_id=1];
+            a -> b [id=2];
+        }, "scalars")?;
+        let [child_loop, parent_loop, parent_edge] = [0, 1, 2].map(EdgeIndex);
+        let mut soft = graph.loop_momentum_basis.clone();
+        let demoted = soft
+            .loop_edges
+            .iter_enumerated()
+            .find_map(|(index, edge)| (*edge == child_loop).then_some(index))
+            .expect("the child loop is a coordinate of the graph");
+        soft.put_loop_to_ext(demoted);
+        assert_eq!(soft.loop_edges.raw, [parent_loop]);
+
+        let momentum = |edge: EdgeIndex| function!(GS.emr_mom, usize::from(edge));
+        let denominators = [FourDDenominator {
+            source_edge: parent_edge,
+            momentum: momentum(parent_edge),
+            mass_squared: Atom::one(),
+            full_expr: Atom::one(),
+        }];
+        let deferred = DeferredSourceOwners {
+            owners: BTreeSet::from([child_loop, parent_loop]),
+            loop_carriers: BTreeSet::from([child_loop]),
+            fixed_point_owners: BTreeSet::new(),
+        };
+        let source = GraphThreeDSource::from_exact_denominators_in_uv_sub_lmb(
+            &graph,
+            &denominators,
+            [child_loop, parent_loop, parent_edge],
+            [],
+            &soft,
+            ExactUvSubLmbFrame::TaylorVacuum,
+        )?
+        .with_deferred_owners(&deferred);
+
+        let taylor = |owner: EdgeIndex, hard: Atom| {
+            function!(
+                GS.emr_mom,
+                GS.uv_momentum_provenance_tag(
+                    usize::from(owner),
+                    UvMomentumProvenanceRole::TaylorFixed,
+                    hard,
+                ),
+                GS.cind(0)
+            )
+        };
+        let routed = taylor(parent_loop, momentum(parent_loop));
+        let kept = taylor(child_loop, momentum(child_loop));
+        let numerator = (&routed + 2) * (&kept + 3);
+        let (prepared, _) = source.prepare_affine_numerator(&numerator)?;
+
+        let tagged_by = |owner: EdgeIndex, role: UvMomentumProvenanceRole| {
+            let mut found = false;
+            let _ = prepared.replace_map(|view, _, _| {
+                if let AtomView::Fun(momentum) = view
+                    && momentum.get_symbol() == GS.emr_mom
+                    && let Some((tagged, tagged_role, _)) =
+                        GS.uv_momentum_provenance_data(momentum.get(0))
+                {
+                    found |= tagged == owner && tagged_role == role;
+                }
+            });
+            found
+        };
+        assert!(
+            !tagged_by(parent_loop, UvMomentumProvenanceRole::TaylorFixed),
+            "the parent-routed Taylor payload is lifted: {prepared}"
+        );
+        assert!(
+            tagged_by(parent_edge, UvMomentumProvenanceRole::PhysicalSourceFixed),
+            "the lift uses the retained parent occurrence: {prepared}"
+        );
+        assert!(
+            tagged_by(child_loop, UvMomentumProvenanceRole::TaylorFixed),
+            "a payload of the child loop alone stays deferred: {prepared}"
+        );
+        // The lift reproduces the parent-loop routing exactly: Q1 = -Q2 - Q0.
+        let resolved = GS.erase_uv_momentum_provenance(&prepared);
+        let reference = GS.erase_uv_momentum_provenance(
+            &((-GS.emr_mom(parent_edge, GS.cind(0)) - GS.emr_mom(child_loop, GS.cind(0)) + 2)
+                * (&kept + 3)),
+        );
+        assert_eq!(resolved.expand(), reference.expand());
         Ok(())
     }
 
