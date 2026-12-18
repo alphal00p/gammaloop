@@ -58,7 +58,6 @@ def _():
         TensorName,
         TensorNetwork,
         chain,
-        kks_trace,
         trace,
     )
 
@@ -71,7 +70,6 @@ def _():
         TensorName,
         TensorNetwork,
         chain,
-        kks_trace,
         spenso,
         sy,
         trace,
@@ -736,20 +734,32 @@ def _(
 
 
 @app.cell
-def _(AUTO, d, full, gamma5, gamma_d, kks_trace, spin):
-    # KKS needs an ordered fermion line and a reading point. Inserting a
+def _(AUTO, d, full, gamma5, gamma_d, spin, trace):
+    # KKS needs a non-cyclic ordered trace with a reading point. Inserting a
     # contracted pair after gamma five makes the result depend on that point.
     _axial = [gamma5, *(gamma_d(AUTO, AUTO, full(label)) for label in "pqrs")]
-    _reference = kks_trace(spin, *_axial, reading_point=0).to_expression().expand()
-    kks_word = [
-        gamma5,
-        gamma_d(AUTO, AUTO, full("a")),
-        gamma_d(AUTO, AUTO, full("a")),
-        *_axial[1:],
-    ]
+    _reference = (
+        trace(spin, *_axial, cyclic=False)
+        .simplify_algebra(color=False, gamma_scheme="kks")
+        .to_expression()
+        .expand()
+    )
+    kks_line = (
+        gamma5
+        * gamma_d(AUTO, AUTO, full("a"))
+        * gamma_d(AUTO, AUTO, full("a"))
+        * _axial[1]
+        * _axial[2]
+        * _axial[3]
+        * _axial[4]
+    )
 
     def kks_coefficient(point):
-        value = kks_trace(spin, *kks_word, reading_point=point).to_expression()
+        value = (
+            kks_line.trace(reading_point=point)
+            .simplify_algebra(color=False, gamma_scheme="kks")
+            .to_expression()
+        )
         return (value.expand() / _reference).together()
 
     # Reading from gamma five gives d T; reading from the second gamma of the
@@ -795,7 +805,7 @@ def _(
         "larin": f"Under `epsilon_convention={_convention!r}`, a bare $\\gamma_5$ becomes "
         f"${_larin_insertion}$: the trace keeps "
         "$(d-1)(d-2)(d-3)(d-8)/6$, which is $-4$ at $d=4$. The open word shows the bare insertion.",
-        "kks": "Even words anticommute. An odd loop needs the reading point of `kks_trace`, shown below.",
+        "kks": "Even words anticommute. An odd loop needs a non-cyclic ordered trace (`trace(..., reading_point=i)` or `line.trace(reading_point=i)`), shown below.",
         "bmhv": "Free full indices are split through $\\Pi$: $4(-\\bar g^{\\mu\\nu} + \\hat g^{\\mu\\nu})$ and "
         "$-\\bar\\gamma^\\mu + \\hat\\gamma^\\mu$. Section 3 projects such results to four dimensions.",
     }

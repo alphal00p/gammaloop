@@ -36,16 +36,20 @@ pub use collect::{
     COLLECT, Collectable, TensorCollectExt, TensorCollectFilter, TermLeaf, TermTape,
 };
 pub use projectors::{
-    ANTISYM, CYCLIC, FactorProjector, ProjectorExpander, SYM, antisym, cyclic, sym,
+    ANTISYM, CYCLIC, FactorProjector, ORDERED, ProjectorExpander, SYM, antisym, cyclic, ordered,
+    sym,
 };
 pub(crate) use projectors::{expand_chain_like_projector, projector_factor};
-pub use trace::{trace, trace_factor_views, trace_parts, trace_sym};
+pub use trace::{
+    is_ordered_trace, trace, trace_factor_views, trace_ordered, trace_parts, trace_sym,
+};
 
 initialize!(|| {
     in_symbolica_initializer(|| {
         let _ = INBUILTS.force_in_initializer().conj;
         let _ = *ANTISYM.force_in_initializer();
         let _ = *CYCLIC.force_in_initializer();
+        let _ = *ORDERED.force_in_initializer();
         let _ = *SYM.force_in_initializer();
         let _ = *COLLECT.force_in_initializer();
         let _ = ETS.force_in_initializer().delta;

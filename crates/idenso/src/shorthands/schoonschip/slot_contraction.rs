@@ -198,7 +198,7 @@ pub(crate) struct SlotContraction {
     generated: RefCell<GeneratedFacts>,
     indices: OnceCell<ParseState<AbstractIndex>>,
     tags: &'static SpensoTags,
-    projectors: [Symbol; 2],
+    projectors: [Symbol; 3],
 }
 
 impl SlotContraction {
@@ -219,7 +219,7 @@ impl SlotContraction {
             source_interfaces: OnceCell::new(),
             indices: Default::default(),
             tags: &SPENSO_TAG,
-            projectors: [*shadowing::CYCLIC, *shadowing::SYM],
+            projectors: [*shadowing::CYCLIC, *shadowing::ORDERED, *shadowing::SYM],
         }
     }
 

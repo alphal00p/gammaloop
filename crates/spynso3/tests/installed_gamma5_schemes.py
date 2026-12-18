@@ -52,24 +52,69 @@ class GammaFiveSchemeTests(unittest.TestCase):
 
     def test_kks_keeps_the_caller_reading_point_in_dimension_d(self):
         axial = [self.g5, *(self.gamma(s) for s in "pqrs")]
-        ordinary = sp.kks_trace(self.spin, *axial, reading_point=0).to_expression()
+        ordered_axial = sp.trace(self.spin, *axial, cyclic=False)
+        self.assertIn("spenso::ordered(", ordered_axial.to_expression().format_plain())
+        ordinary = ordered_axial.simplify_algebra(
+            color=False, gamma_scheme="kks"
+        ).to_expression()
         word = [self.g5, self.gamma("a"), self.gamma("a"), *axial[1:]]
-        first = sp.kks_trace(self.spin, *word, reading_point=0).to_expression()
-        between = sp.kks_trace(self.spin, *word, reading_point=2).to_expression()
+        tr_first = sp.trace(self.spin, *word, reading_point=0)
+        tr_between = sp.trace(self.spin, *word, reading_point=2)
+        self.assertNotEqual(tr_first, tr_between)
+        self.assertNotEqual(tr_first.canonize(), tr_between.canonize())
+        self.assertEqual(tr_first.canonize().canonize(), tr_first.canonize())
+        line = word[0]
+        for factor in word[1:]:
+            line = line * factor
+        self.assertEqual(line.trace(cyclic=False), tr_first)
+        self.assertEqual(line.trace(reading_point=2), tr_between)
+        first = tr_first.simplify_algebra(
+            color=False, gamma_scheme="kks"
+        ).to_expression()
+        self.assertEqual(
+            (
+                tr_first.canonize()
+                .simplify_algebra(color=False, gamma_scheme="kks")
+                .to_expression()
+                - first
+            ).expand(),
+            0,
+        )
+        between = tr_between.simplify_algebra(
+            color=False, gamma_scheme="kks"
+        ).to_expression()
         self.assertNotEqual(ordinary, 0)
         self.assertEqual((first - self.d * ordinary).expand(), 0)
         self.assertEqual((between - (8 - self.d) * ordinary).expand(), 0)
         self.assertNotEqual((first - between).expand(), 0)
+        # Symbolic combinations of ordered traces evaluate through simplify_algebra.
+        average = (
+            ((tr_first + tr_between) / 2)
+            .simplify_algebra(color=False, gamma_scheme="kks")
+            .to_expression()
+        )
+        self.assertEqual((average - 4 * ordinary).expand(), 0)
         cyclic = sp.trace(self.spin, *axial)
         self.assertEqual(
             cyclic.simplify_algebra(color=False, gamma_scheme="kks"), cyclic
         )
         with self.assertRaises((ValueError, IndexError)):
-            sp.kks_trace(self.spin, *word, reading_point=len(word))
+            sp.trace(self.spin, *word, reading_point=len(word))
+        with self.assertRaisesRegex(ValueError, "cyclic=True"):
+            sp.trace(self.spin, *word, cyclic=True, reading_point=0)
+        with self.assertRaisesRegex(ValueError, "cyclic=True"):
+            line.trace(cyclic=True, reading_point=0)
 
     def test_kks_zero_keeps_its_free_lorentz_axis(self):
-        self.assertEqual(sp.kks_trace(self.spin, reading_point=0).to_expression(), 4)
-        result = sp.kks_trace(self.spin, self.gamma("mu"), reading_point=0)
+        self.assertEqual(
+            sp.trace(self.spin, cyclic=False)
+            .simplify_algebra(color=False, gamma_scheme="kks")
+            .to_expression(),
+            4,
+        )
+        result = sp.trace(self.spin, self.gamma("mu"), cyclic=False).simplify_algebra(
+            color=False, gamma_scheme="kks"
+        )
         self.assertEqual(result.to_expression(), 0)
         self.assertEqual(result.axes, (self.space("mu"),))
 
@@ -79,13 +124,15 @@ class GammaFiveSchemeTests(unittest.TestCase):
             gamma("i", "j", self.space("mu")),
             gamma("j", "i", self.space("nu")),
         ]
-        with_labels = sp.kks_trace(self.spin, *loop, reading_point=1)
-        with_open_axes = sp.kks_trace(
-            self.spin, self.gamma("mu"), self.gamma("nu"), reading_point=1
+        with_labels = sp.trace(self.spin, *loop, reading_point=1).simplify_algebra(
+            color=False, gamma_scheme="kks"
         )
+        with_open_axes = sp.trace(
+            self.spin, self.gamma("mu"), self.gamma("nu"), reading_point=1
+        ).simplify_algebra(color=False, gamma_scheme="kks")
         self.assertEqual(with_labels, with_open_axes)
-        with self.assertRaisesRegex(ValueError, "spinor labels"):
-            sp.kks_trace(self.spin, loop[0], loop[0], reading_point=0)
+        with self.assertRaisesRegex(ValueError, "channel labels"):
+            sp.trace(self.spin, loop[0], loop[0], reading_point=0)
 
     def test_scheme_selection_respects_trace_evaluation_and_pass_budget(self):
         matrix = self.gamma("mu")
@@ -172,15 +219,15 @@ class GammaFiveSchemeTests(unittest.TestCase):
                     (larin_res.to_expression() - expected_larin).expand(), 0
                 )
                 self.assertEqual(
-                    sp.kks_trace(
-                        self.spin, *word4, reading_point=0, epsilon_convention=name
+                    sp.trace(self.spin, *word4, reading_point=0).simplify_algebra(
+                        color=False, gamma_scheme="kks", epsilon_convention=name
                     ),
                     4 * linear * eps4,
                 )
 
         with self.assertRaisesRegex(ValueError, "epsilon_convention"):
-            sp.kks_trace(
-                self.spin, *word4, reading_point=0, epsilon_convention="invalid"
+            sp.trace(self.spin, *word4, reading_point=0).simplify_algebra(
+                color=False, gamma_scheme="kks", epsilon_convention="invalid"
             )
 
 

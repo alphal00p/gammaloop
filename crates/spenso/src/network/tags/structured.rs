@@ -14,7 +14,7 @@ use super::{
 use crate::network::library::symbolic::ETS;
 use crate::network::tags;
 use crate::shadowing::symbolica_utils::{SpensoPrintBackend, SpensoPrintSettings};
-use crate::shadowing::{CYCLIC, SYM};
+use crate::shadowing::{CYCLIC, ORDERED, SYM};
 use crate::structure::abstract_index::AIND_SYMBOLS;
 use crate::structure::representation::{IndexRow, RepresentationClass, RepresentationMetadata};
 use crate::utils;
@@ -1702,6 +1702,13 @@ impl<'a> TensorNotation<'a> {
                 let symbol = payload.get_symbol();
                 if symbol == *CYCLIC {
                     (payload.get_nargs() != 0).then(|| PrintFragment::factors(0..).in_role(role))
+                } else if symbol == *ORDERED {
+                    (payload.get_nargs() != 0).then(|| {
+                        unit([
+                            self.glyph("| ", r"\mid ", "bar.v ", "<mo>|</mo>"),
+                            PrintFragment::factors(0..).in_role(role),
+                        ])
+                    })
                 } else if symbol == *SYM {
                     Some(unit([
                         script_text("sym"),
@@ -4622,5 +4629,28 @@ mod tests {
         for atom in malformed {
             assert!(declines(&atom, &options), "{atom}");
         }
+    }
+
+    #[test]
+    fn ordered_trace_prints_with_reading_point_bar() {
+        let p = vector!("p");
+        let ordered = crate::shadowing::trace_ordered(
+            euc!(4),
+            [
+                function!(
+                    builtin!("gamma5"),
+                    Atom::var(SPENSO_TAG.chain_in),
+                    Atom::var(SPENSO_TAG.chain_out)
+                ),
+                gamma(function!(p, mink!(4))),
+            ],
+        );
+        let [plain, latex, typst] = flat(&ordered, SpensoPrintSettings::typst(), "symbolic");
+        assert!(plain.contains("Tr(| "), "plain: {plain}");
+        assert!(latex.contains(r"\mathrm{Tr}(\mid "), "latex: {latex}");
+        assert!(typst.contains("bar.v "), "typst: {typst}");
+        let mathml = strict(&ordered, &RenderOptions::mathml(), &DEFAULT)
+            .unwrap_or_else(|rejection| panic!("{rejection}"));
+        assert!(mathml.contains("<mo>|</mo>"), "mathml: {mathml}");
     }
 }

@@ -1045,7 +1045,7 @@ impl<Aind: AbsInd + DummyAind + ParseableAind, View> ParseState<Aind, View> {
         self.reverse_projector_words(exchanged.as_view(), &projectors)
     }
 
-    fn reverse_projector_words(&self, value: AtomView<'_>, projectors: &[Symbol; 3]) -> Atom {
+    fn reverse_projector_words(&self, value: AtomView<'_>, projectors: &[Symbol]) -> Atom {
         if !matches!(self.matcher.borrow_mut().classify(value), SlotMatch::Other) {
             return value.to_owned();
         }

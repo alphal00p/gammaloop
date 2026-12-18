@@ -67,6 +67,10 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
   symbol registers with Symbolica.
 - `tensor_symbol!` and `vector_symbol!` accept a `PrintFragment` template or a
   string for `print`, as `symbolica::symbol!` does. A trailing comma is allowed.
+- `shadowing::ORDERED` (`spenso::ordered`), `shadowing::trace_ordered`, and
+  `shadowing::is_ordered_trace` represent non-cyclic ordered traces
+  `trace(rep, ordered(factors...))` whose reading cut survives canonicalization
+  and renders with a leading cut bar `Tr(| ...)`.
 
 === Fixed
 

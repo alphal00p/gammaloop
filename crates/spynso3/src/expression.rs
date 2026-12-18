@@ -6,7 +6,7 @@ use std::sync::Arc;
 use idenso::IndexTooling;
 use idenso::color::CS;
 use idenso::dirac;
-use idenso::dirac::{AGS, BmhvError, GammaScheme, KksTrace, Larin};
+use idenso::dirac::{AGS, BmhvError, GammaScheme, Larin};
 use idenso::epsilon::EPSILON_SYMBOL;
 use idenso::tensor::composition::MatrixChannel;
 use idenso::tensor::inference::{InterfaceInference, TensorInferenceError};
@@ -2586,9 +2586,12 @@ impl TensorExpression {
     ///     terms that differ from the symmetrized axial vertex. Use
     ///     larin_pseudoscalar(d) for a pseudoscalar insertion. If three or more
     ///     epsilon tensors require a prescribed pairing, keep epsilon=False
-    ///     until that pairing is specified. "kks" requires
-    ///     the prescribed reading point for an odd axial trace in D dimensions:
-    ///     pass the ordered matrices to kks_trace before closing the line.
+    ///     until that pairing is specified. "kks" requires a non-cyclic ordered
+    ///     trace with an explicit reading point for an odd axial trace in D
+    ///     dimensions: build it with
+    ///     trace(spin, *factors, cyclic=False, reading_point=i) or
+    ///     line.trace(cyclic=False, reading_point=i) before calling
+    ///     simplify_algebra(gamma_scheme="kks").
     ///     Requires gamma=True.
     /// bmhv_dimension, bmhv_hat_dimension : Expression, optional
     ///     The single symbols d and dh of gamma_scheme="bmhv"; required with it
@@ -4291,6 +4294,14 @@ impl TensorExpression {
     ///     (input_axis, output_axis) to contract. If omitted, the matrix channel
     ///     must be uniquely determined by the representations. Specify it when
     ///     more than one pairing is possible.
+    /// cyclic : bool, optional
+    ///     Whether the trace is canonicalized up to cyclic permutations.
+    ///     Defaults to True unless reading_point is supplied. Pass cyclic=False
+    ///     to emit a non-cyclic ordered trace (`spenso::ordered`) that preserves
+    ///     the reading cut for `gamma_scheme="kks"`.
+    /// reading_point : int, optional
+    ///     Zero-based position of the first factor in a non-cyclic ordered trace.
+    ///     Implies cyclic=False and cannot be combined with cyclic=True.
     ///
     /// Returns
     /// -------
@@ -4304,18 +4315,25 @@ impl TensorExpression {
     /// >>> A = TensorName("M")(space, space)
     /// >>> A.trace(channel=(0, 1)).is_scalar
     /// True
-    #[pyo3(signature = (*, channel = None))]
+    #[pyo3(signature = (*, channel = None, cyclic = None, reading_point = None))]
     fn trace(
         self_: PyRef<'_, Self>,
         py: Python<'_>,
         channel: Option<(usize, usize)>,
+        cyclic: Option<bool>,
+        reading_point: Option<usize>,
     ) -> PyResult<Py<Self>> {
+        let ordered = resolve_trace_order(cyclic, reading_point)?;
         let value = Self::structured(&self_);
-        let traced = match channel {
-            Some((input, output)) => {
+        let traced = match (channel, ordered) {
+            (Some((input, output)), None) => {
                 value.trace_ports(composition::MatrixChannel { input, output })
             }
-            None => value.trace_unique(),
+            (None, None) => value.trace_unique(),
+            (Some((input, output)), Some(point)) => {
+                value.trace_ports_ordered(composition::MatrixChannel { input, output }, point)
+            }
+            (None, Some(point)) => value.trace_unique_ordered(point),
         };
         traced
             .map_err(|error| PyValueError::new_err(error.to_string()))
@@ -4889,7 +4907,7 @@ fn structured_operand(
 // Preserve actual Rust type names/imports for the symbolic function overloads.
 #[cfg(feature = "python-stubs")]
 macro_rules! symbolic_function_overload {
-    ($name:literal, $doc:expr, [$($argument:literal: $input:ty),*], [$($value:literal: $kind:ident),+]) => {
+    ($name:literal, $doc:expr, [$($argument:literal: $input:ty),*], [$($value:literal: $kind:ident),+] $(, [$($kw:literal: $kw_ty:ty),*])?) => {
         submit! {
             pyo3_stub_gen::type_info::PyFunctionInfo {
                 name: $name,
@@ -4906,6 +4924,12 @@ macro_rules! symbolic_function_overload {
                         default: ParameterDefault::None,
                         type_info: || TensorExpression::type_input() | PythonExpression::type_input(),
                     },)+
+                    $($(ParameterInfo {
+                        name: $kw,
+                        kind: ParameterKind::KeywordOnly,
+                        default: ParameterDefault::Expr(|| "None".to_owned()),
+                        type_info: <$kw_ty>::type_input,
+                    },)*)?
                 ],
                 r#return: TensorExpression::type_output,
                 doc: $doc, module: Some("symbolica.community.tensor"),
@@ -5137,8 +5161,28 @@ fn chain(
         .map(TensorDispatch::Expression)
 }
 
+fn resolve_trace_order(
+    cyclic: Option<bool>,
+    reading_point: Option<usize>,
+) -> PyResult<Option<usize>> {
+    match (cyclic, reading_point) {
+        (Some(true), Some(_)) => Err(PyValueError::new_err(
+            "reading_point cannot be combined with cyclic=True",
+        )),
+        (Some(false), point) => Ok(Some(point.unwrap_or(0))),
+        (None, Some(point)) => Ok(Some(point)),
+        (Some(true) | None, None) => Ok(None),
+    }
+}
+
 #[cfg(feature = "python-stubs")]
-symbolic_function_overload!("trace", python_doc!("trace"), ["representation": SpensoRepresentation], ["factors": VarPositional]);
+symbolic_function_overload!(
+    "trace",
+    python_doc!("trace"),
+    ["representation": SpensoRepresentation],
+    ["factors": VarPositional],
+    ["cyclic": Option<bool>, "reading_point": Option<usize>]
+);
 
 #[doc = python_doc!("trace")]
 #[cfg_attr(
@@ -5150,8 +5194,8 @@ symbolic_function_overload!("trace", python_doc!("trace"), ["representation": Sp
         import typing
 
         @overload
-        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], factor: typing.Union[Tensor, TensorNetwork], /, *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"]) -> pyo3_stub_gen.RustType["SpensoNet"]:
-            """Close an ordered factor sequence into a canonical cyclic trace.
+        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], factor: typing.Union[Tensor, TensorNetwork], /, *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"], cyclic: typing.Optional[bool] = None, reading_point: typing.Optional[int] = None) -> pyo3_stub_gen.RustType["SpensoNet"]:
+            """Close an ordered factor sequence into a trace.
 
             Examples
             --------
@@ -5169,8 +5213,8 @@ symbolic_function_overload!("trace", python_doc!("trace"), ["representation": Sp
             factors : pyo3_stub_gen.RustType['ConvertibleToSpensoNet']
                 Ordered tensor factors. Symbolic operands produce a TensorExpression; any component tensor or network promotes the result to a TensorNetwork."""
         @overload
-        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], first: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"], second: typing.Union[Tensor, TensorNetwork], /, *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"]) -> pyo3_stub_gen.RustType["SpensoNet"]:
-            """Close an ordered factor sequence into a canonical cyclic trace.
+        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], first: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"], second: typing.Union[Tensor, TensorNetwork], /, *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"], cyclic: typing.Optional[bool] = None, reading_point: typing.Optional[int] = None) -> pyo3_stub_gen.RustType["SpensoNet"]:
+            """Close an ordered factor sequence into a trace.
 
             Examples
             --------
@@ -5190,8 +5234,8 @@ symbolic_function_overload!("trace", python_doc!("trace"), ["representation": Sp
             factors : pyo3_stub_gen.RustType['ConvertibleToSpensoNet']
                 Ordered tensor factors. Symbolic operands produce a TensorExpression; any component tensor or network promotes the result to a TensorNetwork."""
         @overload
-        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"]) -> pyo3_stub_gen.RustType["TensorDispatch"]:
-            """Close an ordered factor sequence into a canonical cyclic trace.
+        def trace(representation: pyo3_stub_gen.RustType["SpensoRepresentation"], *factors: pyo3_stub_gen.RustType["ConvertibleToSpensoNet"], cyclic: typing.Optional[bool] = None, reading_point: typing.Optional[int] = None) -> pyo3_stub_gen.RustType["TensorDispatch"]:
+            """Close an ordered factor sequence into a trace.
 
             Examples
             --------
@@ -5211,13 +5255,21 @@ symbolic_function_overload!("trace", python_doc!("trace"), ["representation": Sp
 )]
 #[track_usage(crate::record_usage, on_success)]
 #[pyfunction]
-#[pyo3(signature = (representation, *factors))]
+#[pyo3(signature = (representation, *factors, cyclic = None, reading_point = None))]
 fn trace(
     py: Python<'_>,
     representation: SpensoRepresentation,
     factors: &Bound<'_, PyTuple>,
+    cyclic: Option<bool>,
+    reading_point: Option<usize>,
 ) -> PyResult<TensorDispatch> {
+    let ordered = resolve_trace_order(cyclic, reading_point)?;
     if factors.iter().any(|factor| is_concrete_network(&factor)) {
+        if ordered.is_some() {
+            return Err(PyValueError::new_err(
+                "non-cyclic ordered traces are only supported for symbolic TensorExpressions",
+            ));
+        }
         let mut factors = factors.iter();
         let mut value = factors
             .next()
@@ -5247,151 +5299,16 @@ fn trace(
         .iter()
         .map(|factor| structured_operand(&factor, "trace()"))
         .collect::<PyResult<Vec<_>>>()?;
-    SymbolicTensor::trace(representation.representation, &factors)
+    let traced = match ordered {
+        None => SymbolicTensor::trace(representation.representation, &factors),
+        Some(point) => {
+            SymbolicTensor::trace_ordered(representation.representation, &factors, point)
+        }
+    };
+    traced
         .map_err(|error| PyValueError::new_err(error.to_string()))
         .and_then(|value| TensorExpression::from_structured(py, value))
         .map(TensorDispatch::Expression)
-}
-
-/// Evaluate an ordered fermion loop at its prescribed KKS reading point.
-///
-/// Parameters
-/// ----------
-/// representation : Representation
-///     Four-component bispinor representation of the fermion line.
-/// factors : TensorExpression or Expression
-///     Individual Dirac matrices in fermion-flow order. Give each Lorentz
-///     axis an explicit index. The two spinor axes can be AUTO.
-/// reading_point : int
-///     Zero-based position of the first matrix to read, or zero for an empty
-///     word. Choose an admissible point using the graph and its UV subgraphs.
-///     If the prescription requires an average, combine the individual readings.
-/// epsilon_convention : {"imaginary_minus", "imaginary_plus", "real_plus", "real_minus"}, optional
-///     Minkowski Levi-Civita convention for four-dimensional axial traces;
-///     defaults to "imaginary_minus". See TensorExpression.simplify_algebra.
-///
-/// Returns
-/// -------
-/// TensorExpression
-///     The bare KKS trace, retaining its free Lorentz axes.
-///
-/// Examples
-/// --------
-/// >>> from symbolica.community import tensor as sp
-/// >>> spin = sp.Representation.bis(4)
-/// >>> g5 = sp.TensorExpression.gamma5(4)
-/// >>> sp.kks_trace(spin, g5, g5, reading_point=0).to_expression() == 4
-/// True
-#[cfg_attr(
-    feature = "python-stubs",
-    pyo3_stub_gen::derive::gen_stub_pyfunction(module = "symbolica.community.tensor")
-)]
-#[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
-#[track_usage(crate::record_usage, on_success)]
-#[pyfunction]
-#[pyo3(signature = (representation, *factors, reading_point, epsilon_convention=None))]
-fn kks_trace(
-    py: Python<'_>,
-    representation: SpensoRepresentation,
-    #[gen_stub(override_type(type_repr = "TensorExpression | Expression"))] factors: &Bound<
-        '_,
-        PyTuple,
-    >,
-    reading_point: usize,
-    #[gen_stub(override_type(type_repr = "typing.Optional[typing.Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']]", imports = ("typing")))]
-    epsilon_convention: Option<&str>,
-) -> PyResult<Py<TensorExpression>> {
-    let epsilon_convention =
-        crate::simplification::epsilon_convention_from_str(epsilon_convention)?.unwrap_or_default();
-    let factors = factors
-        .iter()
-        .map(|factor| structured_operand(&factor, "kks_trace()"))
-        .collect::<PyResult<Vec<_>>>()?;
-    let mut word = Vec::with_capacity(factors.len());
-    let mut endpoints = Vec::with_capacity(factors.len());
-    for factor in &factors {
-        let mut channel = factor.matrix_channel().ok_or_else(|| {
-            PyValueError::new_err("kks_trace() requires an individual matrix at each position")
-        })?;
-        let slots = factor.structure().logical_slots();
-        if slots[channel.input].rep() != representation.representation
-            || slots[channel.output].rep() != representation.representation
-        {
-            return Err(PyValueError::new_err(
-                "kks_trace() representation does not match the spinor axes",
-            ));
-        }
-        // Fully labeled self-dual axes sort by index, while a Dirac leaf's
-        // row and column still follow the order of its first two arguments.
-        if let (PartialIndex::Explicit(_), PartialIndex::Explicit(_)) =
-            (slots[channel.input].aind, slots[channel.output].aind)
-            && let AtomView::Fun(leaf) = factor.expression().as_view()
-            && leaf.get_symbol() != SPENSO_TAG.chain
-            && leaf.get_nargs() >= 2
-            && leaf.get(0) == composition::port_atom(slots[channel.output]).as_view()
-            && leaf.get(1) == composition::port_atom(slots[channel.input]).as_view()
-        {
-            channel = MatrixChannel {
-                input: channel.output,
-                output: channel.input,
-            };
-        }
-        endpoints.push((slots[channel.input].aind, slots[channel.output].aind));
-        if slots.iter().enumerate().any(|(position, slot)| {
-            position != channel.input
-                && position != channel.output
-                && matches!(slot.aind, PartialIndex::Open(_))
-        }) {
-            return Err(PyValueError::new_err(
-                "kks_trace() requires explicit Lorentz indices",
-            ));
-        }
-        let mut letters = factor
-            .chain_factors(channel)
-            .map_err(|error| PyValueError::new_err(error.to_string()))?;
-        if letters.len() != 1 {
-            return Err(PyValueError::new_err(
-                "pass the matrices of a chain separately to kks_trace()",
-            ));
-        }
-        word.append(&mut letters);
-    }
-    let mut all_named = !endpoints.is_empty();
-    for ((_, output), (input, _)) in endpoints.iter().zip(endpoints.iter().cycle().skip(1)) {
-        match (output, input) {
-            (PartialIndex::Explicit(a), PartialIndex::Explicit(b)) if a != b => {
-                return Err(PyValueError::new_err(
-                    "explicit spinor labels must connect adjacent kks_trace() factors in the supplied order",
-                ));
-            }
-            (PartialIndex::Explicit(_), PartialIndex::Explicit(_)) => {}
-            _ => all_named = false,
-        }
-    }
-    let value = KksTrace::evaluate_with_epsilon_convention(
-        representation.representation.to_symbolic([]).as_view(),
-        &word,
-        reading_point,
-        epsilon_convention,
-    )
-    .map_err(|error| PyValueError::new_err(error.to_string()))?;
-    // Ordinary closure establishes the checked tensor interface, including
-    // the free axes of a zero result, after KKS has read the ordered word.
-    let interface = if let Some((first, rest)) = factors.split_first()
-        && all_named
-    {
-        // Multiplication already contracts the last explicitly named spinor
-        // pair. A second trace here could consume a free Lorentz channel.
-        rest.iter()
-            .try_fold(first.clone(), |product, factor| product.multiply(factor))
-    } else {
-        SymbolicTensor::trace(representation.representation, &factors)
-    }
-    .map_err(|error| PyValueError::new_err(error.to_string()))?;
-    let value = interface
-        .with_checked_expression(value)
-        .map_err(TensorExpression::inference_error)?;
-    TensorExpression::from_structured(py, value)
 }
 
 /// Return the canonical real color-count symbol, whose default numerical value is 3.
@@ -5423,7 +5340,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(dot, m)?)?;
     m.add_function(wrap_pyfunction!(chain, m)?)?;
     m.add_function(wrap_pyfunction!(trace, m)?)?;
-    m.add_function(wrap_pyfunction!(kks_trace, m)?)?;
     let auto = Py::new(m.py(), AutoIndex)?;
     m.add("AUTO", auto.clone_ref(m.py()))?;
     m.add("_", auto)?;

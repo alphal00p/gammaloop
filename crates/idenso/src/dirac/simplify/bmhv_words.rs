@@ -114,7 +114,7 @@ impl BmhvSpaces {
         if !full {
             return None;
         }
-        if let DiracWord::Trace(rep) = word
+        if let DiracWord::Trace(rep) | DiracWord::OrderedTrace(rep) = word
             && has_four_dimensional_trace_rep(rep)
         {
             // A trace of full matrices alone (no weighted slash, no other
@@ -378,7 +378,9 @@ impl BmhvSpaces {
     ) -> Option<Atom> {
         let four_dimensional_spin = match word {
             DiracWord::Chain(start, end) => has_four_dimensional_spin_endpoints(start, end),
-            DiracWord::Trace(rep) => has_four_dimensional_trace_rep(rep),
+            DiracWord::Trace(rep) | DiracWord::OrderedTrace(rep) => {
+                has_four_dimensional_trace_rep(rep)
+            }
         };
         if !four_dimensional_spin {
             return None;
@@ -435,7 +437,7 @@ impl BmhvSpaces {
         {
             return None;
         }
-        let trace = matches!(word, DiracWord::Trace(_));
+        let trace = matches!(word, DiracWord::Trace(_) | DiracWord::OrderedTrace(_));
         let mut changed = distributed;
         let mut result = Atom::Zero;
         for term in terms {
@@ -659,7 +661,7 @@ impl BmhvSpaces {
     /// the chiral letter) and a hatted trace, `tr(B H) = tr(B) tr(H) / 4`.
     fn build(word: DiracWord<'_>, term: Term) -> Atom {
         let prefactor = term.coefficient * term.tensors;
-        let DiracWord::Trace(_) = word else {
+        let (DiracWord::Trace(_) | DiracWord::OrderedTrace(_)) = word else {
             return prefactor * word.build(term.letters.iter().map(Letter::atom).collect());
         };
         let (hats, barred): (Vec<_>, Vec<_>) = term

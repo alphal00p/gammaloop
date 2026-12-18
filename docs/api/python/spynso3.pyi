@@ -5382,9 +5382,12 @@ class TensorExpression(Expression):
             terms that differ from the symmetrized axial vertex. Use
             larin_pseudoscalar(d) for a pseudoscalar insertion. If three or more
             epsilon tensors require a prescribed pairing, keep epsilon=False
-            until that pairing is specified. "kks" requires
-            the prescribed reading point for an odd axial trace in D dimensions:
-            pass the ordered matrices to kks_trace before closing the line.
+            until that pairing is specified. "kks" requires a non-cyclic ordered
+            trace with an explicit reading point for an odd axial trace in D
+            dimensions: build it with
+            trace(spin, *factors, cyclic=False, reading_point=i) or
+            line.trace(cyclic=False, reading_point=i) before calling
+            simplify_algebra(gamma_scheme="kks").
             Requires gamma=True.
         bmhv_dimension, bmhv_hat_dimension : Expression, optional
             The single symbols d and dh of gamma_scheme="bmhv"; required with it
@@ -6379,7 +6382,7 @@ class TensorExpression(Expression):
         >>> assert pending == cycle
         >>> assert pending.contract().to_expression() == Nc
         """
-    def trace(self, *, channel: typing.Optional[tuple[builtins.int, builtins.int]] = None) -> TensorExpression:
+    def trace(self, *, channel: typing.Optional[tuple[builtins.int, builtins.int]] = None, cyclic: typing.Optional[builtins.bool] = None, reading_point: typing.Optional[builtins.int] = None) -> TensorExpression:
         r"""
         Close a pair of matrix axes on this tensor.
 
@@ -6389,6 +6392,14 @@ class TensorExpression(Expression):
             (input_axis, output_axis) to contract. If omitted, the matrix channel
             must be uniquely determined by the representations. Specify it when
             more than one pairing is possible.
+        cyclic : bool, optional
+            Whether the trace is canonicalized up to cyclic permutations.
+            Defaults to True unless reading_point is supplied. Pass cyclic=False
+            to emit a non-cyclic ordered trace (`spenso::ordered`) that preserves
+            the reading cut for `gamma_scheme="kks"`.
+        reading_point : int, optional
+            Zero-based position of the first factor in a non-cyclic ordered trace.
+            Implies cyclic=False and cannot be combined with cyclic=True.
 
         Returns
         -------
@@ -11382,39 +11393,6 @@ def formatted(expression: Expression, show_dimensions: typing.Optional[builtins.
     >>> output = formatted(expression)
     """
 
-def kks_trace(representation: Representation, *factors: TensorExpression | Expression, reading_point: builtins.int, epsilon_convention: typing.Optional[typing.Literal['imaginary_minus', 'imaginary_plus', 'real_plus', 'real_minus']] = None) -> TensorExpression:
-    r"""
-    Evaluate an ordered fermion loop at its prescribed KKS reading point.
-
-    Parameters
-    ----------
-    representation : Representation
-        Four-component bispinor representation of the fermion line.
-    factors : TensorExpression or Expression
-        Individual Dirac matrices in fermion-flow order. Give each Lorentz
-        axis an explicit index. The two spinor axes can be AUTO.
-    reading_point : int
-        Zero-based position of the first matrix to read, or zero for an empty
-        word. Choose an admissible point using the graph and its UV subgraphs.
-        If the prescription requires an average, combine the individual readings.
-    epsilon_convention : {"imaginary_minus", "imaginary_plus", "real_plus", "real_minus"}, optional
-        Minkowski Levi-Civita convention for four-dimensional axial traces;
-        defaults to "imaginary_minus". See TensorExpression.simplify_algebra.
-
-    Returns
-    -------
-    TensorExpression
-        The bare KKS trace, retaining its free Lorentz axes.
-
-    Examples
-    --------
-    >>> from symbolica.community import tensor as sp
-    >>> spin = sp.Representation.bis(4)
-    >>> g5 = sp.TensorExpression.gamma5(4)
-    >>> sp.kks_trace(spin, g5, g5, reading_point=0).to_expression() == 4
-    True
-    """
-
 def load_math_font() -> builtins.str:
     r"""
     Embed the bundled math font in an HTML notebook or document.
@@ -11625,7 +11603,7 @@ def to_typst_project(expression: Expression, show_dimensions: typing.Optional[bu
     """
 
 @typing.overload
-def trace(representation: Representation, *factors: TensorExpression | Expression | FactorProjector[TensorExpression]) -> TensorExpression:
+def trace(representation: Representation, *factors: TensorExpression | Expression | FactorProjector[TensorExpression], cyclic: typing.Optional[builtins.bool] = None, reading_point: typing.Optional[builtins.int] = None) -> TensorExpression:
     r"""
     Close an ordered product along a representation channel.
 
@@ -11638,6 +11616,13 @@ def trace(representation: Representation, *factors: TensorExpression | Expressio
         are retained as spectator axes. Scalar factors multiply the whole trace.
         In the overloads, factor, first, and second name leading entries in
         this same sequence of positional factors.
+    cyclic : bool, optional
+        Whether the trace is canonicalized up to cyclic permutations.
+        Defaults to True unless reading_point is supplied. Pass cyclic=False
+        to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS.
+    reading_point : int, optional
+        Zero-based position of the first factor in a non-cyclic ordered trace.
+        Implies cyclic=False and cannot be combined with cyclic=True.
 
     Returns
     -------
@@ -11656,7 +11641,7 @@ def trace(representation: Representation, *factors: TensorExpression | Expressio
     """
 
 @typing.overload
-def trace(representation: Representation, factor: Tensor | TensorNetwork | FactorProjector[TensorNetwork], /, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
+def trace(representation: Representation, factor: Tensor | TensorNetwork | FactorProjector[TensorNetwork], /, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], cyclic: typing.Optional[bool] = None, reading_point: typing.Optional[int] = None) -> TensorNetwork:
     r"""
     Close an ordered product along a representation channel.
 
@@ -11669,6 +11654,13 @@ def trace(representation: Representation, factor: Tensor | TensorNetwork | Facto
         are retained as spectator axes. Scalar factors multiply the whole trace.
         In the overloads, factor, first, and second name leading entries in
         this same sequence of positional factors.
+    cyclic : bool, optional
+        Whether the trace is canonicalized up to cyclic permutations.
+        Defaults to True unless reading_point is supplied. Pass cyclic=False
+        to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS.
+    reading_point : int, optional
+        Zero-based position of the first factor in a non-cyclic ordered trace.
+        Implies cyclic=False and cannot be combined with cyclic=True.
 
     Returns
     -------
@@ -11687,7 +11679,7 @@ def trace(representation: Representation, factor: Tensor | TensorNetwork | Facto
     """
 
 @typing.overload
-def trace(representation: Representation, first: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], second: Tensor | TensorNetwork | FactorProjector[TensorNetwork], /, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorNetwork:
+def trace(representation: Representation, first: _ScalarInput | TensorExpression | TensorNetwork | Tensor | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], second: Tensor | TensorNetwork | FactorProjector[TensorNetwork], /, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], cyclic: typing.Optional[bool] = None, reading_point: typing.Optional[int] = None) -> TensorNetwork:
     r"""
     Close an ordered product along a representation channel.
 
@@ -11700,6 +11692,13 @@ def trace(representation: Representation, first: _ScalarInput | TensorExpression
         are retained as spectator axes. Scalar factors multiply the whole trace.
         In the overloads, factor, first, and second name leading entries in
         this same sequence of positional factors.
+    cyclic : bool, optional
+        Whether the trace is canonicalized up to cyclic permutations.
+        Defaults to True unless reading_point is supplied. Pass cyclic=False
+        to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS.
+    reading_point : int, optional
+        Zero-based position of the first factor in a non-cyclic ordered trace.
+        Implies cyclic=False and cannot be combined with cyclic=True.
 
     Returns
     -------
@@ -11718,7 +11717,7 @@ def trace(representation: Representation, first: _ScalarInput | TensorExpression
     """
 
 @typing.overload
-def trace(representation: Representation, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork]) -> TensorExpression | TensorNetwork:
+def trace(representation: Representation, *factors: TensorExpression | _ScalarInput | Tensor | TensorNetwork | FactorProjector[TensorExpression] | FactorProjector[TensorNetwork], cyclic: typing.Optional[bool] = None, reading_point: typing.Optional[int] = None) -> TensorExpression | TensorNetwork:
     r"""
     Close an ordered product along a representation channel.
 
@@ -11731,6 +11730,13 @@ def trace(representation: Representation, *factors: TensorExpression | _ScalarIn
         are retained as spectator axes. Scalar factors multiply the whole trace.
         In the overloads, factor, first, and second name leading entries in
         this same sequence of positional factors.
+    cyclic : bool, optional
+        Whether the trace is canonicalized up to cyclic permutations.
+        Defaults to True unless reading_point is supplied. Pass cyclic=False
+        to keep a non-cyclic ordered trace (`spenso::ordered`) for KKS.
+    reading_point : int, optional
+        Zero-based position of the first factor in a non-cyclic ordered trace.
+        Implies cyclic=False and cannot be combined with cyclic=True.
 
     Returns
     -------

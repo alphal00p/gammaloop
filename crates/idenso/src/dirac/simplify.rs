@@ -71,6 +71,7 @@ const THREE_GAMMA_METRIC_TERMS: [(i32, [usize; 2], usize); 3] =
 enum DiracWord<'a> {
     Chain(AtomView<'a>, AtomView<'a>),
     Trace(AtomView<'a>),
+    OrderedTrace(AtomView<'a>),
 }
 
 impl DiracWord<'_> {
@@ -78,13 +79,14 @@ impl DiracWord<'_> {
         match self {
             Self::Chain(start, end) => chain!(start, end; factors),
             Self::Trace(rep) => DiracSimplifier::trace_or_terminal(rep, factors),
+            Self::OrderedTrace(rep) => DiracSimplifier::ordered_trace_or_terminal(rep, factors),
         }
     }
 
     fn is_four_dimensional(self) -> bool {
         match self {
             Self::Chain(start, end) => has_four_dimensional_spin_endpoints(start, end),
-            Self::Trace(rep) => has_four_dimensional_trace_rep(rep),
+            Self::Trace(rep) | Self::OrderedTrace(rep) => has_four_dimensional_trace_rep(rep),
         }
     }
 
@@ -1031,6 +1033,9 @@ impl<'settings> DiracSimplifier<'settings> {
         let AtomView::Fun(f) = expr else {
             return None;
         };
+        if self.settings.scheme == GammaScheme::Kks && shadowing::is_ordered_trace(f) {
+            return None;
+        }
         let (rep, factors) = shadowing::trace_parts(f)?;
         if !SCALAR_CONTEXT {
             // Scalar parameters and representation metadata may contain nested
@@ -2351,7 +2356,9 @@ impl DiracSimplifier<'_> {
     ) -> Option<(usize, usize)> {
         let mut best = None;
         let priority = |(left, right)| match word {
-            DiracWord::Trace(_) => Self::trace_pair_priority(factors, left, right - left),
+            DiracWord::Trace(_) | DiracWord::OrderedTrace(_) => {
+                Self::trace_pair_priority(factors, left, right - left)
+            }
             DiracWord::Chain(..) => (0, right - left),
         };
 
@@ -2584,9 +2591,15 @@ impl DiracSimplifier<'_> {
     /// Four-dimensional words of length at most fourteen use shorter generated
     /// kernels; longer 4D words recurse until those kernels apply.
     fn simplify_trace_node(self, f: FunView, dummies: &ParseState<AbstractIndex>) -> Option<Atom> {
+        let ordered = shadowing::is_ordered_trace(f);
         let (rep, factors) = shadowing::trace_parts(f)?;
+        let trace_word = if ordered {
+            DiracWord::OrderedTrace(rep)
+        } else {
+            DiracWord::Trace(rep)
+        };
 
-        if let Some(normalized) = DiracWord::Trace(rep).extract_scalar_factors(&factors) {
+        if let Some(normalized) = trace_word.extract_scalar_factors(&factors) {
             return Some(normalized);
         }
 
@@ -2625,6 +2638,44 @@ impl DiracSimplifier<'_> {
             .as_ref()
             .map(|word| word.iter().map(Atom::as_view).collect())
             .unwrap_or(factors);
+
+        if self.settings.scheme == GammaScheme::Kks && ordered {
+            if let Some((position, sum)) =
+                factors
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, factor)| match factor {
+                        AtomView::Add(sum) => Some((i, *sum)),
+                        _ => None,
+                    })
+            {
+                return Some(Atom::sum(sum.iter().map(|term| {
+                    let letters = factors
+                        .iter()
+                        .enumerate()
+                        .map(|(i, factor)| {
+                            if i == position {
+                                term.to_owned()
+                            } else {
+                                factor.to_owned()
+                            }
+                        })
+                        .collect();
+                    trace_word.build(letters)
+                })));
+            }
+            let owned = factors
+                .iter()
+                .map(|factor| factor.to_owned())
+                .collect::<Vec<_>>();
+            return KksTrace::evaluate_with_epsilon_convention(
+                rep,
+                &owned,
+                0,
+                self.epsilon_convention,
+            )
+            .ok();
+        }
 
         if self.settings.scheme == GammaScheme::Larin && Larin::chiral_word(&factors) {
             return Larin::lower_word(
@@ -3140,6 +3191,15 @@ impl DiracSimplifier<'_> {
             Self::simplify_trace_terminal(terminal_trace.as_view()).unwrap_or(terminal_trace)
         } else {
             trace!(rep; factors)
+        }
+    }
+
+    fn ordered_trace_or_terminal(rep: AtomView<'_>, factors: Vec<Atom>) -> Atom {
+        if factors.is_empty() {
+            let terminal_trace = trace!(rep; std::iter::empty::<Atom>());
+            Self::simplify_trace_terminal(terminal_trace.as_view()).unwrap_or(terminal_trace)
+        } else {
+            shadowing::trace_ordered(rep, factors)
         }
     }
 

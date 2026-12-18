@@ -187,6 +187,7 @@ pub(crate) fn is_colour_word(head: Symbol) -> bool {
         *shadowing::SYM,
         *shadowing::ANTISYM,
         *shadowing::CYCLIC,
+        *shadowing::ORDERED,
     ]
     .contains(&head)
 }
@@ -305,6 +306,7 @@ impl SymbolicTensor<PartialStructure> {
                             T.chain,
                             T.trace,
                             *shadowing::CYCLIC,
+                            *shadowing::ORDERED,
                             *shadowing::SYM,
                             *shadowing::ANTISYM,
                         ]
@@ -4360,6 +4362,7 @@ fn colour_slot_occurrences(factor: AtomView<'_>, slot: AtomView<'_>) -> Option<u
                 *shadowing::SYM,
                 *shadowing::ANTISYM,
                 *shadowing::CYCLIC,
+                *shadowing::ORDERED,
             ]
             .contains(&function.get_symbol()) =>
         {

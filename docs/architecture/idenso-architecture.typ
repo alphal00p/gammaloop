@@ -604,14 +604,17 @@ dimension. The Dirac and epsilon rules then reduce the explicit operators.
 The algebra does not attach a perturbative finite renormalization to an operator.
 #link("https://arxiv.org/abs/hep-ph/9302240")[Larin, equations 2–9.]
 
-For the Körner–Kreimer–Schilcher (KKS) prescription, fermion-line closure must supply
-the ordered word and the prescribed reading point before calling Spenso's `shadowing::trace`.
-That constructor identifies cyclic rotations through `trace(rep, cyclic(factors...))`, so the
-result can no longer distinguish different readings of an axial loop. The reading point can
-depend on the graph's UV subdivergences. `KksTrace::evaluate` reads one ordered
-loop. It moves gamma five to the reading point and projects its odd part onto the
-physical four-form. A caller implementing an average evaluates the same oriented
-line at each admissible point before combining the results.
+For the Körner–Kreimer–Schilcher (KKS) prescription, fermion-line closure preserves
+the reading cut through the non-cyclic container `trace(rep, ordered(factors...))`
+(`shadowing::trace_ordered`, `SymbolicTensor::trace_ordered`, or
+`SymbolicTensor::trace_ports_ordered`), rather than the cyclic `trace(rep, cyclic(factors...))`
+which identifies rotations. Because `spenso::ordered` carries no symmetry attributes,
+canonicalization and symbolic composition preserve the reading point while keeping the
+trace algebraic inside sums and products. Under `GammaScheme::Kks`, `simplify_algebra`
+dispatches ordered traces to `KksTrace::evaluate_with_epsilon_convention` at position zero
+(which moves gamma five to the reading cut and projects its odd part onto the physical
+four-form), while leaving cyclic odd-axial traces unevaluated. A caller implementing an
+average can combine ordered traces directly before calling `simplify_algebra`.
 #link("https://arxiv.org/abs/hep-ph/9401354")[Kreimer, section 2 and appendix C.]
 
 Collection gives parser-lowered power arms independent internal labels in both

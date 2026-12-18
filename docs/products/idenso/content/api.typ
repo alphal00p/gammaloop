@@ -255,13 +255,16 @@ independently of the Lorentz dimension. `dirac_gamma(D)` uses spinor dimension f
 
 `TensorExpression.larin_axial_current(D)` returns a tensor with two spinor axes and
 one Lorentz axis. `TensorExpression.larin_pseudoscalar(D)` has two spinor axes.
-For KKS, use `sp.kks_trace(spin, *factors, reading_point=i)` on the ordered matrices.
+For KKS, close the fermion line as a non-cyclic ordered trace with
+`sp.trace(spin, *factors, cyclic=False, reading_point=i)` or
+`line.trace(cyclic=False, reading_point=i)` (passing `reading_point=i` implies
+`cyclic=False`), then call `.simplify_algebra(gamma_scheme="kks")`.
 Index zero selects the first factor supplied, index one the second, and so on.
 Choose the reading point while the fermion line still has an orientation and a
-known vertex order. Calling `sp.trace` first identifies cyclic rotations.
-If a diagram prescribes two equally weighted readings, call `sp.kks_trace`
-twice on the same ordered factors, once at each admissible position. Combine
-the two results as `(first + second) / 2`.
+known vertex order; a default cyclic `sp.trace` identifies cyclic rotations.
+Because ordered traces (`spenso::ordered`) stay symbolic, a prescription that
+averages two equally weighted readings can combine them directly as
+`((line.trace(reading_point=i) + line.trace(reading_point=j)) / 2).simplify_algebra(gamma_scheme="kks")`.
 
 Trace collection and evaluation are separate requests:
 

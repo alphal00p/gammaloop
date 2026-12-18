@@ -1334,7 +1334,10 @@ anchor = "pub trait IndexTooling {"
 # heads register after the existing Dirac symbols and use the established slots.
 # Reviewed 2026-12-16: the BMHV embedding heads are retired in favour of Spenso's
 # slice projection Π; the Larin heads still register after the Dirac symbols.
-digest = "c7ace5a99c9484e64924e9510002ed7d0f0ac0d2"
+# Reviewed 2026-12-18: raw canonicalization preserves non-cyclic ordered traces
+# (`spenso::ordered`) via temporary reading-point cut markers; other IndexTooling
+# operations and syntax ownership are unchanged.
+digest = "d4b62d8af3ec09338c4ad15592524f18456277ea"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1521,7 +1524,10 @@ anchor = "pub trait IndexTooling {"
 # pseudoscalar after the existing Dirac symbols.
 # Reviewed 2026-12-16: the BMHV embedding heads are retired; BMHV embeds through
 # Spenso's slice projection Π, as the Idenso note describes.
-digest = "c7ace5a99c9484e64924e9510002ed7d0f0ac0d2"
+# Reviewed 2026-12-18: raw canonicalization preserves non-cyclic ordered traces
+# (`spenso::ordered`) via temporary reading-point cut markers; other IndexTooling
+# operations and ownership are unchanged.
+digest = "d4b62d8af3ec09338c4ad15592524f18456277ea"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1649,7 +1655,9 @@ end_anchor = "    /// Scope explicit indices"
 # Reviewed 2026-12-16: dimension mapping reads slice dimensions and results natively, and
 # the projection Π is a pairing head whose ports are subspaces of one space; documented
 # in the Idenso note.
-digest = "40499d8e67f46e0b827281f7a363dcf116bbadbe"
+# Reviewed 2026-12-18: `spenso::ordered` is recognized as an intrinsic trace-factor
+# container alongside `spenso::cyclic`; dimension mapping semantics are unchanged.
+digest = "5fdacdb49a6b78bb125e3f06d090c4462589f6c5"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/contract.rs"
@@ -1761,7 +1769,9 @@ anchor = "pub(crate) struct DomainObservations {"
 # the candidates for Dirac reduction.
 # Reviewed 2026-12-16: kernel observation counts Π as a pairing head and treats
 # slots of non-plain dimensions as opaque, as the Idenso note describes.
-digest = "2cbd0ffcd1a02a77e85cb954c17f355fe0ee19ae"
+# Reviewed 2026-12-18: observation treats `spenso::ordered` alongside `spenso::cyclic`
+# as a trace-factor container; observation sharing and validation are unchanged.
+digest = "20e588a1457a73605102a8250acbcb351c2144e8"
 
 
 [[section.note.scope]]
@@ -1787,7 +1797,10 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # Reviewed 2026-12-16: four-dimensional trace rules accept one physical four-space, mink(4)
 # or a slice starting at the time coordinate such as mink(slice(d, 0, 4)), and the temporal
 # basis vector shares it; documented in the Idenso note.
-digest = "9e630e805f1a4f292215dc9c67a8a5fa2e59733d"
+# Reviewed 2026-12-18: simplify_trace_node dispatches non-cyclic ordered traces
+# (`spenso::ordered`) under GammaScheme::Kks directly to KksTrace at reading point 0;
+# documented in idenso-architecture.typ.
+digest = "8e08e0d15bf29e5e6f13a2c9d248575b491f4e00"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"
@@ -1833,7 +1846,9 @@ anchor = "    fn simplify_product("
 # as CollectedOutput basis variables so coefficient collection agrees with expanded-invariant
 # emission and avoids alternating with color_sum_factor; color identities and policies unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; color simplification is unchanged.
-digest = "2ea117e5e8566ca604e1cae102fe958d6f69cea0"
+# Reviewed 2026-12-18: color trace container allowlists recognize `spenso::ordered`
+# alongside `spenso::cyclic`; color identities and policies are unchanged.
+digest = "55b33f78f6873964c8dd7574dc219c5fa9325aaa"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection/collected.rs"

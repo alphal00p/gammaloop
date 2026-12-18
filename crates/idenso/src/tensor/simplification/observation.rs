@@ -868,7 +868,8 @@ impl DomainObservations {
                 || function.get_symbol().has_tag(&SPENSO_TAG.rank1)
                 || [SPENSO_TAG.chain, SPENSO_TAG.trace, SPENSO_TAG.bracket,
                     SPENSO_TAG.scalar, SPENSO_TAG.pure_scalar, SPENSO_TAG.dot, ETS.metric,
-                    *spenso::shadowing::SYM, *spenso::shadowing::ANTISYM, *spenso::shadowing::CYCLIC]
+                    *spenso::shadowing::SYM, *spenso::shadowing::ANTISYM,
+                    *spenso::shadowing::CYCLIC, *spenso::shadowing::ORDERED]
                     .contains(&function.get_symbol()))
     }
 

@@ -7,7 +7,7 @@ use symbolica::{
 
 use super::{
     IntoAtom,
-    trace::{chain_like_with_factors, trace, trace_factor_views},
+    trace::{chain_like_with_factors, is_ordered_trace, trace, trace_factor_views, trace_ordered},
 };
 
 crate::symbolica_init_lazy_static! {
@@ -40,6 +40,16 @@ crate::symbolica_init_lazy_static! {
         || symbol!("spenso::cyclic"; Cyclesymmetric; norm = normalize_cyclic_projector);
 }
 
+crate::symbolica_init_lazy_static! {
+    /// Non-cyclic ordered factor container for traces with an explicit reading point:
+    /// `trace(rep, ordered(a,b,c))`.
+    ///
+    /// Unlike [`CYCLIC`], this head has no symmetry attributes, so neither
+    /// Symbolica nor tensor canonicalization rotates its factors away from the
+    /// chosen cut.
+    pub static ORDERED, ORDERED_INNER: Symbol = || symbol!("spenso::ordered");
+}
+
 /// Builds an inert normalized symmetrizer over chain/trace factors.
 pub fn sym<F>(factors: impl IntoIterator<Item = F>) -> Atom
 where
@@ -62,6 +72,14 @@ where
     F: IntoAtom,
 {
     projector(*CYCLIC, factors)
+}
+
+/// Builds an inert non-cyclic ordered container over trace factors.
+pub fn ordered<F>(factors: impl IntoIterator<Item = F>) -> Atom
+where
+    F: IntoAtom,
+{
+    projector(*ORDERED, factors)
 }
 
 fn normalize_cyclic_projector(view: AtomView<'_>, out: &mut Settable<Atom>) {
@@ -180,6 +198,7 @@ pub(crate) fn expand_chain_like_projector(arg: AtomView) -> Option<Atom> {
 
         let mut sum = Atom::Zero;
         let is_trace = f.get_symbol() == SPENSO_TAG.trace;
+        let is_ordered = is_ordered_trace(f);
         for (coefficient, expanded_factors) in
             projector_expansion_terms(&projector_factors, projector_symbol)?
         {
@@ -192,7 +211,9 @@ pub(crate) fn expand_chain_like_projector(arg: AtomView) -> Option<Atom> {
                         .iter()
                         .map(|factor| factor.to_owned()),
                 );
-            let rebuilt = if is_trace {
+            let rebuilt = if is_ordered {
+                trace_ordered(prefix[0], new_factors)
+            } else if is_trace {
                 trace_with_cyclic_factors(prefix, new_factors)
             } else {
                 let prefix = prefix.iter().map(|arg| arg.to_owned()).collect::<Vec<_>>();

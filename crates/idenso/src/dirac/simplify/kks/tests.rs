@@ -181,3 +181,145 @@ fn kks_accepts_a_physical_slice_inside_its_own_space() {
         ));
     }
 }
+
+#[test]
+fn ordered_trace_simplifies_through_algebra_preserving_reading_point() {
+    use crate::dirac::{GammaScheme, GammaSimplifySettings};
+    use crate::representations::Bispinor;
+    use crate::tensor::{AlgebraSettings, SymbolicTensor};
+    use spenso::shadowing;
+    use spenso::structure::abstract_index::AbstractIndex;
+    use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
+    use spenso::structure::representation::LibraryRep;
+
+    test_support::test_initialize();
+    let d = test_support::TS.d;
+    let mink_d = Minkowski {}.new_rep(d);
+    let bis_rep = LibraryRep::from(Bispinor {}).new_rep(4);
+    let mink_lib = LibraryRep::from(Minkowski {}).new_rep(d);
+
+    let gamma_tensor = |label: &str| {
+        let sym = symbol!(&format!("kks_ordered_tests::{label}"));
+        let aind = AbstractIndex::Symbol(sym.into());
+        let slot = mink_d.to_symbolic([Atom::var(sym)]);
+        let atom = gamma!(bis_rep.to_symbolic([]), bis_rep.to_symbolic([]), &slot);
+        SymbolicTensor::new(
+            atom,
+            PartialStructure::from_logical_slots([
+                bis_rep.slot(PartialIndex::open(0)),
+                bis_rep.slot(PartialIndex::open(1)),
+                mink_lib.slot(PartialIndex::Explicit(aind)),
+            ]),
+        )
+        .unwrap()
+    };
+    let g5 = SymbolicTensor::new(
+        gamma5!(bis_rep.to_symbolic([]), bis_rep.to_symbolic([])),
+        PartialStructure::from_logical_slots([
+            bis_rep.slot(PartialIndex::open(0)),
+            bis_rep.slot(PartialIndex::open(1)),
+        ]),
+    )
+    .unwrap();
+
+    let axial_factors = [
+        g5.clone(),
+        gamma_tensor("p"),
+        gamma_tensor("q"),
+        gamma_tensor("r"),
+        gamma_tensor("s"),
+    ];
+    let word_factors = [
+        g5.clone(),
+        gamma_tensor("a"),
+        gamma_tensor("a"),
+        gamma_tensor("p"),
+        gamma_tensor("q"),
+        gamma_tensor("r"),
+        gamma_tensor("s"),
+    ];
+
+    let kks_settings = AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Kks)),
+        color: None,
+        ..Default::default()
+    };
+
+    let ordered_axial = SymbolicTensor::trace_ordered(bis_rep, &axial_factors, 0).unwrap();
+    assert!(matches!(
+        ordered_axial.expression().as_view(),
+        AtomView::Fun(fun) if shadowing::is_ordered_trace(fun)
+    ));
+    let reference = ordered_axial
+        .simplify_algebra(&kks_settings)
+        .unwrap()
+        .expression()
+        .expand();
+    assert!(!reference.is_zero());
+
+    let at_zero = SymbolicTensor::trace_ordered(bis_rep, &word_factors, 0).unwrap();
+    let at_two = SymbolicTensor::trace_ordered(bis_rep, &word_factors, 2).unwrap();
+    assert_ne!(at_zero.expression(), at_two.expression());
+
+    // Canonicalizing dummy indices must preserve the ordered trace and keep reading points distinct.
+    let canon_zero = at_zero.canonize().unwrap();
+    let canon_two = at_two.canonize().unwrap();
+    assert!(matches!(
+        canon_zero.expression().as_view(),
+        AtomView::Fun(fun) if shadowing::is_ordered_trace(fun)
+    ));
+    assert_ne!(canon_zero.expression(), canon_two.expression());
+    assert_eq!(canon_zero.canonize().unwrap(), canon_zero);
+    let word_factors_b = [
+        g5.clone(),
+        gamma_tensor("b"),
+        gamma_tensor("b"),
+        gamma_tensor("p"),
+        gamma_tensor("q"),
+        gamma_tensor("r"),
+        gamma_tensor("s"),
+    ];
+    let at_zero_b = SymbolicTensor::trace_ordered(bis_rep, &word_factors_b, 0).unwrap();
+    assert_eq!(at_zero_b.canonize().unwrap(), canon_zero);
+
+    // Building an open matrix chain and closing with trace_unique_ordered matches trace_ordered.
+    let line = word_factors
+        .iter()
+        .skip(1)
+        .try_fold(word_factors[0].clone(), |acc, factor| acc.multiply(factor))
+        .unwrap();
+    assert_eq!(line.trace_unique_ordered(2).unwrap(), at_two);
+
+    let val_zero = at_zero
+        .simplify_algebra(&kks_settings)
+        .unwrap()
+        .expression()
+        .expand();
+    let val_canon_zero = canon_zero
+        .simplify_algebra(&kks_settings)
+        .unwrap()
+        .expression()
+        .expand();
+    let val_two = at_two
+        .simplify_algebra(&kks_settings)
+        .unwrap()
+        .expression()
+        .expand();
+    assert_eq!((&val_zero - Atom::var(d) * &reference).expand(), Atom::Zero);
+    assert_eq!((&val_canon_zero - &val_zero).expand(), Atom::Zero);
+    assert_eq!(
+        (&val_two - (Atom::num(8) - Atom::var(d)) * &reference).expand(),
+        Atom::Zero
+    );
+
+    // Composing two ordered traces into a single symbolic average evaluates both cuts.
+    let average = (at_zero.try_add(&at_two).unwrap())
+        .simplify_algebra(&kks_settings)
+        .unwrap()
+        .expression()
+        .expand();
+    assert_eq!((average - Atom::num(8) * &reference).expand(), Atom::Zero);
+
+    // Out-of-bounds reading point is rejected.
+    assert!(SymbolicTensor::trace_ordered(bis_rep, &word_factors, word_factors.len()).is_err());
+}

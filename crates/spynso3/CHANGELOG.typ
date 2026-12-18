@@ -72,10 +72,12 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
   including composite dimensions such as `nc**2 - 1` and slices; other
   Expressions raise `ValueError` instead of `TypeError`.
 - `TensorExpression.larin_axial_current(d)` and `TensorExpression.larin_pseudoscalar(d)`
-  construct the two bare Larin insertions. `kks_trace(spin, *factors, reading_point=i)`
-  evaluates an ordered fermion loop starting at the given matrix.
+  construct the two bare Larin insertions. `trace(spin, *factors, cyclic=False, reading_point=i)`
+  and `TensorExpression.trace(cyclic=False, reading_point=i)` emit a non-cyclic
+  ordered trace (`spenso::ordered`) that preserves its reading point through
+  symbolic composition and evaluates under `simplify_algebra(gamma_scheme="kks")`.
 - `epsilon_convention` on `TensorExpression.simplify_algebra` (when `gamma=True` or
-  `epsilon=True`) and `kks_trace` selects the Minkowski Levi-Civita normalization:
+  `epsilon=True`) selects the Minkowski Levi-Civita normalization:
   `"imaginary_minus"` (default, FORM `eps^{0123} = -i`), `"imaginary_plus"` (`+i`),
   `"real_plus"` (`+1`, Peskin–Schroeder / FeynCalc), or `"real_minus"` (`-1`,
   Bjorken–Drell / UFO).

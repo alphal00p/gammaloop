@@ -296,7 +296,7 @@ define_spenso_python_surface! {
         pattern => ["PortPattern", "TensorPattern"],
         expression => [
             "TensorExpression", "_AutoIndex", "AUTO", "_", "Nc",
-            "as_tensor", "dot", "chain", "trace", "kks_trace",
+            "as_tensor", "dot", "chain", "trace",
         ],
     ],
     returned_opaque_classes: [],

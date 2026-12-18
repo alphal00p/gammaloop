@@ -40,7 +40,9 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
   the naive anticommuting result for traces with an even number of `gamma5`.
 - `GammaScheme::Ndr` applies anticommutation on open words and retains ambiguous odd
   axial traces. `Larin` provides bare axial-current and pseudoscalar insertions.
-  `Kks` evaluates ordered axial traces at a caller-specified reading point.
+  `Kks` evaluates non-cyclic ordered traces (`spenso::trace(rep, spenso::ordered(...))`,
+  built with `SymbolicTensor::trace_ordered` or `trace_ports_ordered`) at their reading cut
+  via `KksTrace`.
 - `EpsilonConvention` (`ImaginaryMinus` default / FORM, `ImaginaryPlus`,
   `RealPlus` / Peskin–Schroeder, and `RealMinus` / Bjorken–Drell / UFO) configures
   the four-dimensional Minkowski Levi-Civita normalization on `AlgebraSettings`,

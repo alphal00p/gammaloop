@@ -786,10 +786,14 @@
   let representation = ctx.arguments.first()
   let payload = ctx.arguments.slice(1)
   let factors = none
+  let ordered = false
   if payload.len() == 0 {
     factors = ()
   } else if payload.len() == 1 and _is-function(payload.first(), name: "cyclic") {
     factors = payload.first().arguments
+  } else if payload.len() == 1 and _is-function(payload.first(), name: "ordered") {
+    factors = payload.first().arguments
+    ordered = true
   } else if payload.len() == 1 and _is-function(payload.first(), name: "sym") {
     factors = payload
   } else {
@@ -800,6 +804,7 @@
   if settings.with-dim { head = math.attach(head, b: _visual(ctx, representation)) }
   if factors.len() == 0 { return head }
   let body = factors.map(argument => _visual(ctx, argument)).join(h(settings.factor-gap))
+  if ordered { body = math.bar.v + h(settings.factor-gap) + body }
   _tight((head, _parentheses(body)))
 }
 

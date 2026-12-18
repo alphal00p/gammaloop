@@ -15,7 +15,7 @@ use crate::network::parsing::LeafInterfaceCache;
 #[cfg(feature = "symbolica")]
 use crate::network::tags::{SPENSO_TAG, SpensoTags};
 #[cfg(feature = "symbolica")]
-use crate::shadowing::{ANTISYM, CYCLIC, SYM};
+use crate::shadowing::{ANTISYM, CYCLIC, ORDERED, SYM};
 #[cfg(feature = "symbolica")]
 use crate::structure::abstract_index::AIND_SYMBOLS;
 use crate::structure::dimension::Dimension;
@@ -371,7 +371,7 @@ pub struct SlotMatcher {
     aind: Symbol,
     wrappers: [u32; 3],
     metric: OnceLock<Symbol>,
-    projectors: [OnceLock<Symbol>; 3],
+    projectors: [OnceLock<Symbol>; 4],
     observed_slots: Option<Vec<Atom>>,
 }
 
@@ -423,15 +423,16 @@ impl SlotMatcher {
             0 => *SYM,
             1 => *ANTISYM,
             2 => *CYCLIC,
-            _ => unreachable!("three projector symbols"),
+            3 => *ORDERED,
+            _ => unreachable!("four container symbols"),
         })
     }
 
     pub(crate) fn is_projector(&self, symbol: Symbol) -> bool {
-        (0..3).any(|index| self.projector(index) == symbol)
+        (0..4).any(|index| self.projector(index) == symbol)
     }
 
-    pub(crate) fn projectors(&self) -> [Symbol; 3] {
+    pub(crate) fn projectors(&self) -> [Symbol; 4] {
         array::from_fn(|index| self.projector(index))
     }
 

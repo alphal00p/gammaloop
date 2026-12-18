@@ -29,7 +29,7 @@ Rust and Python also expose NDR, Larin and KKS. NDR extends anticommutation to o
 lines. Larin supplies bare epsilon-based insertions, and KKS accepts a reading point
 on an ordered loop. See “Choosing a gamma-five prescription” on the algebra page.
 Minkowski Levi-Civita normalization is configurable via `EpsilonConvention` on
-`AlgebraSettings` (Python: `epsilon_convention` on `simplify_algebra` and `kks_trace`),
+`AlgebraSettings` (Python: `epsilon_convention` on `simplify_algebra`),
 supporting `"imaginary_minus"` (default), `"imaginary_plus"`, `"real_plus"`, and
 `"real_minus"`.
 

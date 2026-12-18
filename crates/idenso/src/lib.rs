@@ -714,6 +714,18 @@ impl IndexTooling for AtomView<'_> {
         &self,
         mut new_dummy: impl FnMut(usize) -> Aind,
     ) -> Result<Atom, CanonicalizationError> {
+        if self.contains_symbol(*spenso::shadowing::ORDERED) {
+            let cut = tensor::canonicalize::insert_ordered_trace_cuts(*self);
+            let net = cut
+                .as_view()
+                .parse_to_symbolic_net::<Aind>(&ParseSettings::default())
+                .map_err(|error| NetworkToolingError::Parse {
+                    reason: error.to_string(),
+                })?;
+            let (canonical, _) =
+                SymbolicTensor::<PartialStructure>::canonize_parsed(net, &mut new_dummy, None)?;
+            return tensor::canonicalize::restore_ordered_trace_cuts(canonical.as_view());
+        }
         let net = self
             .parse_to_symbolic_net::<Aind>(&ParseSettings::default())
             .map_err(|error| NetworkToolingError::Parse {

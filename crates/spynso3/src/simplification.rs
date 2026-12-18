@@ -8,8 +8,7 @@ mod tooling;
 
 pub use pipeline::PyReductionStatus;
 pub(crate) use pipeline::{
-    algebra_settings, bmhv_spaces_from_args, contraction_representations,
-    epsilon_convention_from_str, single_symbol,
+    algebra_settings, bmhv_spaces_from_args, contraction_representations, single_symbol,
 };
 
 pub(crate) use tooling::{

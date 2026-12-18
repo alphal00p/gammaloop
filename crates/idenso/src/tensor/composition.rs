@@ -17,7 +17,7 @@ use spenso::network::parsing::{
 };
 use spenso::network::tags::{SPENSO_TAG, SpensoTags};
 use spenso::shadowing;
-use spenso::shadowing::{ANTISYM, CYCLIC, SYM};
+use spenso::shadowing::{ANTISYM, CYCLIC, ORDERED, SYM};
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
 use spenso::structure::dimension::DIMENSION_SYMBOLS;
 use spenso::structure::partial::{
@@ -723,7 +723,8 @@ fn has_transparent_chain_channel(
         AtomView::Fun(function)
             if function.get_symbol() == *shadowing::SYM
                 || function.get_symbol() == *shadowing::ANTISYM
-                || function.get_symbol() == *shadowing::CYCLIC =>
+                || function.get_symbol() == *shadowing::CYCLIC
+                || function.get_symbol() == *shadowing::ORDERED =>
         {
             let tensor_arguments = function
                 .iter()
@@ -745,6 +746,7 @@ fn has_transparent_chain_channel(
                                 if function.get_symbol() == *shadowing::SYM
                                     || function.get_symbol() == *shadowing::ANTISYM
                                     || function.get_symbol() == *shadowing::CYCLIC
+                                    || function.get_symbol() == *shadowing::ORDERED
                         ))
                         && !is_structured_scalar(*factor, proofs)
                 })
@@ -965,6 +967,7 @@ pub(super) fn is_composite_head(symbol: Symbol, tags: &SpensoTags) -> bool {
         || (symbol.is_symmetric() && symbol == *shadowing::SYM)
         || (symbol.is_antisymmetric() && symbol == *shadowing::ANTISYM)
         || (symbol.is_cyclesymmetric() && symbol == *shadowing::CYCLIC)
+        || symbol == *shadowing::ORDERED
 }
 
 pub(super) fn is_tensor_leaf_head(symbol: Symbol) -> bool {
@@ -5277,7 +5280,7 @@ fn leaf_argument_order(
 /// own head is not a tensor.
 fn presents_ports(value: AtomView<'_>) -> bool {
     value.is_tensorial(StrictTensorFilter::Tagged)
-        || matches!(value, AtomView::Fun(list) if [*SYM, *ANTISYM, *CYCLIC].contains(&list.get_symbol()))
+        || matches!(value, AtomView::Fun(list) if [*SYM, *ANTISYM, *CYCLIC, *ORDERED].contains(&list.get_symbol()))
 }
 
 fn reorder_presentation_ports(
@@ -5585,6 +5588,7 @@ fn rewrite_ports_inner<'a>(
                             if fun.get_symbol() == *SYM
                                 || fun.get_symbol() == *ANTISYM
                                 || fun.get_symbol() == *CYCLIC
+                                || fun.get_symbol() == *ORDERED
                     );
                 let factor = if tensorial {
                     rewrite_ports(factor, slots, replacements, state)
@@ -5818,6 +5822,7 @@ fn rewrite_ports_inner<'a>(
                             if nested.get_symbol() == *SYM
                                 || nested.get_symbol() == *ANTISYM
                                 || nested.get_symbol() == *CYCLIC
+                                || nested.get_symbol() == *ORDERED
                     )
                 {
                     arg.into()
@@ -6006,6 +6011,7 @@ fn collect_interface_positions(
                             if fun.get_symbol() == *shadowing::SYM
                                 || fun.get_symbol() == *shadowing::ANTISYM
                                 || fun.get_symbol() == *shadowing::CYCLIC
+                                || fun.get_symbol() == *shadowing::ORDERED
                     );
                 if tensorial {
                     collect_interface_positions(factor, slots, claimed, positions);
@@ -6032,6 +6038,7 @@ fn collect_interface_positions(
                                 if nested.get_symbol() == *shadowing::SYM
                                     || nested.get_symbol() == *shadowing::ANTISYM
                                     || nested.get_symbol() == *shadowing::CYCLIC
+                                    || nested.get_symbol() == *shadowing::ORDERED
                         ));
                 if direct_structural_port(argument) || tensor_argument {
                     collect_interface_positions(argument, slots, claimed, positions);
@@ -7778,6 +7785,30 @@ impl SymbolicTensor<PartialStructure> {
         &self,
         channel: MatrixChannel,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorCompositionError> {
+        self.trace_ports_with_order(channel, None)
+    }
+
+    /// Close one matrix channel into a non-cyclic ordered trace starting at
+    /// `reading_point`, emitting `spenso::trace(rep, spenso::ordered(...))`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid or incompatible channels, spectator channels on an
+    /// already-rooted chain/trace, nested chain scopes, and out-of-range
+    /// reading points.
+    pub fn trace_ports_ordered(
+        &self,
+        channel: MatrixChannel,
+        reading_point: usize,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorCompositionError> {
+        self.trace_ports_with_order(channel, Some(reading_point))
+    }
+
+    fn trace_ports_with_order(
+        &self,
+        channel: MatrixChannel,
+        ordered_reading_point: Option<usize>,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorCompositionError> {
         if !self.structure.has_unresolved_ports() {
             self.explicit_index_occurrences()
                 .map_err(TensorCompositionError::from)?;
@@ -7826,6 +7857,13 @@ impl SymbolicTensor<PartialStructure> {
         }
         let interface = without_positions(&self.structure, &[channel.input, channel.output]);
         if self.expression.as_view().is_zero() {
+            if let Some(reading_point) = ordered_reading_point
+                && reading_point > 0
+            {
+                return Err(TensorCompositionError::InvalidResultInterface(format!(
+                    "reading point {reading_point} is outside a zero trace"
+                )));
+            }
             let value =
                 SymbolicTensor::from_validated_parts(Atom::Zero, interface, Arc::new(occurrences));
             return value.validate_rewrite("trace_ports", &[self]);
@@ -7836,6 +7874,11 @@ impl SymbolicTensor<PartialStructure> {
             if function.get_symbol() == SPENSO_TAG.chain
                 || function.get_symbol() == SPENSO_TAG.trace)
         {
+            if ordered_reading_point.is_some() {
+                return Err(TensorCompositionError::InvalidResultInterface(
+                    "non-cyclic trace requires closing the chain's own matrix channel".to_owned(),
+                ));
+            }
             // The root shorthand already owns the global `in`/`out` placeholders.
             // Close a spectator pair in place instead of adding a second consumer.
             let index = shared.unwrap_or_else(|| Self::reserved_dummies([self]).fresh_index());
@@ -7861,8 +7904,23 @@ impl SymbolicTensor<PartialStructure> {
             return Err(TensorCompositionError::NestedChainLike);
         }
 
-        let parts = self.chain_parts(channel)?;
-        let atom = parts.coefficient * shadowing::trace(input.rep().to_symbolic([]), parts.factors);
+        let mut parts = self.chain_parts(channel)?;
+        let atom = match ordered_reading_point {
+            Some(reading_point) => {
+                if reading_point >= parts.factors.len().max(1) {
+                    return Err(TensorCompositionError::InvalidResultInterface(format!(
+                        "reading point {reading_point} is outside a trace of length {}",
+                        parts.factors.len()
+                    )));
+                }
+                parts.factors.rotate_left(reading_point);
+                parts.coefficient
+                    * shadowing::trace_ordered(input.rep().to_symbolic([]), parts.factors)
+            }
+            None => {
+                parts.coefficient * shadowing::trace(input.rep().to_symbolic([]), parts.factors)
+            }
+        };
         let interface = if !interface.has_unresolved_ports() {
             interface
         } else {
@@ -7884,6 +7942,22 @@ impl SymbolicTensor<PartialStructure> {
             .matrix_channel()
             .ok_or(TensorCompositionError::NoMatrixChannel)?;
         self.trace_ports(channel)
+    }
+
+    /// Close the unique matrix channel into a non-cyclic ordered trace starting
+    /// at `reading_point`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects tensors without a unique matrix channel or an invalid reading point.
+    pub fn trace_unique_ordered(
+        &self,
+        reading_point: usize,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorCompositionError> {
+        let channel = self
+            .matrix_channel()
+            .ok_or(TensorCompositionError::NoMatrixChannel)?;
+        self.trace_ports_ordered(channel, reading_point)
     }
 }
 
