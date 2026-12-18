@@ -630,9 +630,13 @@ fn production_os_massless_specialization_equals_soft_refined_degree_one() -> Res
         };
         let ctx = UVCtx::new(&graph, &graph.model, &settings);
         let seed = Full4dCts::root();
-        current.spinney.renormalization_scheme = ApproximationType::OS;
+        current
+            .spinney
+            .set_renormalization_scheme(ApproximationType::OS);
         let on_shell = uv_limit(&seed, &ctx, &current, &root, &current, &root)?;
-        current.spinney.renormalization_scheme = ApproximationType::IR;
+        current
+            .spinney
+            .set_renormalization_scheme(ApproximationType::IR);
         let soft = uv_limit(&seed, &ctx, &current, &root, &current, &root)?;
         assert_rational_zero(
             "OS at zero physical mass is H1 for every fixed velocity",
@@ -725,12 +729,14 @@ fn production_os_matches_equation_4_24_in_the_gluon_loop_basis() -> Result<()> {
     let (mut graph, mut current, root) = fixture(false)?;
     // Select a second basis on the untouched source graph, before constructing
     // a counterterm. No completed child or numerator is shifted afterward.
-    current.spinney.lmb = graph
-        .generate_loop_momentum_bases_of(current.subgraph())
-        .into_iter()
-        .find(|lmb| lmb.loop_edges.contains(&EdgeIndex(3)))
-        .expect("the gluon edge defines a second one-loop basis");
-    graph.loop_momentum_basis = current.spinney.lmb.clone();
+    current.spinney.set_lmb(
+        graph
+            .generate_loop_momentum_bases_of(current.subgraph())
+            .into_iter()
+            .find(|lmb| lmb.loop_edges.contains(&EdgeIndex(3)))
+            .expect("the gluon edge defines a second one-loop basis"),
+    );
+    graph.loop_momentum_basis = current.spinney.lmb().clone();
     let settings = UVgenerationSettings {
         generate_integrated: false,
         ..Default::default()

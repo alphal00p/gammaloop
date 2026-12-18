@@ -29,7 +29,7 @@ use crate::uv::approx::{ForestNodeLike, Rooted, UVCtx};
 use crate::uv::classification::OnShellQuarkPorts;
 use crate::uv::marker::{UvMarker, UvOperation};
 use crate::uv::uv_graph::UVE;
-use crate::uv::{ApproximationType, PrivateIndexOwner, UltravioletGraph};
+use crate::uv::{ApproximationType, PrivateIndexOwner, UltravioletGraph, UvGraph};
 use three_dimensional_reps::MomentumSignature;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2490,8 +2490,8 @@ impl Graph {
 /// Add the numerator of the reduced subgraph, (without given), to the integrand.
 /// Then, 4d -> d-dim on minkowski indices
 #[debug_instrument(
-        current = %current.log_display(),
-        given = %given.log_display(),
+        current = %current,
+        given = %given,
     )]
 #[cfg(test)]
 fn grow<S: super::ForestNodeLike>(
@@ -2536,8 +2536,8 @@ fn grow_factor<S: super::ForestNodeLike>(
 }
 
 #[debug_instrument(
-        current = %current.log_display(),
-        given = %given.log_display(),
+        current = %current,
+        given = %given,
     )]
 fn t<S: super::ForestNodeLike>(
     integrand: &SymbolicTensor<IndexedStructure>,
@@ -2615,8 +2615,8 @@ fn t<S: super::ForestNodeLike>(
 }
 
 #[debug_instrument(
-        current = %current.log_display(),
-        given = %given.log_display(),
+        current = %current,
+        given = %given,
     )]
 fn compatible_lmb<S: ForestNodeLike>(
     ctx: &UVCtx<'_>,
@@ -3497,8 +3497,8 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                     component_lmb.clone(),
                 ));
                 debug_tags!(#generation, #uv, #local, #four_d, #trace;
-                    current = %current.log_display(),
-                    given = %given.log_display(),
+                    current = %current,
+                    given = %given,
                     retained_loop_edges = ?retained_loop_edges,
                     component_lmb = ?component_lmb,
                     coordinate_lmb = ?coordinate_lmb,
@@ -3578,8 +3578,8 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
             debug_tags!(#generation, #uv, #local, #four_d, #profile;
                 stage = "local_4d_construction",
                 graph = %ctx.graph.name,
-                current = %current.log_display(),
-                given = %given.log_display(),
+                current = %current,
+                given = %given,
                 elapsed_ms = elapsed.as_secs_f64() * 1000.0,
                 taylor_ms = taylor_time.as_secs_f64() * 1000.0,
                 construction_overhead_ms = elapsed.saturating_sub(taylor_time).as_secs_f64() * 1000.0,
@@ -3595,6 +3595,8 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::{self, Display, Formatter};
+
     use super::*;
     use crate::dot;
     use crate::graph::parse::NumeratorInterface;
@@ -3866,7 +3868,6 @@ mod tests {
             }
         }
     }
-    use gammaloop_tracing_filter::LogMessage;
     use idenso::color::ColorSimplifySettings;
     use idenso::dirac::GammaSimplifySettings;
     use idenso::representations::{Bispinor, ColorAdjoint};
@@ -3887,9 +3888,9 @@ mod tests {
         scheme: ApproximationType,
     }
 
-    impl LogMessage for TestNode {
-        fn log_display(&self) -> String {
-            "local-4d test node".to_owned()
+    impl Display for TestNode {
+        fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+            f.write_str("local-4d test node")
         }
     }
 
@@ -4159,6 +4160,7 @@ mod tests {
         // consistent child is GL [2,3,5,6], leaving GL e4=paper e5.
         let mut labels = graph
             .spinneys(&graph.full_filter())
+            .unwrap()
             .into_iter()
             .map(|spinney| {
                 (
@@ -4170,9 +4172,12 @@ mod tests {
                     graph.compute_dod(&spinney.filter),
                     graph
                         .ct_identifier(&spinney.filter, &graph.model)
+                        .unwrap()
                         .external_pdgs()
                         .to_vec(),
-                    graph.internal_pdg_set(&spinney.filter, &graph.model),
+                    graph
+                        .internal_pdg_set(&spinney.filter, &graph.model)
+                        .unwrap(),
                 )
             })
             .collect::<Vec<_>>();
@@ -5562,7 +5567,7 @@ mod tests {
                 assert_eq!(graph.compute_dod(&child_subgraph), 1);
                 assert_eq!(graph.compute_dod(&parent_subgraph), 1);
                 let mut nonnegative_connected = graph
-                    .spinneys(&parent_subgraph)
+                    .spinneys(&parent_subgraph).unwrap()
                     .into_iter()
                     .filter(|spinney| !spinney.filter.is_empty())
                     .filter(|spinney| graph.compute_dod(&spinney.filter) >= 0)
@@ -6189,7 +6194,7 @@ mod tests {
                     assert_eq!(graph.compute_dod(&child_subgraph), 2);
                     assert_eq!(graph.compute_dod(&parent_subgraph), parent_dod);
                     let mut nonnegative_connected = graph
-                        .spinneys(&parent_subgraph)
+                        .spinneys(&parent_subgraph).unwrap()
                         .into_iter()
                         .filter(|spinney| !spinney.filter.is_empty())
                         .filter(|spinney| graph.compute_dod(&spinney.filter) >= 0)
@@ -10273,12 +10278,12 @@ mod tests {
             .union(&graph.get_edge_subgraph(EdgeIndex(5)));
         let vertex = graph.underlying.iter_nodes_of(&filter).next().unwrap().0;
         let sibling_vertex = graph.underlying.iter_nodes_of(&sibling).next().unwrap().0;
-        let mut current = OwnedForestNode {
+        let bubble_node = |graph: &Graph, scheme: ApproximationType| OwnedForestNode {
             spinney: Spinney::with_scheme(
-                InternalSubGraph::cleaned_filter_optimist(filter, graph.as_ref()),
-                &graph,
+                InternalSubGraph::cleaned_filter_optimist(filter.clone(), graph.as_ref()),
+                graph,
                 &graph.loop_momentum_basis,
-                ApproximationType::MUV,
+                scheme,
                 0,
             )
             .expect("the scalar bubble has a compatible UV loop-momentum basis")
@@ -10338,7 +10343,7 @@ mod tests {
             ApproximationType::PolePart,
             ApproximationType::IR,
         ] {
-            current.spinney.renormalization_scheme = scheme;
+            let current = bubble_node(&graph, scheme);
             for (label, numerator) in &cases {
                 for on_vertex in [false, true] {
                     if on_vertex {
@@ -10371,7 +10376,7 @@ mod tests {
             }
         }
 
-        current.spinney.renormalization_scheme = ApproximationType::PolePart;
+        let current = bubble_node(&graph, ApproximationType::PolePart);
         let expected = run(&graph, &current, &settings)?;
         assert!(!expected.atom().expression().is_zero());
         // A sibling loop, its vertices, and global external-state projectors
@@ -10873,7 +10878,7 @@ mod tests {
                 .expect("the GL24 UV triangle is retained"),
             topo_order: 0,
         };
-        assert_eq!(current.spinney.dod, 2);
+        assert_eq!(current.spinney.dod(), 2);
 
         let minkowski = LibraryRep::from(Minkowski {});
         let q1_first = GS.emr_mom(owners[0], minkowski.to_symbolic([Atom::num(1)]));

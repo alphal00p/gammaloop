@@ -13,8 +13,8 @@ use crate::settings::global::OrientationPattern;
 use crate::uv::{ApproximationType, UVgenerationSettings};
 use color_eyre::Result;
 use eyre::eyre;
-use gammaloop_tracing_filter::LogMessage;
 
+use std::fmt::Display;
 use std::sync::Mutex;
 
 use symbolica::atom::{Atom, AtomCore};
@@ -35,7 +35,7 @@ pub trait Rooted {
     fn root() -> Self;
 }
 
-pub trait ForestNodeLike: LogMessage {
+pub trait ForestNodeLike: Display {
     fn subgraph(&self) -> &SuBitGraph;
     fn lmb(&self) -> &LoopMomentumBasis;
     fn lmb_id(&self) -> EdgeIndex {
@@ -256,7 +256,7 @@ mod tests {
     use crate::uv::approx::local_4d::{Full4dCts, Local4dCts};
     use crate::uv::approx::projected_4d::{Local4dProjectionContext, Projected4dApproximation};
     use crate::uv::hedge_poset::OwnedForestNode;
-    use crate::uv::{Spinney, UltravioletGraph};
+    use crate::uv::{Spinney, UltravioletGraph, UvGraph};
     use idenso::tensor::{ContractSettings, SymbolicTensor};
     use idenso::{CookMode, CookSettings};
     use linnet::half_edge::involution::{EdgeVec, Orientation};
@@ -674,7 +674,7 @@ mod tests {
         let uv_subgraph = InternalSubGraph::cleaned_filter_optimist(uv_filter, graph.as_ref());
         let child_spinney = Spinney::new(uv_subgraph, &graph, &graph.loop_momentum_basis)?
             .expect("the GL24 e5/e6 bubble has a compatible nonempty UV sub-LMB");
-        assert!(!child_spinney.subgraph.is_empty());
+        assert!(!child_spinney.subgraph().is_empty());
 
         let target_support = [EdgeIndex(3), EdgeIndex(4)]
             .into_iter()
@@ -1046,7 +1046,7 @@ mod tests {
             2,
         )?
         .expect("the self-energy bubble has a compatible sub-LMB");
-        assert_eq!(child_spinney.dod, 2);
+        assert_eq!(child_spinney.dod(), 2);
         let cutset = CutSet::empty(graph.n_hedges());
         let orientation_pattern = OrientationPattern::default();
         let build = |mut route_graph: Graph, from_expanded_4d| -> Result<_> {

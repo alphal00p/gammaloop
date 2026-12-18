@@ -188,7 +188,7 @@ fn inventory(
         spinney
             .class()
             .expect("a connected component is classified")
-            .label(spinney.renormalization_scheme)
+            .label(spinney.renormalization_scheme())
     };
     let [direct, projected] = [false, true].map(settings);
     let mut patterns: BTreeMap<String, Occurrence> = BTreeMap::new();
@@ -209,7 +209,7 @@ fn inventory(
                 .collect::<Vec<_>>();
             if !connected
                 .iter()
-                .any(|spinney| spinney.renormalization_scheme == ApproximationType::OS)
+                .any(|spinney| spinney.renormalization_scheme() == ApproximationType::OS)
             {
                 continue;
             }

@@ -61,6 +61,7 @@ use crate::uv::approx::{CutStructure, OrientationProjection};
 use crate::uv::settings::VakintSettings;
 use crate::uv::{
     Integrands, PrivateIndexOwner, RenormalizationPart, UVgenerationSettings, UltravioletGraph,
+    UvGraph,
 };
 use crate::{GammaLoopContext, GammaLoopContextContainer};
 use eyre::{Context, eyre};

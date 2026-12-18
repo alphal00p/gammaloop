@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::utils::{FUN_LIB, TENSORLIB};
+use crate::uv::UvGraph;
 use crate::{
     graph::Graph,
     numerator::{AppliedFeynmanRule, aind::Aind},
@@ -338,14 +339,14 @@ impl QcdMassReference {
                 graph.classified_spinneys(&uncut, model, &settings, &graph.loop_momentum_basis)?
             {
                 if spinney.n_components() != 1
-                    || spinney.dod != 1
+                    || spinney.dod() != 1
                     || graph.n_loops(spinney.filter()) != 1
-                    || spinney.renormalization_scheme != ApproximationType::OS
+                    || spinney.renormalization_scheme() != ApproximationType::OS
                 {
                     continue;
                 }
                 ensure!(
-                    graph.ct_identifier(spinney.filter(), model)
+                    graph.ct_identifier(spinney.filter(), model).unwrap()
                         == CTIdentifier::new(vec![-6, 6], Some(BTreeSet::from([6, 21])))
                             .with_topology(ComponentTopology::SelfEnergy)
                 );
@@ -1819,8 +1820,8 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
             graph.classified_spinneys(&uncut, model, &settings, &graph.loop_momentum_basis)?
         {
             if spinney.n_components() != 1
-                || spinney.dod != 2
-                || spinney.renormalization_scheme != ApproximationType::IR
+                || spinney.dod() != 2
+                || spinney.renormalization_scheme() != ApproximationType::IR
                 || graph.n_loops(spinney.filter()) != 1
                 || graph.paired_edges(spinney.filter()).len() != 1
             {
@@ -1834,7 +1835,7 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
                 spinney,
                 topo_order: 1,
             };
-            let tadpole_id = graph.ct_identifier(child.subgraph(), model);
+            let tadpole_id = graph.ct_identifier(child.subgraph(), model).unwrap();
             ensure!(
                 tadpole_id
                     == CTIdentifier::new(vec![21, 21], Some(BTreeSet::from([21])))

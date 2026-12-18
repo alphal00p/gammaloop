@@ -361,7 +361,7 @@ fn edge_mass_overrides_decide_the_role() -> Result<()> {
             massive_internal
         );
         // The on-shell operator accepts every component the role sends to it.
-        let edges = graph.spinneys(&graph.full_filter());
+        let edges = graph.spinneys(&graph.full_filter())?;
         let filter = &edges
             .iter()
             .find(|spinney| !spinney.is_empty())
@@ -614,7 +614,7 @@ fn ghost_self_energies_keep_their_linear_soft_term() -> Result<()> {
                 &graph.loop_momentum_basis,
             )?
             .into_iter()
-            .find(|spinney| spinney.renormalization_scheme == ApproximationType::IR)
+            .find(|spinney| spinney.renormalization_scheme() == ApproximationType::IR)
             .expect("the self-energy is soft improved");
         assert_eq!(soft.soft_taylor_order(), soft_taylor_order, "{component}");
     }
@@ -674,7 +674,7 @@ fn flavour_changing_self_energies_are_not_on_shell() -> Result<()> {
         assert_eq!(component.resolution.scheme, scheme, "{component}");
 
         let filter = &graph
-            .spinneys(&graph.full_filter())
+            .spinneys(&graph.full_filter())?
             .into_iter()
             .find(|spinney| !spinney.is_empty())
             .expect("one self-energy")

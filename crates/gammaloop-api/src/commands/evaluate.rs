@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use clap::Args;
 use gammalooprs::graph::FeynmanGraph;
 use gammalooprs::processes::{AmplitudeGraph, AnalyticalEvaluationConfig};
-use gammalooprs::uv::UltravioletGraph;
+use gammalooprs::uv::UvGraph;
 
 use gammalooprs::processes::{Amplitude, ProcessCollection};
 

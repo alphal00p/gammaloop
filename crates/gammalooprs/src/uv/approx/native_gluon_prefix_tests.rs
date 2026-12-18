@@ -1,6 +1,7 @@
 //! Actual quark-loop gluon prefixes in the native two-loop top self-energy.
 
 use super::*;
+use crate::uv::UvGraph;
 use crate::{
     graph::{Graph, LMBext, lmb::LMBwithEdges},
     numerator::AppliedFeynmanRule,
@@ -82,13 +83,13 @@ impl QcdMassReference {
                 graph.classified_spinneys(&uncut, model, &settings, &graph.loop_momentum_basis)?;
             for spinney in &classified {
                 if spinney.n_components() != 1
-                    || spinney.dod != 2
+                    || spinney.dod() != 2
                     || graph.n_loops(spinney.filter()) != 1
-                    || spinney.renormalization_scheme != ApproximationType::IR
+                    || spinney.renormalization_scheme() != ApproximationType::IR
                 {
                     continue;
                 }
-                let identifier = graph.ct_identifier(spinney.filter(), model);
+                let identifier = graph.ct_identifier(spinney.filter(), model).unwrap();
                 let Some(flavours) = &identifier.internal_pdg_set else {
                     continue;
                 };

@@ -8,6 +8,7 @@ use crate::{
         orchestrator::validate_local_counterterm_schemes, settings::FinalIntegrandDimension,
     },
 };
+use std::collections::BTreeSet;
 
 impl QcdMassReference {
     fn certify_projected_wood_histories(
@@ -115,14 +116,14 @@ impl QcdMassReference {
         ]);
         let mut histories = BTreeSet::new();
         let mut node_histories = BTreeMap::new();
-        for (node, _, operation) in forests.graph.iter_nodes() {
+        for (node, _, operation) in forests.graph().iter_nodes() {
             assert!(
-                !forests.graph.is_disjoint_union(node),
+                !forests.graph().is_disjoint_union(node),
                 "the children overlap"
             );
             let mut history = Vec::new();
             let mut cursor = node;
-            while !forests.graph[cursor].key.is_empty() {
+            while !forests.graph()[cursor].key.is_empty() {
                 let source = forests.source_spinney(cursor);
                 history.push(
                     graph
@@ -132,12 +133,12 @@ impl QcdMassReference {
                         .collect::<Vec<_>>(),
                 );
                 let (previous, _) = forests
-                    .graph
+                    .graph()
                     .unique_parent(cursor)
                     .expect("each connected ordered operation has one preceding prefix");
                 assert_eq!(
-                    forests.graph[cursor].key.op_count(),
-                    forests.graph[previous].key.op_count() + 1
+                    forests.graph()[cursor].key.op_count(),
+                    forests.graph()[previous].key.op_count() + 1
                 );
                 cursor = previous;
             }
@@ -150,7 +151,7 @@ impl QcdMassReference {
             histories, expected,
             "[], [A], [B], [P], [A,P], [B,P], with no [A,B]"
         );
-        assert_eq!(forests.graph.n_live(), 6);
+        assert_eq!(forests.graph().n_live(), 6);
         assert!(forests.compute_store.entries.is_empty());
         debug_tags!(#uv, #local, #four_d, #inspect;
             stage = "native_qg_private_projected_wood_inventory",
@@ -198,8 +199,11 @@ impl QcdMassReference {
         projection_context.certify_denominator_reconstruction = true;
         for (compatible_subset, cutset) in forests.cuts.clone() {
             let localizer = Localizer::new(&cutset, orientation);
-            for node in forests.compatible_topological_order(&compatible_subset)? {
-                let operation = forests.graph[node].clone();
+            for node in forests
+                .forests()
+                .compatible_topological_order(&compatible_subset)?
+            {
+                let operation = forests.graph()[node].clone();
                 let computed = forests.local_3d_for_node(
                     node,
                     &mut graph,
@@ -234,14 +238,14 @@ impl QcdMassReference {
         );
         assert_eq!(forests.compute_store.entries.len(), 6);
         let mut completed_children = BTreeSet::new();
-        for (node, _, operation) in forests.graph.iter_nodes() {
+        for (node, _, operation) in forests.graph().iter_nodes() {
             let history = &node_histories[&node];
             let source = forests.source_spinney(node);
             let computed = forests.compute_store.require(operation)?;
             let local = computed.local_4d(operation)?;
             let integrated = computed.integrated(operation)?;
             let finite = integrated.finite_counterterm()?;
-            if !generate_integrated || node == forests.root {
+            if !generate_integrated || node == forests.forests().root() {
                 assert!(integrated.physical_pole()?.is_zero());
                 assert!(integrated.physical_finite_counterterm()?.is_zero());
             }
@@ -271,7 +275,7 @@ impl QcdMassReference {
                 let completion = sectors[inherited.len()];
                 assert!(completion.atom.same_value(&finite));
                 assert!(completion.active_components.is_empty());
-                assert_eq!(completion.frozen_lmbs(), std::slice::from_ref(&source.lmb));
+                assert_eq!(completion.frozen_lmbs(), std::slice::from_ref(source.lmb()));
             }
 
             // A containing operation retains the nonzero completed child's
@@ -283,10 +287,10 @@ impl QcdMassReference {
                 if !sector.frozen_lmbs().is_empty() {
                     assert!(generate_integrated && history.len() == 2);
                     let (previous, _) = forests
-                        .graph
+                        .graph()
                         .unique_parent(node)
                         .expect("a nested history has its actual child predecessor");
-                    let child_lmb = &forests.source_spinney(previous).lmb;
+                    let child_lmb = forests.source_spinney(previous).lmb();
                     assert_eq!(sector.frozen_lmbs(), std::slice::from_ref(child_lmb));
                     for (_, _, active_lmb) in &sector.active_components {
                         assert!(
@@ -307,8 +311,8 @@ impl QcdMassReference {
                 );
             }
             if history.len() == 1 && expected_children.contains(&history[0]) {
-                assert_eq!(source.dod, 0);
-                assert_eq!(source.renormalization_scheme, ApproximationType::MUV);
+                assert_eq!(source.dod(), 0);
+                assert_eq!(source.renormalization_scheme(), ApproximationType::MUV);
                 if generate_integrated {
                     assert!(!integrated.physical_pole()?.is_zero());
                     assert!(!finite.is_zero());
@@ -330,7 +334,7 @@ impl QcdMassReference {
                         file.pole = %integrated.pole()?.expression().to_canonical_string(),
                         file.finite = %finite.expression().to_canonical_string(),
                         file.epsilon_one = %epsilon_one.to_canonical_string(),
-                        file.frozen_lmb = ?source.lmb,
+                        file.frozen_lmb = ?source.lmb(),
                         "The actual child store retains its full Laurent coefficient and one frozen completion"
                     );
                 }
@@ -344,7 +348,7 @@ impl QcdMassReference {
                 "Each recursive coefficient and frozen domain is checked against its own computation store"
             );
             let projected = computed.cut(operation, &cut)?;
-            if node != forests.root {
+            if node != forests.forests().root() {
                 let Local3DCts::Projected4d(projected) = &projected.local_3d else {
                     panic!("every non-root operation uses the projected route");
                 };
