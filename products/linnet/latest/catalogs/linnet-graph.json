@@ -1525,7 +1525,7 @@
                 "name": "__next__",
                 "kind": "method",
                 "docs": null,
-                "signature": "def __next__(self) -> Optional[Diagram]:",
+                "signature": "def __next__(self) -> Diagram:",
                 "default": null,
                 "members": []
               }
@@ -12789,7 +12789,7 @@
                 "name": "__next__",
                 "kind": "method",
                 "docs": null,
-                "signature": "def __next__(self) -> Optional[Skeleton]:",
+                "signature": "def __next__(self) -> Skeleton:",
                 "default": null,
                 "members": []
               }

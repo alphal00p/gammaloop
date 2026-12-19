@@ -11829,34 +11829,6 @@
               "column": 1
             }
           },
-          "_AutoIndex": {
-            "id": "_AutoIndex",
-            "name": "_AutoIndex",
-            "title": "_AutoIndex",
-            "kind": "python-class",
-            "supported": false,
-            "required_features": [
-              "python-stubs"
-            ],
-            "docs": {
-              "format": "python-docstring",
-              "body": "Sentinel type for an unresolved tensor axis.\n\nUse the exported singleton ``AUTO`` (also available as ``_``), rather than\nconstructing this type. During index() or reindex(), AUTO leaves that axis\nunchanged. It is not a wildcard and not a component coordinate.\nUnresolved axes display as hollow squares. When several axes of a tensor\nare unresolved, their squares carry zero-based axis numbers, excluding\nscalar parameters. These local numbers do not imply contractions. Hover\nover a square in HTML output to see its axis and representation.\n\nExamples\n--------\n>>> from symbolica.community.tensor import Representation, TensorName, TensorExpression\n>>> space = Representation.euc(2)\n>>> A = TensorName(\"M\")(space, space)\n>>> from symbolica.community.tensor import AUTO\n>>> partly_indexed = A(AUTO, \"j\")\n>>> partly_indexed.rank\n2"
-            },
-            "summary": "Sentinel type for an unresolved tensor axis.",
-            "signature": "class _AutoIndex:",
-            "since": null,
-            "keywords": [],
-            "params": [],
-            "returns": null,
-            "examples": [],
-            "members": [],
-            "source": {
-              "identifier": "spynso3::_AutoIndex",
-              "file": "docs/api/python/spynso3.pyi",
-              "line": 11030,
-              "column": 1
-            }
-          },
           "Nc": {
             "id": "Nc",
             "name": "Nc",

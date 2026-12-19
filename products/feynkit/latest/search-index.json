@@ -1151,7 +1151,7 @@
     "summary": "Return an interactive notebook explorer widget whose .value tracks the selected diagram.",
     "href": "reference/python/feynkit-community/Amplitude/#exports-amplitude-widget-method",
     "kind": "python-api",
-    "text": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> explorer = amplitude.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view. def widget(self, *, selected: Optional[int] = None) -> Any:"
+    "text": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> explorer = amplitude.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view. def widget(self, *, selected: Optional[int] = None) -> _DiagramExplorer[FeynmanDiagram]:"
   },
   {
     "title": "symbolica.community.hepkit.Amplitude._mime_",
@@ -1305,7 +1305,7 @@
     "summary": "Return the next retained item, or raise StopIteration at exhaustion.",
     "href": "reference/python/feynkit-community/BuiltDiagramIterator/#exports-builtdiagramiterator-next-method",
     "kind": "python-api",
-    "text": "Return the next retained item, or raise StopIteration at exhaustion.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> iterator = iter(built)\n>>> first = next(iterator) def __next__(self) -> Optional[FeynmanDiagram]:"
+    "text": "Return the next retained item, or raise StopIteration at exhaustion.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> iterator = iter(built)\n>>> first = next(iterator) def __next__(self) -> FeynmanDiagram:"
   },
   {
     "title": "symbolica.community.hepkit.BuiltDiagramSet",
@@ -1410,7 +1410,7 @@
     "summary": "Return an interactive notebook explorer widget whose .value tracks the selected diagram.",
     "href": "reference/python/feynkit-community/BuiltDiagramSet/#exports-builtdiagramset-widget-method",
     "kind": "python-api",
-    "text": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> explorer = built.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view. def widget(self, *, selected: Optional[int] = None) -> Any:"
+    "text": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> explorer = built.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view. def widget(self, *, selected: Optional[int] = None) -> _DiagramExplorer[FeynmanDiagram]:"
   },
   {
     "title": "symbolica.community.hepkit.BuiltDiagramSet._mime_",
@@ -2530,7 +2530,7 @@
     "summary": "Return the next retained item, or raise StopIteration at exhaustion.",
     "href": "reference/python/feynkit-community/DiagramIterator/#exports-diagramiterator-next-method",
     "kind": "python-api",
-    "text": "Return the next retained item, or raise StopIteration at exhaustion.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> iterator = iter(discovered)\n>>> assert next(iterator).loops == 0 def __next__(self) -> Optional[PreparedDiagram]:"
+    "text": "Return the next retained item, or raise StopIteration at exhaustion.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> iterator = iter(discovered)\n>>> assert next(iterator).loops == 0 def __next__(self) -> PreparedDiagram:"
   },
   {
     "title": "symbolica.community.hepkit.DiagramSet",
@@ -2607,7 +2607,7 @@
     "summary": "Return an interactive notebook explorer widget whose .value tracks the selected diagram.",
     "href": "reference/python/feynkit-community/DiagramSet/#exports-diagramset-widget-method",
     "kind": "python-api",
-    "text": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the DiagramSet class example:\n\n>>> widget = discovered.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view. def widget(self, *, selected: Optional[int] = None) -> Any:"
+    "text": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the DiagramSet class example:\n\n>>> widget = discovered.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view. def widget(self, *, selected: Optional[int] = None) -> _DiagramExplorer[PreparedDiagram]:"
   },
   {
     "title": "symbolica.community.hepkit.DiagramSet._mime_",
@@ -7206,7 +7206,7 @@
     "summary": "Return an interactive notebook explorer widget whose .value tracks the selected diagram.",
     "href": "reference/python/feynkit-community/RoutedSet/#exports-routedset-widget-method",
     "kind": "python-api",
-    "text": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the RoutedSet class example:\n\n>>> explorer = routed.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view. def widget(self, *, selected: Optional[int] = None) -> Any:"
+    "text": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the RoutedSet class example:\n\n>>> explorer = routed.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view. def widget(self, *, selected: Optional[int] = None) -> _DiagramExplorer[SignedRoutedDiagram]:"
   },
   {
     "title": "symbolica.community.hepkit.RoutedSet._mime_",
@@ -7451,7 +7451,7 @@
     "summary": "Return the next retained item, or raise StopIteration at exhaustion.",
     "href": "reference/python/feynkit-community/SkeletonIterator/#exports-skeletoniterator-next-method",
     "kind": "python-api",
-    "text": "Return the next retained item, or raise StopIteration at exhaustion.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> iterator = iter(skeletons)\n>>> assert next(iterator).loops == 0 def __next__(self) -> Optional[Skeleton]:"
+    "text": "Return the next retained item, or raise StopIteration at exhaustion.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> iterator = iter(skeletons)\n>>> assert next(iterator).loops == 0 def __next__(self) -> Skeleton:"
   },
   {
     "title": "symbolica.community.hepkit.Skeletons",

@@ -110,6 +110,17 @@
 .cm-tooltip .documentation-type-info a { color: var(--link); }
 .documentation-signature { position: fixed; z-index: 45; pointer-events: none; }
 .documentation-signature code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.documentation-pager {
+  --foreground: var(--ink);
+  --background: var(--surface);
+  --border: var(--hairline);
+  --muted: var(--popup-selected);
+  --muted-foreground: var(--ink-muted);
+  --primary: var(--popup-accent);
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
 
 /* CodeMirror inserts these outside the scroller, and completion documentation
    is a separate tooltip. Override the pinned light/dark base theme together. */

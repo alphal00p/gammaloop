@@ -356,7 +356,7 @@
                   "format": "python-docstring",
                   "body": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the setup in the ``Amplitude`` class example:\n\n>>> explorer = amplitude.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view."
                 },
-                "signature": "def widget(self, *, selected: Optional[int] = None) -> Any:",
+                "signature": "def widget(self, *, selected: Optional[int] = None) -> _DiagramExplorer[FeynmanDiagram]:",
                 "default": null,
                 "members": [
                   {
@@ -387,7 +387,7 @@
             "source": {
               "identifier": "feynkit-community::Amplitude",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 23,
+              "line": 38,
               "column": 1
             }
           },
@@ -417,7 +417,7 @@
             "source": {
               "identifier": "feynkit-community::AmplitudeError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 275,
+              "line": 290,
               "column": 1
             }
           },
@@ -525,7 +525,7 @@
             "source": {
               "identifier": "feynkit-community::AmplitudeLeg",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 291,
+              "line": 306,
               "column": 1
             }
           },
@@ -612,7 +612,7 @@
             "source": {
               "identifier": "feynkit-community::AmplitudeOptions",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 387,
+              "line": 402,
               "column": 1
             }
           },
@@ -723,7 +723,7 @@
             "source": {
               "identifier": "feynkit-community::Boost",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 438,
+              "line": 453,
               "column": 1
             }
           },
@@ -768,7 +768,7 @@
                   "format": "python-docstring",
                   "body": "Return the next retained item, or raise StopIteration at exhaustion.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> iterator = iter(built)\n>>> first = next(iterator)"
                 },
-                "signature": "def __next__(self) -> Optional[FeynmanDiagram]:",
+                "signature": "def __next__(self) -> FeynmanDiagram:",
                 "default": null,
                 "members": []
               }
@@ -776,7 +776,7 @@
             "source": {
               "identifier": "feynkit-community::BuiltDiagramIterator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 517,
+              "line": 532,
               "column": 1
             }
           },
@@ -1080,7 +1080,7 @@
                   "format": "python-docstring",
                   "body": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> explorer = built.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view."
                 },
-                "signature": "def widget(self, *, selected: Optional[int] = None) -> Any:",
+                "signature": "def widget(self, *, selected: Optional[int] = None) -> _DiagramExplorer[FeynmanDiagram]:",
                 "default": null,
                 "members": [
                   {
@@ -1111,7 +1111,7 @@
             "source": {
               "identifier": "feynkit-community::BuiltDiagramSet",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 554,
+              "line": 569,
               "column": 1
             }
           },
@@ -1175,7 +1175,7 @@
             "source": {
               "identifier": "feynkit-community::CancellationToken",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 790,
+              "line": 805,
               "column": 1
             }
           },
@@ -1205,7 +1205,7 @@
             "source": {
               "identifier": "feynkit-community::CffError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 836,
+              "line": 851,
               "column": 1
             }
           },
@@ -1392,7 +1392,7 @@
             "source": {
               "identifier": "feynkit-community::CffOrientation",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 856,
+              "line": 871,
               "column": 1
             }
           },
@@ -1523,7 +1523,7 @@
             "source": {
               "identifier": "feynkit-community::CffReport",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1009,
+              "line": 1024,
               "column": 1
             }
           },
@@ -1901,7 +1901,7 @@
             "source": {
               "identifier": "feynkit-community::CffRepresentation",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1111,
+              "line": 1126,
               "column": 1
             }
           },
@@ -1976,7 +1976,7 @@
             "source": {
               "identifier": "feynkit-community::CffSurfaceGroup",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1414,
+              "line": 1429,
               "column": 1
             }
           },
@@ -2119,7 +2119,7 @@
             "source": {
               "identifier": "feynkit-community::ClusteringResult",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1471,
+              "line": 1486,
               "column": 1
             }
           },
@@ -2249,7 +2249,7 @@
             "source": {
               "identifier": "feynkit-community::Counts",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1581,
+              "line": 1596,
               "column": 1
             }
           },
@@ -2391,7 +2391,7 @@
             "source": {
               "identifier": "feynkit-community::Coupling",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1695,
+              "line": 1710,
               "column": 1
             }
           },
@@ -2578,7 +2578,7 @@
             "source": {
               "identifier": "feynkit-community::CrossFreeFamily",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1812,
+              "line": 1827,
               "column": 1
             }
           },
@@ -2676,7 +2676,7 @@
             "source": {
               "identifier": "feynkit-community::CutAmplitude",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 1954,
+              "line": 1969,
               "column": 1
             }
           },
@@ -2751,7 +2751,7 @@
             "source": {
               "identifier": "feynkit-community::CutPartition",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2013,
+              "line": 2028,
               "column": 1
             }
           },
@@ -2917,7 +2917,7 @@
             "source": {
               "identifier": "feynkit-community::CutPropagator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2067,
+              "line": 2082,
               "column": 1
             }
           },
@@ -3081,7 +3081,7 @@
             "source": {
               "identifier": "feynkit-community::Cuts",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2144,
+              "line": 2159,
               "column": 1
             }
           },
@@ -3234,7 +3234,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramCut",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2234,
+              "line": 2249,
               "column": 1
             }
           },
@@ -3298,7 +3298,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramCutSide",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2356,
+              "line": 2371,
               "column": 1
             }
           },
@@ -3696,7 +3696,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramEdge",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2407,
+              "line": 2422,
               "column": 1
             }
           },
@@ -3726,7 +3726,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2747,
+              "line": 2762,
               "column": 1
             }
           },
@@ -3779,7 +3779,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramGroup",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2767,
+              "line": 2782,
               "column": 1
             }
           },
@@ -3854,7 +3854,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramHalfEdge",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2810,
+              "line": 2825,
               "column": 1
             }
           },
@@ -3899,7 +3899,7 @@
                   "format": "python-docstring",
                   "body": "Return the next retained item, or raise StopIteration at exhaustion.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> iterator = iter(discovered)\n>>> assert next(iterator).loops == 0"
                 },
-                "signature": "def __next__(self) -> Optional[PreparedDiagram]:",
+                "signature": "def __next__(self) -> PreparedDiagram:",
                 "default": null,
                 "members": []
               }
@@ -3907,7 +3907,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramIterator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2861,
+              "line": 2876,
               "column": 1
             }
           },
@@ -4265,7 +4265,7 @@
                   "format": "python-docstring",
                   "body": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the DiagramSet class example:\n\n>>> widget = discovered.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view."
                 },
-                "signature": "def widget(self, *, selected: Optional[int] = None) -> Any:",
+                "signature": "def widget(self, *, selected: Optional[int] = None) -> _DiagramExplorer[PreparedDiagram]:",
                 "default": null,
                 "members": [
                   {
@@ -4318,7 +4318,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramSet",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 2897,
+              "line": 2912,
               "column": 1
             }
           },
@@ -4526,7 +4526,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramStyle",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3130,
+              "line": 3145,
               "column": 1
             }
           },
@@ -4601,7 +4601,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramThresholdCandidate",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3247,
+              "line": 3262,
               "column": 1
             }
           },
@@ -4732,7 +4732,7 @@
             "source": {
               "identifier": "feynkit-community::DiagramVertex",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3314,
+              "line": 3329,
               "column": 1
             }
           },
@@ -4895,7 +4895,7 @@
             "source": {
               "identifier": "feynkit-community::EnergySurface",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3426,
+              "line": 3441,
               "column": 1
             }
           },
@@ -4982,7 +4982,7 @@
             "source": {
               "identifier": "feynkit-community::EvaluatedValues",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3570,
+              "line": 3585,
               "column": 1
             }
           },
@@ -5068,7 +5068,7 @@
             "source": {
               "identifier": "feynkit-community::EvaluationRequest",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3632,
+              "line": 3647,
               "column": 1
             }
           },
@@ -5098,7 +5098,7 @@
             "source": {
               "identifier": "feynkit-community::FeynkitError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3716,
+              "line": 3731,
               "column": 1
             }
           },
@@ -6865,7 +6865,7 @@
             "source": {
               "identifier": "feynkit-community::FeynmanDiagram",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 3732,
+              "line": 3747,
               "column": 1
             }
           },
@@ -6985,7 +6985,7 @@
             "source": {
               "identifier": "feynkit-community::FormFactor",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5026,
+              "line": 5041,
               "column": 1
             }
           },
@@ -7489,7 +7489,7 @@
             "source": {
               "identifier": "feynkit-community::FourMomentum",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5114,
+              "line": 5129,
               "column": 1
             }
           },
@@ -7519,7 +7519,7 @@
             "source": {
               "identifier": "feynkit-community::GenerationError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5512,
+              "line": 5527,
               "column": 1
             }
           },
@@ -7594,7 +7594,7 @@
             "source": {
               "identifier": "feynkit-community::GenerationProgress",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5530,
+              "line": 5545,
               "column": 1
             }
           },
@@ -7702,7 +7702,7 @@
             "source": {
               "identifier": "feynkit-community::GenerationReport",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5592,
+              "line": 5607,
               "column": 1
             }
           },
@@ -7810,7 +7810,7 @@
             "source": {
               "identifier": "feynkit-community::GroupMember",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5682,
+              "line": 5697,
               "column": 1
             }
           },
@@ -7952,7 +7952,7 @@
             "source": {
               "identifier": "feynkit-community::Grouping",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5785,
+              "line": 5800,
               "column": 1
             }
           },
@@ -8118,7 +8118,7 @@
             "source": {
               "identifier": "feynkit-community::Helicity",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5837,
+              "line": 5852,
               "column": 1
             }
           },
@@ -8868,7 +8868,7 @@
             "source": {
               "identifier": "feynkit-community::IntegralFamily",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 5966,
+              "line": 5981,
               "column": 1
             }
           },
@@ -8898,7 +8898,7 @@
             "source": {
               "identifier": "feynkit-community::IntegralFamilyError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 6576,
+              "line": 6591,
               "column": 1
             }
           },
@@ -8997,7 +8997,7 @@
             "source": {
               "identifier": "feynkit-community::IntegralMapping",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 6597,
+              "line": 6612,
               "column": 1
             }
           },
@@ -9139,7 +9139,7 @@
             "source": {
               "identifier": "feynkit-community::Jet",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 6679,
+              "line": 6694,
               "column": 1
             }
           },
@@ -9373,7 +9373,7 @@
             "source": {
               "identifier": "feynkit-community::JetDefinition",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 6795,
+              "line": 6810,
               "column": 1
             }
           },
@@ -9796,7 +9796,7 @@
             "source": {
               "identifier": "feynkit-community::Kinematics",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 6946,
+              "line": 6961,
               "column": 1
             }
           },
@@ -9826,7 +9826,7 @@
             "source": {
               "identifier": "feynkit-community::KinematicsError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7239,
+              "line": 7254,
               "column": 1
             }
           },
@@ -9946,7 +9946,7 @@
             "source": {
               "identifier": "feynkit-community::LoadedModel",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7255,
+              "line": 7270,
               "column": 1
             }
           },
@@ -10054,7 +10054,7 @@
             "source": {
               "identifier": "feynkit-community::LoopCounts",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7350,
+              "line": 7365,
               "column": 1
             }
           },
@@ -10383,7 +10383,7 @@
             "source": {
               "identifier": "feynkit-community::LoopMomentumBasis",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7441,
+              "line": 7456,
               "column": 1
             }
           },
@@ -10493,7 +10493,7 @@
             "source": {
               "identifier": "feynkit-community::Loops",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7668,
+              "line": 7683,
               "column": 1
             }
           },
@@ -10613,7 +10613,7 @@
             "source": {
               "identifier": "feynkit-community::LorentzStructure",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7736,
+              "line": 7751,
               "column": 1
             }
           },
@@ -10710,7 +10710,7 @@
             "source": {
               "identifier": "feynkit-community::LtdReport",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7830,
+              "line": 7845,
               "column": 1
             }
           },
@@ -10908,7 +10908,7 @@
             "source": {
               "identifier": "feynkit-community::LtdRepresentation",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 7901,
+              "line": 7916,
               "column": 1
             }
           },
@@ -11106,7 +11106,7 @@
             "source": {
               "identifier": "feynkit-community::LtdResidue",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8085,
+              "line": 8100,
               "column": 1
             }
           },
@@ -11949,7 +11949,7 @@
             "source": {
               "identifier": "feynkit-community::Model",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8261,
+              "line": 8276,
               "column": 1
             }
           },
@@ -11979,7 +11979,7 @@
             "source": {
               "identifier": "feynkit-community::ModelError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8972,
+              "line": 8987,
               "column": 1
             }
           },
@@ -12032,7 +12032,7 @@
             "source": {
               "identifier": "feynkit-community::ModelExpression",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 8989,
+              "line": 9004,
               "column": 1
             }
           },
@@ -12163,7 +12163,7 @@
             "source": {
               "identifier": "feynkit-community::ModelFunction",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9038,
+              "line": 9053,
               "column": 1
             }
           },
@@ -12294,7 +12294,7 @@
             "source": {
               "identifier": "feynkit-community::MomentumSignature",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9143,
+              "line": 9158,
               "column": 1
             }
           },
@@ -12370,7 +12370,7 @@
             "source": {
               "identifier": "feynkit-community::Naming",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9252,
+              "line": 9267,
               "column": 1
             }
           },
@@ -12523,7 +12523,7 @@
             "source": {
               "identifier": "feynkit-community::NumeratorOptions",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9295,
+              "line": 9310,
               "column": 1
             }
           },
@@ -12884,7 +12884,7 @@
             "source": {
               "identifier": "feynkit-community::ObservableAccumulator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9377,
+              "line": 9392,
               "column": 1
             }
           },
@@ -12994,7 +12994,7 @@
             "source": {
               "identifier": "feynkit-community::ObservableBatchDelta",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9603,
+              "line": 9618,
               "column": 1
             }
           },
@@ -13105,7 +13105,7 @@
             "source": {
               "identifier": "feynkit-community::ObservableBundle",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9669,
+              "line": 9684,
               "column": 1
             }
           },
@@ -13169,7 +13169,7 @@
             "source": {
               "identifier": "feynkit-community::ObservableEntry",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9728,
+              "line": 9743,
               "column": 1
             }
           },
@@ -13199,7 +13199,7 @@
             "source": {
               "identifier": "feynkit-community::ObservableError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9773,
+              "line": 9788,
               "column": 1
             }
           },
@@ -13319,7 +13319,7 @@
             "source": {
               "identifier": "feynkit-community::ObservableEvent",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9788,
+              "line": 9803,
               "column": 1
             }
           },
@@ -13407,7 +13407,7 @@
             "source": {
               "identifier": "feynkit-community::ObservableQuantity",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9838,
+              "line": 9853,
               "column": 1
             }
           },
@@ -13506,7 +13506,7 @@
             "source": {
               "identifier": "feynkit-community::ObservableSample",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9883,
+              "line": 9898,
               "column": 1
             }
           },
@@ -13832,7 +13832,7 @@
             "source": {
               "identifier": "feynkit-community::ObservableSnapshot",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 9940,
+              "line": 9955,
               "column": 1
             }
           },
@@ -13918,7 +13918,7 @@
             "source": {
               "identifier": "feynkit-community::OnShellEnergy",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10118,
+              "line": 10133,
               "column": 1
             }
           },
@@ -14277,7 +14277,7 @@
             "source": {
               "identifier": "feynkit-community::Orders",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10194,
+              "line": 10209,
               "column": 1
             }
           },
@@ -14485,7 +14485,7 @@
             "source": {
               "identifier": "feynkit-community::Parameter",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10370,
+              "line": 10385,
               "column": 1
             }
           },
@@ -14732,7 +14732,7 @@
             "source": {
               "identifier": "feynkit-community::ParameterCard",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10567,
+              "line": 10582,
               "column": 1
             }
           },
@@ -15295,7 +15295,7 @@
             "source": {
               "identifier": "feynkit-community::Particle",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 10731,
+              "line": 10746,
               "column": 1
             }
           },
@@ -15495,7 +15495,7 @@
             "source": {
               "identifier": "feynkit-community::ParticleSelector",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11218,
+              "line": 11233,
               "column": 1
             }
           },
@@ -15715,7 +15715,7 @@
             "source": {
               "identifier": "feynkit-community::PreparedDiagram",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11380,
+              "line": 11395,
               "column": 1
             }
           },
@@ -15790,7 +15790,7 @@
             "source": {
               "identifier": "feynkit-community::PreparedEdge",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11553,
+              "line": 11568,
               "column": 1
             }
           },
@@ -15854,7 +15854,7 @@
             "source": {
               "identifier": "feynkit-community::PreparedLeg",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11616,
+              "line": 11631,
               "column": 1
             }
           },
@@ -16242,7 +16242,7 @@
             "source": {
               "identifier": "feynkit-community::Process",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11665,
+              "line": 11680,
               "column": 1
             }
           },
@@ -16373,7 +16373,7 @@
             "source": {
               "identifier": "feynkit-community::Propagator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11866,
+              "line": 11881,
               "column": 1
             }
           },
@@ -16438,7 +16438,7 @@
             "source": {
               "identifier": "feynkit-community::PropagatorMapping",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 11967,
+              "line": 11982,
               "column": 1
             }
           },
@@ -16673,7 +16673,7 @@
             "source": {
               "identifier": "feynkit-community::Range",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12022,
+              "line": 12037,
               "column": 1
             }
           },
@@ -16816,7 +16816,7 @@
             "source": {
               "identifier": "feynkit-community::RebinningDescriptor",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12168,
+              "line": 12183,
               "column": 1
             }
           },
@@ -17262,7 +17262,7 @@
             "source": {
               "identifier": "feynkit-community::Request",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12276,
+              "line": 12291,
               "column": 1
             }
           },
@@ -17430,7 +17430,7 @@
             "source": {
               "identifier": "feynkit-community::Restrict",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12616,
+              "line": 12631,
               "column": 1
             }
           },
@@ -17632,7 +17632,7 @@
             "source": {
               "identifier": "feynkit-community::Rotation",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12716,
+              "line": 12731,
               "column": 1
             }
           },
@@ -17858,7 +17858,7 @@
                   "format": "python-docstring",
                   "body": "Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.\n\nIn Marimo notebooks this returns a reactive ``UIElement`` directly (no ``anywidget``\ninstallation required); in Jupyter it returns an ``AnyWidget`` with synced selection state.\n\nExamples\n--------\nUsing the RoutedSet class example:\n\n>>> explorer = routed.widget(selected=0)  # Requires marimo or anywidget.\n\nParameters\n----------\nselected : int or None, optional\n    Initial diagram index (supports negative Python indices); None opens the default view."
                 },
-                "signature": "def widget(self, *, selected: Optional[int] = None) -> Any:",
+                "signature": "def widget(self, *, selected: Optional[int] = None) -> _DiagramExplorer[SignedRoutedDiagram]:",
                 "default": null,
                 "members": [
                   {
@@ -17900,7 +17900,7 @@
             "source": {
               "identifier": "feynkit-community::RoutedSet",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 12842,
+              "line": 12857,
               "column": 1
             }
           },
@@ -18042,7 +18042,7 @@
             "source": {
               "identifier": "feynkit-community::Run",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13012,
+              "line": 13027,
               "column": 1
             }
           },
@@ -18129,7 +18129,7 @@
             "source": {
               "identifier": "feynkit-community::Selection",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13088,
+              "line": 13103,
               "column": 1
             }
           },
@@ -18338,7 +18338,7 @@
             "source": {
               "identifier": "feynkit-community::SignedRoutedDiagram",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13126,
+              "line": 13141,
               "column": 1
             }
           },
@@ -18514,7 +18514,7 @@
             "source": {
               "identifier": "feynkit-community::Skeleton",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13282,
+              "line": 13297,
               "column": 1
             }
           },
@@ -18559,7 +18559,7 @@
                   "format": "python-docstring",
                   "body": "Return the next retained item, or raise StopIteration at exhaustion.\n\nExamples\n--------\nUsing the setup in this class example:\n\n>>> iterator = iter(skeletons)\n>>> assert next(iterator).loops == 0"
                 },
-                "signature": "def __next__(self) -> Optional[Skeleton]:",
+                "signature": "def __next__(self) -> Skeleton:",
                 "default": null,
                 "members": []
               }
@@ -18567,7 +18567,7 @@
             "source": {
               "identifier": "feynkit-community::SkeletonIterator",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13412,
+              "line": 13427,
               "column": 1
             }
           },
@@ -18643,7 +18643,7 @@
             "source": {
               "identifier": "feynkit-community::Skeletons",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13449,
+              "line": 13464,
               "column": 1
             }
           },
@@ -18965,7 +18965,7 @@
             "source": {
               "identifier": "feynkit-community::SquaredAmplitude",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13500,
+              "line": 13515,
               "column": 1
             }
           },
@@ -19176,7 +19176,7 @@
             "source": {
               "identifier": "feynkit-community::Subgraph",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13704,
+              "line": 13719,
               "column": 1
             }
           },
@@ -19285,7 +19285,7 @@
             "source": {
               "identifier": "feynkit-community::SurfaceFactor",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13880,
+              "line": 13895,
               "column": 1
             }
           },
@@ -19360,7 +19360,7 @@
             "source": {
               "identifier": "feynkit-community::SurfacePair",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 13966,
+              "line": 13981,
               "column": 1
             }
           },
@@ -19501,7 +19501,7 @@
             "source": {
               "identifier": "feynkit-community::Symbols",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14033,
+              "line": 14048,
               "column": 1
             }
           },
@@ -19710,7 +19710,7 @@
             "source": {
               "identifier": "feynkit-community::Symmetrize",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14155,
+              "line": 14170,
               "column": 1
             }
           },
@@ -19957,7 +19957,7 @@
             "source": {
               "identifier": "feynkit-community::TensorReducer",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14279,
+              "line": 14294,
               "column": 1
             }
           },
@@ -19987,7 +19987,7 @@
             "source": {
               "identifier": "feynkit-community::TensorReductionError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14504,
+              "line": 14519,
               "column": 1
             }
           },
@@ -20425,7 +20425,7 @@
             "source": {
               "identifier": "feynkit-community::ThreeMomentum",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14526,
+              "line": 14541,
               "column": 1
             }
           },
@@ -20788,7 +20788,7 @@
             "source": {
               "identifier": "feynkit-community::TopologyRules",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 14860,
+              "line": 14875,
               "column": 1
             }
           },
@@ -20956,7 +20956,7 @@
             "source": {
               "identifier": "feynkit-community::TraversalTree",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15037,
+              "line": 15052,
               "column": 1
             }
           },
@@ -21197,7 +21197,7 @@
             "source": {
               "identifier": "feynkit-community::UfoLoadDiagnostics",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15140,
+              "line": 15155,
               "column": 1
             }
           },
@@ -21227,7 +21227,7 @@
             "source": {
               "identifier": "feynkit-community::UfoLoadError",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15352,
+              "line": 15367,
               "column": 1
             }
           },
@@ -21359,7 +21359,7 @@
             "source": {
               "identifier": "feynkit-community::UfoLoader",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15368,
+              "line": 15383,
               "column": 1
             }
           },
@@ -21512,7 +21512,7 @@
             "source": {
               "identifier": "feynkit-community::VertexRule",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15466,
+              "line": 15481,
               "column": 1
             }
           },
@@ -21632,7 +21632,7 @@
             "source": {
               "identifier": "feynkit-community::Veto",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15592,
+              "line": 15607,
               "column": 1
             }
           },
@@ -21741,7 +21741,7 @@
             "source": {
               "identifier": "feynkit-community::Wavefunction",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15663,
+              "line": 15678,
               "column": 1
             }
           },
@@ -21796,7 +21796,7 @@
             "source": {
               "identifier": "feynkit-community::Axis",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15754,
+              "line": 15769,
               "column": 1
             }
           },
@@ -21851,7 +21851,7 @@
             "source": {
               "identifier": "feynkit-community::JetAlgorithm",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15769,
+              "line": 15784,
               "column": 1
             }
           },
@@ -21898,7 +21898,7 @@
             "source": {
               "identifier": "feynkit-community::ParameterNature",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15786,
+              "line": 15801,
               "column": 1
             }
           },
@@ -21945,7 +21945,7 @@
             "source": {
               "identifier": "feynkit-community::ParameterType",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15802,
+              "line": 15817,
               "column": 1
             }
           },
@@ -22072,7 +22072,7 @@
             "source": {
               "identifier": "feynkit-community::Stage",
               "file": "docs/api/python/feynkit-community.pyi",
-              "line": 15818,
+              "line": 15833,
               "column": 1
             }
           }
