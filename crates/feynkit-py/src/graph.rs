@@ -5,6 +5,7 @@ use linnet_render_py::typst_export;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use feynkit_cff::generalized::MediumMode;
 use feynkit_generator::FeynmanDiagramRulesExt;
 use feynkit_graph::expressions::{GraphExpressions, PropagatorSymbols};
 use feynkit_graph::symbols;
@@ -47,6 +48,7 @@ use pyo3_stub_gen::{PyStubType, TypeInfo};
 
 use crate::cff::{PyCffRepresentation, PyCutPropagator};
 use crate::display;
+use crate::energy;
 use crate::error;
 use crate::integrals::PyIntegralFamily;
 use crate::kinematics::{PyFourMomentum, PyKinematics, PyThreeMomentum};
@@ -1771,14 +1773,15 @@ submit! {
 
         class PyFeynmanDiagram:
             @typing.overload
-            def integrate_energy(self, *, method: typing.Literal["cff"], max_orientations: typing.Optional[int] = None, fixed_orientations: typing.Optional[typing.Mapping[int, bool]] = None, contracted_edges: typing.Optional[typing.Sequence[int]] = None, initial_state_edges: typing.Optional[typing.Sequence[int]] = None, numerator: typing.Optional[symbolica.Expression] = None) -> pyo3_stub_gen.RustType["PyCffRepresentation"]:
+            def integrate_energy(self, *, method: typing.Literal["cff"], max_orientations: typing.Optional[int] = None, fixed_orientations: typing.Optional[typing.Mapping[int, bool]] = None, contracted_edges: typing.Optional[typing.Sequence[int]] = None, initial_state_edges: typing.Optional[typing.Sequence[int]] = None, numerator: typing.Optional[symbolica.Expression] = None, medium: typing.Optional[typing.Literal["vacuum", "thermodynamic_equilibrium"]] = None) -> pyo3_stub_gen.RustType["PyCffRepresentation"]:
                 r"""
                 Integrate propagators and an optional CFF numerator over loop energies.
                 
                 The measure is :math:`d\ell^0/(2\pi i)` per loop, with contours closed below.
                 Both representations include contour signs and on-shell factors, and share
                 ``gammalooprs::OSE(e)`` for :math:`E_e=\sqrt{\boldsymbol{q}_e^2+m_e^2}`.
-                CFF accepts a polynomial numerator; couplings, graph weights and the spatial measure are separate.
+                CFF accepts a polynomial numerator and a finite-temperature medium; couplings,
+                graph weights and the spatial measure are separate.
                 
                 CFF supports subgraph selections and the constraints below. LTD requires a
                 complete ordinary diagram and uses its stored ordered loop-momentum basis.
@@ -1815,6 +1818,11 @@ submit! {
                     generalized backend and currently requires an unconstrained complete
                     diagram. Express energy dependence explicitly; loop-basis energies and
                     unevaluated energy-dependent functions are unsupported.
+                medium : {"vacuum", "thermodynamic_equilibrium"} or None, optional
+                    CFF-only medium. Thermodynamic equilibrium attaches finite-temperature
+                    thermal weights to every family, using the generalized backend under the
+                    same conditions as a numerator. Chemical potentials must be conserved at
+                    every vertex. None selects the vacuum.
                 
                 Returns
                 -------
@@ -1825,7 +1833,10 @@ submit! {
                 Raises
                 ------
                 ValueError
-                    The method is unknown, or CFF-only options are supplied for LTD.
+                    The method or medium is unknown, the medium has zero temperature, or
+                    CFF-only options are supplied for LTD.
+                DiagramError
+                    A medium's chemical potentials are not conserved at some vertex.
                 """
 
             @typing.overload
@@ -1836,7 +1847,8 @@ submit! {
                 The measure is :math:`d\ell^0/(2\pi i)` per loop, with contours closed below.
                 Both representations include contour signs and on-shell factors, and share
                 ``gammalooprs::OSE(e)`` for :math:`E_e=\sqrt{\boldsymbol{q}_e^2+m_e^2}`.
-                CFF accepts a polynomial numerator; couplings, graph weights and the spatial measure are separate.
+                CFF accepts a polynomial numerator and a finite-temperature medium; couplings,
+                graph weights and the spatial measure are separate.
                 
                 CFF supports subgraph selections and the constraints below. LTD requires a
                 complete ordinary diagram and uses its stored ordered loop-momentum basis.
@@ -1873,6 +1885,11 @@ submit! {
                     generalized backend and currently requires an unconstrained complete
                     diagram. Express energy dependence explicitly; loop-basis energies and
                     unevaluated energy-dependent functions are unsupported.
+                medium : {"vacuum", "thermodynamic_equilibrium"} or None, optional
+                    CFF-only medium. Thermodynamic equilibrium attaches finite-temperature
+                    thermal weights to every family, using the generalized backend under the
+                    same conditions as a numerator. Chemical potentials must be conserved at
+                    every vertex. None selects the vacuum.
                 
                 Returns
                 -------
@@ -1883,7 +1900,10 @@ submit! {
                 Raises
                 ------
                 ValueError
-                    The method is unknown, or CFF-only options are supplied for LTD.
+                    The method or medium is unknown, the medium has zero temperature, or
+                    CFF-only options are supplied for LTD.
+                DiagramError
+                    A medium's chemical potentials are not conserved at some vertex.
                 """
 
 
@@ -4337,7 +4357,8 @@ impl PyFeynmanDiagram {
     /// The measure is :math:`d\ell^0/(2\pi i)` per loop, with contours closed below.
     /// Both representations include contour signs and on-shell factors, and share
     /// ``gammalooprs::OSE(e)`` for :math:`E_e=\sqrt{\boldsymbol{q}_e^2+m_e^2}`.
-    /// CFF accepts a polynomial numerator; couplings, graph weights and the spatial measure are separate.
+    /// CFF accepts a polynomial numerator and a finite-temperature medium; couplings,
+    /// graph weights and the spatial measure are separate.
     ///
     /// CFF supports subgraph selections and the constraints below. LTD requires a
     /// complete ordinary diagram and uses its stored ordered loop-momentum basis.
@@ -4374,6 +4395,11 @@ impl PyFeynmanDiagram {
     ///     generalized backend and currently requires an unconstrained complete
     ///     diagram. Express energy dependence explicitly; loop-basis energies and
     ///     unevaluated energy-dependent functions are unsupported.
+    /// medium : {"vacuum", "thermodynamic_equilibrium"} or None, optional
+    ///     CFF-only medium. Thermodynamic equilibrium attaches finite-temperature
+    ///     thermal weights to every family, using the generalized backend under the
+    ///     same conditions as a numerator. Chemical potentials must be conserved at
+    ///     every vertex. None selects the vacuum.
     ///
     /// Returns
     /// -------
@@ -4384,9 +4410,12 @@ impl PyFeynmanDiagram {
     /// Raises
     /// ------
     /// ValueError
-    ///     The method is unknown, or CFF-only options are supplied for LTD.
+    ///     The method or medium is unknown, the medium has zero temperature, or
+    ///     CFF-only options are supplied for LTD.
+    /// DiagramError
+    ///     A medium's chemical potentials are not conserved at some vertex.
     #[gen_stub(skip)]
-    #[pyo3(signature = (*, method, max_orientations=None, fixed_orientations=None, contracted_edges=None, initial_state_edges=None, numerator=None))]
+    #[pyo3(signature = (*, method, max_orientations=None, fixed_orientations=None, contracted_edges=None, initial_state_edges=None, numerator=None, medium=None))]
     #[allow(clippy::too_many_arguments)] // Python options remain explicit keyword-only arguments.
     fn integrate_energy(
         &self,
@@ -4397,30 +4426,37 @@ impl PyFeynmanDiagram {
         contracted_edges: Option<Vec<usize>>,
         initial_state_edges: Option<Vec<usize>>,
         numerator: Option<ConvertibleToExpression>,
+        medium: Option<&str>,
     ) -> PyResult<Py<PyAny>> {
+        let constrained = max_orientations.is_some()
+            || fixed_orientations.is_some()
+            || contracted_edges.is_some()
+            || initial_state_edges.is_some();
         match method {
-            "cff" => Py::new(
-                py,
-                PyCffRepresentation::from_diagram(
-                    py,
-                    self,
-                    max_orientations,
-                    fixed_orientations,
-                    contracted_edges,
-                    initial_state_edges,
-                    numerator,
-                )?,
-            )
-            .map(Py::into_any),
-            "ltd" => {
-                if max_orientations.is_some()
-                    || fixed_orientations.is_some()
-                    || contracted_edges.is_some()
-                    || initial_state_edges.is_some()
-                    || numerator.is_some()
-                {
+            "cff" => {
+                let medium = energy::parse_medium(medium)?;
+                let result = if numerator.is_none() && medium == MediumMode::Vacuum {
+                    PyCffRepresentation::from_diagram(
+                        py,
+                        self,
+                        max_orientations,
+                        fixed_orientations,
+                        contracted_edges,
+                        initial_state_edges,
+                    )?
+                } else if constrained {
                     return Err(PyValueError::new_err(
-                        "numerator, orientation and contraction options apply only to method='cff'",
+                        "CFF with a numerator or medium currently requires an unconstrained complete diagram",
+                    ));
+                } else {
+                    PyCffRepresentation::generalized(py, self, numerator, medium)?
+                };
+                Py::new(py, result).map(Py::into_any)
+            }
+            "ltd" => {
+                if constrained || numerator.is_some() || medium.is_some() {
+                    return Err(PyValueError::new_err(
+                        "numerator, medium, orientation and contraction options apply only to method='cff'",
                     ));
                 }
                 Py::new(py, PyLtdRepresentation::from_diagram(py, self)?).map(Py::into_any)

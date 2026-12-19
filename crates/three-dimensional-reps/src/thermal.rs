@@ -256,10 +256,8 @@ impl ThermalWeight {
         self.distributions.sort();
     }
 
-    pub(crate) fn remap_internal_edges(
-        &mut self,
-        edge_map: &std::collections::BTreeMap<usize, usize>,
-    ) {
+    /// Rename internal edges, for example from generation-local to physical IDs.
+    pub fn remap_internal_edges(&mut self, edge_map: &std::collections::BTreeMap<usize, usize>) {
         let remap = |edge: &mut EdgeIndex| {
             edge.0 = edge_map.get(&edge.0).copied().unwrap_or(edge.0);
         };
