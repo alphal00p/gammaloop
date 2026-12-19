@@ -2365,4 +2365,6 @@ mod embedding_scope;
 
 mod projection;
 
+mod closed_traces;
+
 mod word_memo;
