@@ -707,6 +707,11 @@ impl QcdMassReference {
         Ok(Self { model })
     }
 
+    /// The restricted model: a unit-mass top and massless light quarks.
+    pub(in crate::uv) fn model(&self) -> &Model {
+        &self.model
+    }
+
     pub(in crate::uv) fn sources(&self, loops: usize) -> Result<Vec<FeynmanDiagram>> {
         let request = Request::amplitude(Process::new(["t"], ["t"]), Loops::total(loops..=loops))
             .with_topology(

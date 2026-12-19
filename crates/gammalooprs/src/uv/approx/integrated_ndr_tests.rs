@@ -213,7 +213,7 @@ impl AxialLine {
 
 /// The Laurent coefficients of `expression` from `epsilon^lowest` through
 /// `epsilon^0`.
-pub(super) fn laurent(expression: &Atom, lowest: i64) -> Result<Vec<Atom>> {
+pub(in crate::uv) fn laurent(expression: &Atom, lowest: i64) -> Result<Vec<Atom>> {
     let expanded = series(expression, 1)?;
     Ok((lowest..=0)
         .map(|power| {
@@ -228,7 +228,7 @@ pub(super) fn laurent(expression: &Atom, lowest: i64) -> Result<Vec<Atom>> {
 /// Whether `difference` vanishes up to floating-point residues below `1e-60`:
 /// Vakint substitutes its transcendental constants with about a hundred digits,
 /// and the products of nested levels associate them differently.
-pub(super) fn vanishes(difference: &Atom) -> bool {
+pub(in crate::uv) fn vanishes(difference: &Atom) -> bool {
     let negligible = |term: AtomView<'_>| {
         let number = match term {
             AtomView::Num(number) => Some(number),

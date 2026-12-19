@@ -8042,7 +8042,7 @@ pub(in crate::uv) mod native_mass_tests;
 
 #[cfg(test)]
 #[path = "integrated_ndr_tests.rs"]
-mod ndr_tests;
+pub(in crate::uv) mod ndr_tests;
 
 #[cfg(test)]
 #[path = "integrated_larin_tests.rs"]

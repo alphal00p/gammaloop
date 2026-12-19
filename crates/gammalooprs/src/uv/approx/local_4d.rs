@@ -12551,3 +12551,7 @@ pub(crate) mod on_shell_forest_tests;
 #[cfg(test)]
 #[path = "native_vertex_parent_tests.rs"]
 mod native_vertex_parent_tests;
+
+#[cfg(test)]
+#[path = "gluon_soft_jet_ward_tests.rs"]
+mod gluon_soft_jet_ward_tests;
