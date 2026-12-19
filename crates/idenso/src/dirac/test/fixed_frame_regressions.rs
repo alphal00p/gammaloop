@@ -1,8 +1,11 @@
 //! The OS-branch fixed-frame algebra inputs, using Feynkit's typed entry points.
 //! Scalar spectators deliberately remain factored in inputs and certificates.
 use super::*;
+use spenso::network::library::symbolic::ETS;
+use spenso::network::tags::SPENSO_TAG;
 use spenso::shadowing::IntoAtom;
 use spenso::structure::abstract_index::AIND_SYMBOLS;
+use symbolica::{function, symbol};
 
 #[track_caller]
 fn simplify(expression: &Atom, settings: GammaSimplifySettings) -> Atom {
@@ -1608,5 +1611,95 @@ fn bmhv_hatted_gammas_cross_gamma_zero_without_time_component() {
                 assert_eq!(simplify(&reduced, settings), reduced);
             }
         }
+    }
+}
+
+/// The temporal trace reduction of formal-dimension gammas under each gamma
+/// scheme. Outside BMHV, odd traces vanish and the gamma5 schemes reduce
+/// gamma5-free traces as NDR does, while a gamma5 pair keeps the conditions of
+/// its own scheme: only the anticommuting schemes cancel it across formal
+/// gammas. BMHV keeps every trace of a formal dimension other than its own
+/// spaces compact, since only its split slots decide whether gamma0 belongs to
+/// their space.
+#[test]
+fn formal_temporal_traces_follow_the_gamma_scheme() {
+    let r = test_initialize();
+    let [mu, nu, rho] = [
+        slot!(r.mink_d, mu),
+        slot!(r.mink_d, nu),
+        slot!(r.mink_d, rho),
+    ]
+    .map(IntoAtom::into_atom);
+    let time = |slot: &Atom| function!(ETS.delta, function!(AIND_SYMBOLS.cind, 0), slot.clone());
+    let dimension = Atom::var(s!(d));
+    let is_compact = |atom: &Atom| atom.contains_symbol(SPENSO_TAG.trace);
+    let even = trace!(
+        r.bis4.to_symbolic([]),
+        gamma0!(),
+        gamma!(mu.clone()),
+        gamma0!(),
+        gamma!(nu.clone()),
+    );
+    let even_expected =
+        Atom::num(8) * time(&mu) * time(&nu) - Atom::num(4) * g!(mu.clone(), nu.clone());
+    let sandwich = trace!(
+        r.bis4.to_symbolic([]),
+        gamma!(rho.clone()),
+        gamma!(mu.clone()),
+        gamma!(rho.clone()),
+        gamma0!(),
+    );
+    let sandwich_expected = Atom::num(4) * (Atom::num(2) - &dimension) * time(&mu);
+    let odd = trace!(
+        r.bis4.to_symbolic([]),
+        gamma!(mu.clone()),
+        gamma!(nu.clone()),
+        gamma0!(),
+    );
+    let pair = trace!(
+        r.bis4.to_symbolic([]),
+        gamma5!(),
+        gamma!(mu.clone()),
+        gamma5!(),
+        gamma0!(),
+        gamma!(nu.clone()),
+        gamma0!(),
+    );
+
+    for scheme in [
+        GammaScheme::FourDimensional,
+        GammaScheme::Ndr,
+        GammaScheme::AnticommutingGamma5Pairs,
+        GammaScheme::Larin,
+    ] {
+        let settings = GammaSimplifySettings::canonical().with_scheme(scheme);
+        assert!(simplify(&odd, settings).is_zero(), "{scheme:?}");
+        for (input, expected) in [(&even, &even_expected), (&sandwich, &sandwich_expected)] {
+            let reduced = simplify(input, settings);
+            assert!(!is_compact(&reduced), "{scheme:?}: {reduced}");
+            assert_eq!(reduced.expand(), expected.expand(), "{scheme:?}");
+            assert_eq!(simplify(&reduced, settings), reduced, "{scheme:?}");
+        }
+        // Only the anticommuting schemes cancel a pair across formal gammas.
+        let reduced = simplify(&pair, settings);
+        match scheme {
+            GammaScheme::Ndr | GammaScheme::AnticommutingGamma5Pairs => {
+                assert_eq!(reduced.expand(), (-&even_expected).expand(), "{scheme:?}");
+            }
+            _ => assert!(is_compact(&reduced), "{scheme:?}: {reduced}"),
+        }
+        assert_eq!(simplify(&reduced, settings), reduced, "{scheme:?}");
+    }
+
+    let spaces = BmhvSpaces::new(
+        symbol!("formal_temporal_trace::d"),
+        symbol!("formal_temporal_trace::dh"),
+    )
+    .unwrap();
+    let bmhv = GammaSimplifySettings::canonical().with_scheme(GammaScheme::Bmhv(spaces));
+    for input in [&even, &sandwich, &odd] {
+        let reduced = simplify(input, bmhv);
+        assert!(is_compact(&reduced), "{reduced}");
+        assert_eq!(simplify(&reduced, bmhv), reduced);
     }
 }
