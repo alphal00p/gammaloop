@@ -263,9 +263,9 @@ impl CanonicalUvSector {
     /// - no exact rational shift `M` reproduces its coefficients.
     ///
     /// The numerator is scanned without rebuilding it. Any momentum whose
-    /// carrier is neither an edge nor a known UV provenance tag refuses every
-    /// coordinate, since its routing cannot be checked. Returns the certified
-    /// coordinates.
+    /// carrier is neither an edge, a known denominator class of this sector,
+    /// nor a known UV provenance tag refuses every coordinate, since its
+    /// routing cannot be checked. Returns the certified coordinates.
     fn frozen_energy_gauge(
         &self,
         component: usize,
@@ -300,13 +300,17 @@ impl CanonicalUvSector {
                 return true;
             };
             if function.get_symbol() == GS.os_mom {
+                if function.get_nargs() == 0 {
+                    recognized = false;
+                    return false;
+                }
                 match usize::try_from(function.get(0)) {
                     Ok(owner) => {
                         frozen.remove(&EdgeIndex(owner));
                     }
                     Err(_) => recognized = false,
                 }
-                return false;
+                return true;
             }
             if function.get_symbol() != GS.emr_mom {
                 return true;
@@ -327,6 +331,18 @@ impl CanonicalUvSector {
                     if uv_edges.contains(&edge) {
                         momenta.insert((edge, function!(GS.emr_mom, usize::from(edge))));
                     }
+                }
+            } else if let Some(class_id) = GS.uv_class_data(carrier) {
+                let Some(class) = self.classes.iter().find(|class| class.id == class_id) else {
+                    recognized = false;
+                    return false;
+                };
+                if energy && class.component == component {
+                    let Some(&source_edge) = class.members.first() else {
+                        recognized = false;
+                        return false;
+                    };
+                    momenta.insert((source_edge, class.momentum.clone()));
                 }
             } else if let Some((owner, _, hard)) = GS.uv_momentum_provenance_data(carrier) {
                 if energy && uv_edges.contains(&owner) {
@@ -1061,7 +1077,7 @@ mod tests {
     use crate::numerator::AppliedFeynmanRule;
     use crate::settings::global::OrientationPattern;
     use crate::utils::W_;
-    use crate::utils::symbols::UvMomentumProvenanceRole;
+    use crate::utils::symbols::{UvDenominatorClassId, UvMomentumProvenanceRole};
     use crate::uv::approx::integrated::Integrated;
     use crate::uv::approx::local_4d::{FourDSector, Full4dCts, on_shell_forest_tests, uv_limit};
     use crate::uv::approx::{ForestNodeLike, OrientationProjection, Rooted, UVCtx};
@@ -3294,7 +3310,27 @@ mod tests {
                 &cutset,
                 OrientationProjection::exact(&production, &options, &pattern, false),
             );
-            let frozen_energy = GS.emr_mom(self.child_loop, GS.cind(0)).to_pattern();
+            let has_frozen_energy_carrier = |atom: &Atom| {
+                let mut found = false;
+                atom.visitor(&mut |view| {
+                    if found {
+                        return false;
+                    }
+                    let AtomView::Fun(function) = view else {
+                        return true;
+                    };
+                    if function.get_symbol() == GS.emr_mom
+                        && function.get_nargs() >= 1
+                        && usize::try_from(function.get(0)) == Ok(usize::from(self.child_loop))
+                        && (function.get_nargs() == 1 || carries_energy(function.get(1)))
+                    {
+                        found = true;
+                        return false;
+                    }
+                    true
+                });
+                found
+            };
             let mut values = Vec::new();
             for parent_lmb in [self.quotient.clone(), self.soft.clone()] {
                 let canonical = self.sector(coefficient, parent_lmb)?;
@@ -3308,7 +3344,8 @@ mod tests {
                     &mut context,
                 )?;
                 // Argument rows stay parametric until the outer CFF maps them,
-                // so no unresolved body or argument may carry the frozen energy.
+                // so no unresolved body or argument may carry the frozen energy
+                // (neither explicit `cind(0)` nor an open Minkowski slot).
                 let unresolved = projected
                     .iter()
                     .map(|(_, atom)| atom.clone())
@@ -3323,9 +3360,7 @@ mod tests {
                     .sum::<Atom>();
                 for atom in unresolved.iter().chain([&value]) {
                     assert!(
-                        atom.pattern_match(&frozen_energy, None, None)
-                            .next()
-                            .is_none(),
+                        !has_frozen_energy_carrier(atom),
                         "the frozen loop energy survived the parent contour: {atom}"
                     );
                 }
@@ -3339,6 +3374,7 @@ mod tests {
                             .replace(GS.emr_mom(edge, GS.cind(component)))
                             .with(Atom::num(coordinate));
                     }
+                    value = value.replace(GS.emr_vec(edge, W_.x_)).with(Atom::num(x));
                 }
                 values.push(value.together());
             }
@@ -3394,6 +3430,94 @@ mod tests {
             GS.cind(0)
         );
         let coefficient = (&energy + 1) * (tagged + 2) * pole;
+        // Canonicalization rewrites single-component Taylor-tagged momenta into
+        // `uv_class` carriers; `frozen_energy_gauge` must recognize them and
+        // still certify the frozen coordinate.
+        let soft_canonical = charts.sector(&coefficient, charts.soft.clone())?;
+        let (_, parent_den) = charts.parent_pole(2);
+        let parent_scope = [charts.parent_loop, charts.parent_edge];
+        let mut has_uv_class = false;
+        for term in &soft_canonical.terms {
+            term.numerator.expression().visitor(&mut |view| {
+                if GS.uv_class_data(view).is_some() {
+                    has_uv_class = true;
+                    return false;
+                }
+                true
+            });
+        }
+        assert!(
+            has_uv_class,
+            "canonicalization should produce a uv_class carrier"
+        );
+        for term in &soft_canonical.terms {
+            assert_eq!(
+                soft_canonical.frozen_energy_gauge(
+                    0,
+                    slice::from_ref(&parent_den),
+                    term.numerator.expression(),
+                    &parent_scope,
+                ),
+                [charts.child_loop]
+            );
+        }
+        charts.project_in_both_charts(&coefficient)?;
+        Ok(())
+    }
+
+    /// A contracted Minkowski-slot numerator pairing an untagged parent edge
+    /// with a local Taylor-tagged factor canonicalizes to a `uv_class` carrier
+    /// with an open Minkowski index. `frozen_energy_gauge` must certify the
+    /// frozen coordinate, no `emr_mom(child_loop, …)` carrying an energy
+    /// (explicit `cind(0)` or open Minkowski slot) may survive in the
+    /// unresolved parametric body, argument rows, or resolved residue, and the
+    /// soft chart must agree with the quotient chart.
+    #[test]
+    fn frozen_child_energy_in_vector_numerator_is_removed_by_gauge() -> Result<()> {
+        test_initialise()?;
+        let mut charts = FrozenChildCharts::new()?;
+        let (pole, _) = charts.parent_pole(2);
+        let slot = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([Atom::var(symbol!("frozen_gauge_test::mu"))]);
+        let vec_untagged = GS.emr_mom(charts.parent_edge, &slot);
+        let hard = function!(GS.emr_mom, usize::from(charts.parent_edge));
+        let vec_tagged = function!(
+            GS.emr_mom,
+            GS.uv_momentum_provenance_tag(
+                usize::from(charts.parent_edge),
+                UvMomentumProvenanceRole::TaylorFixed,
+                hard,
+            ),
+            &slot
+        );
+        let coefficient = (vec_untagged * vec_tagged + 1) * pole;
+
+        let soft_canonical = charts.sector(&coefficient, charts.soft.clone())?;
+        let parent_scope = [charts.parent_loop, charts.parent_edge];
+        let mut has_uv_class = false;
+        for term in &soft_canonical.terms {
+            term.numerator.expression().visitor(&mut |view| {
+                if GS.uv_class_data(view).is_some() {
+                    has_uv_class = true;
+                    return false;
+                }
+                true
+            });
+            assert_eq!(
+                soft_canonical.frozen_energy_gauge(
+                    0,
+                    &term.source_witness,
+                    term.numerator.expression(),
+                    &parent_scope,
+                ),
+                [charts.child_loop]
+            );
+        }
+        assert!(
+            has_uv_class,
+            "canonicalization should produce a uv_class carrier for the Minkowski-slot tag"
+        );
         charts.project_in_both_charts(&coefficient)?;
         Ok(())
     }
@@ -3462,6 +3586,17 @@ mod tests {
                     ),
                 parent_scope.to_vec(),
             ),
+            (
+                "unknown uv_class carrier",
+                vec![parent.clone()],
+                &parent_energy
+                    * function!(
+                        GS.emr_mom,
+                        GS.uv_class_ref(UvDenominatorClassId(999)),
+                        GS.cind(0)
+                    ),
+                parent_scope.to_vec(),
+            ),
             // (c) The loop edge alone has a zero frozen coefficient: M = 0
             // is a vacuous certificate, and zeroing would wrongly remove the
             // pre-existing frozen energy.
@@ -3513,6 +3648,16 @@ mod tests {
             + GS.emr_mom(other, GS.cind(0));
         assert_eq!(zero_frozen_energies(&atom, &[frozen]), expected);
         assert_eq!(zero_frozen_energies(&atom, &[]), atom);
+        // Unexpanded non-unit shift expressions `2 * (E - f^0) + 2 * f^0`
+        // retain `emr_mom(frozen, cind(0))` without expansion; zeroing removes
+        // it directly while preserving the value `2 * E`.
+        let unexpanded = Atom::num(2)
+            * (GS.emr_mom(other, GS.cind(0)) - GS.emr_mom(frozen, GS.cind(0)))
+            + Atom::num(2) * GS.emr_mom(frozen, GS.cind(0));
+        assert_eq!(
+            zero_frozen_energies(&unexpanded, &[frozen]),
+            Atom::num(2) * GS.emr_mom(other, GS.cind(0))
+        );
         Ok(())
     }
 

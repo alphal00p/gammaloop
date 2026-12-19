@@ -17,10 +17,12 @@ use std::process;
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use rug::{Complex as Mpc, Float, float::Constant};
 use spenso::algebra::complex::Complex;
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+use symbolica::evaluate::CompiledComplexEvaluator;
 use symbolica::{
     atom::{Atom, AtomCore},
     domains::float::Float as SymbolicaFloat,
-    evaluate::{CompiledComplexEvaluator, FunctionMap, OptimizationSettings},
+    evaluate::{FunctionMap, OptimizationSettings},
     symbol,
     transcendental::{cosh, coth, csch, sech, sinh, tanh},
 };
@@ -675,12 +677,17 @@ fn fast_math_library_keeps_host_subnormals() {
     });
     fs::remove_dir_all(&directory).unwrap();
     compiled.unwrap();
+    #[cfg(target_arch = "x86_64")]
+    const FLUSH_MODES_MASK: u64 = 0x8040;
+    #[cfg(target_arch = "aarch64")]
+    const FLUSH_MODES_MASK: u64 = 1 << 24;
     let unguarded = unguarded.unwrap().unwrap();
     assert_ne!(
-        unguarded, environment,
-        "the library constructor changes the floating-point environment"
+        unguarded.modes() & FLUSH_MODES_MASK,
+        environment.modes() & FLUSH_MODES_MASK,
+        "the library constructor sets flush-to-zero / denormals-are-zero modes"
     );
-    assert_eq!(guarded, environment);
+    assert_eq!(guarded.modes(), environment.modes());
     assert_eq!(evaluator.active_f64_backend(), ActiveF64Backend::Cpp);
     let subnormal = F::<ArbPrec>::from_f64(-1.09e-308).into_f64();
     assert_ne!(subnormal.to_bits() & !(1 << 63), 0);

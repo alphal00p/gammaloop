@@ -49,7 +49,7 @@ impl FloatingPointEnvironment {
 
     /// The rounding, exception-mask and flush modes, without sticky status
     /// flags.
-    fn modes(self) -> u64 {
+    pub(crate) fn modes(self) -> u64 {
         self.control & !STATUS_FLAGS
     }
 
@@ -133,17 +133,17 @@ impl Drop for RestoreOnDrop {
     fn drop(&mut self) {
         let changed = FloatingPointEnvironment::current();
         if changed.modes() != self.saved.modes() {
+            self.saved.restore();
             crate::debug_tags!(#integration, #inspect;
                 saved = format_args!("{:#x}", self.saved.control),
                 changed = format_args!("{:#x}", changed.control),
                 "Restored the floating-point environment changed by a compiled evaluator library"
             );
-            self.saved.restore();
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "x86_64"))]
 mod tests {
     use std::hint;
     use std::panic;
