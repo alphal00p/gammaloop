@@ -179,14 +179,28 @@ fn export_evaluator_map<T: ExportAtomTo>(
         .collect()
 }
 
+/// The standalone amplitude script. It inlines the crate modules which the
+/// template imports, and drops the crate's diagnostics: the script has no
+/// tracing subscriber.
 fn standalone_rust_script() -> String {
-    include_str!("standalone_template.rs").replace(
-        "use crate::integrands::process::standalone;",
-        &format!(
-            "mod standalone {{\n{}\n}}",
-            include_str!("../standalone.rs"),
-        ),
-    )
+    include_str!("standalone_template.rs")
+        .replace(
+            "use crate::integrands::process::standalone;",
+            &format!(
+                "mod standalone {{\n{}\n}}",
+                include_str!("../standalone.rs"),
+            ),
+        )
+        .replace(
+            "use crate::integrands::process::evaluators::floating_point_environment::FloatingPointEnvironment;",
+            &format!(
+                "mod floating_point_environment {{\n{}\n}}\n\
+                 use floating_point_environment::FloatingPointEnvironment;\n\
+                 macro_rules! debug_tags {{\n    ($($tokens:tt)*) => {{}};\n}}\n\
+                 pub(crate) use debug_tags;",
+                include_str!("../evaluators/floating_point_environment.rs"),
+            ),
+        )
 }
 
 pub trait ExportAtomTo: Sized {
@@ -580,5 +594,9 @@ mod tests {
         ] {
             assert!(script.contains(field), "standalone loader omits {field}");
         }
+        // The script inlines every crate module the template imports.
+        assert!(!script.contains("use crate::"));
+        assert!(script.contains("mod floating_point_environment {"));
+        assert!(script.contains("FloatingPointEnvironment::preserve_across(|| compiled.load())"));
     }
 }

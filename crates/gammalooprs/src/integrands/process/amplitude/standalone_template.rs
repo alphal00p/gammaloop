@@ -19,6 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::integrands::process::evaluators::floating_point_environment::FloatingPointEnvironment;
 use crate::integrands::process::standalone;
 use bincode_trait_derive::{Decode, Encode};
 use eyre::{Context, Result, eyre};
@@ -493,10 +494,11 @@ impl<'a> StandaloneRuntimeEvaluator<'a> {
                     )
                     .map_err(|error| eyre!(error))?
                     .compile(&library_path, CompileOptions::default())
-                    .map_err(|error| eyre!(error))?
-                    .load()
                     .map_err(|error| eyre!(error))?;
-                Ok(Self::Compiled(compiled))
+                // Library constructors may set flush modes; keep the host ones.
+                let loaded = FloatingPointEnvironment::preserve_across(|| compiled.load())
+                    .map_err(|error| eyre!(error))?;
+                Ok(Self::Compiled(loaded))
             }
             StandaloneBackend::Symjit => Ok(Self::Symjit(Box::new(
                 evaluator

@@ -20,7 +20,7 @@ use spenso::algebra::complex::Complex;
 use symbolica::{
     atom::{Atom, AtomCore},
     domains::float::Float as SymbolicaFloat,
-    evaluate::{FunctionMap, OptimizationSettings},
+    evaluate::{CompiledComplexEvaluator, FunctionMap, OptimizationSettings},
     symbol,
     transcendental::{cosh, coth, csch, sech, sinh, tanh},
 };
@@ -605,10 +605,31 @@ fn hyperbolic_real_eager_arb() {
     );
 }
 
+/// A library constructor which sets flush-to-zero and denormals-are-zero, as
+/// the constructor of `crtfastmath.o` does. Compiled into the evaluator library
+/// it sets the modes with any GCC or Clang version, independently of whether
+/// `-ffast-math` or `-mdaz-ftz` links `crtfastmath.o`.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const FLUSH_MODES_CONSTRUCTOR: &str = r#"
+#if defined(__x86_64__)
+#include <xmmintrin.h>
+__attribute__((constructor)) static void gammaloop_test_set_flush_modes() {
+    _mm_setcsr(_mm_getcsr() | 0x8040);
+}
+#elif defined(__aarch64__)
+__attribute__((constructor)) static void gammaloop_test_set_flush_modes() {
+    unsigned long fpcr;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+    __asm__ volatile("msr fpcr, %0" : : "r"(fpcr | (1ul << 24)));
+}
+#endif
+"#;
+
 /// Loading a fast-math library must not leak flush-to-zero or
 /// denormals-are-zero into the host: conversions of precise results to `f64`
-/// keep their subnormals. On x86-64, `-mdaz-ftz` links `crtfastmath.o`, whose
-/// constructor sets both modes, as `-ffast-math` alone did before GCC 13.
+/// keep their subnormals. An unguarded load of a copy of the same library
+/// shows that its constructor does change the modes.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[test]
 fn fast_math_library_keeps_host_subnormals() {
     test_initialise().unwrap();
@@ -623,30 +644,44 @@ fn fast_math_library_keeps_host_subnormals() {
         &EvaluatorSettings::default(),
     )
     .unwrap();
-    let options = GammaloopCompileOptions {
-        fast_math: true,
-        unsafe_math: true,
-        custom: if cfg!(target_arch = "x86_64") {
-            vec!["-mdaz-ftz".to_owned()]
-        } else {
-            Vec::new()
-        },
-        ..Default::default()
-    };
     let directory =
         env::temp_dir().join(format!("gammaloop-fast-math-environment-{}", process::id()));
     fs::create_dir_all(&directory).unwrap();
+    let constructor = directory.join("flush_modes.cpp");
+    fs::write(&constructor, FLUSH_MODES_CONSTRUCTOR).unwrap();
+    let options = GammaloopCompileOptions {
+        fast_math: true,
+        unsafe_math: true,
+        custom: vec![constructor.to_str().unwrap().to_owned()],
+        ..Default::default()
+    };
+    let library = directory.join("fast_math.so");
     let environment = FloatingPointEnvironment::current();
     let compiled = evaluator.compile_external(
         directory.join("fast_math.cpp"),
         "fast_math",
-        directory.join("fast_math.so"),
+        &library,
         &FrozenCompilationMode::Cpp(options.options_snapshot()),
     );
+    let guarded = FloatingPointEnvironment::current();
+    // A copy is a distinct library, so loading it runs the constructor again.
+    let unguarded = compiled.as_ref().ok().map(|()| {
+        let copy = directory.join("fast_math_unguarded.so");
+        fs::copy(&library, &copy).unwrap();
+        let loaded = CompiledComplexEvaluator::load(&copy, "fast_math");
+        let unguarded = FloatingPointEnvironment::current();
+        environment.restore();
+        loaded.map(|_| unguarded)
+    });
     fs::remove_dir_all(&directory).unwrap();
     compiled.unwrap();
+    let unguarded = unguarded.unwrap().unwrap();
+    assert_ne!(
+        unguarded, environment,
+        "the library constructor changes the floating-point environment"
+    );
+    assert_eq!(guarded, environment);
     assert_eq!(evaluator.active_f64_backend(), ActiveF64Backend::Cpp);
-    assert_eq!(FloatingPointEnvironment::current(), environment);
     let subnormal = F::<ArbPrec>::from_f64(-1.09e-308).into_f64();
     assert_ne!(subnormal.to_bits() & !(1 << 63), 0);
     assert!(subnormal != 0.0 && subnormal * 0.5 < 0.0);
