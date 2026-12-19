@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use crate::cff::Esurface;
 use bincode_trait_derive::{Decode, Encode};
 use eyre::Result;
@@ -304,18 +306,31 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
             radius.constant(e_cm)
         };
         let sliver_setting = radius.constant(&F::from_f64(settings.sliver_width));
-        // Normalize the denominator factors to O(1) by exact powers of two before multiplying and
-        // dividing, so subnormal physical widths (e.g. e_cm = 2^-500, sliver_width = 2^-530) never
-        // underflow or overflow HyperDual's reciprocal-based division.
-        let norm_exp =
-            binary_exponent_f64(normalizing_scale.value().clone().into_ff64().0).unwrap_or(0);
-        let setting_exp = binary_exponent_f64(settings.sliver_width).unwrap_or(0);
-        let width_unit =
-            scale_pow2(normalizing_scale, -norm_exp) * scale_pow2(sliver_setting, -setting_exp);
-        let delta_scaled = scale_pow2(radius.clone() - radius_star, -(norm_exp + setting_exp));
-        if delta_scaled.value().abs().partial_cmp(width_unit.value())
-            != Some(std::cmp::Ordering::Less)
-        {
+        // Normalize the denominator factors into [1/4, 1) by exact powers of two before
+        // multiplying and dividing (reserving two bits of headroom for the product of two [1, 2)
+        // mantissas). Then 1/width_unit lies in (1, 4] and every representable quotient component
+        // delta_k / W scales to |delta_scaled_k| < |delta_k / W| <= f64::MAX without overflowing
+        // either the numerator scaling or HyperDual's reciprocal division.
+        let (width_unit, delta_scaled) = match (
+            binary_exponent_f64(normalizing_scale.value().clone().into_ff64().0),
+            binary_exponent_f64(settings.sliver_width),
+        ) {
+            (Some(norm_exp), Some(setting_exp)) => {
+                let width_unit = scale_pow2(
+                    scale_pow2(normalizing_scale, -norm_exp)
+                        * scale_pow2(sliver_setting, -setting_exp),
+                    -2,
+                );
+                let delta_scaled =
+                    scale_pow2(radius.clone() - radius_star, -(norm_exp + setting_exp + 2));
+                (width_unit, delta_scaled)
+            }
+            _ => (
+                normalizing_scale * sliver_setting,
+                radius.clone() - radius_star,
+            ),
+        };
+        if delta_scaled.value().abs().partial_cmp(width_unit.value()) != Some(Ordering::Less) {
             return None;
         }
         let u = delta_scaled / width_unit;
@@ -2163,10 +2178,52 @@ mod tests {
             (raised_dual.damp.values[1].0 - expected_deriv).abs() <= 1.0e-12 * expected_deriv.abs()
         );
 
+        let raised_n1_scalar =
+            evaluate_raised_pole_damper(&r_val, &r_star_val, &e_cm, &settings, 1);
         let raised_n1 = evaluate_raised_pole_damper(&radius_dual, &star_dual, &e_cm, &settings, 1);
         // b̃_2(1/2) -> (1 - u²)² = 9/16 = 0.5625, slope -> -4 u² (1 - u²) = -3/4 = -0.75.
+        assert!((raised_n1_scalar.damp.0 - 0.5625).abs() < 1.0e-12);
+        assert!((raised_n1_scalar.slope.0 + 0.75).abs() < 1.0e-12);
         assert!((raised_n1.damp.values[0].0 - 0.5625).abs() < 1.0e-12);
         assert!((raised_n1.slope.values[0].0 + 0.75).abs() < 1.0e-12);
+
+        // Derivative-headroom reproducer: W = (1.5 * 2^-24) * (1.5 * 2^-1000) = 2.25 * 2^-1024,
+        // r* = 2^-1000, r = r* + W/2, r' = r, r*' = 1. Scaling Δ' ≈ -1 by 2^1024 would overflow
+        // before dividing by 2.25, whereas reserving two bits keeps the finite derivative ~7.99e307.
+        let headroom_e_cm = F(1.5 * 2.0_f64.powi(-24));
+        let headroom_settings = UVLocalisationSettings {
+            sliver_width: 1.5 * 2.0_f64.powi(-1000),
+            gaussian_width: 1.0,
+            dynamic_width: false,
+            smooth_sliver: false,
+            ..Default::default()
+        };
+        let headroom_half_w = F(1.125 * f64::from_bits(1u64 << 50)); // (2.25 * 2^-1024) / 2 = 1.125 * 2^-1024
+        let headroom_r = r_star_val + headroom_half_w;
+        let headroom_r_dual = new_from_values(&shape, &[headroom_r, headroom_r]);
+        let headroom_star_dual = new_from_values(&shape, &[r_star_val, F(1.0)]);
+        let headroom_simple = evaluate_uv_damper_dual(
+            &headroom_r_dual,
+            &headroom_star_dual,
+            &headroom_e_cm,
+            &headroom_settings,
+            1,
+        );
+        assert!(
+            (headroom_simple.values[0].0 - 0.75).abs() < 1.0e-12,
+            "headroom value: expected ~0.75, got {}",
+            headroom_simple.values[0].0
+        );
+        // u = 1/2, u' = (r' - r*') / W ≈ -1 / (2.25 * 2^-1024) = -(8/9) * 2^1023,
+        // so d/dt (1 - u²) = -2 u u' ≈ +(8/9) * 2^1023 ≈ 7.990066857828841e307.
+        let expected_headroom_deriv = (8.0 / 9.0) * 2.0_f64.powi(1023);
+        assert!(
+            headroom_simple.values[1].0.is_finite()
+                && (headroom_simple.values[1].0 - expected_headroom_deriv).abs()
+                    <= 1.0e-12 * expected_headroom_deriv,
+            "headroom deriv: expected {expected_headroom_deriv:e}, got {:e}",
+            headroom_simple.values[1].0
+        );
 
         // Dynamic-width mode with subnormal r* = 2^-1030, sliver_width = 1, Δ = 2^-1031 => u = 1/2.
         let dyn_settings = UVLocalisationSettings {
