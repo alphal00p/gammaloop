@@ -886,18 +886,43 @@ impl ExactSourceEnergyMapper {
         let mink_index = LibraryRep::from(Minkowski {}).to_symbolic([Atom::var(W_.a__)]);
         let mut tag_mapping_error = None;
         let mut has_local_provenance = false;
-        let numerator = GS.resolve_os_momenta(numerator);
+        // A complete typed denominator block owned by this source evaluates at
+        // its fixed external point. Outside such a block, a bare external
+        // momentum is a live cograph or sibling-counterterm factor: it stays
+        // symbolic until the enclosing source maps it. Tagged and class momenta
+        // are bound with their own payload below.
+        let numerator = GS
+            .resolve_os_momenta(numerator)
+            .replace_map(|view, _, output| {
+                let AtomView::Fun(denominator) = view else {
+                    return;
+                };
+                if denominator.get_symbol() != GS.den || denominator.get_nargs() != 4 {
+                    return;
+                }
+                let owned = if let Some(class) = GS.uv_class_data(denominator.get(0)) {
+                    self.uv_classes.contains_key(&class)
+                } else {
+                    usize::try_from(denominator.get(0)).is_ok_and(|owner| {
+                        self.edge_coordinates
+                            .iter()
+                            .any(|(edge, _, _)| *edge == EdgeIndex(owner))
+                    })
+                };
+                // Assigning the output also stops the traversal, which keeps
+                // the block of every other owner opaque.
+                let block = view.to_owned();
+                **output = if owned {
+                    self.bind_source_externals(&block)
+                } else {
+                    block
+                };
+            });
         let tagged_numerator = numerator.replace_map(|view, _, output| {
             let AtomView::Fun(momentum) = view else {
                 return;
             };
             if momentum.get_symbol() != GS.emr_mom || momentum.get_nargs() != 2 {
-                return;
-            }
-            if usize::try_from(momentum.get(0)).ok().is_some_and(|edge| {
-                self.fixed_external_momenta.contains_key(&EdgeIndex(edge))
-            }) {
-                **output = self.bind_source_externals(&view.to_owned());
                 return;
             }
             let (reference, role, hard) = if let Some(class) = GS.uv_class_data(momentum.get(0)) {
@@ -2398,8 +2423,7 @@ impl<'a> GraphThreeDSource<'a> {
             // Only linear coordinate algebra is normalized. The surrounding
             // factorized graph numerator is never distributed by this lift.
             residual = residual.expand();
-            lift += residual;
-            let collapsed = GS.erase_uv_momentum_provenance(&lift);
+            let collapsed = GS.erase_uv_momentum_provenance(&(&lift + &residual));
             let collapsed_signature = FourDDenominator {
                 momentum: collapsed,
                 ..carrier
@@ -2410,6 +2434,18 @@ impl<'a> GraphThreeDSource<'a> {
                     "fixed affine occurrence lift failed its exact routing certificate"
                 ));
             }
+            // This untagged shift leaves the carrier's payload. Bind it here,
+            // while it is still known to belong to the component.
+            lift += residual.replace_map(|view, _, output| {
+                if let AtomView::Fun(momentum) = view
+                    && momentum.get_symbol() == GS.emr_mom
+                    && momentum.get_nargs() == 1
+                    && let Ok(edge) = usize::try_from(momentum.get(0))
+                    && let Some(fixed) = self.fixed_external_momenta.get(&EdgeIndex(edge))
+                {
+                    **output = fixed.clone();
+                }
+            });
             replacements.insert((owner, hard), lift);
         }
         let rewrite_momentum = |view: AtomView<'_>| {
@@ -8430,6 +8466,124 @@ mod tests {
             coordinate_mismatch,
             "loop-map-only sampling cannot replace the required occurrence interpolation"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_external_point_binds_only_component_owned_payloads() -> Result<()> {
+        test_initialise()?;
+        let graph: Graph = dot!(digraph fixed_point_ownership { graph [projector=1]
+            edge [num=1 mass=1]
+            node [num=1]
+            incoming [style=invis]
+            outgoing [style=invis]
+            incoming -> a [particle=H id=0]
+            a -> b [particle=H id=1 lmb_id=0]
+            a -> b [particle=H id=2]
+            b -> c [particle=H id=3]
+            c -> outgoing [particle=H id=4]
+        })?;
+        let owners = [EdgeIndex(1), EdgeIndex(2)];
+        let filter = graph
+            .get_edge_subgraph(owners[0])
+            .union(&graph.get_edge_subgraph(owners[1]));
+        let subgraph = InternalSubGraph::cleaned_filter_optimist(filter, graph.as_ref());
+        let crown = graph.dummy_stripped_external_flows_of(&subgraph);
+        let lmb =
+            graph.try_compatible_sub_lmb(&subgraph, crown.clone(), &graph.loop_momentum_basis)?;
+        let external = *lmb
+            .ext_edges
+            .iter()
+            .next()
+            .expect("the bubble has an external coordinate");
+        let mass = Atom::num(12);
+        let point = GS.on_shell_momentum(
+            external,
+            &mass,
+            &[Atom::one(), Atom::Zero, Atom::Zero, Atom::Zero],
+        );
+        // e2 is pinched, so its carrier is rewritten as the fixed point minus
+        // the retained occurrence. Only e1 keeps a pole.
+        let retained = function!(GS.emr_mom, 1);
+        let denominators = [FourDDenominator {
+            source_edge: owners[0],
+            momentum: retained.clone(),
+            mass_squared: Atom::one(),
+            full_expr: Atom::one(),
+        }];
+        let source = GraphThreeDSource::from_exact_denominators_in_uv_sub_lmb(
+            &graph,
+            &denominators,
+            owners,
+            crown.included_iter(),
+            &lmb,
+            ExactUvSubLmbFrame::RetainedPhysicalCrown,
+        )?
+        .with_fixed_external_momenta(&BTreeMap::from([(external, point)]))?;
+
+        let pinched = function!(
+            GS.emr_mom,
+            GS.uv_momentum_provenance_tag(
+                2,
+                UvMomentumProvenanceRole::PhysicalSourceFixed,
+                function!(GS.emr_mom, usize::from(external)) - &retained,
+            ),
+            GS.cind(0)
+        );
+        let live = GS.emr_mom(external, GS.cind(0));
+        let options = graph.denominator_only_cff_3d_expression_options();
+        let mut rows = [Vec::new(), Vec::new()];
+        for (row, numerator) in rows.iter_mut().zip([pinched.clone(), &live * &pinched]) {
+            let preparation =
+                graph.prepare_3d_expression_for_4d_term(&source, &options, &numerator, &[])?;
+            let (generated, _, plan, _) =
+                graph.generate_3d_expression_for_4d_term(&preparation, None)?;
+            let mapper = source.exact_source_energy_mapper(&[])?;
+            for orientation in &generated.expression.orientations {
+                row.push(mapper.map_planned_numerator(
+                    &orientation.loop_energy_map,
+                    &orientation.edge_energy_map,
+                    &plan,
+                )?);
+            }
+        }
+        let [pinched_values, live_values] = rows;
+        assert!(!pinched_values.is_empty());
+        for (pinched, with_live) in pinched_values.iter().zip_eq(&live_values) {
+            // The retained loop keeps its spatial components; only the external
+            // coordinate is fixed.
+            assert!(
+                pinched
+                    .pattern_match(
+                        &function!(GS.emr_mom, usize::from(external), W_.a___).to_pattern(),
+                        None,
+                        None,
+                    )
+                    .next()
+                    .is_none(),
+                "the external shift of a pinched owned carrier is the fixed point: {pinched}"
+            );
+            assert_eq!(*with_live, &live * pinched);
+        }
+
+        // A complete denominator block follows its owner, not its spelling.
+        let mapper = source.exact_source_energy_mapper(&[])?;
+        let block = |owner: usize, shift: &Atom| {
+            GS.den(owner, function!(GS.emr_mom, 0), 1, shift.pow(2) - 1)
+        };
+        for (owner, shift) in [(1, &mass), (3, &live)] {
+            let mapped = mapper.map_numerator_factor(
+                &[Atom::Zero],
+                &[],
+                &(&live * block(owner, &live)),
+                &BTreeMap::new(),
+            )?;
+            assert_eq!(
+                mapped,
+                &live * block(owner, shift),
+                "denominator owner {owner}"
+            );
+        }
         Ok(())
     }
 

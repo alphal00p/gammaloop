@@ -714,13 +714,16 @@ mod tests {
     use crate::initialisation::test_initialise;
     use crate::settings::global::OrientationPattern;
     use crate::utils::W_;
+    use crate::uv::approx::integrated::Integrated;
     use crate::uv::approx::local_4d::{FourDSector, Full4dCts, on_shell_forest_tests, uv_limit};
-    use crate::uv::approx::{OrientationProjection, Rooted, UVCtx};
+    use crate::uv::approx::{ForestNodeLike, OrientationProjection, Rooted, UVCtx};
     use crate::uv::hedge_poset::OwnedForestNode;
-    use crate::uv::{Spinney, UltravioletGraph};
+    use crate::uv::{ApproximationType, Spinney, UltravioletGraph};
     use idenso::tensor::SymbolicTensor;
+    use itertools::Itertools;
     use linnet::half_edge::involution::EdgeIndex;
     use linnet::half_edge::subgraph::{InternalSubGraph, SuBitGraph, SubSetOps};
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use symbolica::atom::{AtomCore, FunctionBuilder};
     use symbolica::domains::rational::Rational;
@@ -936,6 +939,123 @@ mod tests {
         Ok(())
     }
 
+    /// Regression for the NNLO graph GL001. With one self-energy integrated and
+    /// the other local, the live line e2 occurs bare in the completed
+    /// counterterm and is also the source coordinate of the local component.
+    #[test]
+    fn serial_on_shell_component_keeps_its_completed_sibling_live() -> Result<()> {
+        test_initialise()?;
+        let (mut graph, sibling, active, root) = on_shell_forest_tests::serial_quark_fixture()?;
+        let settings = UVgenerationSettings {
+            generate_integrated: true,
+            add_marker: false,
+            ..Default::default()
+        };
+        let product = {
+            let ctx = UVCtx::new(&graph, &graph.model, &settings);
+            let seed = Full4dCts::from_factorized_local(&Local4dCts::root());
+            let sibling_local = uv_limit(&seed, &ctx, &sibling, &root, &sibling, &root)?;
+            let active_local = uv_limit(&seed, &ctx, &active, &root, &active, &root)?;
+            let vakint_settings = vakint::VakintSettings {
+                number_of_terms_in_epsilon_expansion: 4,
+                ..settings.vakint.true_settings()
+            };
+            let sibling_integrated = Integrated::new(crate::utils::vakint()?, &vakint_settings)
+                .run(&sibling_local, &ctx, &sibling, &root, &sibling, &root)?;
+            Local4dCts::from_full_product([
+                Full4dCts::recursion_input(
+                    &sibling_local,
+                    &sibling_integrated,
+                    ApproximationType::OS,
+                    false,
+                    sibling.lmb(),
+                )?,
+                Full4dCts::from_factorized_local(&active_local),
+            ])?
+        };
+        let mixed = product
+            .projection_sectors()?
+            .into_iter()
+            .filter(|sector| !sector.frozen_lmbs().is_empty())
+            .collect::<Vec<_>>();
+        let [mixed] = mixed.as_slice() else {
+            panic!("exactly one sector has the sibling integrated and {{e5, e6}} local");
+        };
+        assert_eq!(mixed.active_components.len(), 1);
+        assert_eq!(&mixed.active_components[0].0, active.subgraph());
+
+        // e7 carries the same momentum but belongs to neither component, so no
+        // projection step can act on it. Relabelling the bare live line must
+        // therefore commute with the projection; a point binding of e2 does not.
+        let relabel = |atom: &Atom| {
+            atom.replace(function!(GS.emr_mom, 2, W_.x_))
+                .with(function!(GS.emr_mom, 7, W_.x_))
+        };
+        let source = mixed.atom.expression();
+        let relabelled = FourDSector::new(
+            mixed.atom.with_produced_expression(relabel(source))?,
+            mixed.active_components.clone(),
+            mixed.frozen_lmbs().to_vec(),
+        );
+        assert_ne!(
+            relabelled.atom.expression(),
+            source,
+            "the completed sibling must supply a bare live e2 momentum"
+        );
+
+        let cutset = CutSet::empty(graph.n_hedges());
+        let pattern = OrientationPattern::default();
+        let production = Default::default();
+        let options = graph.denominator_only_cff_3d_expression_options();
+        let localizer = Localizer::new(
+            &cutset,
+            OrientationProjection::exact(&production, &options, &pattern, false),
+        );
+        let mut context = Local4dProjectionContext {
+            certify_denominator_reconstruction: true,
+            ..Default::default()
+        };
+        let [actual, expected] = [mixed, &relabelled].map(|sector| -> Result<_> {
+            let canonical = sector.canonical_projection(&graph)?;
+            let coordinates = canonical
+                .terms
+                .iter()
+                .flat_map(|term| &term.on_shell_points)
+                .map(|point| point.binding().0)
+                .collect::<BTreeSet<_>>();
+            assert_eq!(
+                coordinates,
+                BTreeSet::from([EdgeIndex(2)]),
+                "the fixture must reproduce the crown coordinate of GL001"
+            );
+            let resolved = localizer
+                .project_factorized_taylor_sector(&mut graph, &canonical, &mut context)?
+                .resolved()?;
+            Ok(resolved
+                .iter()
+                .map(|(_, coefficient)| coefficient.clone())
+                .sum::<Atom>())
+        });
+        let (actual, expected) = (actual?, expected?);
+        assert!(context.denominator_reconstruction_certificates > 0);
+        assert_eq!(
+            context.denominator_reconstruction_certificates,
+            context.source_preparation_builds
+        );
+        assert!(!actual.is_zero());
+        assert_ne!(
+            relabel(&actual),
+            actual,
+            "the emitted numerator must still depend on the live e2 momentum"
+        );
+        assert_eq!(
+            relabel(&actual),
+            expected,
+            "the local component must not bind the live e2 momentum to its on-shell point"
+        );
+        Ok(())
+    }
+
     #[test]
     fn on_shell_point_keeps_a_live_crown_carrier_in_the_same_numerator() -> Result<()> {
         use crate::utils::symbols::UvMomentumProvenanceRole;
@@ -1056,8 +1176,13 @@ mod tests {
                         .to_string()
                         .contains("OS denominator point-binding certificate failed")
                 );
-                for index in [0, 1] {
-                    let live = function!(GS.emr_mom, &live_tag, GS.cind(index));
+                // A live crown momentum is tagged by an enclosing component, but
+                // bare in the cograph and in a completed sibling counterterm.
+                for (index, carrier) in [0, 1]
+                    .into_iter()
+                    .cartesian_product([live_tag.clone(), Atom::num(usize::from(external))])
+                {
+                    let live = function!(GS.emr_mom, carrier, GS.cind(index));
                     for use_shifted_carrier in [false, true] {
                         let source = if use_shifted_carrier {
                             function!(

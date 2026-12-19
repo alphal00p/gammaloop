@@ -189,6 +189,37 @@ pub(crate) struct OnShellProjectionPoint {
 }
 
 impl OnShellProjectionPoint {
+    /// Rewrite only the payloads this component owns inside a complete sector
+    /// numerator: provenance-tagged momenta and typed denominator blocks. The
+    /// Taylor operation tags every component-owned momentum, so a bare
+    /// `emr_mom` on the source coordinate is a live factor of the cograph or of
+    /// a completed sibling counterterm and must keep its physical momentum.
+    fn map_owned_payloads(&self, numerator: &Atom, rewrite: impl Fn(&Atom) -> Atom) -> Atom {
+        numerator.replace_map(|view, _, output| {
+            let AtomView::Fun(function) = view else {
+                return;
+            };
+            let owner = if function.get_symbol() == GS.den && function.get_nargs() == 4 {
+                usize::try_from(function.get(0)).ok().map(EdgeIndex)
+            } else if function.get_symbol() == GS.emr_mom && function.get_nargs() > 0 {
+                GS.uv_momentum_provenance_data(function.get(0))
+                    .map(|(owner, _, _)| owner)
+            } else {
+                return;
+            };
+            // Assigning the output also stops the traversal, which keeps the
+            // payload of every other owner opaque.
+            let value = view.to_owned();
+            **output = if owner.is_some_and(|owner| self.source_edges.contains(&owner)) {
+                rewrite(&value)
+            } else {
+                value
+            };
+        })
+    }
+
+    /// Replace the fixed point by its source-crown coordinate in an expression
+    /// owned by this component.
     fn lift(&self, atom: &Atom, indexed: bool) -> Atom {
         atom.replace_map(|view, _, output| {
             if let AtomView::Fun(momentum) = view
@@ -219,6 +250,9 @@ impl OnShellProjectionPoint {
         })
     }
 
+    /// Inverse of [`Self::lift`], for an expression owned by this component.
+    /// Every bare source coordinate is the fixed point here; a complete sector
+    /// numerator also has live factors and goes through `map_owned_payloads`.
     fn restore(&self, atom: &Atom) -> Atom {
         atom.replace_map(|view, _, output| {
             let AtomView::Fun(momentum) = view else {
@@ -355,8 +389,10 @@ impl FourDTerm {
                 velocity,
                 source_edges,
             };
-            let lifted = point.lift(self.numerator.expression(), false);
-            let restored = point.restore(&lifted);
+            let lifted = point.map_owned_payloads(self.numerator.expression(), |payload| {
+                point.lift(payload, false)
+            });
+            let restored = point.map_owned_payloads(&lifted, |payload| point.restore(payload));
             if restored != *self.numerator.expression() {
                 debug_tags!(#uv, #local, #four_d, #trace;
                     stage = "os_point_numerator_certificate",
