@@ -38,6 +38,10 @@ measured labels, styles, and decorations.
 The #link("quickstart/python/")[Python quickstart] has an editable notebook containing its graph
 example. Edit the Python cell and use its play button to inspect the resulting graph.
 
+The #link("guides/showcase/")[Linnet live showcase] interactively demonstrates half-edge sewing,
+subgraph surgery, structural algorithms, canonicalization with Symbolica payloads, and
+combinatorial diagram generation.
+
 The #link("guides/python-rendering/")[Python rendering guide] provides a complete editable
 workflow with custom styles and arbitrary Python payloads.
 

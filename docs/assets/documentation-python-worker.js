@@ -7,6 +7,8 @@ let stage = 'imports';
 let chain = Promise.resolve();
 let measurementId = 0;
 let activePort = null;
+let pagerJavascript = null;
+const pagerCodeSentPorts = new WeakSet();
 const measurements = new Map();
 const writtenFiles = new Set();
 
@@ -69,8 +71,107 @@ import ast, base64, contextlib, hashlib, inspect, io, json, sys, traceback, type
 from js import documentationMeasure
 from pyodide.code import find_imports as _find_imports
 
-_ACTIVE_MIMES = ("text/plain", "text/html", "image/svg+xml", "text/latex", "image/png")
+_ACTIVE_MIMES = (
+    "application/x-symbolica-pager",
+    "text/plain",
+    "text/html",
+    "image/svg+xml",
+    "text/latex",
+    "image/png",
+)
 _docs_displayed = []
+_docs_viewers = {}
+_docs_viewer_refs = {}
+_docs_viewer_serial = 0
+_docs_mathml_cache = None
+
+def _docs_mathml_types():
+    global _docs_mathml_cache
+    if _docs_mathml_cache is not None:
+        return _docs_mathml_cache
+    try:
+        import symbolica.core as core
+    except Exception:
+        return None
+    viewer_cls = getattr(core, "MathMLViewer", None)
+    formatted_cls = getattr(core, "FormattedOutput", None)
+    if viewer_cls is None:
+        return None
+    math_types = tuple(
+        cls
+        for name in (
+            "Expression",
+            "Series",
+            "Polynomial",
+            "NumberFieldPolynomial",
+            "FiniteFieldPolynomial",
+            "RationalPolynomial",
+            "FiniteFieldRationalPolynomial",
+            "Matrix",
+        )
+        if isinstance((cls := getattr(core, name, None)), type)
+    )
+    _docs_mathml_cache = (viewer_cls, formatted_cls, math_types)
+    return _docs_mathml_cache
+
+def _docs_release_pager(identifier):
+    record = _docs_viewers.pop(identifier, None)
+    if record is None:
+        return
+    viewer, attached_views = record
+    key = id(viewer)
+    ref = _docs_viewer_refs.get(key)
+    try:
+        for view in list(attached_views):
+            try:
+                viewer.handle_message({"action": "dispose", "view": view})
+            except Exception:
+                pass
+    finally:
+        if ref is not None:
+            ref["count"] -= 1
+            if ref["count"] <= 0:
+                _docs_viewer_refs.pop(key, None)
+                if ref["owned"]:
+                    viewer.close()
+
+def _docs_pager_message(identifier, message_json):
+    record = _docs_viewers.get(identifier)
+    if record is None:
+        raise ValueError("This expression viewer has been released. Run the cell again.")
+    viewer, attached_views = record
+    request = json.loads(message_json)
+    response = viewer.handle_message(request)
+    action = request.get("action")
+    if action == "attach" and "view" in request:
+        attached_views.add(request["view"])
+    elif action == "dispose" and "view" in request:
+        attached_views.discard(request["view"])
+    return json.dumps(response)
+
+def _docs_mathml_viewer(value):
+    info = _docs_mathml_types()
+    if info is None:
+        return None, False
+    viewer_cls, formatted_cls, math_types = info
+    if isinstance(value, viewer_cls):
+        return value, False
+    if formatted_cls is not None and isinstance(value, formatted_cls):
+        viewer = value.mathml_viewer()
+        return (viewer, False) if viewer is not None else (None, False)
+    if isinstance(value, math_types):
+        formatted = value.formatted()
+        viewer = formatted.mathml_viewer()
+        return (viewer, True) if viewer is not None else (None, False)
+    if type(value).__name__ == "SquaredAmplitude" and callable(getattr(value, "expression", None)):
+        formatted = value.expression().formatted()
+        viewer = formatted.mathml_viewer()
+        return (viewer, True) if viewer is not None else (None, False)
+    factory = getattr(value, "mathml_viewer", None)
+    if callable(factory):
+        viewer = factory()
+        return (viewer, True) if viewer is not None else (None, False)
+    return None, False
 
 class _RepresentationPrinter:
     def __init__(self, stream):
@@ -161,6 +262,29 @@ def _unwrap_repr(value):
     return value
 
 def _docs_format(value):
+    global _docs_viewer_serial
+    try:
+        viewer, owned = _docs_mathml_viewer(value)
+    except Exception:
+        viewer, owned = None, False
+    if viewer is not None:
+        try:
+            page = viewer.page()
+            _docs_viewer_serial += 1
+            viewer_id = _docs_viewer_serial
+            _docs_viewers[viewer_id] = (viewer, set())
+            ref = _docs_viewer_refs.setdefault(id(viewer), {"count": 0, "owned": owned})
+            ref["count"] += 1
+            ref["owned"] = ref["owned"] and owned
+            while len(_docs_viewers) > 256:
+                _docs_release_pager(next(iter(_docs_viewers)))
+            return {"application/x-symbolica-pager": {"id": viewer_id, "page": page}}
+        except Exception:
+            if owned and id(viewer) not in _docs_viewer_refs:
+                try:
+                    viewer.close()
+                except Exception:
+                    pass
     data = {}
     bundle_fn = getattr(value, "_repr_mimebundle_", None)
     if callable(bundle_fn):
@@ -198,7 +322,7 @@ def _docs_missing_imports(source):
     return [name for name in _find_imports(source) if name not in sys.modules]
 
 async def _docs_execute(session, sources, reset):
-    namespace = {"__name__": "__main__"}
+    namespace = {"__name__": "__main__", "display": _display}
     # Symbol attributes live in the native registry, beyond Python dictionaries.
     # Keep one stable public Symbolica namespace per documentation page.
     scope = "docs_" + hashlib.sha256(session.encode()).hexdigest()[:20]
@@ -270,6 +394,30 @@ function attachPort(port) {
       );
       return;
     }
+    if (data.type === 'pager-request') {
+      chain = chain.catch(() => {}).then(async () => {
+        try {
+          await initialized;
+          python.globals.set('_docs_pager_id', data.viewerId);
+          python.globals.set('_docs_pager_msg', JSON.stringify(data.message));
+          const response = JSON.parse(python.runPython('_docs_pager_message(_docs_pager_id, _docs_pager_msg)'));
+          port.postMessage({type: 'pager-response', id: data.id, response});
+        } catch (error) {
+          port.postMessage({type: 'error', id: data.id, message: String(error)});
+        }
+      });
+      return;
+    }
+    if (data.type === 'pager-release') {
+      chain = chain.catch(() => {}).then(async () => {
+        try {
+          await initialized;
+          python.globals.set('_docs_pager_id', data.viewerId);
+          python.runPython('_docs_release_pager(_docs_pager_id)');
+        } catch {}
+      });
+      return;
+    }
     if (data.type !== 'run') return;
     chain = chain.catch(() => {}).then(async () => {
       activePort = port;
@@ -301,6 +449,16 @@ await _docs_execute(_docs_data["session"], _docs_data["sources"], True)
 _docs_data = json.loads(_docs_request)
 await _docs_execute(_docs_data["session"], _docs_data["sources"], True)
 `));
+        }
+        if (parsed.outputs?.some(o => o['application/x-symbolica-pager'])) {
+          if (!pagerJavascript) {
+            pagerJavascript = python.runPython('__import__("symbolica").MathMLViewer.javascript()');
+          }
+          if (!pagerCodeSentPorts.has(port)) {
+            const firstPager = parsed.outputs.find(o => o['application/x-symbolica-pager']);
+            firstPager['application/x-symbolica-pager'].javascript = pagerJavascript;
+            pagerCodeSentPorts.add(port);
+          }
         }
         port.postMessage({type: 'result', id: data.id, milliseconds: performance.now() - start, ...parsed});
       } catch (error) {

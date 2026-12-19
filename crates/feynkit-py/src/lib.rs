@@ -93,18 +93,45 @@ impl FeynkitModule {
 }
 
 #[cfg(feature = "python-stubs")]
+const DIAGRAM_EXPLORER_PROTOCOL: &str = "\
+_SelectedDiagram = typing.TypeVar(\"_SelectedDiagram\", covariant=True)
+
+class _DiagramExplorer(typing.Protocol[_SelectedDiagram]):
+    @property
+    def value(self) -> typing.Optional[_SelectedDiagram]: ...
+    @property
+    def selected(self) -> typing.Optional[_SelectedDiagram]: ...
+    @property
+    def selected_index(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def selected_group(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def selected_name(self) -> typing.Optional[builtins.str]: ...
+    def close(self) -> None: ...
+";
+
+#[cfg(feature = "python-stubs")]
 impl FeynkitModule {
     /// Render overloads in the form recognized by notebook language servers.
     pub fn stub_source(module: &pyo3_stub_gen::generate::Module) -> String {
         // Jedi only collects adjacent overloads with the bare decorator name;
         // `@typing.overload` silently exposes just the last CFF/LTD signature.
         let source = module.to_string();
-        source
+        let source = source
             .replace(
                 "import typing\n",
                 "import typing\nfrom typing import overload\n",
             )
-            .replace("@typing.overload\n", "@overload\n")
+            .replace("@typing.overload\n", "@overload\n");
+        if source.contains("_DiagramExplorer[") && !source.contains("class _DiagramExplorer(") {
+            source.replacen(
+                "\n@typing.final\nclass ",
+                &format!("\n{DIAGRAM_EXPLORER_PROTOCOL}\n@typing.final\nclass "),
+                1,
+            )
+        } else {
+            source
+        }
     }
 }
 

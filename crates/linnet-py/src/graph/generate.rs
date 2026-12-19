@@ -1158,6 +1158,7 @@ impl PySkeletons {
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
         slf
     }
+    #[gen_stub(override_return_type(type_repr = "Skeleton"))]
     fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<PySkeleton>> {
         let Some(search) = &mut self.search else {
             return Ok(None);
@@ -1285,6 +1286,7 @@ impl PyDiagrams {
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
         slf
     }
+    #[gen_stub(override_return_type(type_repr = "Diagram"))]
     fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<PyDiagram>> {
         let Some(search) = &mut self.search else {
             return Ok(None);

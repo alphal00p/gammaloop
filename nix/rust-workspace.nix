@@ -660,6 +660,7 @@
       "crates/idenso/CHANGELOG.typ"
       "crates/kurvst/typst/docs"
       "crates/linnest/typst/docs"
+      "crates/linnet-py/examples/graph_showcase.py"
       "crates/linnet-py/examples/layout_stream.py"
       "crates/linnet-py/examples/physics_render_settings.py"
       "crates/linnet-py/examples/rendering_api.py"

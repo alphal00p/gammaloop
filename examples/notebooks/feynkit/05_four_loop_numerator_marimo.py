@@ -125,6 +125,7 @@ def _(explorer):
             "Select a dressing in the explorer above to inspect and reduce its numerator."
         ),
     )
+    assert diagram is not None
     return (diagram,)
 
 

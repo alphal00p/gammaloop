@@ -275,16 +275,23 @@ def _(
         _definition = _definition.replace(_edge.particle.mass, _m)
         _energy_functions.append(FunctionDefinition(_energy.symbol, [], _definition))
     evaluator_parameters = [*loop_variables, _m, *_p, *_q]
-    _options = {
-        "params": evaluator_parameters,
-        "functions": _energy_functions,
-        "n_cores": 1,
-    }
-    cff_evaluator = cff_kernel.evaluator(**_options)
-    comparison_evaluator = Expression.evaluator_multiple(
-        [cff_kernel, *ltd_kernels], **_options
+    cff_evaluator = cff_kernel.evaluator(
+        params=evaluator_parameters,
+        functions=_energy_functions,
+        n_cores=1,
     )
-    energy_evaluator = Expression.evaluator_multiple(_energies, **_options)
+    comparison_evaluator = Expression.evaluator_multiple(
+        [cff_kernel, *ltd_kernels],
+        params=evaluator_parameters,
+        functions=_energy_functions,
+        n_cores=1,
+    )
+    energy_evaluator = Expression.evaluator_multiple(
+        _energies,
+        params=evaluator_parameters,
+        functions=_energy_functions,
+        n_cores=1,
+    )
 
     # Inspect native surfaces; S and -S have the same zero contour.
     _surfaces = {}
@@ -297,7 +304,12 @@ def _(
         _surfaces[_canonical] = _surface.kind
     surface_expressions = sorted(_surfaces, key=str)
     surface_kinds = [_surfaces[surface] for surface in surface_expressions]
-    surface_evaluator = Expression.evaluator_multiple(surface_expressions, **_options)
+    surface_evaluator = Expression.evaluator_multiple(
+        surface_expressions,
+        params=evaluator_parameters,
+        functions=_energy_functions,
+        n_cores=1,
+    )
     mo.md(r"""
     **Symbolica verifies LTD − CFF = 0 exactly.** The numerical kernels include
     the spatial measure and on-shell energy factors, with numerator one.
@@ -534,7 +546,7 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(Expression, S, Symbol, prod):
+def _(E, Expression, S, Symbol, prod):
     _x = S("map::x0", "map::x1", "map::x2")
     _scale = S("map::scale")
     _cartesian = [_scale * (x / (1 - x)).log() for x in _x]
@@ -545,7 +557,10 @@ def _(Expression, S, Symbol, prod):
     # Differentiate the radial maps in Symbolica; the spherical solid angle is 4π.
     coordinate_maps = {
         "Cartesian": Expression.evaluator_multiple(
-            [*_cartesian, prod(k.derivative(x) for k, x in zip(_cartesian, _x))],
+            [
+                *_cartesian,
+                prod((k.derivative(x) for k, x in zip(_cartesian, _x)), start=E("1")),
+            ],
             [*_x, _scale],
             n_cores=1,
         ),
@@ -560,6 +575,7 @@ def _(Expression, S, Symbol, prod):
 
 @app.cell(hide_code=True)
 def oneloop_c0_setup():
+    import importlib as _importlib
     import importlib.util as _importlib_util
     import sys as _sys
 
@@ -570,7 +586,7 @@ def oneloop_c0_setup():
     )
     c0_evaluator = None
     if _available:
-        from symbolica.community.hepkit import oneloop as _oneloop
+        _oneloop = _importlib.import_module("symbolica.community.hepkit.oneloop")
 
         c0_evaluator = _oneloop.Evaluator(_oneloop.C0, backend="expression")
     return (c0_evaluator,)

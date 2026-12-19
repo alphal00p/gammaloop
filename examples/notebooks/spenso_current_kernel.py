@@ -19,6 +19,13 @@ app = marimo.App(
 
 
 @app.cell(hide_code=True)
+def _():
+    import marimo as mo
+
+    return (mo,)
+
+
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     ## Deriving current kernels with Spenso
@@ -123,7 +130,7 @@ def _(G4, Q2, Symbol, T):
 
     gamma = T.dirac_gamma(4)
     i = Symbol.I
-    join = i * gamma(1, _, 2) * Q2(1) * G4(2)
+    join = gamma(1, _, 2) * Q2(1) * G4(2) * i
     join
     return gamma, i, join
 
@@ -147,7 +154,7 @@ def _(gamma, i, q24):
     from symbolica.community.tensor import AUTO as _
 
     s24 = q24 * q24
-    propagator = i * gamma(_, 3, 3) * q24(3) / s24
+    propagator = gamma(_, 3, 3) * q24(3) * i / s24
     propagator
     return (propagator,)
 
@@ -313,13 +320,6 @@ def _(mo):
     the UFO-coverage table lists the interactions currently supported.
     """)
     return
-
-
-@app.cell(hide_code=True)
-def _():
-    import marimo as mo
-
-    return (mo,)
 
 
 @app.cell(hide_code=True)

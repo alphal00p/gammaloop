@@ -2719,7 +2719,10 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # The SM conventions audit retains its linked sewing test source.
 # Reviewed 2026-12-02 (pending owner confirmation): stage gauge_sewing_tests.rs
 # alongside sewing_tests.rs so the SM conventions audit link resolves in Nix docs builds.
-digest = "0d9cd7050e664b5c89be629a42c1435b15b14170"
+# No-impact attestation 2026-12-19 (pending owner confirmation): stage graph_showcase.py
+# and symbolica/community/__init__.pyi alongside existing Linnet notebook and stub inputs;
+# producer ownership and cache boundaries are unchanged.
+digest = "921e6bc8e5a4aa01d9ec772ed05982b1d5d114db"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
@@ -2845,7 +2848,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # alongside collection.{css,js}; production and runtime source-tier ownership are unchanged.
 # Reviewed 2026-12-08: the observable protocol fixture is an owner-specific compile-time test input.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration adds the installed_energy_notation.py FeynKit Python test to the source allowlist; cache reuse is unchanged.
-digest = "4022d32308c2158a6ee79c0c97ed9700bdc3cc39"
+# No-impact attestation 2026-12-19 (pending owner confirmation): add graph_showcase.py
+# to alphal00p-docs-builder's notebook source allowlist alongside layout_stream.py and
+# rendering_api.py; production and runtime source-tier ownership are unchanged.
+digest = "4a5647f0e5048007469d65213bd57b2f2386a4b4"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

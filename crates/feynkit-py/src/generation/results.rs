@@ -1032,6 +1032,7 @@ impl PyDiagramSet {
     /// selected : int or None, optional
     ///     Initial diagram index (supports negative Python indices); None opens the default view.
     #[pyo3(signature = (*, selected=None))]
+    #[gen_stub(override_return_type(type_repr = "_DiagramExplorer[PreparedDiagram]"))]
     fn widget(
         &self,
         py: Python<'_>,
@@ -1096,6 +1097,7 @@ pub struct PyDiagramIterator {
     index: usize,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyDiagramIterator {
     /// Return this iterator without resetting its position.
@@ -1116,6 +1118,7 @@ impl PyDiagramIterator {
     ///
     /// >>> iterator = iter(discovered)
     /// >>> assert next(iterator).loops == 0
+    #[gen_stub(override_return_type(type_repr = "PreparedDiagram"))]
     fn __next__(&mut self) -> Option<PyPreparedDiagram> {
         if self.index >= self.inner.len() {
             return None;
@@ -1212,6 +1215,7 @@ pub struct PySkeletonIterator {
     index: usize,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PySkeletonIterator {
     /// Return this iterator without resetting its position.
@@ -1232,6 +1236,7 @@ impl PySkeletonIterator {
     ///
     /// >>> iterator = iter(skeletons)
     /// >>> assert next(iterator).loops == 0
+    #[gen_stub(override_return_type(type_repr = "Skeleton"))]
     fn __next__(&mut self) -> Option<PySkeleton> {
         let inner = self.set.skeletons().get(self.index)?.clone();
         self.index += 1;
@@ -1593,6 +1598,7 @@ impl PyBuiltDiagramSet {
     /// selected : int or None, optional
     ///     Initial diagram index (supports negative Python indices); None opens the default view.
     #[pyo3(signature = (*, selected=None))]
+    #[gen_stub(override_return_type(type_repr = "_DiagramExplorer[FeynmanDiagram]"))]
     fn widget(
         &self,
         py: Python<'_>,
@@ -1642,6 +1648,7 @@ pub struct PyBuiltDiagramIterator {
     index: usize,
 }
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), remove_gen_stub)]
 #[pymethods]
 impl PyBuiltDiagramIterator {
     /// Return this iterator without resetting its position.
@@ -1662,6 +1669,7 @@ impl PyBuiltDiagramIterator {
     ///
     /// >>> iterator = iter(built)
     /// >>> first = next(iterator)
+    #[gen_stub(override_return_type(type_repr = "FeynmanDiagram"))]
     fn __next__(&mut self) -> Option<PyFeynmanDiagram> {
         let result = self.inner.diagrams().get(self.index)?.clone().into();
         self.index += 1;
@@ -1914,6 +1922,7 @@ impl PyRoutedSet {
     /// selected : int or None, optional
     ///     Initial diagram index (supports negative Python indices); None opens the default view.
     #[pyo3(signature = (*, selected=None))]
+    #[gen_stub(override_return_type(type_repr = "_DiagramExplorer[SignedRoutedDiagram]"))]
     fn widget(
         &self,
         py: Python<'_>,
