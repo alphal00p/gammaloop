@@ -6,7 +6,7 @@ use super::inference::{FactorIndexKeys, InterfaceInference, TensorInferenceError
 use super::planning::PlanningNetwork;
 use super::{ContractSettings, SymbolicTensor};
 use crate::color::ColorSimplifySettings;
-use crate::dirac::{BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings};
+use crate::dirac::{BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings, SettledSummands};
 use crate::epsilon::{EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifierPass};
 use crate::representations::Bispinor;
 use spenso::shadowing::TensorCollectFilter;
@@ -442,6 +442,7 @@ impl SymbolicTensor<PartialStructure> {
             .record()
             .map_or_else(Vec::new, |record| record.completed.clone());
         let mut plan = DomainPlan::new(source.into_owned(), enabled);
+        let mut bmhv_settled = SettledSummands::default();
         while plan.pending != 0 {
             let candidates = plan.local_candidates();
             plan.pending &= candidates;
@@ -472,7 +473,7 @@ impl SymbolicTensor<PartialStructure> {
                 && eligible & BMHV != 0
                 && eligible & !(BMHV | DOTS) == 0
                 && let (Some(spaces), ReductionRequest::Algebra(settings)) = (bmhv, request)
-                && spaces.tensor_step(&plan.value, settings)? == plan.value
+                && spaces.tensor_step(&plan.value, settings, &mut bmhv_settled)? == plan.value
             {
                 plan.pending &= !BMHV;
                 eligible &= !BMHV;
@@ -552,7 +553,7 @@ impl SymbolicTensor<PartialStructure> {
                     if operation == BMHV {
                         let spaces = bmhv.expect("only the BMHV scheme enables this domain");
                         (
-                            spaces.tensor_step(&before, settings)?,
+                            spaces.tensor_step(&before, settings, &mut bmhv_settled)?,
                             ReductionStatus::Complete,
                         )
                     } else if operation == LARIN_POWER {

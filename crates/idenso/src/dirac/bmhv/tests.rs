@@ -11,6 +11,7 @@
 mod word_powers;
 
 mod planner;
+mod settled_summands;
 
 use std::collections::BTreeMap;
 
