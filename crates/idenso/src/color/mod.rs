@@ -522,7 +522,7 @@ pub static CS, CS_INNER: ColorSymbols = || {
 };
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ColorSimplifySettings {
     /// Whether closed color chains should be evaluated as traces.
     pub evaluate_traces: bool,
