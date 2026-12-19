@@ -253,8 +253,19 @@ impl CanonicalUvSector {
     /// shifted energy alone, and the one-dimensional energy integral is
     /// translation invariant. Spatial momenta keep their complete routing.
     ///
-    /// Returns the certified coordinates, or nothing when the chart has none
-    /// or no exact rational shift `M` reproduces every frozen coefficient.
+    /// Each frozen coordinate is certified independently, since shifts along
+    /// distinct frozen loops are independent. A coordinate is refused when
+    /// - the numerator anywhere, inside the source scope or outside it, already
+    ///   carries its bare energy or an on-shell point owned by it: zeroing the
+    ///   mapped numerator would also change that factor;
+    /// - every signature of this contour has a zero coefficient on it: the
+    ///   contour then emits no such energy and there is nothing to zero;
+    /// - no exact rational shift `M` reproduces its coefficients.
+    ///
+    /// The numerator is scanned without rebuilding it. Any momentum whose
+    /// carrier is neither an edge nor a known UV provenance tag refuses every
+    /// coordinate, since its routing cannot be checked. Returns the certified
+    /// coordinates.
     fn frozen_energy_gauge(
         &self,
         component: usize,
@@ -263,7 +274,7 @@ impl CanonicalUvSector {
         uv_edges: &[EdgeIndex],
     ) -> Vec<EdgeIndex> {
         let lmb = &self.active_components[component].2;
-        let frozen = self
+        let mut frozen = self
             .frozen_lmbs
             .iter()
             .flat_map(|frozen| frozen.loop_edges.iter().copied())
@@ -280,27 +291,55 @@ impl CanonicalUvSector {
         }
         // Only components which can carry an energy constrain the shift.
         let mut momenta = BTreeSet::new();
-        let _ = numerator.replace_map(|view, _, _| {
-            let AtomView::Fun(momentum) = view else {
-                return;
+        let mut recognized = true;
+        numerator.visitor(&mut |view| {
+            if !recognized {
+                return false;
+            }
+            let AtomView::Fun(function) = view else {
+                return true;
             };
-            if momentum.get_symbol() != GS.emr_mom
-                || momentum.get_nargs() > 2
-                || (momentum.get_nargs() == 2 && !carries_energy(momentum.get(1)))
-            {
-                return;
-            }
-            let carrier = momentum.get(0);
-            if let Ok(edge) = usize::try_from(carrier) {
-                if uv_edges.contains(&EdgeIndex(edge)) {
-                    momenta.insert((EdgeIndex(edge), function!(GS.emr_mom, edge)));
+            if function.get_symbol() == GS.os_mom {
+                match usize::try_from(function.get(0)) {
+                    Ok(owner) => {
+                        frozen.remove(&EdgeIndex(owner));
+                    }
+                    Err(_) => recognized = false,
                 }
-            } else if let Some((owner, _, hard)) = GS.uv_momentum_provenance_data(carrier)
-                && uv_edges.contains(&owner)
-            {
-                momenta.insert((owner, hard));
+                return false;
             }
+            if function.get_symbol() != GS.emr_mom {
+                return true;
+            }
+            // The carrier classifies its own payload: never descend into it.
+            let energy = match function.get_nargs() {
+                1 => true,
+                2 => carries_energy(function.get(1)),
+                _ => {
+                    recognized = false;
+                    return false;
+                }
+            };
+            let carrier = function.get(0);
+            if let Ok(edge) = usize::try_from(carrier).map(EdgeIndex) {
+                if energy {
+                    frozen.remove(&edge);
+                    if uv_edges.contains(&edge) {
+                        momenta.insert((edge, function!(GS.emr_mom, usize::from(edge))));
+                    }
+                }
+            } else if let Some((owner, _, hard)) = GS.uv_momentum_provenance_data(carrier) {
+                if energy && uv_edges.contains(&owner) {
+                    momenta.insert((owner, hard));
+                }
+            } else {
+                recognized = false;
+            }
+            false
         });
+        if !recognized || frozen.is_empty() {
+            return Vec::new();
+        }
         let signatures = denominators
             .iter()
             .cloned()
@@ -335,7 +374,7 @@ impl CanonicalUvSector {
                 basis.pop();
             }
         }
-        if basis_rows.len() != loops {
+        if loops == 0 || basis_rows.len() != loops {
             return Vec::new();
         }
         let matrix = basis_rows
@@ -348,13 +387,18 @@ impl CanonicalUvSector {
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
-        let certified = frozen.values().all(|&external| {
-            let frozen_coefficient = |signature: &MomentumSignature| {
-                Rational::from(signature.external_signature[usize::from(external)])
-            };
-            let shift = if loops == 0 {
-                Some(Vec::new())
-            } else {
+        frozen
+            .into_iter()
+            .filter(|&(_, external)| {
+                let frozen_coefficient = |signature: &MomentumSignature| {
+                    Rational::from(signature.external_signature[usize::from(external)])
+                };
+                if signatures
+                    .iter()
+                    .all(|signature| frozen_coefficient(signature).is_zero())
+                {
+                    return false;
+                }
                 utils::solve_rational_system(
                     matrix.clone(),
                     basis_rows
@@ -362,25 +406,21 @@ impl CanonicalUvSector {
                         .map(|row| frozen_coefficient(row))
                         .collect(),
                 )
-            };
-            shift.is_some_and(|shift| {
-                signatures.iter().all(|signature| {
-                    signature
-                        .loop_signature
-                        .iter()
-                        .zip(&shift)
-                        .fold(Rational::from(0), |sum, (&coefficient, shift)| {
-                            sum + Rational::from(coefficient) * shift
-                        })
-                        == frozen_coefficient(signature)
+                .is_some_and(|shift| {
+                    signatures.iter().all(|signature| {
+                        signature
+                            .loop_signature
+                            .iter()
+                            .zip(&shift)
+                            .fold(Rational::from(0), |sum, (&coefficient, shift)| {
+                                sum + Rational::from(coefficient) * shift
+                            })
+                            == frozen_coefficient(signature)
+                    })
                 })
             })
-        });
-        if certified {
-            frozen.into_keys().collect()
-        } else {
-            Vec::new()
-        }
+            .map(|(edge, _)| edge)
+            .collect()
     }
 
     /// The edges owned by components inside `component` which are still `pending`.
@@ -678,7 +718,7 @@ impl Localizer<'_> {
                         "an uncut UV-child CFF unexpectedly produced residue index {index}"
                     ));
                 }
-                let (mapped, new_parameters, argument_rows) = cff_term
+                let (mut mapped, new_parameters, mut argument_rows) = cff_term
                     .prepare_exact_source_numerator(&scope)
                     .map_err(|error| {
                         eyre!(
@@ -686,22 +726,20 @@ impl Localizer<'_> {
                             denominators
                         )
                     })?;
-                // Every residue of a certified contour depends on the frozen
-                // energies only through its shifted loop energy, term by term.
-                let mapped = zero_frozen_energies(&mapped, &frozen_gauge);
-                let argument_rows = argument_rows
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|argument| zero_frozen_energies(argument, &frozen_gauge))
-                            .collect::<Vec<_>>()
-                    })
-                    .collect::<Vec<_>>();
-                let orientations = cff_term
-                    .orientations
-                    .iter()
-                    .map(|orientation| zero_frozen_energies(&orientation.expression, &frozen_gauge))
-                    .collect::<Vec<_>>();
+                let mut orientations = cff_term.orientations;
+                if !frozen_gauge.is_empty() {
+                    // Every residue of a certified contour depends on the
+                    // frozen energies only through its shifted loop energy,
+                    // term by term.
+                    mapped = zero_frozen_energies(&mapped, &frozen_gauge);
+                    for argument in argument_rows.iter_mut().flatten() {
+                        *argument = zero_frozen_energies(argument, &frozen_gauge);
+                    }
+                    for orientation in &mut orientations {
+                        orientation.expression =
+                            zero_frozen_energies(&orientation.expression, &frozen_gauge);
+                    }
+                }
                 let composition_started = Instant::now();
                 let mut next_rows = BTreeMap::<Vec<Atom>, Atom>::new();
                 for (carrier, arguments) in std::mem::take(rows) {
@@ -712,7 +750,7 @@ impl Localizer<'_> {
                             .chain(incoming.iter().cloned())
                             .collect();
                         *next_rows.entry(arguments).or_insert(Atom::Zero) +=
-                            &carrier * orientation * &production_prefactor;
+                            &carrier * &orientation.expression * &production_prefactor;
                     }
                 }
                 *rows = next_rows
@@ -1018,7 +1056,7 @@ impl Projected4dApproximation<'_> {
 mod tests {
     use super::*;
     use crate::dot;
-    use crate::graph::LMBext;
+    use crate::graph::{LMBext, LoopMomentumBasis};
     use crate::initialisation::test_initialise;
     use crate::numerator::AppliedFeynmanRule;
     use crate::settings::global::OrientationPattern;
@@ -1036,6 +1074,7 @@ mod tests {
     use spenso::network::tags::SPENSO_TAG;
     use spenso::structure::representation::{Minkowski, RepName};
     use std::collections::BTreeSet;
+    use std::slice;
     use std::sync::Arc;
     use symbolica::atom::{AtomCore, FunctionBuilder};
     use symbolica::domains::rational::Rational;
@@ -3137,127 +3176,343 @@ mod tests {
         Ok(())
     }
 
+    /// A one-loop child bubble `{0, 1}` inside the two-loop sunrise, with
+    /// the quotient chart of the parent and the soft parent chart which
+    /// demotes the frozen child loop to an external coordinate.
+    struct FrozenChildCharts {
+        graph: Graph,
+        full: SuBitGraph,
+        child_lmb: LoopMomentumBasis,
+        child_loop: EdgeIndex,
+        parent_loop: EdgeIndex,
+        parent_edge: EdgeIndex,
+        quotient: LoopMomentumBasis,
+        soft: LoopMomentumBasis,
+    }
+
+    impl FrozenChildCharts {
+        fn new() -> Result<Self> {
+            let graph: Graph = dot!(digraph frozen_child_gauge { graph [projector=1]
+                edge [particle="scalar_1" num=1];
+                node [num=1];
+                a -> b [id=0 lmb_id=0];
+                a -> b [id=1 lmb_id=1];
+                a -> b [id=2];
+            }, "scalars")?;
+            let full = graph.full_filter();
+            let child_filter = graph
+                .get_edge_subgraph(EdgeIndex(0))
+                .union(&graph.get_edge_subgraph(EdgeIndex(1)));
+            let child = InternalSubGraph::cleaned_filter_optimist(child_filter, graph.as_ref());
+            let child_lmb = Spinney::new(child.clone(), &graph, &graph.loop_momentum_basis)?
+                .ok_or_else(|| eyre!("the child bubble has no compatible sub-LMB"))?
+                .lmb;
+            let [child_loop] = child_lmb.loop_edges.raw.as_slice() else {
+                panic!("the child is a one-loop bubble");
+            };
+            let child_loop = *child_loop;
+            let parent_loop = EdgeIndex(1 - usize::from(child_loop));
+            let parent_edge = EdgeIndex(2);
+            let quotient = graph.shrunken_sub_lmb(
+                &full,
+                &child,
+                graph.dummy_stripped_external_flows_of(&InternalSubGraph::cleaned_filter_optimist(
+                    full.clone(),
+                    graph.as_ref(),
+                )),
+                None,
+            )?;
+            assert_eq!(quotient.loop_edges.raw, [parent_edge]);
+            let mut soft = graph.loop_momentum_basis.clone();
+            let demoted = soft
+                .loop_edges
+                .iter_enumerated()
+                .find_map(|(index, edge)| (*edge == child_loop).then_some(index))
+                .ok_or_else(|| eyre!("the child loop is a coordinate of the graph"))?;
+            soft.put_loop_to_ext(demoted);
+            assert_eq!(soft.loop_edges.raw, [parent_loop]);
+            assert!(soft.ext_edges.contains(&child_loop));
+            Ok(Self {
+                graph,
+                full,
+                child_lmb,
+                child_loop,
+                parent_loop,
+                parent_edge,
+                quotient,
+                soft,
+            })
+        }
+
+        /// A raised pole of the parent edge and its exact energy denominator.
+        fn parent_pole(&self, power: i64) -> (Atom, FourDDenominator) {
+            let momentum = function!(GS.emr_mom, usize::from(self.parent_edge));
+            let index = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
+            let vector = GS.indexed_momentum(&momentum, &[index]);
+            let polynomial = function!(SPENSO_TAG.dot, &vector, &vector) - 5;
+            let pole = GS.den(
+                usize::from(self.parent_edge),
+                momentum.clone(),
+                5,
+                polynomial.clone(),
+            );
+            let denominator = FourDDenominator {
+                source_edge: self.parent_edge,
+                momentum,
+                mass_squared: Atom::num(5),
+                full_expr: polynomial,
+            };
+            (pole.pow(-power), denominator)
+        }
+
+        fn sector(
+            &self,
+            coefficient: &Atom,
+            parent_lmb: LoopMomentumBasis,
+        ) -> Result<CanonicalUvSector> {
+            FourDSector::new(
+                AppliedFeynmanRule::new(coefficient.clone())?.expr,
+                vec![(
+                    self.graph.get_edge_subgraph(self.parent_edge),
+                    self.full.clone(),
+                    parent_lmb,
+                )],
+                vec![self.child_lmb.clone()],
+            )
+            .canonical_projection(&self.graph)
+        }
+
+        /// Project `coefficient` in the quotient and the soft parent chart.
+        /// Asserts that no frozen loop energy survives either contour and that
+        /// both agree at one spatial point.
+        fn project_in_both_charts(&mut self, coefficient: &Atom) -> Result<()> {
+            let cutset = CutSet::empty(self.graph.n_hedges());
+            let pattern = OrientationPattern::default();
+            let production = Default::default();
+            let options = self.graph.denominator_only_cff_3d_expression_options();
+            let localizer = Localizer::new(
+                &cutset,
+                OrientationProjection::exact(&production, &options, &pattern, false),
+            );
+            let frozen_energy = GS.emr_mom(self.child_loop, GS.cind(0)).to_pattern();
+            let mut values = Vec::new();
+            for parent_lmb in [self.quotient.clone(), self.soft.clone()] {
+                let canonical = self.sector(coefficient, parent_lmb)?;
+                let mut context = Local4dProjectionContext {
+                    certify_denominator_reconstruction: true,
+                    ..Default::default()
+                };
+                let projected = localizer.project_factorized_taylor_sector(
+                    &mut self.graph,
+                    &canonical,
+                    &mut context,
+                )?;
+                // Argument rows stay parametric until the outer CFF maps them,
+                // so no unresolved body or argument may carry the frozen energy.
+                let unresolved = projected
+                    .iter()
+                    .map(|(_, atom)| atom.clone())
+                    .chain(projected.numerators().iter().flat_map(|definition| {
+                        [definition.lhs.clone(), definition.rhs.expression().clone()]
+                    }))
+                    .collect::<Vec<_>>();
+                let mut value = projected
+                    .resolved()?
+                    .iter()
+                    .map(|(_, coefficient)| coefficient.clone())
+                    .sum::<Atom>();
+                for atom in unresolved.iter().chain([&value]) {
+                    assert!(
+                        atom.pattern_match(&frozen_energy, None, None)
+                            .next()
+                            .is_none(),
+                        "the frozen loop energy survived the parent contour: {atom}"
+                    );
+                }
+                for (edge, x) in [
+                    (self.child_loop, 1),
+                    (self.parent_edge, 2),
+                    (self.parent_loop, -3),
+                ] {
+                    for (component, coordinate) in [(1, x), (2, 0), (3, 0)] {
+                        value = value
+                            .replace(GS.emr_mom(edge, GS.cind(component)))
+                            .with(Atom::num(coordinate));
+                    }
+                }
+                values.push(value.together());
+            }
+            let [quotient, soft] = <[Atom; 2]>::try_from(values).expect("one value per chart");
+            assert!(!quotient.is_zero());
+            assert!(
+                (&soft - &quotient).together().is_zero(),
+                "the frozen gauge changed the parent residue: {soft} != {quotient}"
+            );
+            Ok(())
+        }
+    }
+
     /// A frozen child keeps only a spatial localizer, so no contour integrates
     /// its loop energy. A soft parent chart whose loop lies on a child edge
     /// lists that frozen loop among its external coordinates, and the parent
     /// energy depends on it only through the uniform shift of the parent loop
-    /// energy. The projection sets the frozen energy to zero and agrees with
-    /// the quotient chart, in which the frozen loop never enters.
+    /// energy. No unresolved body or argument and no resolved value of the
+    /// projection carries the frozen energy, and it agrees with the quotient
+    /// chart, in which the frozen loop never enters.
     #[test]
     fn frozen_child_energy_is_pure_gauge_in_a_soft_parent_chart() -> Result<()> {
         test_initialise()?;
-        let mut graph: Graph = dot!(digraph frozen_child_gauge { graph [projector=1]
-            edge [particle="scalar_1" num=1];
-            node [num=1];
-            a -> b [id=0 lmb_id=0];
-            a -> b [id=1 lmb_id=1];
-            a -> b [id=2];
-        }, "scalars")?;
-        let full = graph.full_filter();
-        let child_filter = graph
-            .get_edge_subgraph(EdgeIndex(0))
-            .union(&graph.get_edge_subgraph(EdgeIndex(1)));
-        let child = InternalSubGraph::cleaned_filter_optimist(child_filter, graph.as_ref());
-        let child_lmb = Spinney::new(child.clone(), &graph, &graph.loop_momentum_basis)?
-            .ok_or_else(|| eyre!("the child bubble has no compatible sub-LMB"))?
-            .lmb;
-        let [child_loop] = child_lmb.loop_edges.raw.as_slice() else {
-            panic!("the child is a one-loop bubble");
-        };
-        let child_loop = *child_loop;
-        let parent_loop = EdgeIndex(1 - usize::from(child_loop));
-        let parent_edge = EdgeIndex(2);
-        let quotient = graph.shrunken_sub_lmb(
-            &full,
-            &child,
-            graph.dummy_stripped_external_flows_of(&InternalSubGraph::cleaned_filter_optimist(
-                full.clone(),
-                graph.as_ref(),
-            )),
-            None,
-        )?;
-        assert_eq!(quotient.loop_edges.raw, [parent_edge]);
-        let mut soft = graph.loop_momentum_basis.clone();
-        let demoted = soft
-            .loop_edges
-            .iter_enumerated()
-            .find_map(|(index, edge)| (*edge == child_loop).then_some(index))
-            .ok_or_else(|| eyre!("the child loop is a coordinate of the graph"))?;
-        soft.put_loop_to_ext(demoted);
-        assert_eq!(soft.loop_edges.raw, [parent_loop]);
-        assert!(soft.ext_edges.contains(&child_loop));
-
+        let mut charts = FrozenChildCharts::new()?;
         // A cubic pole with an energy numerator of degree three requires the
         // generalized contact terms of the raised CFF residue.
-        let momentum = function!(GS.emr_mom, usize::from(parent_edge));
-        let index = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
-        let vector = GS.indexed_momentum(&momentum, &[index]);
-        let pole = GS.den(
-            usize::from(parent_edge),
-            momentum.clone(),
-            5,
-            function!(SPENSO_TAG.dot, &vector, &vector) - 5,
-        );
-        let energy = GS.emr_mom(parent_edge, GS.cind(0));
-        let coefficient =
-            (energy.pow(2) + Atom::num(3) * &energy + 7) * (&energy + 1) * pole.pow(-3);
+        let (pole, _) = charts.parent_pole(3);
+        let energy = GS.emr_mom(charts.parent_edge, GS.cind(0));
+        let coefficient = (energy.pow(2) + Atom::num(3) * &energy + 7) * (&energy + 1) * pole;
+        charts.project_in_both_charts(&coefficient)?;
+        Ok(())
+    }
 
-        let cutset = CutSet::empty(graph.n_hedges());
-        let pattern = OrientationPattern::default();
-        let production = Default::default();
-        let options = graph.denominator_only_cff_3d_expression_options();
-        let localizer = Localizer::new(
-            &cutset,
-            OrientationProjection::exact(&production, &options, &pattern, false),
+    /// A local hard Taylor factor makes the untagged parent energy follow its
+    /// complete soft-chart routing, `source_energy + external_shift`, instead of
+    /// its exact occurrence. The frozen energy of the loop-energy sample then
+    /// cancels against the external shift, and the result still agrees with
+    /// the quotient chart.
+    #[test]
+    fn frozen_child_energy_routed_by_a_local_taylor_factor_is_pure_gauge() -> Result<()> {
+        test_initialise()?;
+        let mut charts = FrozenChildCharts::new()?;
+        let (pole, _) = charts.parent_pole(2);
+        let energy = GS.emr_mom(charts.parent_edge, GS.cind(0));
+        let hard = function!(GS.emr_mom, usize::from(charts.parent_edge));
+        let tagged = function!(
+            GS.emr_mom,
+            GS.uv_momentum_provenance_tag(
+                usize::from(charts.parent_edge),
+                UvMomentumProvenanceRole::TaylorFixed,
+                hard,
+            ),
+            GS.cind(0)
         );
-        let frozen_energy = GS.emr_mom(child_loop, GS.cind(0)).to_pattern();
-        let mut values = Vec::new();
-        for parent_lmb in [quotient, soft] {
-            let canonical = FourDSector::new(
-                AppliedFeynmanRule::new(coefficient.clone())?.expr,
-                vec![(
-                    graph.get_edge_subgraph(parent_edge),
-                    full.clone(),
-                    parent_lmb,
-                )],
-                vec![child_lmb.clone()],
-            )
-            .canonical_projection(&graph)?;
-            let mut context = Local4dProjectionContext {
-                certify_denominator_reconstruction: true,
-                ..Default::default()
-            };
-            let projected = localizer
-                .project_factorized_taylor_sector(&mut graph, &canonical, &mut context)?
-                .resolved()?;
-            let mut value = projected
-                .iter()
-                .map(|(_, coefficient)| coefficient.clone())
-                .sum::<Atom>();
-            assert!(
-                value
-                    .pattern_match(&frozen_energy, None, None)
-                    .next()
-                    .is_none(),
-                "the frozen loop energy survived the parent contour: {value}"
-            );
-            for (edge, x) in [(child_loop, 1), (parent_edge, 2), (parent_loop, -3)] {
-                for (component, coordinate) in [(1, x), (2, 0), (3, 0)] {
-                    value = value
-                        .replace(GS.emr_mom(edge, GS.cind(component)))
-                        .with(Atom::num(coordinate));
-                }
-            }
-            values.push(value.together());
-        }
-        let [quotient, soft] = values.as_slice() else {
-            unreachable!("one value per chart")
+        let coefficient = (&energy + 1) * (tagged + 2) * pole;
+        charts.project_in_both_charts(&coefficient)?;
+        Ok(())
+    }
+
+    /// The certificate is per frozen coordinate and conservative: it refuses
+    /// incompatible shifts, a frozen energy that the numerator already
+    /// carries, contours that cannot emit the frozen energy, and carriers it
+    /// cannot route. A refused contour keeps its numerator untouched.
+    #[test]
+    fn frozen_energy_gauge_refuses_uncertified_contours() -> Result<()> {
+        test_initialise()?;
+        let charts = FrozenChildCharts::new()?;
+        let (pole, parent) = charts.parent_pole(1);
+        let canonical = charts.sector(&pole, charts.soft.clone())?;
+        let frozen = charts.child_loop;
+        let energy = |edge: EdgeIndex| GS.emr_mom(edge, GS.cind(0));
+        let parent_energy = energy(charts.parent_edge);
+        let loop_only = FourDDenominator {
+            source_edge: charts.parent_loop,
+            momentum: function!(GS.emr_mom, usize::from(charts.parent_loop)),
+            mass_squared: Atom::Zero,
+            full_expr: Atom::Zero,
         };
-        assert!(!quotient.is_zero());
-        assert!(
-            (soft - quotient).together().is_zero(),
-            "the frozen gauge changed the parent residue: {soft} != {quotient}"
+        let parent_scope = [charts.parent_loop, charts.parent_edge];
+        let gauge =
+            |denominators: &[FourDDenominator], numerator: &Atom, uv_edges: &[EdgeIndex]| {
+                canonical.frozen_energy_gauge(0, denominators, numerator, uv_edges)
+            };
+        // The routed parent edge shifts its loop energy uniformly.
+        assert_eq!(
+            gauge(slice::from_ref(&parent), &parent_energy, &parent_scope),
+            [frozen]
         );
+
+        let refused = [
+            // (a) e2 = -l - f needs M = 1, while e_l = l needs M = 0.
+            (
+                "incompatible frozen shifts",
+                vec![parent.clone(), loop_only.clone()],
+                parent_energy.clone(),
+                parent_scope.to_vec(),
+            ),
+            // (b) A bare frozen energy outside the source scope would be
+            // zeroed together with the contour residues.
+            (
+                "bare frozen energy outside the scope",
+                vec![parent.clone()],
+                &parent_energy * energy(frozen),
+                parent_scope.to_vec(),
+            ),
+            (
+                "on-shell point owned by the frozen edge",
+                vec![parent.clone()],
+                &parent_energy
+                    * GS.on_shell_momentum(frozen, &Atom::one(), &[1, 0, 0, 0].map(Atom::num)),
+                parent_scope.to_vec(),
+            ),
+            (
+                "unrecognized carrier",
+                vec![parent.clone()],
+                &parent_energy
+                    * function!(
+                        GS.emr_mom,
+                        Atom::var(symbol!("frozen_gauge_test::carrier")),
+                        GS.cind(0)
+                    ),
+                parent_scope.to_vec(),
+            ),
+            // (c) The loop edge alone has a zero frozen coefficient: M = 0
+            // is a vacuous certificate, and zeroing would wrongly remove the
+            // pre-existing frozen energy.
+            (
+                "zero shift",
+                vec![loop_only.clone()],
+                energy(charts.parent_loop),
+                vec![charts.parent_loop],
+            ),
+            (
+                "zero shift with a bare frozen energy",
+                vec![loop_only],
+                energy(charts.parent_loop) * energy(frozen),
+                vec![charts.parent_loop],
+            ),
+        ];
+        let certified = refused
+            .into_iter()
+            .map(|(case, denominators, numerator, uv_edges)| {
+                let certified = gauge(&denominators, &numerator, &uv_edges);
+                let untouched = zero_frozen_energies(&numerator, &certified) == numerator;
+                (case, certified, untouched)
+            })
+            .filter(|(_, certified, untouched)| !certified.is_empty() || !untouched)
+            .collect::<Vec<_>>();
+        assert!(
+            certified.is_empty(),
+            "uncertified contours were certified: {certified:?}"
+        );
+        Ok(())
+    }
+
+    /// An open Minkowski slot keeps the spatial embedding of a frozen
+    /// momentum, the temporal component becomes zero, and spatial components
+    /// and other edges are untouched.
+    #[test]
+    fn zero_frozen_energies_keeps_spatial_minkowski_components() -> Result<()> {
+        test_initialise()?;
+        let [frozen, other] = [EdgeIndex(0), EdgeIndex(2)];
+        let slot = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([Atom::var(symbol!("frozen_gauge_test::mu"))]);
+        let atom = GS.emr_mom(frozen, &slot) * GS.emr_mom(other, &slot)
+            + GS.emr_mom(frozen, GS.cind(0)) * GS.emr_mom(other, GS.cind(0))
+            + GS.emr_mom(frozen, GS.cind(1))
+            + GS.emr_mom(other, GS.cind(0));
+        let expected = GS.emr_vec(frozen, &slot) * GS.emr_mom(other, &slot)
+            + GS.emr_mom(frozen, GS.cind(1))
+            + GS.emr_mom(other, GS.cind(0));
+        assert_eq!(zero_frozen_energies(&atom, &[frozen]), expected);
+        assert_eq!(zero_frozen_energies(&atom, &[]), atom);
         Ok(())
     }
 

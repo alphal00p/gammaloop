@@ -2417,7 +2417,7 @@ impl<'a> GraphThreeDSource<'a> {
             .map(|den| den.source_edge)
             .collect::<BTreeSet<_>>();
         let mut missing = BTreeSet::new();
-        let _ = numerator.replace_map(|view, _, _| {
+        numerator.visitor(&mut |view| {
             if let AtomView::Fun(momentum) = view
                 && momentum.get_symbol() == GS.emr_mom
                 && momentum.get_nargs() >= 1
@@ -2436,6 +2436,7 @@ impl<'a> GraphThreeDSource<'a> {
             } else if let Some(edge) = self.bare_deferred_energy(view) {
                 missing.insert((edge, function!(GS.emr_mom, usize::from(edge))));
             }
+            true
         });
         if missing.is_empty() {
             return Ok((numerator.clone(), BTreeSet::new()));
@@ -2564,6 +2565,11 @@ impl<'a> GraphThreeDSource<'a> {
                 }
             });
             replacements.insert((owner, hard), lift);
+        }
+        // Every missing payload may belong to a later contour: then nothing
+        // is lifted and the numerator is returned without rebuilding it.
+        if replacements.is_empty() {
+            return Ok((numerator.clone(), BTreeSet::new()));
         }
         let rewrite_momentum = |view: AtomView<'_>| {
             let AtomView::Fun(momentum) = view else {

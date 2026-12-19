@@ -2868,6 +2868,9 @@ fn compatible_lmb<S: ForestNodeLike>(
             },
         );
     let frozen_routing = |candidate: &LoopMomentumBasis| {
+        if frozen_loop_edges.is_empty() {
+            return 0;
+        }
         graph
             .iter_edges_of(current.subgraph())
             .filter(|(pair, edge, _)| pair.is_paired() && !frozen_edges.contains(edge))
@@ -4899,6 +4902,81 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    /// The canonical sunrise chart `[e0, e1]` routes the parent edge `e2`
+    /// through the frozen child loop. A soft parent prefers the homogeneous
+    /// chart which keeps the inherited child loop and routes no non-frozen
+    /// edge through it; without a frozen child the canonical chart is kept.
+    #[test]
+    fn compatible_lmb_prefers_no_frozen_routing_over_the_canonical_chart() {
+        test_initialise().unwrap();
+        let graph: Graph = dot!(digraph frozen_routing_chart { graph [projector=1]
+            edge [particle="scalar_1" num=1];
+            node [num=1];
+            a -> b [id=0 lmb_id=0];
+            a -> b [id=1 lmb_id=1];
+            a -> b [id=2];
+        }, "scalars")
+        .unwrap();
+        assert_eq!(
+            graph.loop_momentum_basis.loop_edges.raw,
+            [EdgeIndex(0), EdgeIndex(1)]
+        );
+        let mut child_subgraph = graph.empty_subgraph::<SuBitGraph>();
+        for edge in [EdgeIndex(0), EdgeIndex(1)] {
+            child_subgraph.add(graph[&edge].1);
+        }
+        let child = TestNode {
+            lmb: graph.lmb_of(&child_subgraph),
+            subgraph: child_subgraph,
+            dod: 0,
+            scheme: ApproximationType::IR,
+        };
+        let [child_loop] = child.lmb.loop_edges.raw.as_slice() else {
+            panic!("the child is a one-loop bubble");
+        };
+        let child_loop = *child_loop;
+        let parent = two_point_node(&graph, ApproximationType::IR);
+        let settings = UVgenerationSettings {
+            generate_integrated: false,
+            ..Default::default()
+        };
+        let ctx = UVCtx::new(&graph, &graph.model, &settings);
+        let completed_child = |frozen_lmbs: Vec<LoopMomentumBasis>| {
+            let mut completed = Full4dCts::root();
+            completed.0.active = vec![FourDSector::new(
+                completed.0.atom.clone(),
+                Vec::new(),
+                frozen_lmbs,
+            )];
+            completed.0.inherited_loop_edges = vec![child_loop];
+            completed
+        };
+
+        let canonical =
+            compatible_lmb(&ctx, &parent, &child, &completed_child(Vec::new())).unwrap();
+        assert_eq!(
+            canonical.loop_edges.raw,
+            graph.loop_momentum_basis.loop_edges.raw
+        );
+
+        let frozen = completed_child(vec![child.lmb.clone()]);
+        let selected = compatible_lmb(&ctx, &parent, &child, &frozen).unwrap();
+        let mut loop_edges = selected.loop_edges.raw.clone();
+        loop_edges.sort();
+        let mut expected = vec![child_loop, EdgeIndex(2)];
+        expected.sort();
+        assert_eq!(loop_edges, expected);
+        let (frozen_index, _) = selected
+            .loop_edges
+            .iter_enumerated()
+            .find(|(_, edge)| **edge == child_loop)
+            .unwrap();
+        assert!(
+            selected.edge_signatures[EdgeIndex(2)].internal[frozen_index].is_zero(),
+            "the parent edge is routed through the frozen loop: {selected:?}"
+        );
     }
 
     #[test]
