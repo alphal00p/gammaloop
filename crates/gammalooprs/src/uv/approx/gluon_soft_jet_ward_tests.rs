@@ -16,6 +16,7 @@
 use super::*;
 use crate::graph::Graph;
 use crate::initialisation::test_initialise;
+use crate::model::{Model, Particle};
 use crate::numerator::AppliedFeynmanRule;
 use crate::uv::approx::integrated::Integrated;
 use crate::uv::approx::integrated::native_mass_tests::QcdMassReference;
@@ -79,37 +80,99 @@ impl GaugeSetMember {
     }
 }
 
-/// Every one-particle-irreducible two-loop `g -> g` diagram with a top line,
-/// snails included.
-fn top_loop_gluon_self_energies(reference: &QcdMassReference) -> Result<Vec<FeynmanDiagram>> {
-    let request = Request::amplitude(Process::new(["g"], ["g"]), Loops::total(2..=2))
+/// Every one-particle-irreducible `boson -> boson` diagram with `loops` loops
+/// at the exact coupling orders, snails included.
+fn two_point_diagrams(
+    reference: &QcdMassReference,
+    boson: &str,
+    loops: usize,
+    qcd: usize,
+    qed: usize,
+) -> Result<Vec<FeynmanDiagram>> {
+    let request = Request::amplitude(Process::new([boson], [boson]), Loops::total(loops..=loops))
         .with_topology(
             TopologyRules::new()
                 .with_bridges(Bridges::OnePIInLoops)
                 .with_self_loops(true),
         )
-        .with_orders(Orders::new().exact("QCD", 4).exact("QED", 0));
+        .with_orders(Orders::new().exact("QCD", qcd).exact("QED", qed));
     let run = Run::default().threads(1);
-    let model = reference.model();
-    let result = request.generate(Arc::new(model.clone()), &run)?.build(
-        &NumeratorOptions::default().with_naming(Naming::prefix("G")),
-        &run,
-    )?;
+    let result = request
+        .generate(Arc::new(reference.model().clone()), &run)?
+        .build(
+            &NumeratorOptions::default().with_naming(Naming::prefix("G")),
+            &run,
+        )?;
     ensure!(result.report().completed);
-    let mut diagrams = Vec::new();
-    for diagram in result.diagrams() {
-        diagram.validate()?;
-        let mut has_top = false;
-        for (_, _, edge) in diagram.edges() {
-            if edge.external.is_none() && !edge.is_dummy {
-                has_top |= model.particle_by_id(edge.particle)?.pdg_code.abs() == 6;
-            }
+    result
+        .diagrams()
+        .iter()
+        .map(|diagram| {
+            diagram.validate()?;
+            Ok(diagram.clone())
+        })
+        .collect()
+}
+
+/// The internal particles of `diagram`.
+fn internal_particles<'a>(model: &'a Model, diagram: &FeynmanDiagram) -> Result<Vec<&'a Particle>> {
+    let mut particles = Vec::new();
+    for (_, _, edge) in diagram.edges() {
+        if edge.external.is_none() && !edge.is_dummy {
+            particles.push(model.particle_by_id(edge.particle)?);
         }
-        if has_top {
-            diagrams.push(diagram.clone());
+    }
+    Ok(particles)
+}
+
+/// Every one-particle-irreducible two-loop `g -> g` diagram with a top line,
+/// snails included.
+fn top_loop_gluon_self_energies(reference: &QcdMassReference) -> Result<Vec<FeynmanDiagram>> {
+    let mut diagrams = Vec::new();
+    for diagram in two_point_diagrams(reference, "g", 2, 4, 0)? {
+        if internal_particles(reference.model(), &diagram)?
+            .iter()
+            .any(|particle| particle.pdg_code.abs() == 6)
+        {
+            diagrams.push(diagram);
         }
     }
     Ok(diagrams)
+}
+
+/// The single-component spinney spanning all `loops` loops of `graph`.
+fn full_component(
+    graph: &Graph,
+    settings: &UVgenerationSettings,
+    loops: usize,
+) -> Result<OwnedForestNode> {
+    let uncut = graph.full_filter().subtract(&graph.initial_state_cut.left);
+    let classified =
+        graph.classified_spinneys(&uncut, &graph.model, settings, &graph.loop_momentum_basis)?;
+    Ok(OwnedForestNode {
+        spinney: classified
+            .iter()
+            .find(|spinney| spinney.n_components() == 1 && graph.n_loops(spinney.filter()) == loops)
+            .ok_or_else(|| eyre!("{}: no {loops}-loop component", graph.name))?
+            .clone(),
+        topo_order: loops,
+    })
+}
+
+/// The `MUV`/`OS`/`IR` prescription of the N3LO runs, with integrated
+/// counterterms.
+fn integrated_settings() -> UVgenerationSettings {
+    UVgenerationSettings {
+        generate_integrated: true,
+        add_marker: false,
+        renormalization_prescription: RenormalizationPrescriptionSettings {
+            log_divergent: ApproximationType::MUV,
+            massive_power_divergent: ApproximationType::OS,
+            massless_power_divergent: ApproximationType::IR,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
 }
 
 /// Close the two open gluon ports of a self-energy tensor with
@@ -189,6 +252,11 @@ fn sum_laurent<'a>(jets: impl IntoIterator<Item = &'a SoftJet>) -> Vec<Atom> {
 
 /// Integrate the parent soft jet `S` of every completed sector of one forest
 /// term with the production local and integrated operators.
+///
+/// The certified parent keeps `U + S - US` local and integrates `U - US`:
+/// for every sector without an on-shell remainder, the local counterterm
+/// minus the production integrand must be exactly the local soft jet, so the
+/// integrated counterterm carries no `q^0` jet.
 fn integrated_parent_soft_jet(
     graph: &Graph,
     ctx: &UVCtx<'_>,
@@ -205,6 +273,27 @@ fn integrated_parent_soft_jet(
         .filter(|sector| !sector.atom.is_zero())
         .collect::<Vec<_>>();
     ensure!(sources.len() == parent_local.active_sectors().len());
+    let integrate = |sector: FourDSector| -> Result<SymbolicTensor<IndexedStructure>> {
+        let integrated = integrator.run(
+            &Local4dCts(FourDSectors::new(vec![sector], Vec::new())?),
+            ctx,
+            parent,
+            given,
+            parent,
+            given,
+        )?;
+        Ok(integrated
+            .physical_pole()?
+            .try_sub(&integrated.physical_finite_counterterm()?)?)
+    };
+    let to_laurent = |traced: Atom| {
+        let traced = graph
+            .model
+            .expand_couplings(&(traced * factor))
+            .replace(GS.dim)
+            .with(Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon));
+        laurent(&traced, -2)
+    };
     let mut traced = Atom::Zero;
     for (source, projected) in sources.into_iter().zip(parent_local.active_sectors()) {
         // The on-shell remainder W of a completed OS child has the certified
@@ -229,25 +318,29 @@ fn integrated_parent_soft_jet(
         soft_sector.atom = -finalize(soft)?;
         soft_sector.scheme_integrand = None;
         soft_sector.on_shell_remainder = None;
-        let integrated = integrator.run(
-            &Local4dCts(FourDSectors::new(vec![soft_sector], Vec::new())?),
-            ctx,
-            parent,
-            given,
-            parent,
-            given,
-        )?;
-        let integral = integrated
-            .physical_pole()?
-            .try_sub(&integrated.physical_finite_counterterm()?)?;
+        ensure!(
+            projected.scheme_integrand.is_some(),
+            "{}: the certified parent must integrate U - US only",
+            graph.name
+        );
+        if source.on_shell_remainder.is_none() {
+            let erased = |tensor: &SymbolicTensor<IndexedStructure>| {
+                GS.erase_uv_momentum_provenance(tensor.expression())
+            };
+            let dropped = (erased(&projected.atom)
+                - erased(projected.integration_atom())
+                - erased(&soft_sector.atom))
+            .expand();
+            ensure!(
+                dropped.is_zero(),
+                "{}: the integrand drops more than the local soft jet: {dropped}",
+                graph.name
+            );
+        }
+        let integral = integrate(soft_sector)?;
         traced += trace_open_ports(&integral)?;
     }
-    let traced = graph
-        .model
-        .expand_couplings(&(traced * factor))
-        .replace(GS.dim)
-        .with(Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon));
-    laurent(&traced, -2)
+    to_laurent(traced)
 }
 
 /// The snail is independent of `q`: `S` reproduces it, so `U - US` vanishes
@@ -302,17 +395,7 @@ fn assert_snail_is_its_own_soft_jet(
 fn two_loop_top_gluon_self_energy_soft_jets_cancel_over_the_gauge_set() -> Result<()> {
     test_initialise()?;
     let reference = QcdMassReference::new()?;
-    let settings = UVgenerationSettings {
-        generate_integrated: true,
-        add_marker: false,
-        renormalization_prescription: RenormalizationPrescriptionSettings {
-            log_divergent: ApproximationType::MUV,
-            massive_power_divergent: ApproximationType::OS,
-            massless_power_divergent: ApproximationType::IR,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let settings = integrated_settings();
     let vakint_settings = settings.vakint.true_settings();
     let integrator = Integrated::new(crate::utils::vakint()?, &vakint_settings);
     let mut jets = Vec::new();
@@ -327,15 +410,13 @@ fn two_loop_top_gluon_self_energy_soft_jets_cancel_over_the_gauge_set() -> Resul
             spinney: Spinney::empty(&graph),
             topo_order: 0,
         };
-        let parent = OwnedForestNode {
-            spinney: classified
-                .iter()
-                .find(|spinney| spinney.n_components() == 1 && graph.n_loops(spinney.filter()) == 2)
-                .ok_or_else(|| eyre!("{}: no two-loop parent", graph.name))?
-                .clone(),
-            topo_order: 2,
-        };
+        let parent = full_component(&graph, &settings, 2)?;
         ensure!(parent.dod() == 2 && parent.renormalization_scheme() == ApproximationType::IR);
+        ensure!(
+            graph.has_unbroken_gauge_boson_two_point_ward_identity(model, parent.subgraph()),
+            "{}: the gauge-set member must carry the gauge-boson two-point certificate",
+            graph.name
+        );
         let children = classified
             .iter()
             .filter(|spinney| {
@@ -446,6 +527,72 @@ fn two_loop_top_gluon_self_energy_soft_jets_cancel_over_the_gauge_set() -> Resul
             vanishes(&total),
             "the gauge set leaves an integrated soft jet {total} at epsilon^{power}"
         );
+    }
+    Ok(())
+}
+
+/// Whether `particle` is a field of the unbroken `SU(3)_c x U(1)_em` gauge
+/// theory: a massless gluon or photon, a gluon ghost or a fermion.
+fn is_unbroken_gauge_field(model: &Model, particle: &Particle) -> bool {
+    if particle.is_ghost() {
+        particle.color == 8
+    } else if particle.is_vector() {
+        particle.is_massless(model) && matches!(particle.pdg_code, 21 | 22)
+    } else {
+        particle.is_spinor()
+    }
+}
+
+/// The certificate admits exactly the two-point functions of massless gluons
+/// and photons whose internal fields belong to the unbroken gauge theory:
+/// the full two-loop QCD gluon self-energy with ghosts and light quarks, and
+/// the QCD-corrected photon self-energy. Massive `Z` and Higgs two-point
+/// functions are refused, and so is every gluon or photon self-energy with an
+/// internal `Z`, `W`, Higgs, Goldstone or electroweak ghost.
+#[test]
+fn gauge_boson_two_point_certificate_admits_only_unbroken_gauge_theories() -> Result<()> {
+    test_initialise()?;
+    let reference = QcdMassReference::new()?;
+    let settings = integrated_settings();
+    let model = reference.model();
+    for (boson, loops, qcd, qed, admitted) in [
+        ("g", 2, 4, 0, Some(true)),
+        ("a", 2, 2, 2, Some(true)),
+        ("Z", 2, 2, 2, Some(false)),
+        ("H", 2, 2, 2, Some(false)),
+        ("g", 2, 2, 2, None),
+        ("a", 1, 0, 2, None),
+    ] {
+        let mut outcomes = Vec::new();
+        for diagram in two_point_diagrams(&reference, boson, loops, qcd, qed)? {
+            let expected = internal_particles(model, &diagram)?
+                .into_iter()
+                .all(|particle| is_unbroken_gauge_field(model, particle))
+                && admitted != Some(false);
+            let graph = Graph::from_feynkit(&diagram, None, true)?;
+            let component = full_component(&graph, &settings, loops)?;
+            let certified = graph.has_unbroken_gauge_boson_two_point_ward_identity(
+                &graph.model,
+                component.subgraph(),
+            );
+            assert_eq!(
+                certified, expected,
+                "{boson} -> {boson} at {loops} loops (QCD {qcd}, QED {qed}), {}",
+                graph.name
+            );
+            outcomes.push(certified);
+        }
+        match admitted {
+            Some(admitted) => assert!(
+                !outcomes.is_empty() && outcomes.iter().all(|certified| *certified == admitted),
+                "{boson} -> {boson} at {loops} loops: {outcomes:?}"
+            ),
+            // Mixed sets: photon exchange is certified, electroweak exchange not.
+            None => assert!(
+                outcomes.contains(&true) && outcomes.contains(&false),
+                "{boson} -> {boson} at {loops} loops mixes both: {outcomes:?}"
+            ),
+        }
     }
     Ok(())
 }

@@ -4350,13 +4350,8 @@ mod tests {
             "the local parent H must retain the physical child on-shell contribution"
         );
         let mass = graph[EdgeIndex(3)].mass_atom(&graph.model);
-        let mut frozen_prefixes = 0;
-        for sector in parent_local.active_sectors() {
-            assert_ne!(
-                sector.integration_atom(),
-                &sector.atom,
-                "the completed-child soft branch stays local under the certified Ward policy"
-            );
+        let assert_vacuum_analytic_input = |sector: &FourDSector, reason: &str| -> Result<()> {
+            assert_ne!(sector.integration_atom(), &sector.atom, "{reason}");
             let analytic = GS.resolve_os_momenta(sector.integration_atom().expression());
             assert!(!analytic.contains_symbol(GS.os_mom));
             let terms = FourDTerm::from_view(analytic.as_view())?;
@@ -4377,6 +4372,14 @@ mod tests {
                 );
                 assert!(!denominator.momentum.contains_symbol(GS.os_mom));
             }
+            Ok(())
+        };
+        let mut frozen_prefixes = 0;
+        for sector in parent_local.active_sectors() {
+            assert_vacuum_analytic_input(
+                sector,
+                "the completed-child soft branch stays local under the certified Ward policy",
+            )?;
             if !sector.frozen_lmbs().is_empty() {
                 frozen_prefixes += 1;
                 assert_eq!(sector.frozen_lmbs(), std::slice::from_ref(child.lmb()));
@@ -4399,11 +4402,18 @@ mod tests {
             "the integrated child coefficient has one localization owner"
         );
 
-        // The same physical graph without a completed child is not covered
-        // by this Ward proof: its bare two-loop soft branch remains analytic.
+        // The bare parent is a gauge-boson two-point member: its nonvanishing
+        // soft jet cancels only over the gauge set, so it also stays local
+        // and the analytic input is the vacuum U - US.
+        assert!(
+            graph.has_unbroken_gauge_boson_two_point_ward_identity(&graph.model, parent.subgraph())
+        );
         let bare_parent = uv_limit(&seed, &ctx, &parent, &root, &parent, &root)?;
         for sector in bare_parent.active_sectors() {
-            assert_eq!(sector.integration_atom(), &sector.atom);
+            assert_vacuum_analytic_input(
+                sector,
+                "the bare soft jet stays local under the gauge-set Ward policy",
+            )?;
         }
         Ok(())
     }

@@ -1999,13 +1999,14 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
                 &local_projection,
                 &bare.with_checked_expression(-bare.expression())?,
             )?;
-            // Bare IR policy integrates this massless S term. Do not replace its
-            // actual nonzero input by zero merely because its integral vanishes.
-            ensure!(!sector.integration_atom().is_zero());
-            exact_zero(
-                "stored analytic input retains the signed physical tadpole",
-                &sector.integration_atom().try_sub(local.atom())?,
-            )?;
+            // The certified gauge-boson two-point policy integrates U-US. The
+            // tadpole does not depend on its external momentum, so it is its
+            // own soft jet: U-US vanishes identically, and its whole integrated
+            // contribution is the soft jet the gauge set cancels.
+            ensure!(
+                graph.has_unbroken_gauge_boson_two_point_ward_identity(model, child.subgraph())
+            );
+            ensure!(sector.integration_atom().is_zero());
 
             let parent = graph
                 .classified_spinneys(&uncut, model, &settings, &graph.loop_momentum_basis)?

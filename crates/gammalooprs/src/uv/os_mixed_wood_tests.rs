@@ -479,10 +479,25 @@ impl ProjectedWood {
                 .active_sectors()
                 .iter()
                 .any(|sector| sector.integration_atom().expression() != sector.atom.expression());
+            // OS integrates its vacuum remainder; a certified gauge-boson
+            // two-point IR component integrates U - US, its soft jet cancelling
+            // over the gauge set. Every other component integrates its complete
+            // local term.
+            let spinney = self.forests.source_spinney(node);
+            let vacuum_policy = match spinney.renormalization_scheme {
+                ApproximationType::OS => true,
+                ApproximationType::IR => {
+                    spinney.dod == 2
+                        && self.graph.has_unbroken_gauge_boson_two_point_ward_identity(
+                            &self.graph.model,
+                            spinney.filter(),
+                        )
+                }
+                _ => false,
+            };
             assert_eq!(
-                differs,
-                self.forests.source_spinney(node).renormalization_scheme == ApproximationType::OS,
-                "only OS integrates its vacuum remainder instead of the complete local term"
+                differs, vacuum_policy,
+                "only OS and certified gauge-boson two-point IR components integrate a vacuum remainder instead of the complete local term"
             );
         }
         Ok(())

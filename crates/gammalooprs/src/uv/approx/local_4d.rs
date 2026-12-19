@@ -3389,6 +3389,15 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
             current.dod(),
             given.subgraph(),
         );
+    // A degree-two IR gauge-boson two-point component of an unbroken gauge
+    // theory keeps its soft jet S local but integrates only U - US: the
+    // Slavnov-Taylor identity cancels the integrated jets over its gauge set,
+    // the q-independent snail that is its own jet included.
+    let certified_gauge_two_point = scheme == ApproximationType::IR
+        && current.dod() == 2
+        && ctx
+            .graph
+            .has_unbroken_gauge_boson_two_point_ward_identity(ctx.model, current.subgraph());
     if integrand.0.has_on_shell_ancestry
         && (scheme == ApproximationType::PolePart
             || (scheme == ApproximationType::MUV && current.dod() > 0 && !certified_muv_over_os))
@@ -3557,7 +3566,8 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                             // vanishing integrated parent soft jet in this
                             // certified bubble. Keep S locally; its analytic
                             // correction requires only the vacuum U-US piece.
-                            // This does not apply to the bare two-loop family.
+                            // The bare two-loop family drops its nonvanishing
+                            // jet only through the gauge-set certificate below.
                             // U S[WY] = U[WY] for the on-shell remainder W of a
                             // local child, so U - US acts only on the vacuum
                             // child X - W, without fixed points or velocity.
@@ -3580,6 +3590,12 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                                 }
                                 None => vacuum,
                             };
+                            scheme_integrand = Some(finalize(vacuum)?);
+                        } else if certified_gauge_two_point {
+                            // Its integrated soft jet A g^{mu nu} cancels over the
+                            // gauge set, so dropping it in every certified
+                            // member is the omission the snail's own jet makes.
+                            // Keep S locally; integrate only U - US.
                             scheme_integrand = Some(finalize(vacuum)?);
                         }
                         (raw, provenance)
@@ -6955,6 +6971,8 @@ mod tests {
         let integrate_branch = |raw: SymbolicTensor<IndexedStructure>| -> Result<IntegratedCts> {
             let mut sector = local.active_sectors()[0].clone();
             sector.atom = -finalize(raw).unwrap();
+            // Integrate exactly this branch, not the stored scheme integrand.
+            sector.scheme_integrand = None;
             integrator.run(
                 &Local4dCts(FourDSectors::new(vec![sector], Vec::new()).unwrap()),
                 &ctx,

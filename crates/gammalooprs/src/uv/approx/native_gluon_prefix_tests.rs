@@ -168,9 +168,15 @@ impl QcdMassReference {
                 ensure!(&sector.active_components[0].0 == child.subgraph());
                 ensure!(&sector.active_components[0].1 == child.subgraph());
                 ensure!(sector.active_components[0].2.loop_edges == child.lmb().loop_edges);
+                // A certified gauge-boson two-point IR child keeps U+S-US local
+                // and integrates U-US: its soft jet cancels over the gauge set,
+                // and at one loop it integrates to zero on its own.
                 ensure!(
-                    sector.integration_atom().same_value(&sector.atom),
-                    "bare IR child integrates its complete actual U+S-US expression"
+                    graph.has_unbroken_gauge_boson_two_point_ward_identity(model, child.subgraph())
+                );
+                ensure!(
+                    !sector.integration_atom().same_value(&sector.atom),
+                    "bare IR gluon child integrates U-US, not its complete U+S-US expression"
                 );
                 let _source_certificate = sector.canonical_projection(&graph)?;
                 let backend = vakint::VakintSettings {

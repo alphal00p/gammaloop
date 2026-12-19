@@ -14,20 +14,27 @@
 //! - The degree-one closed quark triangle with three spin-1 currents, whose
 //!   integrated soft jet `S_0` vanishes by Dirac parity in every dimension
 //!   ([`Graph::has_vector_triangle_self_energy_insertion_parity_identity`]).
+//!
+//! A degree-two `IR` gauge-boson two-point component of an unbroken
+//! `SU(3)_c x U(1)_em` theory likewise keeps its soft jet local and integrates
+//! only `U - US`. Its integrated jet does not vanish diagram by diagram, but
+//! cancels over the gauge set by the Slavnov–Taylor identity
+//! ([`Graph::has_unbroken_gauge_boson_two_point_ward_identity`]).
 
+use color_eyre::Result;
 use idenso::dirac::AGS;
 use idenso::tensor::SymbolicTensor;
 use linnet::half_edge::involution::{Flow, Hedge, HedgePair};
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike, SubSetOps};
 use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::IndexedStructure;
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::{Atom, AtomCore, AtomView};
 use symbolica::{function, symbol};
 
 use crate::debug_tags;
 use crate::graph::parse::NumeratorInterface;
 use crate::graph::{Edge, Graph, Vertex};
-use crate::model::Model;
+use crate::model::{Model, Particle, VertexRule};
 use crate::numerator::aind::Aind;
 use crate::numerator::ufo::UFO;
 use crate::utils::{GS, W_};
@@ -54,6 +61,118 @@ impl QcdQuarkLine {
                         && particle.pdg_code.abs() == self.flavour
                 })
     }
+}
+
+/// One coupling, color and spin product of a UFO vertex rule, in UFO slots.
+struct RuleTerm {
+    coupling: Atom,
+    color: Atom,
+    spin: Atom,
+}
+
+/// The fields of an unbroken `SU(3)_c x U(1)_em` gauge theory in Feynman
+/// gauge: massless gluons and photons, gluon ghosts and Dirac fermions of
+/// any mass. Massive vectors, Goldstones, scalars and electroweak ghosts
+/// carry a broken gauge symmetry and are not admitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnbrokenGaugeField {
+    Gluon,
+    Photon,
+    GluonGhost,
+    Fermion,
+}
+
+impl UnbrokenGaugeField {
+    fn of(model: &Model, particle: &Particle) -> Option<Self> {
+        if particle.is_ghost() {
+            (particle.color == 8 && particle.is_massless(model)).then_some(Self::GluonGhost)
+        } else if particle.is_vector() {
+            if !particle.is_massless(model) {
+                None
+            } else if particle.pdg_code == 21 && particle.color == 8 {
+                Some(Self::Gluon)
+            } else if particle.pdg_code == 22 && particle.color == 1 && particle.charge.is_zero() {
+                Some(Self::Photon)
+            } else {
+                None
+            }
+        } else if particle.is_spinor()
+            && !particle.goldstone
+            && matches!(particle.color.abs(), 1 | 3)
+        {
+            Some(Self::Fermion)
+        } else {
+            None
+        }
+    }
+
+    fn of_edge(model: &Model, edge: &Edge) -> Option<Self> {
+        model
+            .particle_by_id(edge.particle.particle())
+            .ok()
+            .and_then(|particle| Self::of(model, particle))
+            .filter(|field| *field == Self::Fermion || edge.mass_atom(model).is_zero())
+    }
+}
+
+/// The Yang–Mills three-gluon Lorentz structure `VVV1` in UFO slots:
+/// `g^{12} (p_1 - p_2)^3 + g^{23} (p_2 - p_3)^1 + g^{31} (p_3 - p_1)^2`.
+fn yang_mills_three_vector_structure() -> Atom {
+    let metric = |a, b| function!(UFO.metric, UFO.idx(a, 1), UFO.idx(b, 1));
+    let momentum = |slot, leg| function!(UFO.momentum, UFO.idx(slot, 1), UFO.idx(leg, 1));
+    metric(1, 2) * (momentum(3, 1) - momentum(3, 2))
+        + metric(2, 3) * (momentum(1, 2) - momentum(1, 3))
+        + metric(1, 3) * (momentum(2, 3) - momentum(2, 1))
+}
+
+/// Whether `structure` is a nonzero sum of numeric multiples of products of
+/// two metrics, as the contact terms of the four-gluon vertex.
+fn is_metric_contact_structure(structure: &Atom) -> bool {
+    let is_metric = |factor: &AtomView| matches!(factor, AtomView::Fun(function) if function.get_symbol() == UFO.metric);
+    let expanded = structure.expand();
+    let terms = match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().collect::<Vec<_>>(),
+        term => vec![term],
+    };
+    !expanded.is_zero()
+        && terms.into_iter().all(|term| {
+            let factors = match term {
+                AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                factor => vec![factor],
+            };
+            factors.iter().filter(|factor| is_metric(factor)).count() == 2
+                && factors
+                    .iter()
+                    .all(|factor| is_metric(factor) || matches!(factor, AtomView::Num(_)))
+        })
+}
+
+/// Whether `structure` is a nonzero sum of momenta all carrying the Lorentz
+/// index of `slot`, as the ghost-gluon coupling `p^mu` of the ghost.
+fn is_slot_momentum_structure(structure: &Atom, slot: usize) -> bool {
+    !structure.is_zero()
+        && [UFO.metric, UFO.gamma, UFO.gamma5, UFO.sigma, UFO.pslash]
+            .into_iter()
+            .all(|symbol| !structure.contains_symbol(symbol))
+        && structure
+            .expand()
+            .replace(function!(UFO.momentum, UFO.idx(slot, 1), W_.x_))
+            .with(Atom::Zero)
+            .expand()
+            .is_zero()
+}
+
+/// Whether `color` is a nonzero product of structure constants `f^{abc}`.
+fn is_structure_constant_color(color: &Atom) -> bool {
+    color.contains_symbol(UFO.f)
+        && matches!(
+            color
+                .replace(function!(UFO.f, W_.x___))
+                .with(Atom::num(1))
+                .expand()
+                .as_view(),
+            AtomView::Num(_)
+        )
 }
 
 fn is_gluon(model: &Model, edge: &Edge) -> bool {
@@ -157,7 +276,7 @@ impl Graph {
         expected: Atom,
         actual: &SymbolicTensor<IndexedStructure>,
     ) -> bool {
-        let certificate = (|| -> color_eyre::Result<bool> {
+        let certificate = (|| -> Result<bool> {
             let expected = NumeratorInterface::admit(expected.clone(), None)?.try_into_indexed()?;
             let difference = expected.try_sub(actual)?;
             Ok(simplify(&difference, &LorentzCtx::Conventional)?
@@ -232,19 +351,50 @@ impl Graph {
         else {
             return false;
         };
+        let Some(hedges) = self.ufo_ordered_hedges(hedges, 3) else {
+            return false;
+        };
+        self.certifies_instantiated_vertex(
+            node,
+            &hedges,
+            vertex,
+            &[RuleTerm {
+                coupling: Atom::var(symbol!(&format!("UFO::{}", coupling.name))),
+                color: minimal_color,
+                spin: minimal_spin,
+            }],
+        )
+    }
+
+    /// The hedges of a vertex in UFO slot order, if they fill exactly
+    /// `slots` slots.
+    fn ufo_ordered_hedges(
+        &self,
+        hedges: impl Iterator<Item = Hedge>,
+        slots: usize,
+    ) -> Option<Vec<Hedge>> {
+        let mut hedges = hedges.collect::<Vec<_>>();
+        hedges.sort_by_key(|hedge| self.underlying[*hedge].ufo_order.value);
+        (hedges.len() == slots
+            && hedges
+                .iter()
+                .enumerate()
+                .all(|(slot, hedge)| usize::from(self.underlying[*hedge].ufo_order.value) == slot))
+        .then_some(hedges)
+    }
+
+    /// Whether the actual tensor of `vertex` at `node` is the UFO rule with
+    /// `terms`, instantiated on its slot-ordered `hedges`.
+    fn certifies_instantiated_vertex(
+        &self,
+        node: usize,
+        hedges: &[Hedge],
+        vertex: &Vertex,
+        terms: &[RuleTerm],
+    ) -> bool {
         let Ok(node_label) = u16::try_from(node) else {
             return false;
         };
-        let mut hedges = hedges.collect::<Vec<_>>();
-        hedges.sort_by_key(|hedge| self.underlying[*hedge].ufo_order.value);
-        if hedges.len() != 3
-            || hedges
-                .iter()
-                .enumerate()
-                .any(|(slot, hedge)| usize::from(self.underlying[*hedge].ufo_order.value) != slot)
-        {
-            return false;
-        }
         let spin_slots = hedges
             .iter()
             .map(|hedge| {
@@ -267,61 +417,59 @@ impl Graph {
             .iter()
             .map(|hedge| (self.flow(*hedge), self[hedge]))
             .collect::<Vec<_>>();
-        let Ok(spin) = UFO.reindex_spin(&spin_slots, &momenta, minimal_spin, |index| {
-            Aind::Vertex(node_label, index as u16)
-        }) else {
-            return false;
-        };
-        let Ok(color) = UFO.reindex_color(&color_slots, minimal_color, |index| {
-            Aind::Vertex(node_label, index as u16)
-        }) else {
-            return false;
-        };
-        self.certifies_source_tensor(
-            Atom::var(symbol!(&format!("UFO::{}", coupling.name))) * color * spin,
-            &vertex.num.value,
-        )
+        let dummy = |index: usize| Aind::Vertex(node_label, index as u16);
+        let expected = terms.iter().try_fold(Atom::Zero, |sum, term| {
+            let spin = UFO.reindex_spin(&spin_slots, &momenta, term.spin.clone(), dummy)?;
+            let color = UFO.reindex_color(&color_slots, term.color.clone(), dummy)?;
+            Result::<Atom>::Ok(sum + &term.coupling * color * spin)
+        });
+        expected.is_ok_and(|expected| self.certifies_source_tensor(expected, &vertex.num.value))
     }
 
-    /// Whether every edge of `subgraph` is a canonical Feynman-gauge
-    /// propagator of power one: `i (pslash + m)` on `line`, `-i g` for a
-    /// gluon, with their actual tensors.
+    /// Whether every edge of `subgraph` is admitted and a canonical
+    /// Feynman-gauge propagator of power one: `i (pslash + m)` for a fermion
+    /// of mass `m`, `-i g` for a gluon or photon and `i` for a gluon ghost,
+    /// with their actual tensors.
     fn certifies_canonical_propagators(
         &self,
         model: &Model,
         subgraph: &SuBitGraph,
-        line: &QcdQuarkLine,
+        admits: impl Fn(&Edge) -> bool,
     ) -> bool {
         self.iter_edges_of(subgraph).all(|(pair, edge_id, edge)| {
             let HedgePair::Paired { source, sink } = pair else {
                 return false;
             };
-            if edge
-                .data
-                .extra_data
-                .vakint_edge_power
-                .is_some_and(|power| power != 1)
+            if !admits(edge.data)
+                || edge
+                    .data
+                    .extra_data
+                    .vakint_edge_power
+                    .is_some_and(|power| power != 1)
             {
                 return false;
             }
+            let Ok(particle) = model.particle_by_id(edge.data.particle.particle()) else {
+                return false;
+            };
             let first = UFO.idx(1, 1);
             let second = UFO.idx(2, 1);
-            let propagator = if line.carries(model, edge.data) {
-                let Ok(particle) = model.particle_by_id(edge.data.particle.particle()) else {
-                    return false;
-                };
-                let (left, right, sign) = if particle.pdg_code > 0 {
-                    (second, first, 1)
-                } else {
-                    (first, second, -1)
-                };
-                Atom::i()
-                    * (Atom::num(sign) * function!(UFO.pslash, &left, &right)
-                        + &line.mass * function!(UFO.identity, left, right))
-            } else if is_gluon(model, edge.data) {
-                -Atom::i() * function!(UFO.metric, first, second)
-            } else {
-                return false;
+            let propagator = match UnbrokenGaugeField::of_edge(model, edge.data) {
+                Some(UnbrokenGaugeField::Fermion) => {
+                    let (left, right, sign) = if particle.pdg_code > 0 {
+                        (second, first, 1)
+                    } else {
+                        (first, second, -1)
+                    };
+                    Atom::i()
+                        * (Atom::num(sign) * function!(UFO.pslash, &left, &right)
+                            + edge.data.mass_atom(model) * function!(UFO.identity, left, right))
+                }
+                Some(UnbrokenGaugeField::Gluon | UnbrokenGaugeField::Photon) => {
+                    -Atom::i() * function!(UFO.metric, first, second)
+                }
+                Some(UnbrokenGaugeField::GluonGhost) => Atom::i(),
+                None => return false,
             };
             let spin_slots = [
                 &self.underlying[source]
@@ -341,6 +489,240 @@ impl Graph {
                     spin * self.underlying[source].color_kronekers(&self.underlying[sink]),
                     &edge.data.num.value,
                 )
+            })
+        })
+    }
+
+    /// Certify a gauge-boson two-point `component` of an unbroken
+    /// `SU(3)_c x U(1)_em` theory in Feynman gauge, whose integrated soft jet
+    /// `S` cancels over its gauge set by the Slavnov–Taylor identity.
+    ///
+    /// The degree-two `IR` operator `U + S - US` on such a component keeps
+    /// the soft jet `S`, the Taylor expansion to second order in the external
+    /// momentum `q` at physical masses. Its integral is `A_i g^{mu nu}`: the
+    /// `q^0` part of the self-energy, nonzero diagram by diagram whenever a
+    /// massive loop gives it a scale. The Slavnov–Taylor identity makes the
+    /// renormalized two-point function transverse, `Pi^{mu nu}(q) = (q^2
+    /// g^{mu nu} - q^mu q^nu) Pi(q^2)`, so `sum_i A_i = 0` over the gauge set,
+    /// the `q`-independent snail included, through every order in `epsilon`.
+    /// The snail is its own soft jet, so dropping every `A_i` is the same
+    /// omission as filtering the snail. Completed sub-counterterm children
+    /// contribute scaleless or transverse jets, so the identity holds for
+    /// every completed sector.
+    ///
+    /// This certifies the external legs, the admitted fields, canonical
+    /// Feynman-gauge propagators and minimal gauge vertices in their model
+    /// rules and actual tensors. A massive vector, Goldstone, scalar,
+    /// electroweak ghost, chiral or dipole coupling, higher-dimensional gauge
+    /// vertex or custom numerator is refused. Scheme and degree are checked
+    /// by the caller.
+    pub(crate) fn has_unbroken_gauge_boson_two_point_ward_identity(
+        &self,
+        model: &Model,
+        component: &SuBitGraph,
+    ) -> bool {
+        if component.is_empty() || self.underlying.connected_components(component).len() != 1 {
+            return false;
+        }
+        let crown = self.dummy_less_full_crown(component);
+        let boundary = crown
+            .included_iter()
+            .map(|hedge| UnbrokenGaugeField::of_edge(model, &self[self[&hedge]]))
+            .collect::<Vec<_>>();
+        if !matches!(
+            boundary.as_slice(),
+            [Some(first), Some(second)]
+                if first == second
+                    && matches!(first, UnbrokenGaugeField::Gluon | UnbrokenGaugeField::Photon)
+        ) {
+            return false;
+        }
+        let certified = self.iter_nodes_of(component).all(|(node, hedges, vertex)| {
+            self.certifies_unbroken_gauge_vertex(model, node.0, hedges, vertex)
+        }) && self.certifies_canonical_propagators(model, component, |edge| {
+            UnbrokenGaugeField::of_edge(model, edge).is_some()
+        });
+        debug_tags!(#uv, #ward, #inspect;
+            stage = "gauge_boson_two_point_ward_certificate",
+            graph = %self.name,
+            component = %component.string_label(),
+            certified,
+            "Certified the gauge-boson two-point soft-jet Ward identity"
+        );
+        certified
+    }
+
+    /// Whether `vertex` at `node` is a minimal vertex of the unbroken gauge
+    /// theory, in its model rule and actual tensor: the vector current
+    /// `gamma^mu` of a fermion with a gluon (`T^a`) or photon (color
+    /// identity), the Yang–Mills three-gluon vertex, the metric contact
+    /// four-gluon vertex or the ghost-gluon vertex, each with structure
+    /// constant colors.
+    fn certifies_unbroken_gauge_vertex(
+        &self,
+        model: &Model,
+        node: usize,
+        hedges: impl Iterator<Item = Hedge>,
+        vertex: &Vertex,
+    ) -> bool {
+        let Some(rule) = vertex
+            .vertex_rule
+            .and_then(|id| model.vertex_rule_by_id(id).ok())
+        else {
+            return false;
+        };
+        let Some(particles) = rule
+            .particles
+            .iter()
+            .map(|id| model.particle_by_id(*id).ok())
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        let Some(fields) = particles
+            .iter()
+            .map(|particle| UnbrokenGaugeField::of(model, particle))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        let Some(lorentz) = rule
+            .lorentz_structures
+            .iter()
+            .map(|id| model.lorentz_structure_by_id(*id).ok())
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        let slot = |field| {
+            fields
+                .iter()
+                .position(|candidate| *candidate == field)
+                .map(|index| index + 1)
+        };
+        let count = |field| {
+            fields
+                .iter()
+                .filter(|candidate| **candidate == field)
+                .count()
+        };
+        let structure_constant_colors = || {
+            rule.color_structures
+                .iter()
+                .all(is_structure_constant_color)
+        };
+        let [single_lorentz] = lorentz.as_slice() else {
+            // Only the four-gluon contact vertex has several structures.
+            let admitted = fields.len() == 4
+                && count(UnbrokenGaugeField::Gluon) == 4
+                && !lorentz.is_empty()
+                && lorentz
+                    .iter()
+                    .all(|structure| is_metric_contact_structure(&structure.structure))
+                && structure_constant_colors();
+            return admitted
+                && self.certifies_unbroken_gauge_rule_tensor(model, node, hedges, vertex, rule);
+        };
+        let structure = &single_lorentz.structure;
+        let admitted = match (
+            fields.len(),
+            count(UnbrokenGaugeField::Fermion),
+            count(UnbrokenGaugeField::Gluon),
+            count(UnbrokenGaugeField::Photon),
+            count(UnbrokenGaugeField::GluonGhost),
+        ) {
+            (3, 2, gluons, photons, 0) if gluons + photons == 1 => {
+                let fermion = particles
+                    .iter()
+                    .position(|particle| particle.is_spinor() && particle.pdg_code > 0)
+                    .map(|index| index + 1);
+                let anti = particles
+                    .iter()
+                    .position(|particle| particle.is_spinor() && particle.pdg_code < 0)
+                    .map(|index| index + 1);
+                let (Some(fermion), Some(anti)) = (fermion, anti) else {
+                    return false;
+                };
+                let boson = slot(UnbrokenGaugeField::Gluon)
+                    .or_else(|| slot(UnbrokenGaugeField::Photon))
+                    .unwrap_or_default();
+                let flavour_conserving =
+                    particles[fermion - 1].pdg_code == -particles[anti - 1].pdg_code;
+                let minimal_spin = function!(
+                    UFO.gamma,
+                    UFO.idx(boson, 1),
+                    UFO.idx(anti, 1),
+                    UFO.idx(fermion, 1)
+                );
+                let minimal_color = if gluons == 1 {
+                    rule.color_structures == [function!(UFO.t, boson, fermion, anti)]
+                } else {
+                    rule.color_structures.len() == 1
+                        && !rule.color_structures[0].contains_symbol(UFO.t)
+                        && !rule.color_structures[0].contains_symbol(UFO.f)
+                };
+                flavour_conserving && *structure == minimal_spin && minimal_color
+            }
+            (3, 0, 3, 0, 0) => {
+                let yang_mills = yang_mills_three_vector_structure();
+                ((structure - &yang_mills).expand().is_zero()
+                    || (structure + &yang_mills).expand().is_zero())
+                    && structure_constant_colors()
+            }
+            (3, 0, 1, 0, 2) => {
+                slot(UnbrokenGaugeField::Gluon)
+                    .is_some_and(|gluon| is_slot_momentum_structure(structure, gluon))
+                    && structure_constant_colors()
+            }
+            _ => false,
+        };
+        admitted && self.certifies_unbroken_gauge_rule_tensor(model, node, hedges, vertex, rule)
+    }
+
+    /// Whether the actual tensor of `vertex` is its model `rule`, in the
+    /// unreduced or momentum-conserved form that generation instantiates.
+    fn certifies_unbroken_gauge_rule_tensor(
+        &self,
+        model: &Model,
+        node: usize,
+        hedges: impl Iterator<Item = Hedge>,
+        vertex: &Vertex,
+        rule: &VertexRule,
+    ) -> bool {
+        let Some(hedges) = self.ufo_ordered_hedges(hedges, rule.particles.len()) else {
+            return false;
+        };
+        let terms = |conserved: bool| {
+            let mut terms = Vec::new();
+            for (color_index, color) in rule.color_structures.iter().enumerate() {
+                for (lorentz_index, lorentz) in rule.lorentz_structures.iter().enumerate() {
+                    let Some(coupling) = rule
+                        .couplings
+                        .get(color_index)
+                        .and_then(|row| row.get(lorentz_index))
+                        .copied()
+                        .flatten()
+                    else {
+                        continue;
+                    };
+                    let coupling = model.coupling_by_id(coupling).ok()?;
+                    let lorentz = model.lorentz_structure_by_id(*lorentz).ok()?;
+                    terms.push(RuleTerm {
+                        coupling: Atom::var(symbol!(&format!("UFO::{}", coupling.name))),
+                        color: color.clone(),
+                        spin: if conserved {
+                            lorentz.reduced_by_momentum_conservation()
+                        } else {
+                            lorentz.structure.clone()
+                        },
+                    });
+                }
+            }
+            (!terms.is_empty()).then_some(terms)
+        };
+        [false, true].into_iter().any(|conserved| {
+            terms(conserved).is_some_and(|terms| {
+                self.certifies_instantiated_vertex(node, &hedges, vertex, &terms)
             })
         })
     }
@@ -398,7 +780,9 @@ impl Graph {
         }
         self.iter_nodes_of(parent).all(|(node, hedges, vertex)| {
             self.certifies_minimal_qcd_vertex(model, node.0, hedges, vertex, line.flavour)
-        }) && self.certifies_canonical_propagators(model, parent, &line)
+        }) && self.certifies_canonical_propagators(model, parent, |edge| {
+            line.carries(model, edge) || is_gluon(model, edge)
+        })
     }
 
     /// Certify the two-loop closed quark triangle with three spin-1 currents
@@ -474,7 +858,9 @@ impl Graph {
         });
         nodes_certified
             && currents == 3
-            && self.certifies_canonical_propagators(model, parent, &line)
+            && self.certifies_canonical_propagators(model, parent, |edge| {
+                line.carries(model, edge) || is_gluon(model, edge)
+            })
     }
 
     /// Whether `vertex` couples `flavour` to one spin-1 boson through a
