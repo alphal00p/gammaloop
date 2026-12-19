@@ -413,7 +413,7 @@ mod bmhv;
 mod macros;
 mod simplify;
 pub use bmhv::{BmhvError, BmhvSpaces, LorentzSpace};
-pub(crate) use bmhv::{SharedLabelKey, SplitLabels};
+pub(crate) use bmhv::{SettledSummands, SharedLabelKey, SplitLabels};
 #[cfg(test)]
 pub(crate) use simplify::word_memo_test_switch;
 pub(crate) use simplify::{

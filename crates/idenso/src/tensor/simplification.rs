@@ -12,7 +12,8 @@ use crate::color::ColorSimplifySettings;
 #[cfg(test)]
 use crate::dirac::word_memo_test_switch;
 use crate::dirac::{
-    BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings, WordMemo, evaluate_closed_traces,
+    BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings, SettledSummands, WordMemo,
+    evaluate_closed_traces,
 };
 use crate::epsilon::{EPSILON_SYMBOL, EpsilonConvention, EpsilonSimplifierPass};
 use crate::representations::Bispinor;
@@ -555,6 +556,7 @@ impl SymbolicTensor<PartialStructure> {
             .record()
             .map_or_else(Vec::new, |record| record.completed.clone());
         let mut plan = DomainPlan::new(source.into_owned(), enabled);
+        let mut bmhv_settled = SettledSummands::default();
         while plan.pending != 0 {
             let candidates = plan.local_candidates();
             plan.pending &= candidates;
@@ -585,7 +587,7 @@ impl SymbolicTensor<PartialStructure> {
                 && eligible & BMHV != 0
                 && eligible & !(BMHV | DOTS) == 0
                 && let (Some(spaces), ReductionRequest::Algebra(settings)) = (bmhv, request)
-                && spaces.tensor_step(&plan.value, settings, None)? == plan.value
+                && spaces.tensor_step(&plan.value, settings, None, &mut bmhv_settled)? == plan.value
             {
                 plan.pending &= !BMHV;
                 eligible &= !BMHV;
@@ -665,7 +667,12 @@ impl SymbolicTensor<PartialStructure> {
                     if operation == BMHV {
                         let spaces = bmhv.expect("only the BMHV scheme enables this domain");
                         (
-                            spaces.tensor_step(&before, settings, bmhv_memo.as_ref())?,
+                            spaces.tensor_step(
+                                &before,
+                                settings,
+                                bmhv_memo.as_ref(),
+                                &mut bmhv_settled,
+                            )?,
                             ReductionStatus::Complete,
                         )
                     } else if operation == LARIN_POWER {

@@ -1795,7 +1795,10 @@ anchor = "pub struct AlgebraSettings {"
 # No-impact attestation 2026-12-21: the evaluate_closed_traces documentation states
 # that arguments of scalar functions stay verbatim; AlgebraSettings and the planner
 # are unchanged.
-digest = "fd762aeb2c3455b2a927b7c7a2a51a65925e74b6"
+# No-impact attestation 2026-12-19: the planner threads a per-reduction BMHV
+# SettledSummands cache across tensor_step calls to skip re-evaluating proven
+# fixed-point summands; AlgebraSettings, scheduling, and budget semantics are unchanged.
+digest = "87ba3f4b9cf3572403ff57d30644cbaabf16aa13"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
