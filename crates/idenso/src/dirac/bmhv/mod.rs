@@ -7,7 +7,8 @@ mod embedding;
 
 use self::embedding::MomentumEmbedding;
 use crate::tensor::composition::ExplicitIndexOccurrences;
-use std::cell::RefCell;
+use ahash::AHashSet;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use spenso::{
@@ -38,6 +39,36 @@ struct TensorRules {
     epsilon_norm: Option<EpsilonConvention>,
 }
 
+/// Top-level summands already confirmed to be fixed points of
+/// [`BmhvSpaces::tensor_rule_pass`] for a single reduction's fixed
+/// `BmhvSpaces`, `TensorRules`, and logical interface, without consulting or
+/// advancing [`SplitLabels`].
+#[derive(Default)]
+pub(crate) struct SettledSummands {
+    terms: AHashSet<Atom>,
+}
+
+impl SettledSummands {
+    fn contains(&self, term: &Atom) -> bool {
+        self.terms.contains(term)
+    }
+
+    fn insert(&mut self, term: Atom) {
+        self.terms.insert(term);
+    }
+}
+
+enum TermOutcome {
+    Unchanged(Atom),
+    Rewritten(Atom),
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BMHV_SUMMAND_EVALUATIONS: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static BMHV_SUMMAND_CACHE_HITS: Cell<usize> = const { Cell::new(0) };
+}
+
 /// A subspace and the positions of the one or two free slots its label joins.
 type SharedLabelKey = (LorentzSpace, usize, Option<usize>);
 
@@ -56,6 +87,9 @@ pub(crate) struct SplitLabels<'a> {
     /// The free full slots of the scope; empty in a nested scope.
     free: &'a [Atom],
     shared: RefCell<HashMap<SharedLabelKey, AbstractIndex>>,
+    /// Counts every fresh-label or shared-label lookup across this scope and
+    /// nested scopes created via [`Self::scoped`].
+    touches: Option<&'a Cell<usize>>,
 }
 
 impl<'a> SplitLabels<'a> {
@@ -64,6 +98,20 @@ impl<'a> SplitLabels<'a> {
             dummies,
             free,
             shared: RefCell::default(),
+            touches: None,
+        }
+    }
+
+    fn with_touch_counter(
+        dummies: &'a ParseState<AbstractIndex>,
+        free: &'a [Atom],
+        touches: &'a Cell<usize>,
+    ) -> Self {
+        Self {
+            dummies,
+            free,
+            shared: RefCell::default(),
+            touches: Some(touches),
         }
     }
 
@@ -74,10 +122,26 @@ impl<'a> SplitLabels<'a> {
 
     /// The labels of a nested contraction scope, from the same dummies.
     pub(crate) fn scoped(&self) -> SplitLabels<'a> {
-        Self::private(self.dummies)
+        Self {
+            dummies: self.dummies,
+            free: &[],
+            shared: RefCell::default(),
+            touches: self.touches,
+        }
+    }
+
+    fn record_touch(&self) {
+        if let Some(touches) = self.touches {
+            touches.set(touches.get() + 1);
+        }
+    }
+
+    fn touch_count(&self) -> Option<usize> {
+        self.touches.map(Cell::get)
     }
 
     pub(crate) fn fresh_index(&self) -> AbstractIndex {
+        self.record_touch();
         self.dummies.fresh_index()
     }
 
@@ -94,6 +158,7 @@ impl<'a> SplitLabels<'a> {
     /// The label of the `space` subspace that joins the explicit `slots`: shared
     /// when they are one free slot or two different free slots, private otherwise.
     pub(crate) fn joining(&self, space: LorentzSpace, slots: &[AtomView<'_>]) -> Atom {
+        self.record_touch();
         let Some(key) = self.shared_key(space, slots) else {
             return self.fresh();
         };
@@ -673,6 +738,7 @@ impl BmhvSpaces {
         &self,
         tensor: &SymbolicTensor<PartialStructure>,
         settings: &AlgebraSettings,
+        settled: &mut SettledSummands,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
         let gamma = settings
             .gamma
@@ -684,10 +750,23 @@ impl BmhvSpaces {
             epsilon_project: settings.epsilon,
             epsilon_norm: settings.epsilon.then_some(settings.epsilon_convention),
         };
-        let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
-        let free = self.free_full_slots(tensor);
-        let labels = SplitLabels::new(&dummies, &free);
-        let next = self.tensor_rule_pass(tensor.expression.as_view(), &labels, rules);
+        let dummies = OnceCell::new();
+        let free = OnceCell::new();
+        let label_touches = Cell::new(0);
+        let labels = OnceCell::new();
+        let get_labels = || {
+            labels.get_or_init(|| {
+                SplitLabels::with_touch_counter(
+                    dummies.get_or_init(|| {
+                        SymbolicTensor::<PartialStructure>::reserved_dummies([tensor])
+                    }),
+                    free.get_or_init(|| self.free_full_slots(tensor)),
+                    &label_touches,
+                )
+            })
+        };
+        let next =
+            self.tensor_rule_pass_cached(tensor.expression.as_view(), get_labels, rules, settled);
         tensor.with_identity_result(next, None)
     }
 
@@ -720,10 +799,13 @@ impl BmhvSpaces {
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
         let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
         let free = self.free_full_slots(tensor);
-        let labels = SplitLabels::new(&dummies, &free);
+        let label_touches = Cell::new(0);
+        let labels = SplitLabels::with_touch_counter(&dummies, &free, &label_touches);
+        let mut settled = SettledSummands::default();
         let mut expression = tensor.expression.clone();
         loop {
-            let next = self.tensor_rule_pass(expression.as_view(), &labels, rules);
+            let next =
+                self.tensor_rule_pass_cached(expression.as_view(), || &labels, rules, &mut settled);
             if next == expression {
                 break;
             }
@@ -731,6 +813,75 @@ impl BmhvSpaces {
             expression = next;
         }
         tensor.with_identity_result(expression, None)
+    }
+
+    /// Apply [`Self::tensor_rule_pass`] term-by-term on a top-level sum,
+    /// skipping summands already proven to be fixed points without consulting
+    /// or advancing [`SplitLabels`].
+    fn tensor_rule_pass_cached<'a>(
+        &self,
+        expression: AtomView<'_>,
+        mut labels: impl FnMut() -> &'a SplitLabels<'a>,
+        rules: TensorRules,
+        settled: &mut SettledSummands,
+    ) -> Atom {
+        let AtomView::Add(sum) = expression else {
+            return match self.rewrite_top_level_term(expression, &mut labels, rules, settled) {
+                TermOutcome::Unchanged(atom) | TermOutcome::Rewritten(atom) => atom,
+            };
+        };
+        let mut terms: Option<Vec<Atom>> = None;
+        for (index, term) in sum.iter().enumerate() {
+            match self.rewrite_top_level_term(term, &mut labels, rules, settled) {
+                TermOutcome::Rewritten(rewritten) => {
+                    let out = terms.get_or_insert_with(|| {
+                        let mut prefix = Vec::with_capacity(sum.get_nargs());
+                        prefix.extend(sum.iter().take(index).map(|term| term.to_owned()));
+                        prefix
+                    });
+                    out.push(rewritten);
+                }
+                TermOutcome::Unchanged(owned) => {
+                    if let Some(out) = terms.as_mut() {
+                        out.push(owned);
+                    }
+                }
+            }
+        }
+        match terms {
+            Some(terms) => Atom::sum(&terms),
+            None => expression.to_owned(),
+        }
+    }
+
+    /// Rewrite one top-level term, skipping terms already proven to be fixed
+    /// points of [`Self::tensor_rule_pass`] without touching `labels`.
+    fn rewrite_top_level_term<'a>(
+        &self,
+        term: AtomView<'_>,
+        labels: &mut impl FnMut() -> &'a SplitLabels<'a>,
+        rules: TensorRules,
+        settled: &mut SettledSummands,
+    ) -> TermOutcome {
+        let owned = term.to_owned();
+        if settled.contains(&owned) {
+            #[cfg(test)]
+            BMHV_SUMMAND_CACHE_HITS.with(|count| count.set(count.get() + 1));
+            return TermOutcome::Unchanged(owned);
+        }
+        #[cfg(test)]
+        BMHV_SUMMAND_EVALUATIONS.with(|count| count.set(count.get() + 1));
+        let labels = labels();
+        let before = labels.touch_count();
+        let rewritten = self.tensor_rule_pass(term, labels, rules);
+        if rewritten == owned {
+            if before.is_some() && labels.touch_count() == before {
+                settled.insert(owned);
+            }
+            TermOutcome::Unchanged(rewritten)
+        } else {
+            TermOutcome::Rewritten(rewritten)
+        }
     }
 
     /// One pass of the tensor-level rules over every product of `expression`.

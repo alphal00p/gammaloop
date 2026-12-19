@@ -1753,7 +1753,10 @@ anchor = "pub struct AlgebraSettings {"
 # into Dirac, BMHV, and epsilon passes under one shared ReductionPolicy.
 # Reviewed 2026-12-16: a metric or projection Π is a prerequisite, not an identity
 # seed, as the Idenso note describes.
-digest = "370796674d8acf886f943108a254f070a21c181a"
+# No-impact attestation 2026-12-19: the planner threads a per-reduction BMHV
+# SettledSummands cache across tensor_step calls to skip re-evaluating proven
+# fixed-point summands; AlgebraSettings, scheduling, and budget semantics are unchanged.
+digest = "80927deb976fb018c97c9b6f74d23f781fa15e0e"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
