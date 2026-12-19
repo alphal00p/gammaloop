@@ -330,10 +330,20 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
                 radius.clone() - radius_star,
             ),
         };
-        if delta_scaled.value().abs().partial_cmp(width_unit.value()) != Some(Ordering::Less) {
+        let w0 = width_unit.value().clone();
+        if delta_scaled.value().abs().partial_cmp(&w0) != Some(Ordering::Less) {
             return None;
         }
-        let u = delta_scaled / width_unit;
+        // Divide both numerator and denominator by the scalar value `w0` first so the dynamic
+        // dual denominator has unit scalar value `1 + (W'/W_0) eps` and its reciprocal never
+        // amplifies derivatives by `1/w0^2` (e.g. `1/(1/4)^2 = 16`).
+        let delta_over_w0 = delta_scaled / radius.constant(&w0);
+        let u = if settings.dynamic_width {
+            let width_normalized = width_unit / radius.constant(&w0);
+            delta_over_w0 / width_normalized
+        } else {
+            delta_over_w0
+        };
         // 1 - u², without cancellation at the sliver edge.
         let gap = (radius.one() - &u) * (radius.one() + &u);
         (gap.value() > &gap.value().zero()).then(|| Self {
@@ -2245,6 +2255,43 @@ mod tests {
             (dyn_simple.values[0].0 - expected_dyn).abs() < 1.0e-12,
             "dynamic subnormal r*: expected {expected_dyn}, got {}",
             dyn_simple.values[0].0
+        );
+
+        // Dynamic-width reproducer with non-constant r*: r* = 2^-1022, r = 1.5 r*, r' = r, r*' = 1,
+        // sliver_width = 1, gaussian_width = 2^30. Normalizing the denominator by its scalar value
+        // avoids a 4x reciprocal-derivative amplification that would overflow `-2^1024`.
+        let dyn_headroom_settings = UVLocalisationSettings {
+            sliver_width: 1.0,
+            gaussian_width: 2.0_f64.powi(30),
+            dynamic_width: true,
+            smooth_sliver: false,
+            ..Default::default()
+        };
+        let dyn_h_star = F(2.0_f64.powi(-1022));
+        let dyn_h_r = F(1.5 * 2.0_f64.powi(-1022));
+        let dyn_h_r_dual = new_from_values(&shape, &[dyn_h_r, dyn_h_r]);
+        let dyn_h_star_dual = new_from_values(&shape, &[dyn_h_star, F(1.0)]);
+        let dyn_h_simple = evaluate_uv_damper_dual(
+            &dyn_h_r_dual,
+            &dyn_h_star_dual,
+            &F(1.0),
+            &dyn_headroom_settings,
+            1,
+        );
+        assert!(
+            (dyn_h_simple.values[0].0 - 0.75).abs() < 1.0e-12,
+            "dynamic headroom value: expected ~0.75, got {}",
+            dyn_h_simple.values[0].0
+        );
+        // u = 1/2, u' = (r' - r*')/r* - u*(r*'/r*) ≈ -1.5 * 2^1022,
+        // so d/dt (1 - u²) = -2 u u' ≈ +1.5 * 2^1022.
+        let expected_dyn_h_deriv = 1.5 * 2.0_f64.powi(1022);
+        assert!(
+            dyn_h_simple.values[1].0.is_finite()
+                && (dyn_h_simple.values[1].0 - expected_dyn_h_deriv).abs()
+                    <= 1.0e-12 * expected_dyn_h_deriv,
+            "dynamic headroom deriv: expected {expected_dyn_h_deriv:e}, got {:e}",
+            dyn_h_simple.values[1].0
         );
     }
 
