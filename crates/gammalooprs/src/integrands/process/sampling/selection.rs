@@ -756,6 +756,9 @@ pub struct SamplingChannelCompileContext<T: FloatLike = f64> {
     pub n_loop_momenta: usize,
     /// Current master-graph masses, indexed by physical edge identity.
     pub edge_masses: BTreeMap<usize, spenso::algebra::complex::Complex<F<T>>>,
+    /// Massive master-LMB edges that carry a massless OS-shifted soft
+    /// singularity at `q_e = 0`; scored with zero effective mass under OSE.
+    pub zero_mass_ose_edges: BTreeSet<usize>,
     pub geometry_maps: BTreeMap<SamplingGeometryKey, CompiledSamplingMap<T>>,
     /// Physical cut identities, independently of the sampling catalogue.
     pub physical_cut_ids: BTreeMap<Vec<usize>, Vec<usize>>,
@@ -787,6 +790,7 @@ impl<T: FloatLike> SamplingChannelCompileContext<T> {
             e_cm,
             n_loop_momenta,
             edge_masses: BTreeMap::new(),
+            zero_mass_ose_edges: BTreeSet::new(),
             geometry_maps: BTreeMap::new(),
             physical_cut_ids: BTreeMap::new(),
             physical_cut_max_occurrences: BTreeMap::new(),
@@ -827,7 +831,11 @@ impl<T: FloatLike> SamplingChannelCompileContext<T> {
                 if !mass.re.0.is_finite() || !mass.im.0.is_finite() || mass.im != mass.im.zero() {
                     return Err(eyre!("channel '{channel}': OSE needs a finite real master mass for edge {edge}, received {mass}"));
                 }
-                Ok(mass.re.clone())
+                if self.zero_mass_ose_edges.contains(edge) {
+                    Ok(mass.re.zero())
+                } else {
+                    Ok(mass.re.clone())
+                }
             })
             .collect::<Result<Vec<_>>>()?;
         let frame = match map {
@@ -3303,6 +3311,7 @@ mod tests {
     use crate::initialisation::test_initialise;
     use crate::integrands::process::{SamplingCutSide, SamplingSupport};
     use crate::settings::runtime::ParameterizationSettings;
+    use spenso::algebra::complex::Complex;
 
     #[test]
     fn explicit_lmb_selectors_parse_and_round_trip_ordered_symbolica_expressions() -> Result<()> {
@@ -3617,6 +3626,52 @@ mod tests {
                 .to_string()
                 .contains("finite real master mass")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn ose_zero_mass_carrier_suppresses_non_matching_channel_near_origin() -> Result<()> {
+        test_initialise()?;
+        let mut settings = ParameterizationSettings::default();
+        settings.sampling_channels.weight = SamplingChannelWeight::Ose;
+        settings.sampling_channels.alpha = 3.0;
+        settings.sampling_channels.default_channel_selection = vec!["auto:lmb".into()];
+        let resolved = resolve_sampling_channel_selection("G", &settings.sampling_channels)?;
+        // Channel 0: massive OS carrier edge 1 (m_t = 173).
+        // Channel 1: massless gluon edge 2 (m_g = 0), shifted by external momentum.
+        let catalogue =
+            build_sampling_channel_catalogue(&resolved, &[(0, vec![1]), (1, vec![2])], &[0, 1])
+                .unwrap();
+        let programs = catalogue.compile_programs(3, &HFunctionSettings::default())?;
+        let mut context = SamplingChannelCompileContext::new("G", vec![1], settings, 1000.0, 1);
+        context.edge_masses =
+            BTreeMap::from([(1, Complex::new_re(F(173.0))), (2, Complex::new_re(F(0.0)))]);
+        context.lmb_frame_maps.insert(
+            1,
+            SamplingMapAffine::new(
+                vec![
+                    vec![1.0, 0.0, 0.0],
+                    vec![0.0, 1.0, 0.0],
+                    vec![0.0, 0.0, 1.0],
+                ],
+                vec![-100.0, 0.0, 0.0],
+            )?,
+        );
+        // Without zero_mass_ose_edges, the gluon channel retains O(1) weight as q_1 -> 0.
+        let massive_bridge = SamplingChannelBridge::new(catalogue.compile(&context, &programs)?)?;
+        let massive_partition = massive_bridge.partition(&[1e-3, 0.0, 0.0])?;
+        assert!(massive_partition.weights[1] > 0.5);
+
+        // Marking edge 1 as a zero-mass OSE carrier suppresses the gluon channel as |q_1|^alpha.
+        context.zero_mass_ose_edges.insert(1);
+        let os_bridge = SamplingChannelBridge::new(catalogue.compile(&context, &programs)?)?;
+        let os_partition = os_bridge.partition(&[1e-3, 0.0, 0.0])?;
+        assert!(os_partition.weights[0] > 1.0 - 1e-12);
+        assert!(os_partition.weights[1] < 1e-12);
+        // Near the physical gluon soft point q_2 -> 0 (q_1 = (-100, 0, 0)), the gluon channel dominates.
+        let gluon_soft = os_bridge.partition(&[-100.0 + 1e-3, 0.0, 0.0])?;
+        assert!(gluon_soft.weights[1] > 1.0 - 1e-12);
+        assert!(gluon_soft.weights[0] < 1e-12);
         Ok(())
     }
 

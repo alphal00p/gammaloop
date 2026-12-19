@@ -608,6 +608,31 @@ fn contracted_temporal_sandwich_preserves_formal_dimension_and_scalar_factors() 
                 simplify(&trace, settings),
                 Atom::num(4) * (Atom::num(2) - &dimension)
             );
+            let nu = Minkowski {}
+                .to_symbolic([&dimension, &Atom::var(symbol!("contracted_temporal::nu"))]);
+            let interleaved_odd_trace = trace!(
+                r.bis4.to_symbolic([]),
+                gamma!(&mu),
+                gamma!(&nu),
+                gamma!(&mu),
+                gamma0!(),
+                gamma!(&nu)
+            );
+            assert!(simplify(&interleaved_odd_trace, settings).is_zero());
+            let interleaved_even_trace = trace!(
+                r.bis4.to_symbolic([]),
+                gamma!(&mu),
+                gamma!(&nu),
+                gamma0!(),
+                gamma!(&mu),
+                gamma!(&nu),
+                gamma0!()
+            );
+            assert_eq!(
+                simplify(&interleaved_even_trace, settings).expand(),
+                (Atom::num(8) * &dimension - Atom::num(4) * (Atom::num(2) - &dimension).pow(2))
+                    .expand()
+            );
             let evanescent = (&dimension - Atom::num(4)) / Atom::var(epsilon) * &closed_pair;
             let finite = simplify(&evanescent, settings)
                 .replace(d.to_pattern())

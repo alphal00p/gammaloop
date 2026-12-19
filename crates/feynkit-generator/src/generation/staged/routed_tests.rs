@@ -622,3 +622,134 @@ fn routed_incomplete_discovery_defers_names_and_preserves_ids() {
     assert!(!built.report().completed);
     assert_eq!(built.get(0).unwrap().id().unwrap(), id);
 }
+
+#[test]
+fn explicit_loop_momentum_basis_preserves_cross_section_grouping_and_rejects_member_conflicts() {
+    let case = Case::named("xs_qed_aaee_sym_lr_L2");
+    let model = Arc::new(case.model());
+    let run = Run::default().threads(1);
+    let request = case.request(&model);
+    let prepared = request.generate(model, &run).unwrap();
+    let base_options = case.numerators().with_naming(Naming::named());
+    let grouping = Grouping::UpToScalar(GraphGroupingOptions::default());
+
+    let ungrouped = prepared.build(&base_options, &run).unwrap();
+    let baseline = ungrouped.clone().group(&grouping, &run).unwrap();
+    baseline.validate_groups().unwrap();
+
+    // Pick a multi-member group where both the master and its grouped partner
+    // have nontrivial alternative LMBs.
+    let (group_index, master_name, partner_name, alt_basis, partner_alt_basis) = baseline
+        .groups()
+        .iter()
+        .enumerate()
+        .find_map(|(group_index, group)| {
+            if group.members.len() < 2 {
+                return None;
+            }
+            let master_diagram = &baseline.diagrams[group.master];
+            let master_name = master_diagram.name()?.to_owned();
+            let ungrouped_master = ungrouped
+                .iter()
+                .find(|diagram| diagram.name() == Some(master_name.as_str()))?;
+            let partner_source = group.members[1].source_diagram;
+            let partner_pos = ungrouped
+                .sources
+                .iter()
+                .position(|&source| source == partner_source)?;
+            let ungrouped_partner = &ungrouped.diagrams[partner_pos];
+            let partner_name = ungrouped_partner.name()?.to_owned();
+            let alt = ungrouped_master
+                .loop_momentum_bases()
+                .unwrap()
+                .into_iter()
+                .find(|basis| basis.loop_edges != ungrouped_master.loop_momentum_basis().loop_edges)
+                .map(|basis| basis.loop_edges)?;
+            let partner_alt = ungrouped_partner
+                .loop_momentum_bases()
+                .unwrap()
+                .into_iter()
+                .find(|basis| {
+                    basis.loop_edges != ungrouped_partner.loop_momentum_basis().loop_edges
+                        && basis.loop_edges != alt
+                })
+                .map(|basis| basis.loop_edges)?;
+            Some((group_index, master_name, partner_name, alt, partner_alt))
+        })
+        .expect(
+            "symmetrized cross-section fixture has a multi-member group with an alternative LMB",
+        );
+
+    // Pinning the master's LMB must preserve exact group counts, memberships,
+    // and overall factors (symmetry factor Xi) while installing the requested LMB.
+    let master_pinned = prepared
+        .build(
+            &base_options
+                .clone()
+                .with_named_loop_momentum_basis(&master_name, alt_basis.iter().copied()),
+            &run,
+        )
+        .unwrap()
+        .group(&grouping, &run)
+        .unwrap();
+    master_pinned.validate_groups().unwrap();
+    assert_eq!(master_pinned.len(), baseline.len());
+    assert_eq!(master_pinned.groups().len(), baseline.groups().len());
+    for (pinned_group, base_group) in master_pinned.groups().iter().zip(baseline.groups()) {
+        assert_eq!(pinned_group.members.len(), base_group.members.len());
+        assert_eq!(
+            pinned_group
+                .members
+                .iter()
+                .map(|member| member.source_diagram)
+                .collect::<Vec<_>>(),
+            base_group
+                .members
+                .iter()
+                .map(|member| member.source_diagram)
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            master_pinned.diagrams[pinned_group.master].overall_factor(),
+            baseline.diagrams[base_group.master].overall_factor(),
+        );
+    }
+    let pinned_master = &master_pinned.diagrams[master_pinned.groups()[group_index].master];
+    let baseline_master = &baseline.diagrams[baseline.groups()[group_index].master];
+    assert_ne!(
+        pinned_master.loop_momentum_basis().loop_edges,
+        baseline_master.loop_momentum_basis().loop_edges,
+    );
+
+    // Pinning a non-default basis on a non-master member must report a clear error.
+    let non_master_err = prepared
+        .build(
+            &base_options
+                .clone()
+                .with_named_loop_momentum_basis(&partner_name, partner_alt_basis.iter().copied()),
+            &run,
+        )
+        .unwrap()
+        .group(&grouping, &run)
+        .unwrap_err();
+    assert!(
+        matches!(non_master_err, GenerationError::InvalidRequest(ref message) if message.contains(&master_name)),
+        "expected InvalidRequest naming master {master_name}, got {non_master_err:?}"
+    );
+
+    // Pinning both the master and its grouped partner must report a conflict.
+    let conflict_err = prepared
+        .build(
+            &base_options
+                .with_named_loop_momentum_basis(&master_name, alt_basis.iter().copied())
+                .with_named_loop_momentum_basis(&partner_name, partner_alt_basis.iter().copied()),
+            &run,
+        )
+        .unwrap()
+        .group(&grouping, &run)
+        .unwrap_err();
+    assert!(
+        matches!(conflict_err, GenerationError::InvalidRequest(ref message) if message.contains("conflicting")),
+        "expected InvalidRequest reporting conflict, got {conflict_err:?}"
+    );
+}

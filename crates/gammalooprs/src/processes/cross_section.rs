@@ -63,6 +63,7 @@ use crate::settings::runtime::LockedRuntimeSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::utils::hyperdual_utils::{shape_from_cut_cff_index, simple_n_deriv_shape};
 use crate::utils::{DEFAULT_ESURFACE_EXISTENCE_THRESHOLD, F, GS};
+use crate::uv;
 use crate::uv::approx::{CutStructure, OrientationProjection};
 use crate::uv::forest::ParametricIntegrands;
 use crate::{
@@ -1689,7 +1690,7 @@ impl CrossSectionGraph {
         debug_tags!(#generation; "building multi channeling channels");
 
         if self.graph.is_group_master {
-            self.build_multi_channeling_channels(model, settings.override_lmb_heuristics)?;
+            self.build_multi_channeling_channels(model, settings)?;
         }
 
         let vk = crate::utils::vakint()?;
@@ -2849,26 +2850,68 @@ impl CrossSectionGraph {
     fn build_multi_channeling_channels(
         &mut self,
         model: &Model,
-        override_lmb_heuristics: bool,
+        settings: &GenerationSettings,
     ) -> Result<()> {
         let lmbs = self.derived_data.lmbs.as_ref().unwrap();
-        let channels = if override_lmb_heuristics {
-            self.graph
-                .build_multi_channeling_channels(lmbs, override_lmb_heuristics)
+        let (cut_os_carriers, all_os_carriers) =
+            self.collect_on_shell_soft_carrier_edges(model, settings)?;
+        let channels = if settings.override_lmb_heuristics {
+            self.graph.build_multi_channeling_channels(
+                lmbs,
+                settings.override_lmb_heuristics,
+                all_os_carriers,
+            )
         } else {
-            self.build_cross_section_multi_channeling_channels(model, lmbs)?
+            self.build_cross_section_multi_channeling_channels(
+                model,
+                lmbs,
+                &cut_os_carriers,
+                all_os_carriers,
+            )?
         };
 
         self.derived_data.multi_channeling_setup = Some(channels);
         Ok(())
     }
 
+    fn collect_on_shell_soft_carrier_edges(
+        &self,
+        model: &Model,
+        settings: &GenerationSettings,
+    ) -> Result<(Vec<BTreeSet<EdgeIndex>>, BTreeSet<EdgeIndex>)> {
+        let mut uncut = self.graph.full_filter();
+        uncut.subtract_with(&self.graph.initial_state_cut.left);
+        if self.cuts.is_empty() {
+            let carriers =
+                uv::on_shell_soft_carrier_edges(&self.graph, &uncut, model, &settings.uv)?;
+            return Ok((Vec::new(), carriers));
+        }
+        let mut per_cut = Vec::with_capacity(self.cuts.len());
+        let mut union = BTreeSet::new();
+        for cut in &self.cuts {
+            let cut_edges = cut.cut.as_subgraph();
+            let subgraph = uncut.subtract(&cut_edges);
+            let carriers =
+                uv::on_shell_soft_carrier_edges(&self.graph, &subgraph, model, &settings.uv)?;
+            union.extend(carriers.iter().copied());
+            per_cut.push(carriers);
+        }
+        Ok((per_cut, union))
+    }
+
     fn build_cross_section_multi_channeling_channels(
         &self,
         model: &Model,
         lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+        cut_os_carriers: &[BTreeSet<EdgeIndex>],
+        os_soft_carrier_edges: BTreeSet<EdgeIndex>,
     ) -> Result<LmbMultiChannelingSetup> {
-        let channels = self.select_cross_section_lmb_channel_indices(model, lmbs)?;
+        let channels = self.select_cross_section_lmb_channel_indices(
+            model,
+            lmbs,
+            cut_os_carriers,
+            &os_soft_carrier_edges,
+        )?;
         debug!(
             "number of lmbs: {}, number of cross-section channels: {}",
             lmbs.len(),
@@ -2884,6 +2927,7 @@ impl CrossSectionGraph {
             sampling_catalogue: Default::default(),
             sampling_programs: Default::default(),
             lmb_basis_ids: channels,
+            os_soft_carrier_edges,
             graph: self.graph.clone(),
             all_bases: lmbs.clone(),
         })
@@ -2893,12 +2937,15 @@ impl CrossSectionGraph {
         &self,
         model: &Model,
         lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
+        cut_os_carriers: &[BTreeSet<EdgeIndex>],
+        all_os_carriers: &BTreeSet<EdgeIndex>,
     ) -> Result<TiVec<crate::integrands::process::SamplingChannelId, LmbIndex>> {
         if self.cuts.is_empty() {
             return Ok(self.graph.select_amplitude_lmb_channel_indices(
                 lmbs,
                 false,
                 LmbChannelFallback::CurrentGraphBasis,
+                all_os_carriers,
             ));
         }
 
@@ -2909,8 +2956,9 @@ impl CrossSectionGraph {
                 .or_insert(lmb_index);
         }
 
+        let empty_carriers = BTreeSet::new();
         let mut selected_loop_edge_sets = BTreeSet::<Vec<EdgeIndex>>::new();
-        for cut in &self.cuts {
+        for (cut_index, cut) in self.cuts.iter().enumerate() {
             let cut_edges = cut.cut.as_subgraph();
             let cut_edge_ids = self
                 .graph
@@ -2930,10 +2978,11 @@ impl CrossSectionGraph {
                 .copied()
                 .filter(|edge_id| *edge_id != excluded_cut_edge)
                 .collect::<BTreeSet<_>>();
+            let os_carriers = cut_os_carriers.get(cut_index).unwrap_or(&empty_carriers);
             let left_basis_edge_sets =
-                self.selected_cut_side_lmb_edge_sets(cut.left.subtract(&cut_edges))?;
+                self.selected_cut_side_lmb_edge_sets(cut.left.subtract(&cut_edges), os_carriers)?;
             let right_basis_edge_sets =
-                self.selected_cut_side_lmb_edge_sets(cut.right.subtract(&cut_edges))?;
+                self.selected_cut_side_lmb_edge_sets(cut.right.subtract(&cut_edges), os_carriers)?;
 
             for left_basis_edges in &left_basis_edge_sets {
                 for right_basis_edges in &right_basis_edge_sets {
@@ -2967,6 +3016,7 @@ impl CrossSectionGraph {
                 lmbs,
                 false,
                 LmbChannelFallback::CurrentGraphBasis,
+                all_os_carriers,
             ))
         } else {
             Ok(channels.into_iter().sorted().dedup().collect())
@@ -3004,6 +3054,7 @@ impl CrossSectionGraph {
     fn selected_cut_side_lmb_edge_sets(
         &self,
         mut side_subgraph: SuBitGraph,
+        os_soft_carrier_edges: &BTreeSet<EdgeIndex>,
     ) -> Result<Vec<Vec<EdgeIndex>>> {
         for (pair, _, edge) in self.graph.underlying.iter_edges() {
             if edge.data.is_dummy {
@@ -3034,6 +3085,7 @@ impl CrossSectionGraph {
             &side_lmbs,
             false,
             LmbChannelFallback::FirstBasis,
+            os_soft_carrier_edges,
         );
         let mut edge_sets = BTreeSet::<Vec<EdgeIndex>>::new();
         for lmb_index in selected_side_lmbs {
@@ -5856,7 +5908,9 @@ mod tests {
         let side = graph.full_filter();
         let cross_section = super::CrossSectionGraph::new(graph);
 
-        let edge_sets = cross_section.selected_cut_side_lmb_edge_sets(side).unwrap();
+        let edge_sets = cross_section
+            .selected_cut_side_lmb_edge_sets(side, &BTreeSet::new())
+            .unwrap();
 
         assert!(!edge_sets.is_empty());
         assert!(edge_sets.iter().all(|edges| !edges.contains(&EdgeIndex(0))));

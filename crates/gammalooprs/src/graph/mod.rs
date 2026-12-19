@@ -32,6 +32,7 @@ use symbolica::atom::{Atom, AtomCore};
 use tracing::warn;
 use typed_index_collections::TiVec;
 
+use self::edge::EdgeMass;
 use crate::GammaLoopContext;
 use crate::cff::surface::SurfaceCache;
 use crate::define_index;
@@ -532,11 +533,13 @@ impl Graph {
         &self,
         lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
         override_lmb_heuristics: bool,
+        os_soft_carrier_edges: BTreeSet<EdgeIndex>,
     ) -> LmbMultiChannelingSetup {
         let channels = self.select_amplitude_lmb_channel_indices(
             lmbs,
             override_lmb_heuristics,
             LmbChannelFallback::CurrentGraphBasis,
+            &os_soft_carrier_edges,
         );
 
         debug!(
@@ -555,6 +558,7 @@ impl Graph {
             sampling_catalogue: Default::default(),
             sampling_programs: Default::default(),
             lmb_basis_ids: channels,
+            os_soft_carrier_edges,
             graph: self.clone(),
             all_bases: lmbs.clone(),
         }
@@ -565,6 +569,7 @@ impl Graph {
         lmbs: &TiVec<LmbIndex, LoopMomentumBasis>,
         override_lmb_heuristics: bool,
         fallback: LmbChannelFallback,
+        os_soft_carrier_edges: &BTreeSet<EdgeIndex>,
     ) -> TiVec<SamplingChannelId, LmbIndex> {
         if override_lmb_heuristics {
             return lmbs
@@ -585,14 +590,17 @@ impl Graph {
         let mut candidate_covers = Vec::<(LmbIndex, BTreeSet<usize>)>::new();
         for (lmb_index, lmb) in lmbs.iter_enumerated() {
             let mut cover = BTreeSet::<usize>::new();
-            let massless_loop_edges = lmb
+            let soft_loop_edges = lmb
                 .loop_edges
                 .iter()
                 .copied()
-                .filter(|edge_id| matches!(self.underlying[*edge_id].mass, edge::EdgeMass::Zero))
+                .filter(|edge_id| {
+                    matches!(self.underlying[*edge_id].mass, EdgeMass::Zero)
+                        || os_soft_carrier_edges.contains(edge_id)
+                })
                 .collect_vec();
 
-            for mut combination in massless_loop_edges.into_iter().combinations(num_loops) {
+            for mut combination in soft_loop_edges.into_iter().combinations(num_loops) {
                 combination.sort();
                 let next_universe_id = universe.len();
                 let universe_id = *universe.entry(combination).or_insert(next_universe_id);
@@ -604,16 +612,40 @@ impl Graph {
             }
         }
 
-        if universe.is_empty() {
-            return self.fallback_lmb_channel_indices(lmbs, fallback);
+        let mut channels = if universe.is_empty() {
+            self.fallback_lmb_channel_indices(lmbs, fallback)
+                .into_iter()
+                .collect_vec()
+        } else {
+            let cover = Self::minimum_lmb_set_cover(universe.len(), &candidate_covers);
+            if cover.is_empty() {
+                self.fallback_lmb_channel_indices(lmbs, fallback)
+                    .into_iter()
+                    .collect_vec()
+            } else {
+                cover
+            }
+        };
+
+        // Ensure every massive OS soft-carrier edge present in `lmbs` is
+        // exposed by at least one selected channel, even when another loop on
+        // the same side is purely massive so full-rank soft tuples do not exist.
+        for &carrier in os_soft_carrier_edges {
+            if channels
+                .iter()
+                .any(|&basis_id| lmbs[basis_id].loop_edges.contains(&carrier))
+            {
+                continue;
+            }
+            if let Some((basis_id, _)) = lmbs
+                .iter_enumerated()
+                .find(|(_, lmb)| lmb.loop_edges.contains(&carrier))
+            {
+                channels.push(basis_id);
+            }
         }
 
-        let channels = Self::minimum_lmb_set_cover(universe.len(), &candidate_covers);
-        if channels.is_empty() {
-            self.fallback_lmb_channel_indices(lmbs, fallback)
-        } else {
-            channels.into_iter().sorted().collect()
-        }
+        channels.into_iter().sorted().dedup().collect()
     }
 
     fn fallback_lmb_channel_indices(
@@ -1066,10 +1098,39 @@ mod tests {
         ]
         .into();
 
+        let empty = BTreeSet::new();
         let selected = graph.select_amplitude_lmb_channel_indices(
             &lmbs,
             false,
             LmbChannelFallback::CurrentGraphBasis,
+            &empty,
+        );
+
+        assert_eq!(
+            selected.into_iter().collect_vec(),
+            vec![LmbIndex::from(0), LmbIndex::from(1), LmbIndex::from(2)]
+        );
+    }
+
+    #[test]
+    fn amplitude_lmb_selector_covers_massive_os_soft_carrier_edges() {
+        let mut graph = selector_test_graph();
+        graph.loop_momentum_basis = test_lmb(&graph, &[0, 4]);
+        // Edge 4 is massive; treating it as an OS soft-carrier edge adds the
+        // channels exposing edge 4 alongside the massless ones.
+        let lmbs: TiVec<LmbIndex, LoopMomentumBasis> = vec![
+            test_lmb(&graph, &[0, 1]),
+            test_lmb(&graph, &[0, 4]),
+            test_lmb(&graph, &[2, 3]),
+        ]
+        .into();
+        let os_carriers = BTreeSet::from([EdgeIndex::from(4)]);
+
+        let selected = graph.select_amplitude_lmb_channel_indices(
+            &lmbs,
+            false,
+            LmbChannelFallback::CurrentGraphBasis,
+            &os_carriers,
         );
 
         assert_eq!(
@@ -1088,10 +1149,12 @@ mod tests {
         ]
         .into();
 
+        let empty = BTreeSet::new();
         let selected = graph.select_amplitude_lmb_channel_indices(
             &lmbs,
             true,
             LmbChannelFallback::CurrentGraphBasis,
+            &empty,
         );
 
         assert_eq!(
@@ -1107,15 +1170,18 @@ mod tests {
         let lmbs: TiVec<LmbIndex, LoopMomentumBasis> =
             vec![test_lmb(&graph, &[1, 4]), test_lmb(&graph, &[0, 4])].into();
 
+        let empty = BTreeSet::new();
         let selected_current = graph.select_amplitude_lmb_channel_indices(
             &lmbs,
             false,
             LmbChannelFallback::CurrentGraphBasis,
+            &empty,
         );
         let selected_first = graph.select_amplitude_lmb_channel_indices(
             &lmbs,
             false,
             LmbChannelFallback::FirstBasis,
+            &empty,
         );
 
         assert_eq!(

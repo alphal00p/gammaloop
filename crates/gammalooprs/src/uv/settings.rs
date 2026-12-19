@@ -614,6 +614,13 @@ impl UVgenerationSettings {
         Ok(velocity)
     }
 
+    /// Whether the configured OS subtraction velocity is the pure rest frame
+    /// `[v0, 0, 0, 0]` (zero spatial components).
+    pub(crate) fn has_rest_frame_on_shell_velocity(&self) -> Result<bool> {
+        let velocity = self.on_shell_velocity()?;
+        Ok(velocity[1..].iter().all(Atom::is_zero))
+    }
+
     pub fn approximation_scheme_for(
         &self,
         ct_identifier: &CTIdentifier,

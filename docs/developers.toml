@@ -111,7 +111,8 @@ anchor = "fn load_selected_at_revision("
 # Reviewed 2026-12-07: rebased publication leases retain main's version-26 tensor archives and transactional model-parameter display loading.
 # Reviewed 2026-12-09: artifact compilation takes the exclusive lease before checking for a published manifest; State::load, version-27 persistence and load order are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration changes only test printing to render().with(RenderOptions); state persistence and load order are unchanged.
-digest = "4ad4ba41a2914598426e9e59b1790e6c22e4f512"
+# Reviewed 2026-12-18: bumped state manifest version to 28 for `os_soft_carrier_edges` in `LmbMultiChannelingSetup`; architecture-current documents rejecting states through version 27.
+digest = "2ad9feb29b83843b0df9f48b39741a3fb8e428d2"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -231,7 +232,8 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-06: metadata shares catalogue inputs, labels and dimension rules; backend-path inspection never activates evaluators.
 # Reviewed 2026-12-08: read-only warm-up validation preserves compatible observable runtime statistics.
 # Reviewed 2026-12-09: fresh integrations reset observable draws and draining pending draws returns the typed ObservableError; warm-up validation is unchanged.
-digest = "46b3bd3cd1c076b8c87bd7c0b21a6ff19298fbb3"
+# Reviewed 2026-12-18: `LmbMultiChannelingSetup` adds `os_soft_carrier_edges` and wires it into `SamplingChannelCompileContext::zero_mass_ose_edges` at channel compile time; warm-up validation and runtime evaluation boundaries are unchanged.
+digest = "355821805d4866d09f1cee004289e664911f5c5b"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -585,7 +587,8 @@ anchor = "impl Request {"
 # criteria, and read-only BuiltDiagramSet::prepared/sources provenance getters;
 # stage ownership, completion, and pairing semantics are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many to Atom::sum in a test; staged generation is unchanged.
-digest = "98585676fce7c3dc77fe6515b98a4471a82c8dfa"
+# Reviewed 2026-12-18: explicit loop-momentum bases are applied onto the merged group representative after grouping so grouping comparison frames and beam-exchange orbits remain unchanged; conflicting or non-master-only overrides return `GenerationError::InvalidRequest`.
+digest = "e49ad18447bfc05648af74aafab60269bb8bcd35"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -763,7 +766,8 @@ anchor = "pub struct FeynmanDiagram {"
 # sharing on FeynmanDiagram, static ONE builder defaults, fragment-only revalidation
 # in with_numerator_fragments, and map_data handle-replacement invalidation; staged
 # graph ownership, serialization, routing, and numerator provenance are unchanged.
-digest = "e91e74a90f5e083929c2df2ae5b325a40bbc9744"
+# Reviewed 2026-12-18: added `DiagramEdge::is_massless` and wired `prefer_massless_loop_edges` into `with_cut_aware_loop_momentum_basis` so canonical routing prefers massless edges in parallel bubbles and uncut virtual loops; graph ownership and serialization are unchanged.
+digest = "a5650d65f916eb6c293498fc8b225ba296647858"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -983,7 +987,8 @@ anchor = "impl Graph {"
 # No-impact attestation 2026-12-06 (pending owner confirmation): rebased onto main (#366);
 # only import formatting and test fixtures changed relative to main; UV orchestrator runtime
 # behavior is unchanged.
-digest = "f817989654b6577f8ed5250f637ef5d7f997bd27"
+# Reviewed 2026-12-18: added `on_shell_soft_carrier_edges` and shared `is_massive_on_shell_component` alongside `validate_local_counterterm_schemes` for OS-aware sampling channel selection; UV forest assembly and subtraction ownership are unchanged.
+digest = "9ea6950a955efed01f0d97d7d13c5794ed333694"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -1808,7 +1813,10 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # single-gamma5 traces, zeroes short single-gamma5 D-dim NDR words, wraps cyclic
 # chiral pairs before projector expansion, normalizes uniformly transposed Larin traces,
 # and preserves residual ordered wrappers; architectural contracts are unchanged.
-digest = "8ab7cfb6e9d3b4f0626a528c2af2b8fc0b5371e0"
+# Reviewed 2026-12-18: bis(4) traces with physical gamma0 now rotate (preserving ordered
+# trace reading cuts) and bubble repeated Lorentz pairs before formal-dimension fallback;
+# uncontracted mixed-dimension traces remain unreduced.
+digest = "156fd1c6f309d4c832d029e24e8c430b40f5c97a"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"

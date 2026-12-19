@@ -3589,21 +3589,6 @@ impl DiagramPair {
         }
     }
 
-    fn with_loop_momentum_edges(self, edges: &[EdgeId]) -> Result<Self, DiagramError> {
-        match self {
-            Self::Shared(diagram) => Ok(Self::Shared(diagram.with_loop_momentum_edges(edges)?)),
-            Self::Distinct {
-                comparison,
-                representative,
-                reversed_edges,
-            } => Ok(Self::Distinct {
-                comparison: comparison.with_loop_momentum_edges(edges)?,
-                representative: Box::new((*representative).with_loop_momentum_edges(edges)?),
-                reversed_edges,
-            }),
-        }
-    }
-
     /// Retain `cuts`, given in the physical representative's frame, in both frames.
     fn with_cuts(self, cuts: Vec<DiagramCut>) -> Result<Self, DiagramError> {
         match self {

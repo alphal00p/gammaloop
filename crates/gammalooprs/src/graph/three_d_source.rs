@@ -603,19 +603,36 @@ impl ExactSourceEnergyMapper {
                         + GS.emr_mom(owner, GS.cind(0)) * GS.energy_delta(momentum.get(1));
                 }
             });
-            let fixed_energies = self
-                .fixed_external_momenta
-                .keys()
-                .map(|edge| {
-                    self.bind_source_externals(&crate::utils::external_energy_atom_from_index(
-                        *edge,
-                    ))
-                })
-                .collect::<Vec<_>>();
+            let strip_numeric = |view: AtomView<'_>| -> Atom {
+                match view {
+                    AtomView::Mul(product) => product
+                        .iter()
+                        .filter(|factor| !matches!(factor, AtomView::Num(_)))
+                        .map(|factor| factor.to_owned())
+                        .product(),
+                    _ => view.to_owned(),
+                }
+            };
+            let mut fixed_energy_units = Vec::new();
+            for edge in self.fixed_external_momenta.keys() {
+                let energy = self
+                    .bind_source_externals(&crate::utils::external_energy_atom_from_index(*edge));
+                match energy.as_view() {
+                    AtomView::Add(terms) => {
+                        for term in terms.iter() {
+                            if !matches!(term, AtomView::Num(_)) {
+                                fixed_energy_units.push(strip_numeric(term));
+                            }
+                        }
+                    }
+                    AtomView::Num(_) => {}
+                    view => fixed_energy_units.push(strip_numeric(view)),
+                }
+            }
             let is_energy = |view: AtomView<'_>| {
-                fixed_energies
+                fixed_energy_units
                     .iter()
-                    .any(|energy| energy.as_view() == view || (-energy).as_view() == view)
+                    .any(|energy| energy.as_view() == view)
                     || matches!(view, AtomView::Fun(energy)
                 if energy.get_nargs() == 2
                     && (energy.get_symbol() == parameter
@@ -657,7 +674,18 @@ impl ExactSourceEnergyMapper {
                             let mut factors = term
                                 .iter()
                                 .filter(|factor| !matches!(factor, AtomView::Num(_)));
-                            factors.next().is_some_and(is_energy) && factors.next().is_none()
+                            match (factors.next(), factors.next()) {
+                                (Some(single), None) => is_energy(single),
+                                (Some(first), Some(second)) => {
+                                    let unit = std::iter::once(first)
+                                        .chain(std::iter::once(second))
+                                        .chain(factors)
+                                        .map(|factor| factor.to_owned())
+                                        .product::<Atom>();
+                                    fixed_energy_units.iter().any(|energy| energy == &unit)
+                                }
+                                (None, _) => true,
+                            }
                         }
                         _ => is_energy(term),
                     }) {

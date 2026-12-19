@@ -57,6 +57,7 @@ use crate::settings::runtime::LockedRuntimeSettings;
 use crate::settings::{GlobalSettings, RuntimeSettings};
 use crate::subtraction::amplitude_counterterm::AmplitudeCountertermAtom;
 use crate::utils::{F, GS, Length, W_};
+use crate::uv;
 use crate::uv::approx::integrated::{Integrated, to_vakint_integrand};
 use crate::uv::approx::{CutStructure, OrientationProjection};
 use crate::uv::settings::VakintSettings;
@@ -1140,7 +1141,7 @@ impl AmplitudeGraph {
         self.build_lmbs();
 
         if self.graph.is_group_master {
-            self.build_multi_channeling_channels(settings.override_lmb_heuristics);
+            self.build_multi_channeling_channels(model, settings)?;
         }
 
         if let Some(mut raised_data) = raised_data {
@@ -1208,15 +1209,27 @@ impl AmplitudeGraph {
     }
 
     #[instrument(skip_all)]
-    fn build_multi_channeling_channels(&mut self, override_lmb_heuristics: bool) {
+    fn build_multi_channeling_channels(
+        &mut self,
+        model: &Model,
+        settings: &GenerationSettings,
+    ) -> Result<()> {
         let _progress_guard =
             generation_progress::enter_detailed_progress_span("Building Multi-Channeling Channels");
+        let os_soft_carrier_edges = uv::on_shell_soft_carrier_edges(
+            &self.graph,
+            &self.graph.full_filter(),
+            model,
+            &settings.uv,
+        )?;
         let channels = self.graph.build_multi_channeling_channels(
             self.derived_data.lmbs.as_ref().unwrap(),
-            override_lmb_heuristics,
+            settings.override_lmb_heuristics,
+            os_soft_carrier_edges,
         );
 
-        self.derived_data.multi_channeling_setup = Some(channels)
+        self.derived_data.multi_channeling_setup = Some(channels);
+        Ok(())
     }
 
     //  pub fn ct_params(&self, model: &Model) -> ParamBuilder<f64> {

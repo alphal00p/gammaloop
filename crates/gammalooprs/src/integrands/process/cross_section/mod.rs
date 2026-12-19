@@ -1499,6 +1499,7 @@ impl CrossSectionGraphTerm {
                     sampling_catalogue: Default::default(),
                     sampling_programs: Default::default(),
                     lmb_basis_ids: TiVec::new(),
+                    os_soft_carrier_edges: Default::default(),
                     graph: graph.graph.clone(), // will be overwritten later,
                     all_bases: TiVec::new(),
                 },
