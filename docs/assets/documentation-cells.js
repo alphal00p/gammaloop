@@ -8,6 +8,8 @@ let configLocation = new URL('documentation-cells-config.json', assets);
 const views = new Map();
 const workers = new Map();
 const outputFrames = new Map();
+const outputPagers = new Map();
+let pagerModule;
 let serial = 0;
 const outputTheme = () => document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 const syncOutputThemes = () => {
@@ -83,11 +85,13 @@ async function worker(kind) {
     });
     port.postMessage({type: 'init', config: value});
     await initialized;
-    return data => new Promise((resolve, reject) => {
+    const send = data => new Promise((resolve, reject) => {
       const id = ++serial;
       pending.set(id, {resolve, reject});
       port.postMessage({...data, id});
     });
+    send.notify = data => port.postMessage(data);
+    return send;
   })().catch(error => { workers.delete(kind); throw error; }));
   return workers.get(kind);
 }
@@ -236,14 +240,82 @@ async function nativeEditor(event) {
   await intelligence(view, () => notebookContext(editor, cm), message => notice.textContent = message, cm);
   editor.dataset.documentationTypeReady = 'true';
 }
+async function ensurePagerMathFont() {
+  if (document.getElementById('symbolica-notebook-math-font')) return;
+  const value = await config();
+  const fontURL = new URL('fonts/STIXTwoMath-Regular.woff2', value.compilerRoot).href;
+  const style = document.createElement('style');
+  style.id = 'symbolica-notebook-math-font';
+  style.textContent = `@font-face{font-family:"STIX Two Math";src:local("STIX Two Math"),url(${JSON.stringify(fontURL)}) format("woff2");font-display:swap}`;
+  document.head.append(style);
+}
+function loadPagerModule(javascript) {
+  if (javascript && !pagerModule) {
+    pagerModule = (async () => {
+      const url = URL.createObjectURL(new Blob([javascript], {type: 'text/javascript'}));
+      try { return await import(url); }
+      finally { URL.revokeObjectURL(url); }
+    })().catch(error => { pagerModule = null; throw error; });
+  }
+  return pagerModule;
+}
+async function releaseOutputPagers(output) {
+  const handles = outputPagers.get(output);
+  if (!handles) return;
+  outputPagers.delete(output);
+  await Promise.all([...handles].map(handle => handle.close().catch(() => {})));
+}
+async function mountPager(output, payload) {
+  await ensurePagerMathFont();
+  const mod = await loadPagerModule(payload.javascript);
+  if (!mod || typeof mod.mount !== 'function') {
+    throw Error('Expression pager module is unavailable');
+  }
+  const send = await worker('python');
+  const host = document.createElement('div');
+  host.className = 'documentation-pager';
+  host.setAttribute('aria-label', 'Interactive expression');
+  output.append(host);
+  let closed = false;
+  let instance;
+  const handle = {
+    async close() {
+      if (closed) return;
+      closed = true;
+      try { await instance?.close(); }
+      finally { send.notify({type: 'pager-release', viewerId: payload.id}); }
+    },
+  };
+  let handles = outputPagers.get(output);
+  if (!handles) { handles = new Set(); outputPagers.set(output, handles); }
+  handles.add(handle);
+  try {
+    instance = mod.mount({
+      el: host,
+      page: payload.page,
+      send: async message => {
+        const reply = await send({type: 'pager-request', viewerId: payload.id, message});
+        return reply.response;
+      },
+    });
+  } catch (error) {
+    handles.delete(handle);
+    host.remove();
+    send.notify({type: 'pager-release', viewerId: payload.id});
+    throw error;
+  }
+}
 async function renderOutput(output, bundles, append = false) {
   if (!append) {
+    await releaseOutputPagers(output);
     for (const frame of output.querySelectorAll('iframe[data-output-id]')) outputFrames.delete(Number(frame.dataset.outputId));
     output.replaceChildren();
   }
   for (const bundle of bundles) {
     if (!Object.keys(bundle).length) continue;
-    if (bundle['text/html']) {
+    if (bundle['application/x-symbolica-pager']) {
+      await mountPager(output, bundle['application/x-symbolica-pager']);
+    } else if (bundle['text/html']) {
       // Use the display owner's complete document, including its real graph
       // scripts and controls, rather than stripping scripts into inert markup.
       const frame = document.createElement('iframe');
@@ -427,6 +499,9 @@ export async function initialize(configurationURL) {
   }
   for (const [id, frame] of outputFrames) {
     if (!frame.isConnected) outputFrames.delete(id);
+  }
+  for (const output of [...outputPagers.keys()]) {
+    if (!output.isConnected) void releaseOutputPagers(output);
   }
   if (!globalListenersAttached) {
     globalListenersAttached = true;

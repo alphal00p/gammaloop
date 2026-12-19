@@ -303,6 +303,32 @@ def content_manifest(directory):
     return {"identity": identity, "files": files}
 
 
+def build_type_stubs(root, wheel, symbolica_stub):
+    # The wheel supplies the exact Symbolica/community module tree used to run
+    # examples. Local generated stubs supersede only their matching modules.
+    stubs = {
+        "symbolica/__init__.pyi": "from .core import *\nfrom . import community as community\n",
+        "symbolica/core.pyi": symbolica_stub.read_text(),
+        "symbolica/community/__init__.pyi": (
+            "from . import graph as graph, hepkit as hepkit, tensor as tensor\n"
+        ),
+    }
+    with zipfile.ZipFile(wheel) as archive:
+        for name in archive.namelist():
+            if name.endswith(".pyi"):
+                stubs[name] = archive.read(name).decode()
+    for source, target in (
+        ("docs/api/python/linnet-graph.pyi", "symbolica/community/graph/__init__.pyi"),
+        (
+            "docs/api/python/feynkit-community.pyi",
+            "symbolica/community/hepkit/__init__.pyi",
+        ),
+        ("docs/api/python/spynso3.pyi", "symbolica/community/tensor/__init__.pyi"),
+    ):
+        stubs[target] = (root / source).read_text()
+    return stubs
+
+
 def export(
     root,
     output,
@@ -392,25 +418,7 @@ def export(
     shutil.copyfile(
         root / "docs/documentation-cell-checks.json", output / "checks.json"
     )
-    # The wheel supplies the exact Symbolica/community module tree used to run
-    # examples. Local generated stubs supersede only their matching modules.
-    stubs = {
-        "symbolica/__init__.pyi": "from .core import *\n",
-        "symbolica/core.pyi": symbolica_stub.read_text(),
-    }
-    with zipfile.ZipFile(wheel) as archive:
-        for name in archive.namelist():
-            if name.endswith(".pyi"):
-                stubs[name] = archive.read(name).decode()
-    for source, target in (
-        ("docs/api/python/linnet-graph.pyi", "symbolica/community/graph/__init__.pyi"),
-        (
-            "docs/api/python/feynkit-community.pyi",
-            "symbolica/community/hepkit/__init__.pyi",
-        ),
-        ("docs/api/python/spynso3.pyi", "symbolica/community/tensor/__init__.pyi"),
-    ):
-        stubs[target] = (root / source).read_text()
+    stubs = build_type_stubs(root, wheel, symbolica_stub)
     (output / "type-stubs.json").write_text(json.dumps(stubs))
     entries = inventory(root)
     python_files = {}

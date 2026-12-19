@@ -19,6 +19,21 @@ from symbolica.community.graph import Bridges as Bridges, Classes as Classes, Di
 from symbolica.community.tensor import DisplaySettings, Slot, TensorExpression, TensorName
 from symbolica.core import Expression
 
+_SelectedDiagram = typing.TypeVar("_SelectedDiagram", covariant=True)
+
+class _DiagramExplorer(typing.Protocol[_SelectedDiagram]):
+    @property
+    def value(self) -> typing.Optional[_SelectedDiagram]: ...
+    @property
+    def selected(self) -> typing.Optional[_SelectedDiagram]: ...
+    @property
+    def selected_index(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def selected_group(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def selected_name(self) -> typing.Optional[builtins.str]: ...
+    def close(self) -> None: ...
+
 @typing.final
 class Amplitude:
     r"""
@@ -241,7 +256,7 @@ class Amplitude:
         exclude : list[str] or None, optional
             MIME types omitted from the frontend response.
         """
-    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> typing.Any:
+    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> _DiagramExplorer[FeynmanDiagram]:
         r"""
         Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
 
@@ -538,7 +553,7 @@ class BuiltDiagramIterator:
 
         >>> assert iter(iterator) is iterator
         """
-    def __next__(self) -> typing.Optional[FeynmanDiagram]:
+    def __next__(self) -> FeynmanDiagram:
         r"""
         Return the next retained item, or raise StopIteration at exhaustion.
 
@@ -756,7 +771,7 @@ class BuiltDiagramSet:
         exclude : sequence[str] or None, optional
             MIME types to omit from the returned bundle.
         """
-    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> typing.Any:
+    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> _DiagramExplorer[FeynmanDiagram]:
         r"""
         Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
 
@@ -2881,7 +2896,7 @@ class DiagramIterator:
 
         >>> assert iter(iterator) is iterator
         """
-    def __next__(self) -> typing.Optional[PreparedDiagram]:
+    def __next__(self) -> PreparedDiagram:
         r"""
         Return the next retained item, or raise StopIteration at exhaustion.
 
@@ -3075,7 +3090,7 @@ class DiagramSet:
         exclude : sequence[str] or None, optional
             MIME types to omit from the returned bundle.
         """
-    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> typing.Any:
+    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> _DiagramExplorer[PreparedDiagram]:
         r"""
         Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
 
@@ -12968,7 +12983,7 @@ class RoutedSet:
         exclude : sequence[str] or None, optional
             MIME types to omit from the returned bundle.
         """
-    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> typing.Any:
+    def widget(self, *, selected: typing.Optional[builtins.int] = None) -> _DiagramExplorer[SignedRoutedDiagram]:
         r"""
         Return an interactive notebook explorer widget whose ``.value`` tracks the selected diagram.
 
@@ -13433,7 +13448,7 @@ class SkeletonIterator:
 
         >>> assert iter(iterator) is iterator
         """
-    def __next__(self) -> typing.Optional[Skeleton]:
+    def __next__(self) -> Skeleton:
         r"""
         Return the next retained item, or raise StopIteration at exhaustion.
 

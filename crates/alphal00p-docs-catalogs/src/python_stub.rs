@@ -37,7 +37,9 @@ pub(crate) fn python_declarations(source: &str) -> Result<Vec<PythonDeclaration>
 
         if let Some((kind, prefix)) = callable {
             let name = declaration_name(trimmed, prefix);
-            if name.is_empty() || (!exports.is_empty() && !exports.iter().any(|item| item == &name))
+            if name.is_empty()
+                || name.starts_with('_')
+                || (!exports.is_empty() && !exports.iter().any(|item| item == &name))
             {
                 continue;
             }
@@ -1262,6 +1264,26 @@ def run(value: str, strict: bool = False) -> str:
                 .map(|member| member.name.as_str())
                 .collect::<Vec<_>>(),
             ["Auto", "Serial", "Parallel", "__int__"]
+        );
+    }
+
+    #[test]
+    fn skips_private_typing_helper_classes() {
+        let source = "\
+class _DiagramExplorer(typing.Protocol):
+    @property
+    def value(self) -> typing.Optional[FeynmanDiagram]: ...
+
+class FeynmanDiagram:
+    \"\"\"Public diagram.\"\"\"
+";
+        let declarations = python_declarations(source).unwrap();
+        assert_eq!(
+            declarations
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            ["FeynmanDiagram"]
         );
     }
 }

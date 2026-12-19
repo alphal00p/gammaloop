@@ -30,6 +30,7 @@ let
       (workspaceRoot + "/docs/api/python")
       (workspaceRoot + "/crates/linnet-py/python/symbolica/community/graph/__init__.pyi")
       (workspaceRoot + "/crates/feynkit-py/python/symbolica/community/hepkit/__init__.pyi")
+      (workspaceRoot + "/examples/notebooks/symbolica-host/python/symbolica/community/__init__.pyi")
       (workspaceRoot + "/docs/documentation-cells.toml")
       (workspaceRoot + "/crates/linnest/typst")
       (workspaceRoot + "/crates/kurvst/typst")

@@ -113,12 +113,13 @@ class Notebook:
     def ready_selector(self) -> str:
         if self.ready_value in {"generic", "physics"}:
             return 'iframe[title="Graph diagram"]'
-        if self.docs_product != "linnet":
-            return f'[data-notebook-ready="{Path(self.filename).stem}"]'
-        return f'[data-linnet-render-ready="{self.ready_value}"] svg'
+        if self.ready_value == "stream":
+            return f'[data-linnet-render-ready="{self.ready_value}"] svg'
+        return f'[data-notebook-ready="{Path(self.filename).stem}"]'
 
 
 NOTEBOOKS = (
+    Notebook("graph_showcase.py", "graph_showcase", "linnet", "guides/showcase/"),
     Notebook("rendering_api.py", "generic", "linnet", "guides/python-rendering/"),
     Notebook(
         "physics_render_settings.py",

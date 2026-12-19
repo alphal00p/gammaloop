@@ -4627,14 +4627,22 @@ impl TensorExpression {
     ///     Rich notebook output or an interactive viewer, using default settings.
     fn _display_(self_: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let value = Arc::clone(&self_.value);
-        display::format_structured_output_rich(
+        let formatted = display::format_structured_output_rich(
             py,
             self_.into_super().into(),
             value,
             DisplaySettings::default(),
             None,
-        )
-        ._display_(py)
+        );
+        if let Ok(bridge) = py.import("symbolica._marimo_mathml") {
+            let formatted_obj = Py::new(py, formatted)?;
+            let hosted = bridge.call_method1("display_formatted", (formatted_obj.bind(py),))?;
+            if !hosted.is_none() {
+                return Ok(hosted.unbind());
+            }
+            return formatted_obj.borrow(py)._display_(py);
+        }
+        formatted._display_(py)
     }
 
     /// Return the rich representations requested by a Jupyter frontend.

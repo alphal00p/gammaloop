@@ -453,11 +453,13 @@ let
         (workspaceRoot + "/crates/linnet-py/python/symbolica/community/graph/__init__.py")
         (workspaceRoot + "/crates/feynkit-py/python/symbolica/community/hepkit/__init__.pyi")
         (workspaceRoot + "/crates/feynkit-py/python/symbolica/community/hepkit/__init__.py")
+        (workspaceRoot + "/examples/notebooks/symbolica-host/python/symbolica/community/__init__.pyi")
         (
           workspaceRoot + "/examples/notebooks/symbolica-host/python/symbolica/community/tensor/__init__.pyi"
         )
         (workspaceRoot + "/examples/notebooks/symbolica-host/python/symbolica/community/graph/__init__.pyi")
         (workspaceRoot + "/crates/feynkit-py/examples/ufo_generation.py")
+        (workspaceRoot + "/crates/linnet-py/examples/graph_showcase.py")
         (workspaceRoot + "/crates/linnet-py/examples/physics_render_settings.py")
         (workspaceRoot + "/crates/linnet-py/examples/layout_stream.py")
         (workspaceRoot + "/crates/linnet-py/examples/rendering_api.py")

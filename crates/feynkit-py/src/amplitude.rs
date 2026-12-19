@@ -560,6 +560,7 @@ impl PyAmplitude {
     /// selected : int or None, optional
     ///     Initial diagram index (supports negative Python indices); None opens the default view.
     #[pyo3(signature = (*, selected=None))]
+    #[gen_stub(override_return_type(type_repr = "_DiagramExplorer[FeynmanDiagram]"))]
     fn widget(
         &self,
         py: Python<'_>,

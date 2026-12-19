@@ -18,6 +18,13 @@ app = marimo.App(width="medium", app_title="Reading Spenso tensor notation")
 
 
 @app.cell(hide_code=True)
+def _():
+    import marimo as mo
+
+    return (mo,)
+
+
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     # Reading Spenso tensor notation
@@ -41,7 +48,6 @@ def _():
     import sys
     from types import ModuleType
 
-    import marimo as mo
     from symbolica import Expression, Print, PrintMode, S, Symbol
     from symbolica.community.tensor import (
         AUTO,
@@ -75,7 +81,6 @@ def _():
         dot,
         formatted,
         importlib,
-        mo,
         sys,
         trace,
     )
@@ -289,7 +294,7 @@ def _(mo):
 
 @app.cell
 def _(A, AUTO, Q, Symbol, mo, p):
-    generic_source = Symbol.I * A(1, AUTO, 1) * Q(1) * p(1)
+    generic_source = A(1, AUTO, 1) * Q(1) * p(1) * Symbol.I
     generic_compact = generic_source.contract()
     assert generic_compact.rank == 1
     mo.hstack([generic_source, generic_compact], justify="start", gap=3)
@@ -336,7 +341,7 @@ def _(mo):
 @app.cell
 def _(AUTO, Q, Symbol, gamma, mo, p):
     slash = (gamma(AUTO, AUTO, "mu") * p("mu")).contract()
-    joined = (Symbol.I * gamma(1, AUTO, 1) * Q(1) * p(1)).contract()
+    joined = (gamma(1, AUTO, 1) * Q(1) * p(1) * Symbol.I).contract()
     assert slash.rank == 2 and joined.rank == 1
     mo.hstack(
         [gamma(AUTO, AUTO, "mu") * p("mu"), slash, joined], justify="start", gap=3
@@ -442,11 +447,12 @@ def _(mo):
 
 
 @app.cell
-def _(DisplaySettings, Representation, S, TensorName, formatted, mo):
+def _(DisplaySettings, Expression, Representation, S, TensorName, formatted, mo):
     component_tensor = TensorName("notation::C")(
         S("notation::x"), 7, Representation.euc(2), Representation.euc(3)
     ).to_tensor()
     component = component_tensor[0, 1]
+    assert isinstance(component, Expression)
     mo.hstack(
         [
             formatted(component),
@@ -840,6 +846,7 @@ def _(
         _after = _compact.to_tensor(library=_library)
         assert _before.shape == _after.shape
         for _a, _b in zip(_before, _after, strict=True):
+            assert isinstance(_a, Expression) and isinstance(_b, Expression)
             assert (_a - _b).expand() == 0
     assert isinstance(Symbol.I * gamma, TensorExpression)
     assert isinstance(gamma * Symbol.I, TensorExpression)
