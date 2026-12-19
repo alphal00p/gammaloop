@@ -2,5 +2,5 @@ alphal00p documentation
 product=feynkit
 channel=latest
 tag=
-commit=13c9636a3461de065c22dc397e0dcf2d4cd3e467
+commit=8c0e58ad784c1c0e9d5b8df8b94f7b19ec873e6d
 route=/products/feynkit/latest/
