@@ -335,11 +335,13 @@ impl<T: FloatLike, X: DamperNumber<T>> SliverPosition<T, X> {
             return None;
         }
         // Divide both numerator and denominator by the scalar value `w0` first so the dynamic
-        // dual denominator has unit scalar value `1 + (W'/W_0) eps` and its reciprocal never
-        // amplifies derivatives by `1/w0^2` (e.g. `1/(1/4)^2 = 16`).
-        let delta_over_w0 = delta_scaled / radius.constant(&w0);
+        // dual denominator has exact unit scalar value `1 + (W'/W_0) eps`: subtracting `w0` before
+        // dividing avoids `w0 * (1/w0) = 1 - eps` rounding that could push an interior `|u| < 1`
+        // onto `|u| = 1`, and prevents `1/w0^2` reciprocal-derivative amplification.
+        let w0_const = radius.constant(&w0);
+        let delta_over_w0 = delta_scaled / &w0_const;
         let u = if settings.dynamic_width {
-            let width_normalized = width_unit / radius.constant(&w0);
+            let width_normalized = radius.one() + (width_unit - &w0_const) / w0_const;
             delta_over_w0 / width_normalized
         } else {
             delta_over_w0
@@ -2292,6 +2294,29 @@ mod tests {
                     <= 1.0e-12 * expected_dyn_h_deriv,
             "dynamic headroom deriv: expected {expected_dyn_h_deriv:e}, got {:e}",
             dyn_h_simple.values[1].0
+        );
+
+        // Dynamic-width exact-unit-scalar reproducer: sliver_width = 49/64, r* = 1, r*' = 0,
+        // r = 15/64 + 2^-53, r' = r. Because w0 * (1/w0) rounds below 1 for w0 = 49/128, naive
+        // `width_unit / w0` would round u = -1 + 2^-52 to -1 and discard the interior derivative
+        // 30/49 ≈ 0.6122448979591837.
+        let unit_settings = UVLocalisationSettings {
+            sliver_width: 49.0 / 64.0,
+            gaussian_width: 2.0_f64.powi(30),
+            dynamic_width: true,
+            smooth_sliver: false,
+            ..Default::default()
+        };
+        let unit_r = F(15.0 / 64.0 + 2.0_f64.powi(-53));
+        let unit_r_dual = new_from_values(&shape, &[unit_r, unit_r]);
+        let unit_star_dual = new_from_values(&shape, &[F(1.0), F(0.0)]);
+        let unit_simple =
+            evaluate_uv_damper_dual(&unit_r_dual, &unit_star_dual, &F(1.0), &unit_settings, 1);
+        let expected_unit_deriv = 30.0 / 49.0;
+        assert!(
+            (unit_simple.values[1].0 - expected_unit_deriv).abs() < 1.0e-12,
+            "dynamic unit-scalar deriv: expected {expected_unit_deriv}, got {}",
+            unit_simple.values[1].0
         );
     }
 
