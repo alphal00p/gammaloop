@@ -51,6 +51,13 @@ pub struct GraphEvaluationResult<T: FloatLike> {
     /// Per-bin integrand of the smooth-reference observable, at the same
     /// normalization as `integrand_result`.
     pub(crate) smooth_bins: Option<SmoothObservableBins<T>>,
+    /// Private stability monitor for `smooth_bins`: per bin, the componentwise
+    /// sum of `|Re|` and `|Im|` over distinct `(channel, loop-rotation image)`
+    /// contributions, each taken after its own physical cancellation and at
+    /// the same normalization as `smooth_bins`. It is the uncancelled scale of
+    /// a bin whose images cancel by symmetry. Present only when at least two
+    /// distinct contributions fill the bins; never serialized.
+    pub(crate) smooth_bins_image_scale: Option<Vec<Complex<F<T>>>>,
     pub event_processing_time: Duration,
     pub generated_event_count: usize,
     pub accepted_event_count: usize,
@@ -65,6 +72,7 @@ impl<T: FloatLike> GraphEvaluationResult<T> {
             reference_moments: None,
             event_groups: GenericEventGroupList::default(),
             smooth_bins: None,
+            smooth_bins_image_scale: None,
             event_processing_time: Duration::ZERO,
             generated_event_count: 0,
             accepted_event_count: 0,
@@ -94,6 +102,23 @@ impl<T: FloatLike> GraphEvaluationResult<T> {
                 self.reference_moments = Some(moments);
             }
         }
+        // An image scale is meaningful only if it covers every merged bin
+        // contribution; partial coverage drops it, so the stability check
+        // falls back to its E_cm scale alone.
+        self.smooth_bins_image_scale = match (
+            self.smooth_bins_image_scale.take(),
+            other.smooth_bins_image_scale.take(),
+        ) {
+            (Some(mut current), Some(scale)) if current.len() == scale.len() => {
+                for (current, scale) in current.iter_mut().zip(scale) {
+                    *current += scale;
+                }
+                Some(current)
+            }
+            (None, Some(scale)) if self.smooth_bins.is_none() => Some(scale),
+            (Some(current), None) if other.smooth_bins.is_none() => Some(current),
+            _ => None,
+        };
         if let Some(bins) = other.smooth_bins {
             if let Some(current) = &mut self.smooth_bins {
                 current.merge_in_place(bins);
@@ -119,6 +144,13 @@ impl<T: FloatLike> GraphEvaluationResult<T> {
         }
         if let Some(moments) = &mut self.reference_moments {
             moments.rescale(&factor);
+        }
+        if let Some(scale) = &mut self.smooth_bins_image_scale {
+            let magnitude = factor.abs();
+            for bin in scale {
+                bin.re *= &magnitude;
+                bin.im *= &magnitude;
+            }
         }
         let factor = Complex::new_re(factor);
         self.integrand_result *= &factor;

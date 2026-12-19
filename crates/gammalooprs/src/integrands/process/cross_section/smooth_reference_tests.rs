@@ -817,6 +817,144 @@ fn unstable_non_primary_smooth_bins_escalate_the_precision() {
     }
 }
 
+/// Photon exchange is forward-backward symmetric, so the beam-reversing half turn
+/// `C_2(x)` cancels the odd Legendre moment between its two images to machine precision,
+/// `M1 = 0 ± ε S` with `S` the sum of the images' `|M1|`. The absolute allowance
+/// bounds that noise relative to `S`, so the draw stays at double precision; without
+/// the allowance, or with one below the genuine probe discrepancy, it still escalates.
+#[test]
+fn symmetry_cancelled_moments_under_loop_rotation_stay_at_double_precision() {
+    use crate::integrands::evaluation::StabilityStatus;
+    use crate::settings::runtime::Precision as StabilityPrecision;
+
+    let mut fixture = Fixture::build();
+    let model = fixture.model.clone();
+    let settings = |required_precision: f64, ecm_relative_tolerance: f64| {
+        let mut settings = smooth_settings(smooth(LEGENDRE, SmoothReference::CutGroup));
+        settings.general.loop_rotation = Some(LoopRotation::single([1.0, 0.0, 0.0], 2));
+        settings.stability.rotation_axis = vec![RotationSetting::EulerAngles {
+            alpha: 0.3,
+            beta: 0.7,
+            gamma: -0.4,
+        }];
+        settings.stability.escalate_if_exact_zero = false;
+        // A 2 -> 2 cross section (and its dimensionless moments) has energy dimension -2.
+        settings.stability.integrated_energy_dimension = Some(-2);
+        let level = |mut level: StabilityLevelSetting| {
+            level.required_precision_for_re = required_precision;
+            level.required_precision_for_im = required_precision;
+            level.ecm_relative_tolerance_for_re = ecm_relative_tolerance;
+            level.ecm_relative_tolerance_for_im = ecm_relative_tolerance;
+            level
+        };
+        settings.stability.levels = vec![
+            level(StabilityLevelSetting::default_double()),
+            level(StabilityLevelSetting::default_quad()),
+        ];
+        settings
+    };
+    fixture.configure(settings(1e-5, 0.0));
+    let mut grid = fixture.integrand().create_grid();
+    let mut rng = MonteCarloRng::new(11, 0);
+    let samples = (0..4)
+        .map(|_| {
+            let mut sample = Sample::new();
+            grid.sample(&mut rng, &mut sample);
+            sample
+        })
+        .collect::<Vec<_>>();
+    let mut evaluate =
+        |samples: &[Sample<F<f64>>], required_precision: f64, ecm_relative_tolerance: f64| {
+            fixture.configure(settings(required_precision, ecm_relative_tolerance));
+            let results = fixture
+                .integrand()
+                .evaluate_samples_raw(
+                    EvaluationTarget::Physical(&model),
+                    samples,
+                    0,
+                    false,
+                    false,
+                    Complex::new_zero(),
+                )
+                .unwrap()
+                .samples;
+            for result in &results {
+                assert!(!result.evaluation_metadata.is_nan);
+            }
+            results
+        };
+    let levels = |results: &[EvaluationResult]| {
+        results
+            .iter()
+            .map(|result| {
+                let metadata = &result.evaluation_metadata;
+                (
+                    metadata.final_precision().unwrap(),
+                    metadata.stability_results.last().unwrap().status.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Without an absolute allowance, the cancelled moment has O(1) relative probe
+    // discrepancy at every precision.
+    let unrelaxed = evaluate(&samples, 1e-5, 0.0);
+    for result in &unrelaxed {
+        let bins = bins(result);
+        assert!(
+            bins[1]
+                .iter()
+                .all(|m1| m1.abs() <= 1e-12 * magnitude(&bins))
+        );
+        assert!(magnitude(&bins) > 0.0);
+    }
+    for (precision, status) in levels(&unrelaxed) {
+        assert_eq!(precision, StabilityPrecision::Quad);
+        assert!(matches!(status, StabilityStatus::Unstable(_)), "{status:?}");
+    }
+
+    // At unit weight the E_cm allowance (about 1.6e3 here) exceeds every bin of these
+    // draws. A large outer weight makes the weighted image scale S |wgt| about 1e15,
+    // so that the double-precision noise ε S |wgt| of the cancelled moment exceeds
+    // any E_cm allowance below 1e-4. Smooth bins are reported before that weight.
+    let (heavy, heavy_unrelaxed): (Vec<_>, Vec<_>) = samples
+        .iter()
+        .zip(&unrelaxed)
+        .filter_map(|(sample, result)| {
+            let scale = magnitude(&bins(result));
+            (scale > 1e-6).then(|| {
+                let mut sample = sample.clone();
+                let (Sample::Continuous(weight, _)
+                | Sample::Discrete(weight, ..)
+                | Sample::Uniform(weight, ..)) = &mut sample;
+                *weight = F(1e15 / scale);
+                (sample, result)
+            })
+        })
+        .unzip();
+    assert!(heavy.len() >= 2);
+
+    // An allowance of 1e-8 of the uncancelled image scale accepts the cancellation.
+    let relaxed = evaluate(&heavy, 1e-5, 1e-8);
+    for (precision, status) in levels(&relaxed) {
+        assert_eq!(precision, StabilityPrecision::Double);
+        assert!(matches!(status, StabilityStatus::Stable(_)), "{status:?}");
+    }
+    for (relaxed, unrelaxed) in relaxed.iter().zip(heavy_unrelaxed) {
+        let scale = magnitude(&bins(unrelaxed));
+        for (relaxed, unrelaxed) in bins(relaxed).iter().zip(bins(unrelaxed)) {
+            assert_close(*relaxed, unrelaxed, scale, 1e-10);
+        }
+    }
+
+    // An allowance below the double-precision noise, 1e-30 of the image scale, still
+    // escalates the cancelled moment.
+    let strict = evaluate(&heavy, 1e-5, 1e-30);
+    for (precision, _) in levels(&strict) {
+        assert_eq!(precision, StabilityPrecision::Quad);
+    }
+}
+
 /// A continuous histogram coexists with the smooth observable: it is filled from the
 /// events, while the smooth observable is filled from the smooth bins alone.
 #[test]
