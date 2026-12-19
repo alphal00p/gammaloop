@@ -287,20 +287,52 @@ impl TensorReduction {
     /// }
     /// ```
     pub fn expression(&self) -> Result<SymbolicTensor<PartialStructure>, TensorReductionError> {
-        let zero = self.source.with_checked_expression(Atom::Zero)?;
-        let sum = self.terms.iter().try_fold(zero, |sum, term| {
-            Ok::<_, TensorReductionError>(sum.try_add(&term.expression()?)?)
-        })?;
+        let terms = self
+            .terms
+            .iter()
+            .map(TensorReductionTerm::expression)
+            .collect::<Result<Vec<_>, _>>()?;
+        let sum = Self::sum_terms(&self.source, terms)?;
         Self::restore_layout(sum, self.source.structure().layout())
     }
 
     /// Consume the compact result while preserving its declared source interface.
     pub fn into_expression(self) -> Result<SymbolicTensor<PartialStructure>, TensorReductionError> {
-        let zero = self.source.with_checked_expression(Atom::Zero)?;
-        let sum = self.terms.into_iter().try_fold(zero, |sum, term| {
-            Ok::<_, TensorReductionError>(sum.try_add(&term.expression()?)?)
-        })?;
+        let terms = self
+            .terms
+            .into_iter()
+            .map(|term| term.expression())
+            .collect::<Result<Vec<_>, _>>()?;
+        let sum = Self::sum_terms(&self.source, terms)?;
         Self::restore_layout(sum, self.source.structure().layout())
+    }
+
+    fn sum_terms(
+        source: &SymbolicTensor<PartialStructure>,
+        mut terms: Vec<SymbolicTensor<PartialStructure>>,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorReductionError> {
+        if terms.is_empty() {
+            return Ok(source.with_checked_expression(Atom::Zero)?);
+        }
+        if terms.len() == 1 {
+            let zero = source.with_checked_expression(Atom::Zero)?;
+            return Ok(zero.try_add(&terms[0])?);
+        }
+        // Balanced pairwise reduction keeps left-to-right operand precedence
+        // while avoiding O(N^2) repeated projection over growing sums.
+        while terms.len() > 1 {
+            let mut next = Vec::with_capacity(terms.len().div_ceil(2));
+            let mut iter = terms.into_iter();
+            while let Some(left) = iter.next() {
+                if let Some(right) = iter.next() {
+                    next.push(left.try_add(&right)?);
+                } else {
+                    next.push(left);
+                }
+            }
+            terms = next;
+        }
+        Ok(terms.pop().expect("non-empty reduced term"))
     }
 
     fn restore_layout(
@@ -2021,7 +2053,6 @@ mod tests {
     use feynkit_model::Model;
     use idenso::representations::Bispinor;
     use idenso::shorthands::UndoShorthands;
-    use idenso::tensor::composition::TensorCompositionError;
     use spenso::structure::abstract_index::AbstractIndex;
     use spenso::structure::dimension::Dimension;
     use spenso::structure::representation::RepName;
@@ -2281,21 +2312,21 @@ mod tests {
                 .unwrap()
                 .permuted(&[1, 0])
                 .unwrap();
+        // The squared pair is recorded, so a third, free use of its name is
+        // renamed apart instead of written beside it.
         let probe = SymbolicTensor::infer(indexed(k, 1, &dimension, &contracted)).unwrap();
-        assert!(matches!(
-            source.multiply(&probe),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        let product = source.multiply(&probe).unwrap();
+        assert_eq!(product.rank(), source.rank() + 1);
+        assert!(SymbolicTensor::infer(product.expression().clone()).is_ok());
         let reduced = TensorReducer::new(dimension)
             .with_integrated_head(k)
             .reduce(&source)
             .unwrap();
         assert_eq!(reduced.terms().len(), 1);
+        // The reduced source keeps its pair, which a zero rewrite would retire.
         assert!(
             reduced
                 .source
-                .with_checked_expression(Atom::Zero)
-                .unwrap()
                 .explicit_indices()
                 .unwrap()
                 .any(|index| index == hidden)

@@ -6707,8 +6707,17 @@ mod tests {
         let probe =
             NumeratorInterface::admit(function!(kinematics_symbols::momentum(), 1, &port), None)
                 .unwrap();
+        // A checked constant observes that the pair is gone, and a zero retires
+        // it, so both have the history of a fresh constant.
         for expression in [Atom::zero(), Atom::one()] {
-            let hidden = carrier.with_checked_expression(expression.clone()).unwrap();
+            let checked = carrier.with_checked_expression(expression.clone()).unwrap();
+            let fresh = NumeratorInterface::admit(expression, None).unwrap();
+            assert!(checked.same_collision_history(&fresh).unwrap());
+            assert!(checked.multiply(&probe).is_ok());
+        }
+        // An algebra result keeps the erased pair, which source cannot write.
+        for expression in [Atom::one(), Atom::num(3)] {
+            let hidden = carrier.with_algebra_result(expression.clone()).unwrap();
             let fresh = NumeratorInterface::admit(expression, None).unwrap();
             assert!(hidden.same_value(&fresh));
             assert!(!hidden.same_collision_history(&fresh).unwrap());
@@ -6794,9 +6803,14 @@ mod tests {
                 let recovered = restored.numerator_prefactor();
                 assert!(original.same_value(recovered));
                 assert!(original.same_collision_history(recovered).unwrap());
+                // Both keep the pair recorded, so a third, free use of its name
+                // is renamed apart instead of written beside it.
                 for probe in [&left, &right] {
-                    assert!(original.multiply(probe).is_err());
-                    assert!(recovered.multiply(probe).is_err());
+                    for pair in [original, recovered] {
+                        let product = pair.multiply(probe).unwrap();
+                        assert_eq!(product.rank(), probe.rank());
+                        assert!(SymbolicTensor::infer(product.expression().clone()).is_ok());
+                    }
                 }
                 restored.validate().unwrap();
             }
@@ -6877,7 +6891,7 @@ mod tests {
     }
 
     #[test]
-    fn derived_closed_ranked_zero_source_roundtrips_preserve_history() {
+    fn derived_closed_ranked_zero_source_roundtrips_retire_dead_history() {
         let original = one_loop();
         let vertex = original.vertices().next().unwrap().0;
         let edge = original
@@ -6903,11 +6917,11 @@ mod tests {
             .unwrap();
         let aggregate = diagram.numerator().unwrap();
         assert!(aggregate.is_scalar() && aggregate.is_zero());
-        assert!(matches!(
-            NumeratorInterface::export_source(aggregate),
-            Err(DiagramError::LossyTensorSourceHistory)
-        ));
+        // The pairs closed into the zero died with it, so the aggregate has the
+        // history of a fresh zero and is written as source.
         let fresh = SymbolicTensor::infer(Atom::Zero).unwrap();
+        assert!(aggregate.same_collision_history(&fresh).unwrap());
+        let _ = NumeratorInterface::export_source(aggregate).unwrap();
         for index in [37, 41] {
             let probe = NumeratorInterface::admit(
                 function!(
@@ -6917,10 +6931,7 @@ mod tests {
                 None,
             )
             .unwrap();
-            assert!(matches!(
-                aggregate.multiply(&probe),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            ));
+            assert_eq!(aggregate.multiply(&probe).unwrap().rank(), 1);
             assert!(fresh.multiply(&probe).is_ok());
         }
         for dot in [false, true] {
@@ -6946,13 +6957,7 @@ mod tests {
                         None,
                     )
                     .unwrap();
-                    assert!(matches!(
-                        reconstructed.multiply(&probe),
-                        Err(TensorCompositionError::InvalidExplicitMultiplicity {
-                            occurrences: 3,
-                            ..
-                        })
-                    ));
+                    assert_eq!(reconstructed.multiply(&probe).unwrap().rank(), 1);
                 }
                 assert_eq!(
                     restored
@@ -7059,8 +7064,9 @@ mod tests {
             None,
         )
         .unwrap();
-        for expression in [Atom::Zero, Atom::one()] {
-            let hidden = hidden.with_checked_expression(expression).unwrap();
+        // An algebra result keeps the pair which its constant payload erased.
+        for expression in [Atom::one(), Atom::num(3)] {
+            let hidden = hidden.with_algebra_result(expression).unwrap();
             for candidate in [
                 {
                     let mut explicit = diagram.clone();

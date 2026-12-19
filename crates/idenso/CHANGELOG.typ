@@ -7,6 +7,13 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- `SymbolicTensor::collect_dummies`, for partial and fully indexed tensors, merges
+  the summands of a sum which are equal up to renaming their dummy indices. A
+  summand matched by a direct renaming keeps its written labels; other candidates
+  are canonicalized as with `canonize`. The result keeps the interface and index
+  history of the input, including the ports of a cancelled sum, and the producer
+  owners of the bindings it keeps as written, and records a pair which a
+  collapsed sum exposes, as `2 P_i Q^i` of `P_i Q^i + P_j Q^j`.
 - `SymbolicTensor::presentation_port_plan` returns the argument order that shows
   each tensor leaf in the logical order of its expression, without rebuilding the
   leaves. The `PresentationPortPlan` is keyed by the occurrence of a leaf, so equal

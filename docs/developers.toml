@@ -767,7 +767,10 @@ anchor = "pub struct FeynmanDiagram {"
 # in with_numerator_fragments, and map_data handle-replacement invalidation; staged
 # graph ownership, serialization, routing, and numerator provenance are unchanged.
 # Reviewed 2026-12-18: added `DiagramEdge::is_massless` and wired `prefer_massless_loop_edges` into `with_cut_aware_loop_momentum_basis` so canonical routing prefers massless edges in parallel bubbles and uncut virtual loops; graph ownership and serialization are unchanged.
-digest = "a5650d65f916eb6c293498fc8b225ba296647858"
+# Reviewed 2026-12-19: updated numerator history and zero-retirement tests for
+# hygienic typed products and retired dead zero history; FeynmanDiagram ownership,
+# serialization, routing, and numerator provenance are unchanged.
+digest = "e6315d21f52143d6f957b274eca98a79e1f34c27"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -1607,7 +1610,8 @@ anchor = "pub struct SymbolicTensor<S = OrderedStructure<LibraryRep, AbstractInd
 # dummies in factor-skeleton order; both are documented in the Idenso note.
 # No architecture impact 2026-12-04: widened `mod canonicalize` to `pub(crate)` so color simplification reuses the in-crate Linnet tensor canonicalizer; SymbolicTensor public API and ownership are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; the notebook presentation section now describes structured printing.
-digest = "17162ddd84d673a79165d52df806e31ddf21247c"
+# Reviewed 2026-12-19: added dummy_collection module, PrivateIndexOwners::merged/restricted_to, and reopened-scope reconciliation in ScalarTensor::scalar_power; documented in idenso-architecture.typ.
+digest = "e7f3e9467872244ac0f94a9f4125a5acc8490aac"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/indexed.rs"
@@ -1665,7 +1669,10 @@ end_anchor = "    /// Scope explicit indices"
 # Reviewed 2026-12-18: dimension-remapping rebuilds preserve `larin_pseudoscalar`'s leading
 # scalar dimension prefix and re-validate both Larin markers when four-dimensional bispinors
 # change; dimension mapping semantics are unchanged.
-digest = "5c5a612f89dae10d9b84dc3ffd9c4930938e3ef0"
+# Reviewed 2026-12-19: dimension mapping and private-index scoping respect structural port
+# positions (leaving bare scalar literals opaque), retire dead zero history, and re-materialize
+# unrecoverable mapped leaf ports; documented in idenso-architecture.typ.
+digest = "457ba58f3dd02ba9c836ac26349c1ce3bfb3ad60"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/contract.rs"
@@ -1753,7 +1760,9 @@ anchor = "pub struct AlgebraSettings {"
 # into Dirac, BMHV, and epsilon passes under one shared ReductionPolicy.
 # Reviewed 2026-12-16: a metric or projection Π is a prerequisite, not an identity
 # seed, as the Idenso note describes.
-digest = "370796674d8acf886f943108a254f070a21c181a"
+# Reviewed 2026-12-19: ReductionCache adds OnceLock slots for finished_spelling,
+# live IndexBindings, and ScopedPortSummary; AlgebraSettings and planner scheduling are unchanged.
+digest = "ba8427749c62d38a8440629b80211a88735d6cfe"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1864,7 +1873,9 @@ anchor = "    fn simplify_product("
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::add_many/mul_many to Atom::sum/product; color simplification is unchanged.
 # Reviewed 2026-12-18: color trace container allowlists delegate to
 # `shadowing::is_factor_container`; color identities and policies are unchanged.
-digest = "318ba1213c9b8a6ebf2d48bd3487bdfe36c84eec"
+# Reviewed 2026-12-19: `retain_permuted_leaf_ports` takes the source expression
+# view for direct permuted-leaf fact projection; color identities and policies are unchanged.
+digest = "d01bb32af0fa08565dfb167db5e8ca68a62bcc1d"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection/collected.rs"

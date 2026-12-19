@@ -2050,10 +2050,11 @@ mod tests {
     #[test]
     fn finalization_transports_hidden_scalar_history_in_every_tensor_destination() {
         // Both owner maps are nonidentity: internal provisional edge/half-edge 0
-        // follows the external legs. Scalar rank and a literal zero/one payload do
-        // not expose the contracted index retained by checked rewriting.
+        // follows the external legs. Scalar rank and a literal constant payload do
+        // not expose the contracted index which an algebra result retains. A zero
+        // would retire it instead.
         for owner in [symbols::edge_index(), symbols::hedge_index()] {
-            for expression in [Atom::Zero, Atom::one()] {
+            for expression in [Atom::one(), Atom::num(3)] {
                 for destination in 0..6 {
                     let mut builder = generated(
                         scalar_model(),
@@ -2086,9 +2087,7 @@ mod tests {
                     )
                     .unwrap();
                     assert!(contracted.is_scalar());
-                    let scalar = contracted
-                        .with_checked_expression(expression.clone())
-                        .unwrap();
+                    let scalar = contracted.with_algebra_result(expression.clone()).unwrap();
                     assert_eq!(scalar.explicit_indices().unwrap().count(), 1);
                     let expected = NumeratorInterface::translate::<DiagramError>(&scalar, |atom| {
                         Ok(atom

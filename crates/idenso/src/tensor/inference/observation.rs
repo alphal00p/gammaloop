@@ -47,6 +47,9 @@ pub(in crate::tensor) struct ObservationScope {
     pub(super) inside_factor: bool,
     pub(super) validate: bool,
     pub(super) count_indices: bool,
+    /// Count only tensor ports, leaving bare slots written as scalar factors
+    /// uncounted. Admission history counts them to reserve their names.
+    pub(super) skip_bare_slots: bool,
     pub(super) admit_direct_ports: bool,
     pub(super) pair_representation: Option<LibraryRep>,
 }
@@ -140,6 +143,20 @@ impl InterfaceInference {
         (parent.has_tag(&SPENSO_TAG.tensor) || composition::is_composite_head(parent, &SPENSO_TAG))
             && (slots.parse::<LibraryRep, AbstractIndex>(argument).is_ok()
                 || Self::nested_index_argument(argument, slots))
+    }
+
+    /// Whether a slot written directly at `position` of a `parent` call is a
+    /// structural port: an index of a tensor constructor or a chain endpoint.
+    /// A slot operand of any other head that [`Self::explicit_index_argument`]
+    /// reads, such as a broadcast, bracket or symmetry projector, is a bare
+    /// scalar literal like `mink(4, i)` in a product: inference assigns it no
+    /// port and it binds nothing, although it reserves its name.
+    pub(in crate::tensor) fn structural_port_position(parent: Symbol, position: usize) -> bool {
+        if parent == SPENSO_TAG.chain {
+            position < 2
+        } else {
+            composition::is_tensor_leaf_head(parent)
+        }
     }
 
     fn nested_index_argument(argument: AtomView<'_>, slots: &mut SlotMatcher) -> bool {
@@ -462,6 +479,30 @@ impl InterfaceInference {
         Self::constructor_occurrences(value, slots, proofs, false)
     }
 
+    /// [`Self::produced_occurrences`] of tensor ports only. A bare slot written
+    /// as a scalar factor, such as `mink(4, i)`, or as the operand of a
+    /// broadcast or projector reserves its name in history but is opaque
+    /// scalar metadata which binds nothing; see
+    /// [`Self::structural_port_position`].
+    pub(in crate::tensor) fn produced_port_occurrences(
+        value: AtomView<'_>,
+        slots: &mut SlotMatcher,
+        proofs: &TensorProofs,
+    ) -> InferenceResult<ExplicitIndexOccurrences> {
+        Self::occurrences_with_facts(
+            value,
+            slots,
+            OccurrenceFacts {
+                source: proofs,
+                parser: None,
+            },
+            ObservationScope {
+                skip_bare_slots: true,
+                ..Self::counting_scope(false)
+            },
+        )
+    }
+
     /// At the public parts boundary the raw expression is supplied for the
     /// first time, so record the written ports of tagged generic constructors.
     pub(in crate::tensor) fn constructor_occurrences(
@@ -477,7 +518,7 @@ impl InterfaceInference {
                 source: proofs,
                 parser: None,
             },
-            admit_direct_ports,
+            Self::counting_scope(admit_direct_ports),
         )
     }
 
@@ -498,8 +539,12 @@ impl InterfaceInference {
         {
             facts.writable().supply_interface(value, boundary);
         }
-        let history =
-            Self::occurrences_with_facts(value, &mut SlotMatcher::default(), facts, false)?;
+        let history = Self::occurrences_with_facts(
+            value,
+            &mut SlotMatcher::default(),
+            facts,
+            Self::counting_scope(false),
+        )?;
         Ok((history, local.into_inner()))
     }
 
@@ -507,22 +552,27 @@ impl InterfaceInference {
         value: AtomView<'_>,
         slots: &mut SlotMatcher,
         facts: OccurrenceFacts<'_>,
-        admit_direct_ports: bool,
+        scope: ObservationScope,
     ) -> InferenceResult<ExplicitIndexOccurrences> {
         // The per-call cache can reuse children. Its root is returned directly.
         Self::observe_indices_uncached(
             value,
             slots,
             &mut AHashMap::new(),
-            ObservationScope {
-                validate: true,
-                admit_direct_ports,
-                count_indices: true,
-                ..ObservationScope::default()
-            },
+            scope,
             &mut |_| false,
             Some(facts),
         )
+    }
+
+    /// The validating, counting scope of a producer or parser occurrence walk.
+    fn counting_scope(admit_direct_ports: bool) -> ObservationScope {
+        ObservationScope {
+            validate: true,
+            admit_direct_ports,
+            count_indices: true,
+            ..ObservationScope::default()
+        }
     }
 
     /// Keep only the boundary ports of one independently scoped expression.
@@ -642,7 +692,9 @@ impl InterfaceInference {
         }
         let mut result = ExplicitIndexOccurrences::default();
         if let Ok(slot) = slots.parse::<LibraryRep, AbstractIndex>(value) {
-            if scope.count_indices {
+            // Only a bare slot, written as a scalar factor, reaches this point
+            // while counting: the slot arguments of calls are counted below.
+            if scope.count_indices && !scope.skip_bare_slots {
                 result.add(slot, 1);
             }
             // Admission owns the complete index identity. Names such as `in`
@@ -817,6 +869,11 @@ impl InterfaceInference {
             AtomView::Fun(function) => {
                 let symbol = function.get_symbol();
                 let tags = &*SPENSO_TAG;
+                // Scalar metadata is opaque even when its head also carries tensor or
+                // broadcast tags: it neither declares ports nor writes indices.
+                if tags.is_scalar_metadata(symbol) {
+                    return Ok(result);
+                }
                 if let Some(proofs) = proofs {
                     // New known constructors publish their raw declaration in
                     // this existing producer walk. A generic tensor's root
@@ -839,7 +896,6 @@ impl InterfaceInference {
                         }
                     }
                 }
-                scope.validate &= !tags.is_scalar_metadata(symbol);
                 if scope.validate {
                     scope.owner = ChainNestingError::enter(scope.owner, symbol, tags)
                         .map_err(|error| TensorInferenceError::invalid(error.to_string()))?;
@@ -892,7 +948,13 @@ impl InterfaceInference {
                     {
                         // Its complete index identity belongs to this port, including
                         // scoped labels. Count it in written order on the owning tensor.
-                        result.add(slot, 1);
+                        // A slot operand of a broadcast or projector is instead a bare
+                        // scalar literal, counted only to reserve its name.
+                        if !scope.skip_bare_slots
+                            || Self::structural_port_position(symbol, position)
+                        {
+                            result.add(slot, 1);
+                        }
                         continue;
                     }
                     child.count_indices =

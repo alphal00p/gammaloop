@@ -1626,12 +1626,17 @@ mod tests {
             .structure()
             .logical_slots();
         assert_eq!(diagram.projector().structure().logical_slots(), ports);
-        assert!(vertex_a.numerator.multiply(edge_ab).is_err());
-        assert!(
+        // Raw typed composition renames the repeated short names apart, while
+        // the diagram's producers scope the contractions they close below.
+        assert!(vertex_a.numerator.multiply(edge_ab).unwrap().is_scalar());
+        assert_eq!(
             diagram
                 .numerator_prefactor()
                 .multiply(diagram.projector())
-                .is_err()
+                .unwrap()
+                .structure()
+                .logical_slots(),
+            ports
         );
 
         // Each producer owns the contractions it closes.

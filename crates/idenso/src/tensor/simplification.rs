@@ -2,7 +2,10 @@
 //! Only changed regions are reconsidered. Arithmetic expansion and explicit
 //! notation undo remain separate APIs.
 
-use super::inference::{FactorIndexKeys, InterfaceInference, TensorInferenceError};
+use super::composition::IndexBindings;
+use super::inference::{
+    FactorIndexKeys, InterfaceInference, ScopedPortSummary, TensorInferenceError,
+};
 use super::planning::PlanningNetwork;
 use super::{ContractSettings, SymbolicTensor};
 use crate::color::ColorSimplifySettings;
@@ -141,7 +144,15 @@ type CachedGraph = Result<Arc<PlanningNetwork<Atom>>, String>;
 pub(crate) struct ReductionCache {
     pub(crate) intrinsic: OnceLock<bool>,
     pub(crate) rewrite: OnceLock<bool>,
+    /// Product normalization leaves the payload unchanged, as
+    /// [`SymbolicTensor::product_spelling_is_finished`] reads it. This holds
+    /// for unresolved ports too, which the product readiness certificate
+    /// excludes. It is a function of the payload alone, so it is not part
+    /// of [`Self::same_state`].
+    pub(crate) finished_spelling: OnceLock<bool>,
     pub(crate) factor_keys: OnceLock<Arc<FactorIndexKeys>>,
+    pub(crate) index_bindings: OnceLock<Arc<IndexBindings>>,
+    pub(crate) scoped_ports: OnceLock<Arc<ScopedPortSummary>>,
     state: OnceLock<Box<ReductionState>>,
 }
 

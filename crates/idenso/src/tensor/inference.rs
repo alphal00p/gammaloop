@@ -3,7 +3,10 @@
 //! Cached interfaces retain raw logical ports. Only enclosing algebra contracts
 //! explicit pairs; unresolved port identities are canonicalized per occurrence.
 //! See the [admission example](SymbolicTensor).
-use super::composition::{ExplicitIndexOccurrences, FreshDummies, TensorCompositionError};
+use super::composition::{
+    ExplicitIndexOccurrences, FreshDummies, IndexBindings, ScopeRenaming, TensorCompositionError,
+    WrapTarget, WrittenSlot,
+};
 use super::network::RenamedLeafPorts;
 use super::raw_leaves::RawLeafInterfaces;
 use super::regions::AdmittedInterfaces;
@@ -45,8 +48,10 @@ use spenso::structure::{
 };
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
+use std::hash::Hash;
 use std::iter;
 use std::mem;
 use std::ptr;
@@ -110,7 +115,9 @@ impl TensorInferenceError {
 type InferenceResult<T> = Result<T, TensorInferenceError>;
 
 mod observation;
+mod summand_owners;
 pub(super) use observation::ObservationScope;
+pub(crate) use summand_owners::ScopedPortSummary;
 
 /// A transient view of one admitted source. Its proof cells are borrowed so
 /// observations update the original carrier rather than a detached clone.
@@ -274,6 +281,169 @@ impl FactorIndexKeys {
     }
 }
 
+/// Tells structural tensor ports from bare slots while a region mapping visits
+/// a payload. Each visited node is entered with its call head and counts its
+/// own visited arguments; the mapping visits only the index arguments of a
+/// call, an admitted chain's endpoints first, so the count is their position.
+#[derive(Default)]
+struct StructuralPorts(RefCell<Vec<(Option<Symbol>, usize)>>);
+
+impl StructuralPorts {
+    /// Enter `view`, returning whether its call writes it at a structural port
+    /// position rather than as a bare slot.
+    fn enter(&self, view: AtomView<'_>) -> bool {
+        let mut calls = self.0.borrow_mut();
+        let port = match calls.last_mut() {
+            Some((Some(head), visited)) => {
+                *visited += 1;
+                InterfaceInference::structural_port_position(*head, *visited - 1)
+            }
+            _ => false,
+        };
+        let head = match view {
+            AtomView::Fun(function) => Some(function.get_symbol()),
+            _ => None,
+        };
+        calls.push((head, 0));
+        port
+    }
+
+    /// Leave the node entered last.
+    fn exit(&self) {
+        self.0.borrow_mut().pop();
+    }
+}
+
+/// One simultaneous renaming of explicit index identities.
+#[derive(Clone, Copy)]
+enum IndexRenaming<'a> {
+    /// An index name, in every representation, dimension and orientation.
+    Names(&'a HashMap<AbstractIndex, AbstractIndex>),
+    /// Exact base-oriented slot keys; both orientations follow their key.
+    Slots(&'a ScopeRenaming),
+}
+
+impl IndexRenaming<'_> {
+    fn target(self, slot: Slot<LibraryRep, AbstractIndex>) -> Option<AbstractIndex> {
+        match self {
+            Self::Names(renaming) => renaming.get(&slot.aind()),
+            Self::Slots(renaming) => renaming.get(&slot.rep().base().slot(slot.aind())),
+        }
+        .copied()
+    }
+
+    fn slot(self, slot: Slot<LibraryRep, AbstractIndex>) -> Slot<LibraryRep, AbstractIndex> {
+        slot.rep().slot(self.target(slot).unwrap_or(slot.aind()))
+    }
+
+    /// Rename explicit logical ports in place; an untouched interface is reused.
+    fn interface(self, interface: &PartialStructure) -> PartialStructure {
+        let renamed = |slot: &PartialSlot| match slot.aind {
+            PartialIndex::Explicit(index) => self.target(slot.rep().slot(index)),
+            PartialIndex::Open(_) => None,
+        };
+        let slots = interface.logical_slots();
+        if !slots.iter().any(|slot| renamed(slot).is_some()) {
+            return interface.clone();
+        }
+        PartialStructure::from_logical_slots(slots.into_iter().map(|mut slot| {
+            if let Some(target) = renamed(&slot) {
+                slot.aind = PartialIndex::Explicit(target);
+            }
+            slot
+        }))
+    }
+
+    fn owners(self, owners: &PrivateIndexOwners) -> Arc<PrivateIndexOwners> {
+        let Ok(renamed) = owners.try_map_slots(|slot| Ok::<_, Infallible>(self.slot(slot)));
+        Arc::new(renamed)
+    }
+
+    fn is_empty(self) -> bool {
+        match self {
+            Self::Names(renaming) => renaming.is_empty(),
+            Self::Slots(renaming) => renaming.is_empty(),
+        }
+    }
+
+    /// Whether bare slots, scalar literals such as `mink(4, i)` beside or
+    /// inside a broadcast, take the renaming too. A name renaming substitutes
+    /// its names everywhere. A slot renaming moves bindings, and a scalar
+    /// literal binds nothing, so it keeps its spelling.
+    fn renames_bare_slots(self) -> bool {
+        matches!(self, Self::Names(_))
+    }
+
+    /// Reject a renaming which merges two of `identities` or the sources it
+    /// names, or which introduces an unresolved target. Identities it leaves
+    /// unchanged, including materialized open markers and the `literals` it
+    /// does not rename, are kept as they are.
+    /// A name renaming compares bare names, a slot renaming base-oriented keys.
+    fn check_injective(
+        self,
+        identities: impl Iterator<Item = Slot<LibraryRep, AbstractIndex>>,
+        literals: impl Iterator<Item = Slot<LibraryRep, AbstractIndex>>,
+    ) -> InferenceResult<()> {
+        match self {
+            Self::Names(renaming) => Self::check_targets(
+                identities
+                    .map(|slot| slot.aind())
+                    .chain(renaming.keys().copied()),
+                literals.map(|slot| slot.aind()),
+                |index| match renaming.get(&index) {
+                    Some(&target) => (target, Some(target)),
+                    None => (index, None),
+                },
+            ),
+            Self::Slots(renaming) => Self::check_targets(
+                identities
+                    .map(|slot| slot.rep().base().slot(slot.aind()))
+                    .chain(renaming.keys().copied()),
+                literals.map(|slot| slot.rep().base().slot(slot.aind())),
+                |key| match renaming.get(&key) {
+                    Some(&target) => (key.rep().slot(target), Some(target)),
+                    None => (key, None),
+                },
+            ),
+        }
+    }
+
+    /// `target` maps an identity to its image and, when it is renamed, to the
+    /// index which the renaming introduces; each of `fixed` is its own image.
+    /// Two images may only coincide for spellings of one source identity.
+    fn check_targets<T: Copy + Eq + Hash>(
+        identities: impl Iterator<Item = T>,
+        fixed: impl Iterator<Item = T>,
+        target: impl Fn(T) -> (T, Option<AbstractIndex>),
+    ) -> InferenceResult<()> {
+        let images = identities
+            .map(|identity| (identity, target(identity)))
+            .chain(fixed.map(|identity| (identity, (identity, None))));
+        let mut sources = HashMap::new();
+        for (identity, (image, introduced)) in images {
+            match sources.entry(image) {
+                Entry::Occupied(source) if *source.get() == identity => continue,
+                Entry::Occupied(_) => {
+                    return Err(TensorInferenceError::invalid(
+                        "index renaming must be injective and avoid existing identities",
+                    ));
+                }
+                Entry::Vacant(source) => {
+                    source.insert(identity);
+                }
+            }
+            if let Some(index) = introduced
+                && CookSettings::index_has_open_port(index)?
+            {
+                return Err(TensorInferenceError::invalid(
+                    "index renaming cannot introduce unresolved ports",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl TensorProofs {
     pub(crate) fn owns_published_interface(
         &self,
@@ -379,7 +549,8 @@ impl<'a> BorrowedTensorParts<'a> {
     }
 
     /// Attach a result of established algebra without making the normalized
-    /// payload a second authority for its tensor metadata.
+    /// payload a second authority for its tensor metadata. A zero result keeps
+    /// only the history of its nominal ports.
     fn with_established_expression(
         &self,
         expression: Atom,
@@ -387,14 +558,16 @@ impl<'a> BorrowedTensorParts<'a> {
         self.explicit_index_occurrences()?;
         let mut proofs = self.proofs.clone();
         proofs.publish_interfaces(expression.as_view(), self.structure.clone(), []);
-        Ok(SymbolicTensor {
+        let mut result = SymbolicTensor {
             is_metric: matches!(expression.as_view(), AtomView::Fun(fun) if fun.get_symbol() == ETS.metric),
             is_composite: !matches!(expression.as_view(), AtomView::Fun(_)),
             expression,
             structure: self.structure.clone(),
             work: Default::default(),
             proofs,
-        })
+        };
+        result.retire_zero_history();
+        Ok(result)
     }
 
     pub(super) fn normalization_is_intrinsic(&self) -> bool {
@@ -410,16 +583,21 @@ impl<'a> BorrowedTensorParts<'a> {
         self.proofs.is_admitted()
             && !self.structure.has_unresolved_ports()
             && *self.proofs.normalized_product.get_or_init(|| {
-                !self.expression.as_view().needs_normalization()
-                    && !SymbolicTensor::<PartialStructure>::has_unresolved_ports(
-                        self.expression.as_view(),
-                    )
-                    && matches!(
+                let finished = || {
+                    matches!(
                         SymbolicTensor::<PartialStructure>::normalize_products(
                             self.expression.as_view()
                         ),
                         AtomOrView::View(_)
                     )
+                };
+                !self.expression.as_view().needs_normalization()
+                    && !SymbolicTensor::<PartialStructure>::has_unresolved_ports(
+                        self.expression.as_view(),
+                    )
+                    && self.work.map_or_else(finished, |work| {
+                        *work.finished_spelling.get_or_init(finished)
+                    })
             })
     }
 
@@ -608,15 +786,25 @@ impl<'a> BorrowedTensorParts<'a> {
                 ));
             }
         }
-        let mut occurrences = match occurrences {
+        let source = self.explicit_index_occurrences()?;
+        let occurrences = match occurrences {
+            // A zero binds nothing; only its nominal ports stay reserved.
             _ if expression.is_zero() => ExplicitIndexOccurrences::from_interface(self.structure),
-            Some(occurrences) => occurrences,
-            None => InterfaceInference::scoped_occurrences(
-                expression.as_view(),
-                &mut SlotMatcher::default(),
-            )?,
+            observed => {
+                let mut live = match observed {
+                    Some(occurrences) => occurrences,
+                    None => InterfaceInference::scoped_occurrences(
+                        expression.as_view(),
+                        &mut SlotMatcher::default(),
+                    )?,
+                };
+                live.branch_max(&ExplicitIndexOccurrences::from_interface(self.structure));
+                // The source history bounds the identities which the result
+                // still writes or exposes. A dead private binding of the
+                // source no longer obstructs later composition.
+                source.projected(&live)
+            }
         };
-        occurrences.branch_max(self.explicit_index_occurrences()?);
         occurrences.validate()?;
         let structure = SymbolicTensor::canonical_structure(self.structure.clone());
         let mut proofs = TensorProofs {
@@ -633,7 +821,8 @@ impl<'a> BorrowedTensorParts<'a> {
             proofs.leaf_interfaces,
         );
         result.proofs.private_owners = self.proofs.private_owners.clone();
-        result.finish_parts()
+        result.finish_admitted_parts()?;
+        Ok(result)
     }
 
     /// An oriented product may normalize to a power which raw tensor grammar
@@ -1012,13 +1201,15 @@ impl<'a> BorrowedTensorParts<'a> {
         let retained = self
             .explicit_index_occurrences()?
             .mapped(|slot| Ok::<_, TensorInferenceError>(map_slot(slot)))?;
-        let mapped_owners = self.proofs.private_owners.as_ref().map(|owners| {
-            let Ok(mapped) = owners.try_map_slots(|slot| Ok::<_, Infallible>(map_slot(slot)));
-            Arc::new(mapped)
-        });
         let mut result =
             self.with_materialized_history(operation, expression, structure, &retained)?;
-        result.proofs.private_owners = mapped_owners;
+        // A zero binds nothing, so its finisher retired every private owner.
+        if !result.expression.is_zero() {
+            result.proofs.private_owners = self.proofs.private_owners.as_ref().map(|owners| {
+                let Ok(mapped) = owners.try_map_slots(|slot| Ok::<_, Infallible>(map_slot(slot)));
+                Arc::new(mapped)
+            });
+        }
         Ok(result)
     }
 
@@ -1110,6 +1301,7 @@ impl<'a> BorrowedTensorParts<'a> {
             produced.leaf_interfaces,
         );
         result.proofs.private_owners = produced.private_owners;
+        result.retire_zero_history();
         Ok(result)
     }
 
@@ -1176,8 +1368,10 @@ impl SymbolicTensor<PartialStructure> {
     /// symbolic value equality and does not compare free-port order or the
     /// first-observed orientation used to represent a collision key.
     ///
-    /// For example, a contracted tensor rewritten to zero can have the same value
-    /// as a freshly admitted zero while this comparison returns `false`.
+    /// For example, a cancellation published as an identity result, without
+    /// observing its payload, retains the cancelled pairs. It can have the same
+    /// value as a fresh admission of that payload while this comparison returns
+    /// `false`.
     ///
     /// # Errors
     /// Returns an admission error if either tensor's retained metadata is invalid.
@@ -1187,7 +1381,8 @@ impl SymbolicTensor<PartialStructure> {
             .same_collision_history(other.explicit_index_occurrences()?))
     }
 
-    /// Iterate retained explicit indices, including identities hidden by cancellation.
+    /// Iterate retained explicit indices, including identities hidden by a
+    /// nonzero cancellation.
     /// Transporters use these together with the logical interface; see
     /// [`Self::with_renamed_indices`] for a metadata-preserving relabeling.
     ///
@@ -1225,8 +1420,25 @@ impl SymbolicTensor<PartialStructure> {
         )
     }
 
+    fn has_canonical_storage(structure: &PartialStructure) -> bool {
+        let canonical = structure.canonical();
+        canonical.external_structure_iter().is_sorted()
+            && canonical
+                .self_dual_slice()
+                .iter()
+                .all(|slot| slot.rep().rep.is_self_dual())
+            && canonical
+                .base_slice()
+                .iter()
+                .all(|slot| !slot.rep().rep.is_self_dual() && slot.rep().rep.is_base())
+            && canonical
+                .dual_slice()
+                .iter()
+                .all(|slot| slot.rep().rep.is_dual())
+    }
+
     pub(super) fn canonical_structure(structure: PartialStructure) -> PartialStructure {
-        if structure.has_unresolved_ports() {
+        if structure.has_unresolved_ports() || !Self::has_canonical_storage(&structure) {
             structure.canonicalize_open_ports()
         } else {
             structure
@@ -1521,11 +1733,10 @@ impl SymbolicTensor<PartialStructure> {
         let structure = InterfaceInference::merge_explicit_interface_sequence(&[structure])?
             .canonicalize_open_ports();
         let contracted = structure.canonical().order() != raw_rank;
-        let (atom, unchanged) = match Self::normalize_products(atom.as_view()) {
-            AtomOrView::View(_) => (atom, true),
-            normalized => (normalized.into_owned(), false),
-        };
-        let value = inference.publish_admission(atom, structure, occurrences);
+        let mut value = inference.publish_admission(atom, structure, occurrences);
+        // Observation history describes the raw syntax. Finishing records the
+        // pairs which dropping a bracket exposes, as in `s + bracket(s)`.
+        let unchanged = !value.finish_admitted_parts()?;
         // Admission publishes its observed interface and conservative history
         // before normalization. Payload-specific optimization facts additionally
         // require unchanged, intrinsic syntax.
@@ -1549,7 +1760,9 @@ impl SymbolicTensor<PartialStructure> {
 
     /// Raise a typed value to a scalar power without losing its logical interface.
     /// Non-scalar powers use the existing tensor-product plan for each occurrence.
-    /// See the [example](SymbolicTensor).
+    /// A scalar base and exponent close independent scopes; an exponent pair
+    /// which shares its name with a base pair of another producer owner is
+    /// renamed apart, so each keeps its owner. See the [example](SymbolicTensor).
     ///
     /// # Errors
     ///
@@ -1587,15 +1800,24 @@ impl SymbolicTensor<PartialStructure> {
                 format!("{}^({})", self.expression, exponent_atom)
             })?;
         if self.is_scalar() {
+            // A scalar base and its exponent own independent closed scopes.
+            // Their internal dummies cannot meet factors outside this power.
+            self.explicit_index_occurrences()?;
+            exponent.explicit_index_occurrences()?;
+            let exponent = self.exponent_with_owners_apart(exponent)?;
+            let exponent_atom = match &exponent {
+                Cow::Borrowed(_) => exponent_atom,
+                Cow::Owned(renamed) => Self::scalar_power_expression(
+                    renamed.expression.clone(),
+                    renamed.has_indexed_power_base(),
+                ),
+            };
+            let exponent = exponent.as_ref();
             let expression = Self::scalar_power_expression(
                 self.expression.clone(),
                 self.has_indexed_power_base(),
             )
             .pow(&exponent_atom);
-            // A scalar base and its exponent own independent closed scopes.
-            // Their internal dummies cannot meet factors outside this power.
-            self.explicit_index_occurrences()?;
-            exponent.explicit_index_occurrences()?;
             let mut result = Self::from_validated_parts(
                 expression,
                 interface,
@@ -1604,7 +1826,11 @@ impl SymbolicTensor<PartialStructure> {
             result
                 .proofs
                 .inherit_interfaces([&self.proofs, &exponent.proofs]);
-            return Ok(result);
+            // Base and exponent may be claimed by distinct default owners,
+            // which a plain merge of their owners would drop.
+            result.proofs.private_owners = Self::merged_private_owners(self, exponent)?;
+            // Normalizing `bracket(s)^-1` raised to `-1` reopens `bracket(s)`.
+            return result.with_reopened_scopes_reconciled([self]);
         }
         let rational = Rational::try_from(exponent_atom.as_view()).map_err(|_| {
             TensorInferenceError::invalid("a non-scalar tensor power requires an integer exponent")
@@ -1658,7 +1884,11 @@ impl SymbolicTensor<PartialStructure> {
                 .proofs
                 .normalized_product
                 .set(self.borrowed_parts().product_is_normalized());
-            return Ok(result);
+            // The copies of a ranked zero contract only dead pairs.
+            result.retire_zero_history();
+            // Squaring `V_a bracket(s)^(1/2)` distributes over its factors and
+            // reopens `bracket(s)`, whose pairs no copy's history exported.
+            return result.with_reopened_scopes_reconciled([self]);
         }
         let mut result = self.clone();
         for _ in 1..repetitions {
@@ -1768,6 +1998,7 @@ impl SymbolicTensor<PartialStructure> {
         expression: Atom,
         structure: PartialStructure,
     ) -> InferenceResult<Self> {
+        let structure = Self::canonical_structure(structure);
         // Constructor-owned ports are authoritative. Nested scopes must already
         // have facts or be composed from known tensor constructors.
         let mut value = Self::from_validated_parts(
@@ -1820,6 +2051,7 @@ impl SymbolicTensor<PartialStructure> {
         structure: PartialStructure,
         policy: LeafInference,
     ) -> InferenceResult<Self> {
+        let structure = Self::canonical_structure(structure);
         let observed = Self::validate_observed_parts(
             &expression,
             &structure,
@@ -1886,34 +2118,62 @@ impl SymbolicTensor<PartialStructure> {
         if !self.proofs.is_admitted() {
             return Self::from_declared_parts(self.expression, self.structure)?.finish_parts();
         }
+        self.finish_admitted_parts()?;
+        Ok(self)
+    }
+
+    /// [`Self::finish_parts`] of an admitted carrier, in place. Returns whether
+    /// normalizing the product spelling changed the payload.
+    ///
+    /// Finishing can drop a bracket which observation read as a scope, so
+    /// `s + bracket(s)` becomes `2 s` and the pairs of `s`, scoped in each
+    /// summand before, are flat again. A changed payload therefore joins its
+    /// history with the producer's account of the finished payload, and one
+    /// which finished to zero retires it; see [`Self::record_live_history`].
+    fn finish_admitted_parts(&mut self) -> InferenceResult<bool> {
         self.explicit_index_occurrences()?;
-        let normalized = if self.proofs.normalized_product.get() == Some(&true) {
+        let normalized = if self.proofs.normalized_product.get() == Some(&true)
+            || self.work.finished_spelling.get() == Some(&true)
+        {
             None
         } else {
             match Self::normalize_products(self.expression.as_view()) {
-                AtomOrView::View(_) => None,
+                AtomOrView::View(_) => {
+                    let _ = self.work.finished_spelling.set(true);
+                    None
+                }
                 normalized => Some(normalized.into_owned()),
             }
         };
-        if let Some(expression) = normalized {
-            let mut proofs = self.proofs.clone();
-            proofs.normalized_product = Default::default();
-            self.expression = expression;
-            self.is_metric = matches!(self.expression.as_view(), AtomView::Fun(fun) if fun.get_symbol() == ETS.metric);
-            self.is_composite = !matches!(self.expression.as_view(), AtomView::Fun(_));
-            proofs.publish_interfaces(self.expression.as_view(), self.structure.clone(), []);
-            self.replace_admission(proofs);
-        }
+        let Some(expression) = normalized else {
+            return Ok(false);
+        };
+        let mut proofs = self.proofs.clone();
+        proofs.normalized_product = Default::default();
+        self.expression = expression;
+        self.is_metric = matches!(self.expression.as_view(), AtomView::Fun(fun) if fun.get_symbol() == ETS.metric);
+        self.is_composite = !matches!(self.expression.as_view(), AtomView::Fun(_));
+        proofs.publish_interfaces(self.expression.as_view(), self.structure.clone(), []);
+        self.replace_admission(proofs);
         // The construction owner already established this interface. Finishing
         // payload spelling cannot contract two declared ports inside one factor,
         // including the nominal ports of zero. Parser inference and explicit
         // composition own their respective contractions and chain closure.
-        Ok(self)
+        self.record_live_history()?;
+        Ok(true)
     }
 
     /// Check an arbitrary result against this interface and finish it once.
     /// Observation checks tensor scopes before index multiplicity; scalar results
     /// still check those scopes after their interface has been accepted.
+    /// The result keeps the source's index history only for identities which
+    /// its payload still writes or its interface exposes: a contraction that
+    /// the rewrite removed, including every pair of a zero, no longer reserves
+    /// its index. A pair which finishing exposes is recorded: dropping the
+    /// bracket of `s + bracket(s)` merges it into `2 s`, whose pairs are
+    /// flat again, although observation scoped them in each summand. A result
+    /// which only finishing cancels, as `s (t - bracket(t))`, keeps neither
+    /// the source's private bindings nor its private owners.
     pub fn with_checked_expression(&self, expression: Atom) -> InferenceResult<Self> {
         self.borrowed_parts().with_checked_expression(expression)
     }
@@ -2023,8 +2283,22 @@ impl SymbolicTensor<PartialStructure> {
     /// one which collides with a neighbouring factor, or with another term of
     /// an expanded power, first receives a fresh dummy name. An expanded power
     /// raises each closed term of its sum as one bracketed scalar, so the
-    /// result keeps the multinomial size. Renamed terms can merge again after
-    /// [`Self::canonize`]. A selected function also selects its renamed copies.
+    /// result keeps the multinomial size. A complete expansion, without a
+    /// selected variable, then writes each closed scalar `bracket(s)^n` with a
+    /// positive integer `n` as `n` copies of `s` with fresh private dummies,
+    /// and a bare `bracket(s)` as `s`, so `s^2` and `s * s` meet after
+    /// [`Self::canonize`]. The power of a closed scalar sum distributes into
+    /// its multinomial terms before their powers are copied, so
+    /// `bracket(A + C)^12` keeps 13 terms. Closed-power lowering leaves
+    /// negative, symbolic and out-of-range powers atomic, writing no copies
+    /// inside their bases or exponents, and likewise open brackets and
+    /// function arguments, opaque scalar metadata included. The surrounding
+    /// scalar distribution still treats such powers as ordinary algebra:
+    /// `(x + bracket(s)^2)^n` stays unchanged, while the denominator of
+    /// `(x + bracket(s)^2)^-2` is distributed with its square kept compact.
+    /// Each round lowers one nesting level of brackets, bounded by
+    /// their depth; a round reproducing its input ends the expansion.
+    /// Renamed terms can merge again after [`Self::canonize`]. A selected function also selects its renamed copies.
     /// Scopes which the selected expansion leaves alone stay unchanged. When a
     /// selected polynomial expansion changes the expression and its result
     /// divides by a non-numeric factor, the expansion is redone on the plain
@@ -2052,6 +2326,32 @@ impl SymbolicTensor<PartialStructure> {
     /// # Ok::<(), TensorInferenceError>(())
     /// ```
     pub fn expanded(&self, var: Option<AtomView<'_>>, via_poly: bool) -> InferenceResult<Self> {
+        let mut expanded = self.distributed(var, via_poly)?;
+        if var.is_some() {
+            return Ok(expanded);
+        }
+        // Writing a closed power as copies can expose further sums to
+        // distribute. A complete round, lowering and then distributing again,
+        // which reproduces its input has reached the fixed point.
+        let rounds = 2 * Self::bracket_depth(expanded.expression.as_view()) + 1;
+        for _ in 0..rounds {
+            let Some(lowered) = expanded.with_closed_powers_lowered()? else {
+                return Ok(expanded);
+            };
+            let redistributed = lowered.distributed(None, via_poly)?;
+            if redistributed.expression == expanded.expression {
+                return Ok(expanded);
+            }
+            expanded = redistributed;
+        }
+        Err(TensorInferenceError::invalid(
+            "lowering closed scalar powers did not reach a fixed point",
+        ))
+    }
+
+    /// Distribute scalar algebra for [`Self::expanded`], before closed scalar
+    /// powers are written as copies.
+    fn distributed(&self, var: Option<AtomView<'_>>, via_poly: bool) -> InferenceResult<Self> {
         self.explicit_index_occurrences()?;
         #[cfg(feature = "reference-cases")]
         let _phase = timing::scope(Phase::Materialization);
@@ -2115,7 +2415,7 @@ impl SymbolicTensor<PartialStructure> {
                 // the plain route, which never divides by a coefficient.
                 if expression != *source && Self::contains_symbolic_reciprocal(expression.as_view())
                 {
-                    return self.expanded(var, false);
+                    return self.distributed(var, false);
                 }
                 expression
             } else {
@@ -2146,7 +2446,9 @@ impl SymbolicTensor<PartialStructure> {
                 // Private intake proved every original leaf scalar and intrinsic,
                 // before cancellation, and emitted only its normalized original.
                 // This is the same successful scalar-algebra interface proof.
-                let result = self.with_produced_expression(expression)?;
+                let mut result = self.with_produced_expression(expression)?;
+                result.proofs.private_owners =
+                    dummies.transported_owners(result.proofs.private_owners.as_ref());
                 dummies
                     .into_leaf_ports()
                     .retain(result.expression.as_view(), &result.proofs)?;
@@ -2172,7 +2474,9 @@ impl SymbolicTensor<PartialStructure> {
             || self.borrowed_parts(),
             |proofs| self.borrowed_with_proofs(proofs),
         );
-        let result = self.expansion_result(parts, expression)?;
+        let mut result = self.expansion_result(parts, expression)?;
+        result.proofs.private_owners =
+            dummies.transported_owners(result.proofs.private_owners.as_ref());
         dummies
             .into_leaf_ports()
             .retain(result.expression.as_view(), &result.proofs)?;
@@ -2233,9 +2537,10 @@ impl SymbolicTensor<PartialStructure> {
     }
 
     /// Publish a known interface transformation and apply its slot map to all
-    /// retained construction history, including identities hidden by cancellation.
-    /// The producer supplies the new logical port order and the same slot map
-    /// used to rebuild the payload. Release builds do not infer its interface.
+    /// retained construction history, including identities hidden by a nonzero
+    /// cancellation. A zero payload retains only its nominal ports. The producer
+    /// supplies the new logical port order and the same slot map used to
+    /// rebuild the payload. Release builds do not infer its interface.
     ///
     /// # Errors
     /// Rejects unpublished metadata or a map producing invalid multiplicities.
@@ -2274,8 +2579,10 @@ impl SymbolicTensor<PartialStructure> {
     /// let zero = transported.with_produced_parts(
     ///     Atom::Zero, transported.structure().clone(), |slot| slot,
     /// )?;
+    /// assert!(transported.explicit_indices()?.any(|index| index == dummy.aind()));
+    /// // A zero keeps its nominal port but retires the dead contraction.
     /// assert_eq!(zero.rank(), 1);
-    /// assert!(zero.explicit_indices()?.any(|index| index == dummy.aind()));
+    /// assert!(!zero.explicit_indices()?.any(|index| index == dummy.aind()));
     /// # Ok::<(), TensorInferenceError>(())
     /// ```
     pub fn with_produced_parts(
@@ -2321,6 +2628,7 @@ impl SymbolicTensor<PartialStructure> {
         let mut result = Self::from_validated_parts(expression, structure, Arc::new(occurrences));
         result.proofs.private_owners = mapped_owners;
         result.proofs.inherit_interfaces([&self.proofs]);
+        result.retire_zero_history();
         Ok(result)
     }
 
@@ -2463,12 +2771,41 @@ impl SymbolicTensor<PartialStructure> {
         self.finish_mapped_normalized(operation, result)
     }
 
+    /// The terms of every sum and count of every power in `value`, including
+    /// those nested in arguments.
+    fn scoped_node_counts(value: AtomView<'_>) -> (usize, usize) {
+        let mut sum_terms = 0;
+        let mut powers = 0;
+        value.visitor(&mut |node| {
+            match node {
+                AtomView::Add(sum) => sum_terms += sum.get_nargs(),
+                AtomView::Pow(_) => powers += 1,
+                _ => {}
+            }
+            true
+        });
+        (sum_terms, powers)
+    }
+
     fn finish_mapped_normalized(&self, operation: &str, mut result: Self) -> InferenceResult<Self> {
         let mut source_intrinsic = self.work.intrinsic.get().copied();
         if result.expression != self.expression {
             let intrinsic =
                 *source_intrinsic.get_or_insert_with(|| self.normalization_is_intrinsic());
-            if !intrinsic {
+            let should_reconcile = if intrinsic {
+                // Intrinsic normalization keeps every interface, yet rebuilding
+                // can merge terms or powers: Spenso reads `h(7)` and `h(7,0)`
+                // as one index, so renaming both spellings can collapse a sum
+                // or reopen a closed power whose pairs the transported history
+                // never exported. Only such a collapse lowers the sum-term or
+                // power count.
+                let before = Self::scoped_node_counts(self.expression.as_view());
+                let after = Self::scoped_node_counts(result.expression.as_view());
+                after.0 < before.0 || after.1 < before.1
+            } else {
+                true
+            };
+            if should_reconcile {
                 let mut occurrences = InterfaceInference::produced_occurrences(
                     result.expression.as_view(),
                     &mut SlotMatcher::default(),
@@ -2477,8 +2814,14 @@ impl SymbolicTensor<PartialStructure> {
                 occurrences.branch_max(result.explicit_index_occurrences()?);
                 occurrences.validate()?;
                 result.proofs.occurrences = OnceLock::from(Arc::new(occurrences));
+                // A merged sum or reopened power is no longer the spelling
+                // which the source certified as a normalized product.
+                result.proofs.normalized_product = OnceLock::new();
             }
         }
+        // A mapped zero binds nothing, whichever node cancelled it, as `x -> 0`
+        // of `x P_i Q^i`, so only its nominal ports stay reserved.
+        result.retire_zero_history();
         if source_intrinsic != Some(true) {
             TensorProofs::assert_normalization_preserves_interface(
                 operation,
@@ -4020,17 +4363,7 @@ impl SymbolicTensor<PartialStructure> {
         if !keys.unprotected_keys.is_empty() {
             return Ok(false);
         }
-        let mut ext_keys = Vec::with_capacity(self.structure.logical_slots().len());
-        for slot in self.structure.logical_slots() {
-            if let PartialIndex::Explicit(index) = slot.aind
-                && !matches!(index, AbstractIndex::Open { .. })
-            {
-                ext_keys.push(slot.rep().base().slot(index));
-            }
-        }
-        ext_keys.sort_unstable_by(ExplicitIndexOccurrences::compare);
-        ext_keys.dedup();
-        Ok(keys.all_keys == ext_keys)
+        Ok(keys.all_keys == IndexBindings::port_keys(&self.structure))
     }
 
     /// Seed the cached factor-index inventory directly from this tensor's
@@ -4061,16 +4394,7 @@ impl SymbolicTensor<PartialStructure> {
         if self.work.factor_keys.get().is_some() {
             return;
         }
-        let mut all_keys = Vec::with_capacity(self.structure.logical_slots().len());
-        for slot in self.structure.logical_slots() {
-            if let PartialIndex::Explicit(index) = slot.aind
-                && !matches!(index, AbstractIndex::Open { .. })
-            {
-                all_keys.push(slot.rep().base().slot(index));
-            }
-        }
-        all_keys.sort_unstable_by(ExplicitIndexOccurrences::compare);
-        all_keys.dedup();
+        let all_keys = IndexBindings::port_keys(&self.structure);
         #[cfg(debug_assertions)]
         {
             let checked = self
@@ -4094,21 +4418,30 @@ impl SymbolicTensor<PartialStructure> {
     ///
     /// Rejects invalid source metadata or invalid resulting explicit-index multiplicities.
     pub fn wrap_indices(&self, scope: Symbol, dummies_only: bool) -> InferenceResult<Self> {
-        self.wrap_indices_inner(scope, dummies_only, true, |_| true)
+        self.wrap_indices_inner(WrapTarget::Scope(scope), dummies_only, true, |_| true)
     }
 
-    pub(crate) fn wrap_indices_matching(
+    /// Scope the private uses of the keys which `select` accepts into the
+    /// producer scope of `owner`, region by region as [`Self::wrap_indices`]
+    /// scopes dummies. A public port, a use which its enclosing region still
+    /// exports and a bare scalar slot keep their spelling together with their
+    /// history uses, as for [`Self::freshened_slot_keys`]: so `S_i dot(Q_i, P)`
+    /// keeps the port `S_i` while the consumed `Q_i` moves, and
+    /// `x^mink(4, i) P_i Q^i` keeps the literal of its exponent.
+    ///
+    /// # Errors
+    /// Rejects invalid source metadata or invalid resulting multiplicities.
+    pub(crate) fn with_private_keys_scoped(
         &self,
-        scope: Symbol,
-        dummies_only: bool,
+        owner: Symbol,
         select: impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
     ) -> InferenceResult<Self> {
-        self.wrap_indices_inner(scope, dummies_only, false, select)
+        self.wrap_indices_inner(WrapTarget::Owner(owner), true, false, select)
     }
 
     fn wrap_indices_inner(
         &self,
-        scope: Symbol,
+        target: WrapTarget<'_>,
         dummies_only: bool,
         wrap_all: bool,
         select: impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
@@ -4117,7 +4450,7 @@ impl SymbolicTensor<PartialStructure> {
             proofs.private_owners = proofs
                 .private_owners
                 .as_ref()
-                .and_then(|owners| owners.after_wrapping(scope, dummies_only, wrap_all, &select));
+                .and_then(|owners| owners.after_wrapping(target, dummies_only, wrap_all, &select));
         };
         let selectable = |slot: Slot<LibraryRep, AbstractIndex>| {
             !matches!(slot.aind(), AbstractIndex::Open { .. })
@@ -4148,7 +4481,7 @@ impl SymbolicTensor<PartialStructure> {
             if !selectable(slot) || (dummies_only && external_counts.contains_key(&slot)) {
                 slot
             } else {
-                slot.rep().slot(slot.aind().scoped(scope))
+                slot.rep().slot(target.index(slot))
             }
         };
         let structure_unchanged = dummies_only
@@ -4157,7 +4490,7 @@ impl SymbolicTensor<PartialStructure> {
                     slot.aind,
                     PartialIndex::Explicit(index)
                         if selectable(slot.rep().slot(index))
-                            && index.scoped(scope) != index
+                            && target.index(slot.rep().slot(index)) != index
                 )
             });
         let mut matcher = SlotMatcher::default();
@@ -4180,13 +4513,13 @@ impl SymbolicTensor<PartialStructure> {
                             };
                             uses == 0
                                 || (uses <= protected_uses && scoped_identity(slot) == slot)
-                                || slot.aind().scoped(scope) == slot.aind()
+                                || target.index(slot) == slot.aind()
                         })
                 })
             && (!Self::has_scoped_index_region(self.expression.as_view(), &mut matcher)
                 || Self::unstripped_occurrences_within_protection(
                     self.expression.as_view(),
-                    scope,
+                    target,
                     dummies_only,
                     &external_counts,
                     &select,
@@ -4207,7 +4540,11 @@ impl SymbolicTensor<PartialStructure> {
         let regions = RefCell::new(Vec::<Option<AHashSet<Slot<LibraryRep, AbstractIndex>>>>::new());
         let pending_operands =
             RefCell::new(Vec::<(usize, AHashSet<Slot<LibraryRep, AbstractIndex>>)>::new());
-        let split_protected = Cell::new(false);
+        // Set when a written use of a moved identity keeps its name: a protected
+        // port or, for a dummy target, a bare slot. The history then splits by
+        // the written result.
+        let split_written = Cell::new(false);
+        let ports = StructuralPorts::default();
         let root: AHashSet<Slot<LibraryRep, AbstractIndex>> = if dummies_only {
             external_counts.keys().copied().collect()
         } else {
@@ -4220,7 +4557,7 @@ impl SymbolicTensor<PartialStructure> {
             let regions = regions.borrow();
             let protected = regions.iter().rev().flatten().next().unwrap_or(&root);
             if !protected.contains(&slot) {
-                slot.rep().slot(slot.aind().scoped(scope))
+                slot.rep().slot(target.index(slot))
             } else {
                 slot
             }
@@ -4239,6 +4576,7 @@ impl SymbolicTensor<PartialStructure> {
             };
         let (expression, mapped) = self.map_admitted_indices_in_regions(
             |view| {
+                let port = ports.enter(view);
                 let depth = regions.borrow().len();
                 let pending = pending_operands
                     .borrow()
@@ -4329,16 +4667,22 @@ impl SymbolicTensor<PartialStructure> {
                     .ok()
                     .and_then(|slot| {
                         let mapped = scoped(slot);
-                        (mapped != slot).then(|| {
-                            if dummies_only && external_counts.contains_key(&slot) {
-                                split_protected.set(true);
-                            }
-                            mapped.to_atom()
-                        })
+                        if mapped == slot {
+                            return None;
+                        }
+                        if !port && !target.moves_bare_slots() {
+                            split_written.set(true);
+                            return None;
+                        }
+                        if dummies_only && external_counts.contains_key(&slot) {
+                            split_written.set(true);
+                        }
+                        Some(mapped.to_atom())
                     }))
             },
             |_| {
                 regions.borrow_mut().pop();
+                ports.exit();
             },
             |interface| {
                 Ok(PartialStructure::from_logical_slots(
@@ -4367,7 +4711,7 @@ impl SymbolicTensor<PartialStructure> {
         let structure = PartialStructure::from_logical_slots(structure);
         let mut mapped = mapped;
         update_owners(&mut mapped);
-        if split_protected.get() {
+        if split_written.get() {
             let written_source = InterfaceInference::produced_occurrences(
                 self.expression.as_view(),
                 &mut SlotMatcher::default(),
@@ -4384,22 +4728,25 @@ impl SymbolicTensor<PartialStructure> {
                 &mut SlotMatcher::default(),
                 &result.proofs,
             )?;
+            occurrences.branch_max(&ExplicitIndexOccurrences::from_interface(&result.structure));
             occurrences.selected_pair |= source_occurrences.selected_pair;
             let exact_written = source_occurrences.has_same_expr(&written_source)
                 && source_occurrences.same_summary(&written_source);
-            if !exact_written {
+            // A zero erased every pair, so its finisher keeps only the nominal
+            // ports; only a nonzero payload retains erased history.
+            if !result.expression.is_zero() && !exact_written {
                 if !source_occurrences.has_branch_expr()
                     && !written_source.has_branch_expr()
                     && written_source.is_bounded_by(source_occurrences)
                 {
                     let (erased_product, erased_alternatives) =
-                        source_occurrences.excess_over(&written_source, scope, &select);
+                        source_occurrences.excess_over(&written_source, target, &select);
                     occurrences.append(&erased_product);
                     occurrences.branch_max(&erased_alternatives);
                 } else {
                     occurrences.branch_max(&source_occurrences.scoped_dummies_matching(
                         &external_counts,
-                        scope,
+                        target,
                         &select,
                     ));
                 }
@@ -4410,7 +4757,7 @@ impl SymbolicTensor<PartialStructure> {
             return self.finish_mapped_normalized("wrap_indices", result);
         }
         let occurrences = if dummies_only {
-            source_occurrences.scoped_dummies_matching(&external_counts, scope, &select)
+            source_occurrences.scoped_dummies_matching(&external_counts, target, &select)
         } else {
             source_occurrences
                 .mapped(|slot| Ok::<_, TensorInferenceError>(scoped_identity(slot)))?
@@ -4468,7 +4815,7 @@ impl SymbolicTensor<PartialStructure> {
     /// closes an internal contraction or narrows protection of a written slot.
     fn unstripped_occurrences_within_protection(
         value: AtomView<'_>,
-        scope: Symbol,
+        target: WrapTarget<'_>,
         dummies_only: bool,
         external_counts: &AHashMap<Slot<LibraryRep, AbstractIndex>, usize>,
         select: &impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
@@ -4491,7 +4838,7 @@ impl SymbolicTensor<PartialStructure> {
 
         fn scan(
             node: AtomView<'_>,
-            scope: Symbol,
+            target: WrapTarget<'_>,
             allowed: &[Option<(Slot<LibraryRep, AbstractIndex>, usize)>],
             select: &impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
             slots: &mut SlotMatcher,
@@ -4510,7 +4857,7 @@ impl SymbolicTensor<PartialStructure> {
                 AtomView::Add(sum) => {
                     let mut acc = [0; MAX_INLINE_EXTERNAL_SLOTS];
                     for term in sum.iter() {
-                        let branch = scan(term, scope, allowed, select, slots)?;
+                        let branch = scan(term, target, allowed, select, slots)?;
                         for (dst, &src) in acc[..len].iter_mut().zip(&branch[..len]) {
                             *dst = (*dst).max(src);
                         }
@@ -4520,7 +4867,7 @@ impl SymbolicTensor<PartialStructure> {
                 AtomView::Mul(product) => {
                     let mut acc = [0; MAX_INLINE_EXTERNAL_SLOTS];
                     for factor in product.iter() {
-                        let part = scan(factor, scope, allowed, select, slots)?;
+                        let part = scan(factor, target, allowed, select, slots)?;
                         for ((dst, &src), entry) in
                             acc[..len].iter_mut().zip(&part[..len]).zip(allowed)
                         {
@@ -4546,7 +4893,7 @@ impl SymbolicTensor<PartialStructure> {
                         let mut acc = [0; MAX_INLINE_EXTERNAL_SLOTS];
                         if matches!(slot.aind(), AbstractIndex::Open { .. })
                             || !select(slot.rep().base().slot(slot.aind()))
-                            || slot.aind().scoped(scope) == slot.aind()
+                            || target.index(slot) == slot.aind()
                         {
                             return Some(acc);
                         }
@@ -4564,7 +4911,7 @@ impl SymbolicTensor<PartialStructure> {
                         if !InterfaceInference::explicit_index_argument(sym, argument, slots) {
                             continue;
                         }
-                        let part = scan(argument, scope, allowed, select, slots)?;
+                        let part = scan(argument, target, allowed, select, slots)?;
                         for ((dst, &src), entry) in
                             acc[..len].iter_mut().zip(&part[..len]).zip(allowed)
                         {
@@ -4579,9 +4926,15 @@ impl SymbolicTensor<PartialStructure> {
             }
         }
 
-        scan(value, scope, allowed, select, slots).is_some()
+        scan(value, target, allowed, select, slots).is_some()
     }
 
+    /// Count the tensor-port uses of each base key of `node` inside nested
+    /// scopes which index history strips: summands take their maximum,
+    /// integer powers multiply their base's uses, and an exponent adds its
+    /// own closed scope. Only structural ports count; a bare scalar literal,
+    /// such as `mink(4, i)` of `x^mink(4, i)`, is never a private binding;
+    /// see [`InterfaceInference::structural_port_position`].
     fn visit_unstripped_base_counts(
         node: AtomView<'_>,
         slots: &mut SlotMatcher,
@@ -4604,27 +4957,35 @@ impl SymbolicTensor<PartialStructure> {
             AtomView::Num(_) | AtomView::Var(_) => {}
             AtomView::Pow(power) => {
                 let (base, exp) = power.get_base_exp();
-                let mut has_fun = false;
-                base.visitor(&mut |inner| {
-                    has_fun |= matches!(inner, AtomView::Fun(_));
-                    !has_fun
-                });
-                if !has_fun {
-                    return;
-                }
-                let mut counts = Vec::new();
-                Self::visit_unstripped_base_counts(base, slots, &mut counts);
-                if !counts.is_empty()
-                    && let Ok(exponent) = i64::try_from(exp)
-                    && exponent >= 2
-                {
-                    let mult = exponent.min(3) as u8;
-                    for (_, val) in &mut counts {
-                        *val = val.saturating_mul(mult).min(3);
+                let has_fun = |value: AtomView<'_>| {
+                    let mut has_fun = false;
+                    value.visitor(&mut |inner| {
+                        has_fun |= matches!(inner, AtomView::Fun(_));
+                        !has_fun
+                    });
+                    has_fun
+                };
+                if has_fun(base) {
+                    let mut counts = Vec::new();
+                    Self::visit_unstripped_base_counts(base, slots, &mut counts);
+                    if !counts.is_empty()
+                        && let Ok(exponent) = i64::try_from(exp)
+                        && exponent >= 2
+                    {
+                        let mult = exponent.min(3) as u8;
+                        for (_, val) in &mut counts {
+                            *val = val.saturating_mul(mult).min(3);
+                        }
+                    }
+                    for (key, count) in counts {
+                        add_count(out, key, count);
                     }
                 }
-                for (key, count) in counts {
-                    add_count(out, key, count);
+                // A tensor-valued exponent, such as `R_j T^j` of
+                // `bracket(P_i Q^i)^bracket(R_j T^j)`, closes its own scope,
+                // whose private keys and their owners belong to the power too.
+                if has_fun(exp) {
+                    Self::visit_unstripped_base_counts(exp, slots, out);
                 }
             }
             AtomView::Add(sum) => {
@@ -4653,23 +5014,29 @@ impl SymbolicTensor<PartialStructure> {
             }
             AtomView::Fun(function) => {
                 let sym = function.get_symbol();
-                if SPENSO_TAG.is_scalar_metadata(sym) {
+                // A slot reached as a node, not as the port of its call, is a
+                // bare scalar literal, such as the factor or exponent
+                // `mink(4, i)`, and binds nothing.
+                if SPENSO_TAG.is_scalar_metadata(sym)
+                    || slots.parse::<LibraryRep, AbstractIndex>(node).is_ok()
+                    || slots.parse_representation::<LibraryRep>(node).is_ok()
+                {
                     return;
                 }
-                if let Ok(slot) = slots.parse::<LibraryRep, AbstractIndex>(node) {
-                    if !matches!(slot.aind(), AbstractIndex::Open { .. }) {
-                        add_count(out, slot.rep().base().slot(slot.aind()), 1);
-                    }
-                    return;
-                }
-                if slots.parse_representation::<LibraryRep>(node).is_ok() {
-                    return;
-                }
-                for argument in function.iter() {
+                for (position, argument) in function.iter().enumerate() {
                     if !InterfaceInference::explicit_index_argument(sym, argument, slots) {
                         continue;
                     }
-                    Self::visit_unstripped_base_counts(argument, slots, out);
+                    match slots.parse::<LibraryRep, AbstractIndex>(argument) {
+                        Ok(slot) => {
+                            if InterfaceInference::structural_port_position(sym, position)
+                                && !matches!(slot.aind(), AbstractIndex::Open { .. })
+                            {
+                                add_count(out, slot.rep().base().slot(slot.aind()), 1);
+                            }
+                        }
+                        Err(_) => Self::visit_unstripped_base_counts(argument, slots, out),
+                    }
                 }
             }
         }
@@ -4762,14 +5129,13 @@ impl SymbolicTensor<PartialStructure> {
     }
 }
 
-type ResolvedPartialGroup<'a> = Vec<Cow<'a, SymbolicTensor<PartialStructure>>>;
-type OptionalPrivateOwners = Option<Arc<PrivateIndexOwners>>;
+pub(crate) type ResolvedPartialGroup<'a> = Vec<Cow<'a, SymbolicTensor<PartialStructure>>>;
+pub(crate) type OptionalPrivateOwners = Option<Arc<PrivateIndexOwners>>;
 
 impl SymbolicTensor<PartialStructure> {
-    pub(crate) fn resolve_private_collisions_for_product<'a>(
-        sources: &[&'a Self],
-    ) -> InferenceResult<(ResolvedPartialGroup<'a>, OptionalPrivateOwners)> {
-        let mut resolved: Vec<Cow<'a, Self>> = sources.iter().copied().map(Cow::Borrowed).collect();
+    pub(crate) fn resolve_private_collisions_for_product(
+        mut resolved: ResolvedPartialGroup<'_>,
+    ) -> InferenceResult<(ResolvedPartialGroup<'_>, OptionalPrivateOwners)> {
         let mut matcher = SlotMatcher::default();
         let mut latest_keys: Vec<Arc<FactorIndexKeys>> = Vec::new();
         for _ in 0..16 {
@@ -4804,20 +5170,21 @@ impl SymbolicTensor<PartialStructure> {
                         continue;
                     }
                     let scoped_key = key.rep().base().slot(scoped_aind);
+                    if keys.contains_key(scoped_key) {
+                        continue;
+                    }
                     cascade |= factor_keys
                         .iter()
                         .any(|other| other.contains_key(scoped_key));
                     by_owner.entry(owner).or_default().insert(key);
                 }
-                if !by_owner.is_empty() {
-                    any_wrapped = true;
-                    for (owner, wrap_set) in by_owner {
-                        resolved[idx] = Cow::Owned(resolved[idx].wrap_indices_matching(
-                            owner,
-                            true,
-                            |k| wrap_set.contains(&k),
-                        )?);
-                    }
+                // A key which only a bare literal still writes keeps its
+                // spelling, so wrapping it again changes nothing.
+                for (owner, wrap_set) in by_owner {
+                    let scoped = resolved[idx]
+                        .with_private_keys_scoped(owner, |key| wrap_set.contains(&key))?;
+                    any_wrapped |= scoped.expression != resolved[idx].expression;
+                    resolved[idx] = Cow::Owned(scoped);
                 }
             }
             if !any_wrapped {
@@ -4947,17 +5314,17 @@ impl SymbolicTensor<PartialStructure> {
                             continue;
                         }
                         let scoped_key = key.rep().base().slot(scoped_aind);
+                        if keys.contains_key(scoped_key) {
+                            continue;
+                        }
                         cascade |= left_has_key(scoped_key) || right_has_key(scoped_key);
                         by_owner.entry(owner).or_default().insert(key);
                     }
-                    if !by_owner.is_empty() {
-                        any_wrapped = true;
-                        for (owner, wrap_set) in by_owner {
-                            group[idx] =
-                                Cow::Owned(group[idx].wrap_indices_matching(owner, true, |k| {
-                                    wrap_set.contains(&k)
-                                })?);
-                        }
+                    for (owner, wrap_set) in by_owner {
+                        let scoped = group[idx]
+                            .with_private_keys_scoped(owner, |key| wrap_set.contains(&key))?;
+                        any_wrapped |= scoped.expression != group[idx].expression;
+                        group[idx] = Cow::Owned(scoped);
                     }
                 }
             }
@@ -5225,39 +5592,77 @@ impl SymbolicTensor<PartialStructure> {
         &self,
         renaming: &HashMap<AbstractIndex, AbstractIndex>,
     ) -> InferenceResult<Self> {
+        self.renamed_identities(IndexRenaming::Names(renaming), "renamed_indices")
+    }
+
+    /// Simultaneously rename exact base-oriented slot keys, carrying the same
+    /// facts as [`Self::renamed_indices`]. Both orientations of a key take its
+    /// target, while an equal index name of another representation or
+    /// dimension is left untouched.
+    ///
+    /// # Errors
+    /// Rejects noninjective maps, collisions, and unresolved target indices.
+    pub(crate) fn renamed_slot_keys(&self, renaming: &ScopeRenaming) -> InferenceResult<Self> {
+        self.renamed_identities(IndexRenaming::Slots(renaming), "renamed_slot_keys")
+    }
+
+    /// Move only the private uses of the keys of `renaming` onto their fresh
+    /// dummies, region by region as [`Self::wrap_indices`] scopes dummies. A
+    /// public port, a use which its enclosing region still exports and a bare
+    /// scalar slot keep their spelling together with their history uses, so
+    /// `S_i dot(Q_i, P)` keeps the port `S_i` while the consumed `Q_i` moves,
+    /// and `mink(4, i) dot(Q_i, P)` keeps the reservation of `mink(4, i)`.
+    /// The targets must be dummies which `self` does not write.
+    ///
+    /// # Errors
+    /// Rejects invalid source metadata or invalid resulting multiplicities.
+    pub(crate) fn freshened_slot_keys(&self, renaming: &ScopeRenaming) -> InferenceResult<Self> {
+        self.wrap_indices_inner(WrapTarget::Dummy(renaming), true, false, |key| {
+            renaming.contains_key(&key)
+        })
+    }
+
+    fn renamed_identities(
+        &self,
+        renaming: IndexRenaming<'_>,
+        operation: &str,
+    ) -> InferenceResult<Self> {
         let occurrences = self.renamed_occurrences(renaming)?;
-        let structure = Self::renamed_interface(&self.structure, renaming);
-        let (expression, mut mapped) = self.map_admitted_indices(
+        let structure = renaming.interface(&self.structure);
+        let ports = StructuralPorts::default();
+        let (expression, mut mapped) = self.map_admitted_indices_in_regions(
             |view| {
+                let port = ports.enter(view);
                 if view
                     .get_symbol()
                     .is_some_and(|head| SPENSO_TAG.is_scalar_metadata(head))
                 {
                     return Ok(Some(view.to_owned()));
                 }
+                if !port && !renaming.renames_bare_slots() {
+                    return Ok(None);
+                }
                 Ok(Slot::<LibraryRep, AbstractIndex>::try_from(view)
                     .ok()
                     .and_then(|slot| {
                         renaming
-                            .get(&slot.aind())
-                            .map(|target| slot.rep().slot::<AbstractIndex, _>(*target).to_atom())
+                            .target(slot)
+                            .map(|target| slot.rep().slot::<AbstractIndex, _>(target).to_atom())
                     }))
             },
-            |interface| Ok(Self::renamed_interface(interface, renaming)),
+            |_| {
+                ports.exit();
+            },
+            |interface| Ok(renaming.interface(interface)),
         )?;
-        mapped.private_owners = mapped.private_owners.as_ref().map(|owners| {
-            let Ok(remapped) = owners.try_map_slots(|slot| {
-                Ok::<_, Infallible>(
-                    slot.rep()
-                        .slot(renaming.get(&slot.aind()).copied().unwrap_or(slot.aind())),
-                )
-            });
-            Arc::new(remapped)
-        });
+        mapped.private_owners = mapped
+            .private_owners
+            .as_deref()
+            .map(|owners| renaming.owners(owners));
         let mut result =
             Self::from_mapped_parts(expression, structure, Arc::new(occurrences), mapped);
         result.proofs.normalized_product = self.proofs.normalized_product.clone();
-        self.finish_mapped_normalized("renamed_indices", result)
+        self.finish_mapped_normalized(operation, result)
     }
 
     /// Map an established producer's expression and its admitted interfaces together.
@@ -5270,7 +5675,9 @@ impl SymbolicTensor<PartialStructure> {
     /// must remain unchanged. It must not introduce new index identities or
     /// change dimensions. Normalization callbacks must preserve the mapped free
     /// interface. Unknown user transformations use [`Self::with_checked_expression`].
-    /// Hidden index history and logical port order follow `renaming`, including zero.
+    /// Hidden index history and logical port order follow `renaming`. A result
+    /// which the mapping cancels to zero binds nothing: it keeps only the
+    /// history of its nominal ports and no private owners.
     ///
     /// # Errors
     /// Returns mapping errors and rejects noninjective or unresolved index maps.
@@ -5296,21 +5703,17 @@ impl SymbolicTensor<PartialStructure> {
     where
         E: From<TensorInferenceError>,
     {
+        let renaming = IndexRenaming::Names(renaming);
         let occurrences = self.renamed_occurrences(renaming)?;
-        let structure = Self::renamed_interface(&self.structure, renaming);
+        let structure = renaming.interface(&self.structure);
         let (expression, mut mapped) = self
             .map_admitted_expression_bottom_up(node_map, |interface| {
-                Ok(Self::renamed_interface(interface, renaming))
+                Ok(renaming.interface(interface))
             })?;
-        mapped.private_owners = mapped.private_owners.as_ref().map(|owners| {
-            let Ok(remapped) = owners.try_map_slots(|slot| {
-                Ok::<_, Infallible>(
-                    slot.rep()
-                        .slot(renaming.get(&slot.aind()).copied().unwrap_or(slot.aind())),
-                )
-            });
-            Arc::new(remapped)
-        });
+        mapped.private_owners = mapped
+            .private_owners
+            .as_deref()
+            .map(|owners| renaming.owners(owners));
         let mut result =
             Self::from_mapped_parts(expression, structure, Arc::new(occurrences), mapped);
         result.proofs.normalized_product = self.proofs.normalized_product.clone();
@@ -5318,59 +5721,43 @@ impl SymbolicTensor<PartialStructure> {
             .map_err(E::from)
     }
 
+    /// Transport the retained history after checking that `renaming` keeps
+    /// every established identity distinct: those of the history, the public
+    /// interface and every slot written in the payload. History omits the
+    /// pairs of a closed scope, such as those of `bracket(s_i)^2 *
+    /// bracket(s_j)^-1`, which a renaming `i -> j` would merge.
     fn renamed_occurrences(
         &self,
-        renaming: &HashMap<AbstractIndex, AbstractIndex>,
+        renaming: IndexRenaming<'_>,
     ) -> InferenceResult<ExplicitIndexOccurrences> {
         let source = self.explicit_index_occurrences()?;
-        let mut indices = source
-            .entries()
-            .map(|(slot, _)| slot.aind())
-            .collect::<HashSet<_>>();
-        indices.extend(self.structure.logical_slots().into_iter().filter_map(
-            |slot| match slot.aind {
-                PartialIndex::Explicit(index) => Some(index),
-                PartialIndex::Open(_) => None,
-            },
-        ));
-        indices.extend(renaming.keys().copied());
-        let mut targets = HashSet::with_capacity(indices.len());
-        for index in indices {
-            let target = renaming.get(&index).copied().unwrap_or(index);
-            if !targets.insert(target) {
-                return Err(TensorInferenceError::invalid(
-                    "index renaming must be injective and avoid existing identities",
-                ));
-            }
-            if CookSettings::index_has_open_port(target)? {
-                return Err(TensorInferenceError::invalid(
-                    "index renaming cannot introduce unresolved ports",
-                ));
-            }
+        // An empty renaming keeps every identity, so it needs no payload walk.
+        if !renaming.is_empty() {
+            let mut written = Vec::new();
+            let mut literals = Vec::new();
+            ExplicitIndexOccurrences::visit_written_slot_uses(
+                self.expression.as_view(),
+                &mut SlotMatcher::default(),
+                &mut |slot, written_as| match written_as {
+                    WrittenSlot::Bare if !renaming.renames_bare_slots() => literals.push(slot),
+                    WrittenSlot::Bare | WrittenSlot::Port => written.push(slot),
+                },
+            );
+            let identities = source.entries().map(|(slot, _)| slot).chain(written).chain(
+                self.structure
+                    .logical_slots()
+                    .into_iter()
+                    .filter_map(|slot| match slot.aind {
+                        PartialIndex::Explicit(index) => Some(slot.rep().slot(index)),
+                        PartialIndex::Open(_) => None,
+                    }),
+            );
+            renaming.check_injective(identities, literals.into_iter())?;
         }
-        let occurrences = source.mapped(|slot| {
-            Ok::<_, TensorInferenceError>(
-                slot.rep()
-                    .slot(renaming.get(&slot.aind()).copied().unwrap_or(slot.aind())),
-            )
-        })?;
+        let occurrences =
+            source.mapped(|slot| Ok::<_, TensorInferenceError>(renaming.slot(slot)))?;
         occurrences.validate()?;
         Ok(occurrences)
-    }
-
-    fn renamed_interface(
-        interface: &PartialStructure,
-        renaming: &HashMap<AbstractIndex, AbstractIndex>,
-    ) -> PartialStructure {
-        PartialStructure::from_logical_slots(interface.logical_slots().into_iter().map(
-            |mut slot| {
-                if let PartialIndex::Explicit(index) = slot.aind {
-                    slot.aind =
-                        PartialIndex::Explicit(renaming.get(&index).copied().unwrap_or(index));
-                }
-                slot
-            },
-        ))
     }
 
     /// Simultaneously rename symbols without merging distinct source identities.
@@ -5460,38 +5847,115 @@ impl SymbolicTensor<PartialStructure> {
                 "addition requires compatible tensor interfaces",
             ));
         }
-        self.additive_result(right, &self.expression + &right.expression)
+        self.additive_result(right, |left, right| left + right)
     }
 
-    /// Publish a normalized sum of operands with matching interfaces.
-    fn additive_result(&self, right: &Self, expression: Atom) -> InferenceResult<Self> {
+    /// Publish the normalized sum which `combine` forms from the payloads of
+    /// operands with matching interfaces.
+    ///
+    /// Summands which distinct producers own under one private key are first
+    /// scoped apart, so every surviving summand keeps its own producer; see
+    /// [`Self::summands_with_owners_apart`].
+    fn additive_result(
+        &self,
+        right: &Self,
+        combine: impl FnOnce(&Atom, &Atom) -> Atom,
+    ) -> InferenceResult<Self> {
+        let [left, right] = Self::summands_with_owners_apart(self, right)?;
+        let (left, right) = (left.as_ref(), right.as_ref());
+        let expression = combine(&left.expression, &right.expression);
         // Each summand binds its internal pairs. Only the shared public ports
         // remain visible to subsequent products, including a ranked zero,
         // unless normalization collapsed the sum into one product.
-        let mut occurrences = self.explicit_index_occurrences()?.scoped(&self.structure);
+        let mut occurrences = left.explicit_index_occurrences()?.scoped(&left.structure);
         occurrences.branch_max(&right.explicit_index_occurrences()?.scoped(&right.structure));
         if let Some(root) = ExplicitIndexOccurrences::root_product(expression.as_view()) {
             occurrences.branch_max(&root);
             occurrences.validate()?;
         }
-        let merged_owners = Self::merge_private_owners_additive(self, right)?;
+        let merged_owners = Self::merged_private_owners(left, right)?;
         let mut result = Self::from_validated_parts(
             expression,
-            self.structure.clone().into_algebra_result(),
+            left.structure.clone().into_algebra_result(),
             Arc::new(occurrences),
         );
         result.proofs.private_owners = merged_owners;
         result
             .proofs
-            .inherit_interfaces([&self.proofs, &right.proofs]);
+            .inherit_interfaces([&left.proofs, &right.proofs]);
+        // Adding merges only summands which differ by a coefficient, so a sum
+        // of normalized spellings is normalized. A reopened `bracket(s)` is
+        // not certified normalized, so `s + bracket(s)` is not either.
         let _ = result.proofs.normalized_product.set(
-            self.borrowed_parts().product_is_normalized()
+            left.borrowed_parts().product_is_normalized()
                 && right.borrowed_parts().product_is_normalized(),
         );
+        result.retire_zero_history();
+        if result.expression.is_zero() {
+            let _ = result
+                .work
+                .scoped_ports
+                .set(Arc::new(ScopedPortSummary::default()));
+        } else if let (Some(left_ports), Some(right_ports)) =
+            (left.work.scoped_ports.get(), right.work.scoped_ports.get())
+        {
+            let _ = result
+                .work
+                .scoped_ports
+                .set(ScopedPortSummary::union(left_ports, right_ports));
+        }
         Ok(result)
     }
 
-    fn merge_private_owners_additive(
+    /// `exponent` with each private binding renamed apart which this scalar
+    /// base binds privately for another producer.
+    ///
+    /// The base and exponent of a scalar power close independent scopes, so
+    /// both may bind one key, as `i` of `bracket(P_i Q^i)^bracket(R_i T^i)`.
+    /// A key has a single producer owner, so when the two bindings have
+    /// distinct owners the exponent's takes a fresh dummy, keeping its own
+    /// owner. Equally owned and unowned bindings keep their spelling, and an
+    /// exponent without such a binding is borrowed.
+    ///
+    /// # Errors
+    /// Returns an admission error if the operands' metadata is invalid.
+    fn exponent_with_owners_apart<'e>(&self, exponent: &'e Self) -> InferenceResult<Cow<'e, Self>> {
+        if self.proofs.private_owners.is_none() && exponent.proofs.private_owners.is_none() {
+            return Ok(Cow::Borrowed(exponent));
+        }
+        let owner = |value: &Self, key| {
+            value
+                .proofs
+                .private_owners
+                .as_ref()
+                .and_then(|owners| owners.owner_of(key))
+        };
+        let base = self.index_bindings()?;
+        let conflicting = exponent
+            .index_bindings()?
+            .private()
+            .filter(|&key| base.private().any(|bound| bound == key))
+            .filter(|&key| owner(self, key) != owner(exponent, key))
+            .collect::<Vec<_>>();
+        if conflicting.is_empty() {
+            return Ok(Cow::Borrowed(exponent));
+        }
+        let fresh = Self::reserved_dummies([self, exponent]);
+        exponent.freshened_private_bindings(|key| conflicting.contains(&key), &fresh)
+    }
+
+    /// The producer owners of a payload assembling the independently scoped
+    /// regions of `left` and `right`, as a sum of both or a scalar power of
+    /// one to the other.
+    ///
+    /// Equal owners, or those of the only operand with private keys, are
+    /// shared. Otherwise each private key of an owned operand keeps its
+    /// producer as an explicit slot entry, and a default owner survives only
+    /// when both operands agree on it, so neither default claims the other's
+    /// keys. A sum scoped the summands of distinct producers apart first, so
+    /// a raw key both operands own belongs to combined summands, which keep
+    /// the left operand's owner.
+    fn merged_private_owners(
         left: &Self,
         right: &Self,
     ) -> InferenceResult<Option<Arc<PrivateIndexOwners>>> {
@@ -5584,7 +6048,7 @@ impl SymbolicTensor<PartialStructure> {
                 "subtraction requires compatible tensor interfaces",
             ));
         }
-        self.additive_result(right, &self.expression - &right.expression)
+        self.additive_result(right, |left, right| left - right)
     }
 
     /// Validate index multiplicity and the scopes of chain and trace placeholders.
@@ -5628,9 +6092,14 @@ impl SymbolicTensor<PartialStructure> {
         policy: LeafInference,
         purpose: ObservationPurpose,
     ) -> InferenceResult<ObservedTensor> {
+        let structure = if Self::has_canonical_storage(structure) {
+            Cow::Borrowed(structure)
+        } else {
+            Cow::Owned(structure.canonicalize_open_ports())
+        };
         if atom.as_view().is_zero() {
             return Ok(ObservedTensor {
-                interface: structure.clone(),
+                interface: structure.into_owned(),
                 occurrences: None,
                 interfaces: AdmittedInterfaces::default(),
                 leaf_interfaces: Default::default(),
@@ -5654,11 +6123,11 @@ impl SymbolicTensor<PartialStructure> {
             result => result?,
         };
         let inferred = &observed.interface;
-        if !InterfaceInference::additive_interfaces_match(structure, inferred)
+        if !InterfaceInference::additive_interfaces_match(structure.as_ref(), inferred)
             && !(matches!(
                 policy,
                 LeafInference::ObserveEncoded | LeafInference::ObserveStorage
-            ) && InterfaceInference::unambiguous_anonymous_ports(structure)
+            ) && InterfaceInference::unambiguous_anonymous_ports(structure.as_ref())
                 && InterfaceInference::unambiguous_anonymous_ports(inferred)
                 && structure.canonical() == inferred.canonical())
         {
@@ -5728,6 +6197,25 @@ impl InterfaceInference {
             }
             _ => false,
         }
+    }
+
+    /// Whether rebuilding `value` can run user code: one of its function heads
+    /// or variables lacks [intrinsic normalization](Self::intrinsic_normalization_head).
+    pub(crate) fn invokes_user_normalizer(value: AtomView<'_>) -> bool {
+        let mut user = false;
+        value.visitor(&mut |node| {
+            user |= match node {
+                AtomView::Fun(function) => {
+                    !Self::intrinsic_normalization_head(function.get_symbol())
+                }
+                AtomView::Var(variable) => {
+                    !Self::intrinsic_normalization_head(variable.get_symbol())
+                }
+                _ => false,
+            };
+            !user
+        });
+        user
     }
 
     /// Index substitution can retain a planned interface when reconstruction
@@ -6141,7 +6629,7 @@ impl InterfaceInference {
         }
     }
 
-    fn is_builtin_tensor(symbol: Symbol) -> bool {
+    pub(in crate::tensor) fn is_builtin_tensor(symbol: Symbol) -> bool {
         symbol == *EPSILON_SYMBOL
             || symbol == ETS.metric
             || symbol == ETS.proj
@@ -7757,34 +8245,25 @@ impl InterfaceInference {
         open_order(left) == open_order(right)
     }
 
+    /// Whether two summands expose the same public ports.
+    ///
+    /// Unresolved ports remain positional and compare in logical order. Only
+    /// explicit indices identify ports across terms, so explicit interfaces
+    /// compare as port multisets. Canonical storage is sorted by the total
+    /// [`Slot`] order, which orders symbolic and composite dimensions by symbol
+    /// and interned atom, so equal multisets have equal canonical storage.
     pub fn additive_interfaces_match(left: &PartialStructure, right: &PartialStructure) -> bool {
-        // Unresolved ports remain positional; only explicit indices identify ports across terms.
-        let left_slots = left.logical_slots();
-        let mut right_slots = right.logical_slots();
-        if left_slots == right_slots {
-            return true;
-        }
-        if left_slots.len() != right_slots.len()
-            || left_slots
-                .iter()
-                .chain(&right_slots)
-                .any(|slot| matches!(slot.aind, PartialIndex::Open(_)))
-        {
+        let (left_ports, right_ports) = (left.canonical(), right.canonical());
+        if left_ports.order() != right_ports.order() {
             return false;
         }
-        if left.canonical() == right.canonical() {
+        if left_ports.order() == 0 {
             return true;
         }
-        // Symbolic dimensions need not have a total canonical ordering. Compare
-        // complete explicit ports by equality, retaining multiplicity and the
-        // caller's logical order instead of trusting their storage permutation.
-        for slot in left_slots {
-            let Some(position) = right_slots.iter().position(|candidate| *candidate == slot) else {
-                return false;
-            };
-            right_slots.swap_remove(position);
+        if left.has_unresolved_ports() || right.has_unresolved_ports() {
+            return left.logical_slots() == right.logical_slots();
         }
-        true
+        left_ports == right_ports
     }
 
     pub fn has_structured_syntax(value: AtomView<'_>) -> bool {
@@ -8299,13 +8778,17 @@ pub(crate) mod tests {
                     .unwrap()
                     .is_bounded_by(result.explicit_index_occurrences().unwrap())
             );
+            // A zero keeps its nominal port and only that port's history.
             let zero = finish(&result, Atom::Zero).unwrap();
             assert_eq!(zero.rank(), 1);
             assert_eq!(zero.structure, source.structure);
-            assert!(Arc::ptr_eq(
-                zero.proofs.occurrences.get().unwrap(),
-                result.proofs.occurrences.get().unwrap(),
-            ));
+            assert!(
+                zero.explicit_index_occurrences()
+                    .unwrap()
+                    .same_collision_history(&ExplicitIndexOccurrences::from_interface(
+                        &zero.structure
+                    ))
+            );
         }
         let identity = source
             .with_identity_result(Atom::num(3) * source.expression(), None)
@@ -8321,7 +8804,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn producer_slot_maps_transport_erased_oriented_history() {
+    fn producer_slot_maps_transport_zero_ports_without_erased_history() {
         test_support::test_initialize();
         let representation = LibraryRep::from(ColorFundamental {}).new_rep(3);
         let free = representation.slot::<AbstractIndex, _>(AbstractIndex::Normal(99721));
@@ -8347,10 +8830,12 @@ pub(crate) mod tests {
                 slot.rep().dual().slot(slot.aind())
             })
             .unwrap();
+        // The zero transports its oriented nominal port, while the erased
+        // pair died with the payload.
         assert_eq!(result.structure, dual);
         assert_eq!(
             result.explicit_index_occurrences().unwrap().count(hidden),
-            2
+            0
         );
         assert_eq!(
             result
@@ -8723,7 +9208,7 @@ pub(crate) mod tests {
     fn expansion_keeps_closed_dummy_pairs_between_their_factors() {
         test_support::test_initialize();
         let rep = ExtendibleReps::MINKOWSKI.new_rep(Dimension::Concrete(4));
-        let [mu, nu] = [99763, 99767].map(|index| {
+        let [mu, nu, rho] = [99763, 99767, 99769].map(|index| {
             rep.slot::<AbstractIndex, _>(AbstractIndex::Normal(index))
                 .to_atom()
         });
@@ -8740,20 +9225,20 @@ pub(crate) mod tests {
         let dot = |index| p(index) * q(index);
         let canonical =
             |value: &SymbolicTensor<PartialStructure>| value.canonize().unwrap().expression;
-        let closed = |index| spenso::bracket!(dot(index));
         // Each source closes `p·q` in a sum, while the same name also occurs
-        // in a neighbouring factor or in the copies of an expanded power.
+        // in a neighbouring factor or in the copies of an expanded power. A
+        // complete expansion writes each such copy with its own dummy.
         let cases = [
             (
                 (&x + dot(&mu)).pow(2),
-                &x * &x + Atom::num(2) * &x * dot(&mu) + closed(&mu).pow(2),
+                &x * &x + Atom::num(2) * &x * dot(&mu) + dot(&mu) * dot(&nu),
             ),
             ((&x + dot(&mu)) * p(&mu), &x * p(&mu) + p(&mu) * dot(&nu)),
             (
                 &y + (&x + dot(&mu)).pow(2) * dot(&mu),
                 &y + &x * &x * dot(&mu)
                     + Atom::num(2) * &x * dot(&mu) * dot(&nu)
-                    + dot(&mu) * closed(&nu).pow(2),
+                    + dot(&mu) * dot(&nu) * dot(&rho),
             ),
         ];
         for (source, expected) in cases {
@@ -8784,10 +9269,11 @@ pub(crate) mod tests {
         assert_eq!(exposed.expression, &y * dot(&mu));
         let probe = SymbolicTensor::infer(p(&mu)).unwrap();
         assert!(typed.multiply(&probe).is_ok());
-        assert!(matches!(
-            exposed.multiply(&probe),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        // The exposed pair is renamed apart from the probe's free port.
+        test_support::assert_port_kept_beside_renamed_pair(
+            &exposed.multiply(&probe).unwrap(),
+            rep.slot(AbstractIndex::Normal(99763)),
+        );
     }
 
     /// A closed `p·q` written with one dummy name.
@@ -9213,22 +9699,17 @@ pub(crate) mod tests {
                 + &two * x.pow(Atom::num(3)) * &z
                 + &two * x.pow(Atom::num(3)) * &b
                 + x.pow(Atom::num(4));
-            // The polynomial route keeps coefficients of `x` factored. Only a
-            // powered bracket scopes its pair; drop the others to compare.
+            // The polynomial route keeps coefficients of `x` factored. A
+            // complete expansion writes `b^2` as two freshened copies of `b`,
+            // whose dummy names compare after canonization.
             let complete = |value: Atom| {
                 SymbolicTensor::infer(value)
                     .unwrap()
                     .expanded(None, false)
                     .unwrap()
+                    .canonize()
+                    .unwrap()
                     .expression
-                    .replace_map(|node, context, out| {
-                        if let AtomView::Fun(fun) = node
-                            && fun.get_symbol() == SPENSO_TAG.bracket
-                            && context.parent_type != Some(symbolica::atom::AtomType::Pow)
-                        {
-                            **out = fun.iter().next().unwrap().to_owned();
-                        }
-                    })
             };
             assert_eq!(complete(fixed), complete(expected), "poly={via_poly}");
         }
@@ -9454,7 +9935,8 @@ pub(crate) mod tests {
         assert!(wrapped_sibling.multiply(&closer).unwrap().is_scalar());
 
         // Splitting a protected base slot in a non-self-dual representation
-        // still scopes and retains any erased opposite-orientation history.
+        // still scopes it. The opposite-orientation use erased by a zero died
+        // with that payload, so the scoped history keeps only the live use.
         let fundamental = ColorFundamental {}.new_rep(3);
         let cof_compact = fundamental.to_symbolic([]);
         let cofu_compact = fundamental.dual().to_symbolic([]);
@@ -9504,7 +9986,7 @@ pub(crate) mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             oriented,
-            vec![(slot(&cof_i), 1, 1, 0), (slot(&scoped(&cof_i)), 1, 1, 1),]
+            vec![(slot(&cof_i), 1, 1, 0), (slot(&scoped(&cof_i)), 1, 1, 0)]
         );
         assert!(
             wrapped_erased
@@ -9552,10 +10034,14 @@ pub(crate) mod tests {
                 .count(slot(&scoped_i)),
             2
         );
-        assert!(matches!(
-            with_hidden_single.multiply(&SymbolicTensor::infer(function!(b, &scoped_i)).unwrap()),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        // Both retained uses move with the live binding when a third, free use
+        // of `scope(i)` meets them.
+        test_support::assert_port_kept_beside_renamed_pair(
+            &with_hidden_single
+                .multiply(&SymbolicTensor::infer(function!(b, &scoped_i)).unwrap())
+                .unwrap(),
+            slot(&scoped_i),
+        );
 
         // Canceled or rewritten additive branches keep their public-index
         // maxima separated per branch (`max(2, 2) = 2`) rather than adding
@@ -9642,15 +10128,27 @@ pub(crate) mod tests {
             ));
         }
         let plain_ij = SymbolicTensor::infer(function!(u, &i) * function!(a, &scoped_i)).unwrap();
+        let canceled_ij = plain_ij
+            .try_add(&branch_b)
+            .unwrap()
+            .try_sub(&branch_b)
+            .unwrap();
+        let metric_i = SymbolicTensor::infer(metric_with(&i)).unwrap();
+        let unscoped = &canceled_ij.expression * &metric_i.expression;
+        // `multiply` renames the metric's locally consumed `i` apart from the
+        // port `u_i`, so scoping it meets no dead history.
+        let hygienic = canceled_ij.multiply(&metric_i).unwrap();
+        assert_ne!(hygienic.expression, unscoped);
+        hygienic.wrap_indices(scope, true).unwrap();
+        // Written without renaming, the consumed `i` scopes onto the dead
+        // pair `scoped_i` retained by the cancelled branch.
+        let unhygienic = SymbolicTensor::from_validated_parts(
+            unscoped,
+            canceled_ij.structure.clone(),
+            Arc::new(ExplicitIndexOccurrences::product(&[&canceled_ij, &metric_i]).unwrap()),
+        );
         assert!(matches!(
-            plain_ij
-                .try_add(&branch_b)
-                .unwrap()
-                .try_sub(&branch_b)
-                .unwrap()
-                .multiply(&SymbolicTensor::infer(metric_with(&i)).unwrap())
-                .unwrap()
-                .wrap_indices(scope, true),
+            unhygienic.wrap_indices(scope, true),
             Err(TensorInferenceError::Composition(
                 TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. }
             ))
@@ -9706,12 +10204,14 @@ pub(crate) mod tests {
                 .count(slot(&i)),
             1
         );
+        // The zero branch retired its private scoped use; only the live use
+        // of the surviving summand remains.
         assert_eq!(
             canceled_split_branch
                 .explicit_index_occurrences()
                 .unwrap()
                 .count(slot(&scoped_i)),
-            2
+            1
         );
         assert_eq!(canceled_split_branch.multiply(&closer).unwrap().rank(), 1);
 
@@ -9870,11 +10370,13 @@ pub(crate) mod tests {
             ),
             1
         );
+        // The private pair of branch 15 died with its zero multiple, so only
+        // the live branch scopes a pair.
         assert_eq!(
             wide_occ.count(
                 rep.slot::<AbstractIndex, _>(AbstractIndex::Normal(130_015).scoped(fresh_t))
             ),
-            1
+            0
         );
 
         // A materialized AUTO port (`PartialIndex::Explicit(AbstractIndex::Open)`)

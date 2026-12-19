@@ -810,6 +810,28 @@ For a different declared order, canonicalization rejects ambiguity across
 dummy substitutions or matching source leaves. A power of a closed indexed
 leaf brackets the contraction so that the copy has its own scope.
 
+A binary product keeps its root interface and every fact that written syntax
+cannot recover: declared port orders, self-loops, positional, compact and
+built-in leaves, and boundaries of regions other than leaves. It keeps no fact
+for a generic leaf whose written explicit ports give the same boundary, which
+lookup reads back from the arguments instead, so a growing chain of products
+does not copy the facts of every earlier factor. Batched products and sums keep
+those facts as well. Release follows source precedence: the first factor's fact
+for a leaf decides it, so a later factor cannot supply a different port order
+for a leaf whose fact the first factor released. A leaf whose head or arguments
+can run a user normalizer always keeps its fact, since canonicalization detects
+that callback through the retained fact and observes its output.
+
+Producers which rewrite a released leaf recover its ports from the written
+arguments. A mapping, such as a dimension change or an index renaming, retains
+the mapped ports as a fact whenever the mapped leaf no longer reads them back,
+for example when $T^(mu_4 mu_6)$ becomes the self-loop $T^(mu_6 mu_6)$.
+Canonicalization matches each output leaf against the source templates of its
+head. When a head also has a template that written syntax cannot derive, such as
+a self-loop or a declared order, it restores the written templates of that
+head's released leaves from the input, so matching and its ambiguity checks see
+the same templates as when every fact is retained.
+
 Callers can read cached facts through `is_certified_closed_scalar()` and
 `is_certified_terminal_polynomial()` on both partial and fully indexed tensors.
 A missing observation gives `false` without starting a scan. A scalar boundary
@@ -949,7 +971,7 @@ remain opaque.
 
 Index wrapping is an ownership operation. `list_dangling` discovers external slots through the
 shared parser's structure-only construction; `wrap_indices(scope, dummies_only=True)` eagerly scopes non-external explicit indices, while `claim_private_indices(scope)` records deferred ownership of non-external indices (including closed names retained only in index history) without rewriting the expression until a product brings an owned slot key into collision with another factor; `wrap_indices`'s default scopes all explicit indices while leaving unresolved
-open-port markers intact. Deferred private ownership propagates through scalar algebra, index/symbol remapping and additive sums, so non-colliding summands combine and cancel while multi-stage products still wrap colliding private contractions under their original producer scopes. The tensor operands of `spenso::dot` write an
+open-port markers intact. Deferred private ownership propagates through scalar algebra, index/symbol remapping and additive sums, so non-colliding summands combine and cancel while multi-stage products still wrap colliding private contractions under their original producer scopes. Ownership is keyed by slot, so one tensor attributes each raw private key to a single producer: a sum scopes the summands of distinct producers binding one key under their producers, except summands equal up to a coefficient, which still combine and cancel ($A_a - A_b = 0$). A raw summand matching one already scoped under a producer takes that spelling, so $(A_a + B_b) - A$ keeps $B$ under $b$ and $(A_a + B_b) - B$ keeps $A$ under $a$. Only tensor ports bind: a bare slot such as `mink(4, i)` stays opaque even inside a claimed exponent. The tensor operands of `spenso::dot` write an
 explicit contraction: index history counts it, and wrapping, deferred collision scoping, renaming and scalar multiplication
 scope or rename it like any other pair, while Scalar metadata keeps its index-shaped data.
 Wrapping that would change no index, interface or history entry returns the tensor with its

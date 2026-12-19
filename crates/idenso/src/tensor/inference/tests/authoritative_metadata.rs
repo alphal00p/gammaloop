@@ -358,7 +358,7 @@ fn expansion_keeps_coalesced_oriented_tensor_copies() {
 }
 
 #[test]
-fn zero_algebra_maps_hidden_pair_before_later_explicit_collisions() {
+fn zero_algebra_retires_hidden_pair_before_dimension_mapping() {
     test_support::test_initialize();
     let index = AbstractIndex::Normal(99471);
     let minkowski = LibraryRep::from(Minkowski {});
@@ -397,44 +397,38 @@ fn zero_algebra_maps_hidden_pair_before_later_explicit_collisions() {
     INFERENCE_CALLS.with(|count| count.set(0));
     INFERENCE_VISITS.with(|count| count.set(0));
 
+    // The zero retires the hidden pair, in either dimension, so a later use of
+    // its index is a nominal port.
     let zero = source.with_algebra_result(Atom::Zero).unwrap();
     assert!(zero.is_zero());
     assert!(zero.is_scalar());
     assert_eq!(
         zero.explicit_index_occurrences().unwrap().count(physical),
-        2
+        0
     );
-    assert!(matches!(
-        zero.multiply(&physical_leaf),
-        Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
-            if found == index
-    ));
+    let reused = zero.multiply(&physical_leaf).unwrap();
+    assert!(reused.is_zero());
+    assert_eq!(
+        reused.structure.logical_slots(),
+        [physical.rep().slot(PartialIndex::Explicit(index))]
+    );
 
     let mapped = zero.with_lorentz_dimension(Dimension::Concrete(6)).unwrap();
     assert!(mapped.is_zero());
     assert!(mapped.is_scalar());
-    assert_eq!(
-        mapped.explicit_index_occurrences().unwrap().count(extended),
-        2
-    );
-    assert_eq!(
-        mapped.explicit_index_occurrences().unwrap().count(physical),
-        0
-    );
-    assert!(matches!(
-        mapped.multiply(&extended_leaf),
-        Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
-            if found == index
-    ));
-    let distinct_dimension = mapped.multiply(&physical_leaf).unwrap();
-    assert!(distinct_dimension.is_zero());
-    assert_eq!(
-        distinct_dimension.structure.logical_slots(),
-        [physical.rep().slot(PartialIndex::Explicit(index))]
-    );
-    let occurrences = distinct_dimension.explicit_index_occurrences().unwrap();
-    assert_eq!(occurrences.count(extended), 2);
-    assert_eq!(occurrences.count(physical), 1);
+    for slot in [extended, physical] {
+        assert_eq!(mapped.explicit_index_occurrences().unwrap().count(slot), 0);
+    }
+    for (leaf, slot) in [(&extended_leaf, extended), (&physical_leaf, physical)] {
+        let ranked = mapped.multiply(leaf).unwrap();
+        assert!(ranked.is_zero());
+        assert_eq!(
+            ranked.structure.logical_slots(),
+            [slot.rep().slot(PartialIndex::Explicit(index))]
+        );
+        let occurrences = ranked.explicit_index_occurrences().unwrap();
+        assert_eq!(occurrences.entries().collect::<Vec<_>>(), [(slot, 1)]);
+    }
     assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
     assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
@@ -506,15 +500,16 @@ fn dual_free_dimension_mapping_preserves_orientation_and_later_collision_history
             .count(mapped_slot),
         2
     );
-    assert!(matches!(
-        pair.multiply(&mapped),
-        Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
-            if found == index
-    ));
     assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
     assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+    // The recorded pair is renamed apart from a third use of the mapped port,
+    // which classifies the pair's payload.
+    test_support::assert_port_kept_beside_renamed_pair(
+        &pair.multiply(&mapped).unwrap(),
+        mapped_slot,
+    );
 }
 
 #[test]
@@ -567,6 +562,7 @@ fn admitted_arithmetic_owns_canonical_named_ports_and_composes_without_observati
     let scaled_zero = sum.multiply(&scalar_zero).unwrap();
     assert!(cancelled.is_zero());
     assert!(scaled_zero.is_zero());
+    let mut pairs = Vec::new();
     for result in [sum, difference, negated, weighted, cancelled, scaled_zero] {
         assert_eq!(result.structure.logical_slots(), [ports[1], ports[0]]);
         let occurrences = result.explicit_index_occurrences().unwrap();
@@ -575,8 +571,8 @@ fn admitted_arithmetic_owns_canonical_named_ports_and_composes_without_observati
             assert_eq!(occurrences.count(slot), 1);
         }
 
-        // The retained public port must contract once, including for a zero,
-        // and that pair must reject a third use in a later composition.
+        // The retained public port must contract once, including for a zero.
+        // That pair stays live unless the contraction is itself a zero.
         let contracted = result.multiply(&probe).unwrap();
         assert_eq!(contracted.structure.logical_slots(), [ports[1]]);
         assert_eq!(
@@ -584,18 +580,29 @@ fn admitted_arithmetic_owns_canonical_named_ports_and_composes_without_observati
                 .explicit_index_occurrences()
                 .unwrap()
                 .count(slots[0]),
-            2
+            if contracted.is_zero() { 0 } else { 2 }
         );
-        assert!(matches!(
-            contracted.multiply(&probe),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
-                if found == indices[0]
-        ));
+        pairs.push(contracted);
     }
     assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
     assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
+    // A live pair is renamed apart from the third use, which classifies its
+    // payload, while a zero's dead pair leaves that use as a nominal port.
+    for contracted in pairs {
+        if contracted.is_zero() {
+            let ranked = contracted.multiply(&probe).unwrap();
+            assert!(ranked.is_zero());
+            assert_eq!(ranked.rank(), 2);
+            assert!(ranked.structure.logical_slots().contains(&ports[0]));
+        } else {
+            test_support::assert_port_kept_beside_renamed_pair(
+                &contracted.multiply(&probe).unwrap(),
+                slots[0],
+            );
+        }
+    }
 }
 
 #[test]
@@ -634,12 +641,14 @@ fn additive_branches_keep_maximum_public_multiplicity_in_both_operand_orders() {
     let interface = [slot.rep().slot(PartialIndex::Explicit(index))];
     assert_eq!(branch.structure.logical_slots(), interface);
     assert_eq!(branch.explicit_index_occurrences().unwrap().count(slot), 2);
-    for result in [
+    let results = [
         vector.try_add(&branch).unwrap(),
         branch.try_add(&vector).unwrap(),
         vector.try_sub(&branch).unwrap(),
         branch.try_sub(&vector).unwrap(),
-    ] {
+    ];
+    assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
+    for result in results {
         assert_eq!(result.structure.logical_slots(), interface);
         assert_eq!(
             result
@@ -649,13 +658,24 @@ fn additive_branches_keep_maximum_public_multiplicity_in_both_operand_orders() {
                 .collect::<Vec<_>>(),
             [(slot, 2)]
         );
-        assert!(matches!(
-            result.multiply(&extra),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
-                if found == index
-        ));
+        // The bare reservation retains a use of `i` beyond the port, so the
+        // first product classifies the bindings of `result` once to tell it
+        // from a private binding beside the port; a repeated one reuses them.
+        let rejects = || {
+            matches!(
+                result.multiply(&extra),
+                Err(TensorCompositionError::InvalidExplicitMultiplicity { index: found, occurrences: 3 })
+                    if found == index
+            )
+        };
+        assert!(rejects());
+        let classified = OCCURRENCE_FUNCTION_VISITS.with(|count| count.get());
+        assert!(rejects());
+        assert_eq!(
+            OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()),
+            classified
+        );
     }
-    assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
     assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
     assert_eq!(INFERENCE_VISITS.with(|count| count.get()), 0);
@@ -962,7 +982,7 @@ fn dummy_scoping_moves_a_pair_closed_inside_a_scalar_power_together() {
 }
 
 #[test]
-fn intake_installs_hidden_history_before_zero_product_finishing() {
+fn zero_product_finishing_retires_installed_history() {
     test_support::test_initialize();
     let slot = LibraryRep::from(Minkowski {})
         .new_rep(4)
@@ -976,16 +996,16 @@ fn intake_installs_hidden_history_before_zero_product_finishing() {
         .finish();
     let value = SymbolicTensor::new(expression, PartialStructure::from_logical_slots([])).unwrap();
     assert!(value.is_zero());
-    assert_eq!(value.explicit_index_occurrences().unwrap().count(slot), 2);
+    // Finishing to zero retires the installed pair: a zero binds nothing.
+    assert_eq!(value.explicit_index_occurrences().unwrap().count(slot), 0);
     let probe = SymbolicTensor::infer(function!(
         tensor_symbol!("publication::probe"),
         slot.to_atom()
     ))
     .unwrap();
-    assert!(matches!(
-        value.multiply(&probe),
-        Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-    ));
+    let product = value.multiply(&probe).unwrap();
+    assert!(product.is_zero());
+    assert_eq!(product.explicit_index_occurrences().unwrap().count(slot), 1);
 }
 
 #[test]
@@ -997,8 +1017,9 @@ fn publication_borrows_supplied_history_without_observing_the_payload() {
     let mut history = ExplicitIndexOccurrences::default();
     history.add(slot, 2);
     let history = Arc::new(history);
+    // A zero would retire this history, so a nonzero scalar carries it.
     let value = SymbolicTensor::from_validated_parts(
-        Atom::Zero,
+        Atom::var(symbol!("publication::carrier")),
         PartialStructure::from_logical_slots([]),
         Arc::clone(&history),
     );
@@ -1105,7 +1126,8 @@ fn expansion_carries_raw_ports_of_freshened_self_loops() {
     ] {
         let mut renamed = false;
         for (case, source) in [
-            // The raised loop is one bracketed contraction, `bracket(T(i,i))^2`.
+            // The raised loop is one bracketed contraction, `bracket(T(i,i))^2`,
+            // which complete expansion writes as two freshened copies.
             (&self_loop + &x).pow(2),
             // The neighbouring pair reuses the loop's closed name.
             (&self_loop + &x) * &pair,
@@ -1119,15 +1141,19 @@ fn expansion_carries_raw_ports_of_freshened_self_loops() {
             for via_poly in [false, true] {
                 let result = typed.expanded(None, via_poly).unwrap();
                 assert_eq!(result.structure, typed.structure, "{source}");
+                let loops = leaves_with_head(&result.expression, trace);
                 if case == 0 {
                     let power = function!(SPENSO_TAG.bracket, &self_loop).pow(2);
                     assert!(
-                        result.expression.contains(power.as_view()),
+                        !result.expression.contains(power.as_view()),
                         "{}",
                         result.expression
                     );
+                    let mut copies = loops.clone();
+                    copies.sort();
+                    copies.dedup();
+                    assert!(copies.len() >= 2, "{}", result.expression);
                 }
-                let loops = leaves_with_head(&result.expression, trace);
                 assert!(!loops.is_empty(), "{source}");
                 for leaf in &loops {
                     renamed |= *leaf != self_loop;

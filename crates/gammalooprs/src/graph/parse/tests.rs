@@ -508,15 +508,16 @@ fn graph_pieces_keep_their_private_contractions_apart() {
         graph.underlying[edge].num.value = admit(dot(GS.emr_mom, 3, 5, &private));
         graph.global_prefactor.num = admit(dot(GS.emr_mom, 4, 4, &private));
         graph.global_prefactor.projector = admit(dot(GS.emr_mom, 5, 5, &private));
-        assert!(
-            graph.underlying[nodes[0]]
-                .num
-                .value
-                .clone()
-                .multiply(graph.underlying[edge].num.value.clone())
-                .is_err(),
-            "unscoped pieces would contract unrelated slots"
-        );
+        // Admitted pieces own their private pairs: a direct product renames
+        // the later pair apart instead of contracting unrelated slots.
+        let direct = graph.underlying[nodes[0]]
+            .num
+            .value
+            .clone()
+            .multiply(graph.underlying[edge].num.value.clone())
+            .unwrap();
+        assert!(direct.is_scalar());
+        assert!(SymbolicTensor::infer(direct.expression().clone()).is_ok());
 
         let first_vertex = dot(
             GS.emr_mom,
@@ -729,14 +730,16 @@ fn compact_short_names_keep_composite_slots_and_private_contractions_apart() {
         source_of(&prefactor.projector),
         &opaque_weight * ported(1) * lorentz_pair(&private)
     );
-    assert!(vertex_num.clone().multiply(edge_num.clone()).is_err());
-    assert!(
-        prefactor
-            .num
-            .clone()
-            .multiply(prefactor.projector.clone())
-            .is_err()
-    );
+    // Direct products rename the later private pairs apart and keep every
+    // port.
+    for (left, right) in [
+        (vertex_num, &edge_num),
+        (&prefactor.num, &prefactor.projector),
+    ] {
+        let product = left.clone().multiply(right.clone()).unwrap();
+        assert_eq!(product.rank(), left.rank() + right.rank());
+        assert!(SymbolicTensor::infer(product.expression().clone()).is_ok());
+    }
 
     // Each producer owns its contractions; only the shared port closes across
     // pieces.

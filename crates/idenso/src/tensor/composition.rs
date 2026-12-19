@@ -42,13 +42,24 @@ use symbolica::coefficient::CoefficientView;
 use symbolica::domains::rational::Rational;
 use thiserror::Error;
 
+#[cfg(test)]
+mod binding_tests;
+mod bindings;
 mod chain;
 mod expansion;
+#[cfg(test)]
+mod interface_tests;
+mod normalization;
+#[cfg(test)]
+mod normalization_tests;
 mod product;
 
+pub(super) use bindings::IndexBindings;
 #[cfg(test)]
 pub(crate) use expansion::WRITTEN_SLOT_VISITS;
-pub(super) use expansion::{CollectionRenaming, FreshDummies, ScopeRenaming};
+pub(super) use expansion::{
+    CollectionRenaming, FreshDummies, ScopeRenaming, WrapTarget, WrittenSlot,
+};
 
 #[cfg(test)]
 thread_local! {
@@ -57,6 +68,10 @@ thread_local! {
     pub(crate) static SCOPED_DUMMIES_WORK_NODES: Cell<usize> = const { Cell::new(0) };
     pub(crate) static SCOPED_DUMMIES_GRAPH_PROBES: Cell<usize> = const { Cell::new(0) };
     pub(crate) static BOUNDS_PROD_MERGES: Cell<usize> = const { Cell::new(0) };
+    /// Leaves filtered by `ExplicitIndexOccurrences::project_exactly`.
+    pub(crate) static SCOPED_PROJECTION_LEAVES: Cell<usize> = const { Cell::new(0) };
+    /// Product spelling walks which [`SymbolicTensor::product_spelling_is_finished`] caches.
+    pub(crate) static SPELLING_WALKS: Cell<usize> = const { Cell::new(0) };
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -230,6 +245,25 @@ impl SymbolicTensor<PartialStructure> {
         } else if Self::has_unresolved_ports(value) {
             factors.push(value);
         }
+    }
+
+    /// Whether [`Self::normalize_products`] leaves this payload unchanged.
+    ///
+    /// A certified normalized product answers directly. Otherwise the walk's
+    /// answer is cached with the payload's work, which a changed payload
+    /// discards, so an operand whose readiness is not certified, such as one
+    /// with unresolved ports or from [`Self::from_declared_parts`], is walked
+    /// at most once across repeated products.
+    pub(crate) fn product_spelling_is_finished(&self) -> bool {
+        self.proofs.normalized_product.get() == Some(&true)
+            || *self.work.finished_spelling.get_or_init(|| {
+                #[cfg(test)]
+                SPELLING_WALKS.with(|walks| walks.set(walks.get() + 1));
+                matches!(
+                    Self::normalize_products(self.expression.as_view()),
+                    AtomOrView::View(_)
+                )
+            })
     }
 
     /// Borrow unchanged branches: only bracket removal requires renormalizing
@@ -1256,21 +1290,7 @@ impl BuiltOccurrenceExpr {
                         }
                     }
                 }
-                if flat_leaves.len() <= 16 {
-                    let mut pruned =
-                        Vec::<ExplicitIndexOccurrences>::with_capacity(flat_leaves.len());
-                    for candidate in flat_leaves {
-                        if pruned
-                            .iter()
-                            .any(|existing| candidate.is_bounded_by(existing))
-                        {
-                            continue;
-                        }
-                        pruned.retain(|existing| !existing.is_bounded_by(&candidate));
-                        pruned.push(candidate);
-                    }
-                    flat_leaves = pruned;
-                }
+                flat_leaves = ExplicitIndexOccurrences::prune_flat_alternatives(flat_leaves);
                 if complex_nodes.is_empty() && flat_leaves.len() <= 1 {
                     let mut only = flat_leaves.pop().unwrap_or_default();
                     only.selected_pair |= selected_pair;
@@ -1367,6 +1387,14 @@ impl ExplicitIndexOccurrences {
                     Self::compare(&ls, &rs).is_eq() && lt == rt && lb == rb && ld == rd
                 },
             )
+    }
+
+    /// Exact equality of the flat data, including representative orientations.
+    fn same_flat(&self, other: &Self) -> bool {
+        self.indices == other.indices
+            && self.overflow == other.overflow
+            && self.selected_pair == other.selected_pair
+            && self.same_collision_history(other)
     }
 
     pub(crate) fn has_same_expr(&self, other: &Self) -> bool {
@@ -2023,20 +2051,7 @@ impl ExplicitIndexOccurrences {
                 }
             }
         }
-        if flat_leaves.len() <= 16 {
-            let mut pruned = Vec::<Self>::with_capacity(flat_leaves.len());
-            for candidate in flat_leaves {
-                if pruned
-                    .iter()
-                    .any(|existing| candidate.is_bounded_by(existing))
-                {
-                    continue;
-                }
-                pruned.retain(|existing| !existing.is_bounded_by(&candidate));
-                pruned.push(candidate);
-            }
-            flat_leaves = pruned;
-        }
+        flat_leaves = Self::prune_flat_alternatives(flat_leaves);
         if complex_nodes.is_empty() && flat_leaves.len() <= 1 {
             return None;
         }
@@ -2057,6 +2072,74 @@ impl ExplicitIndexOccurrences {
         } else {
             Some(Arc::new(OccurrenceExpr::Alternatives(children)))
         }
+    }
+
+    /// Drop flat alternatives which another flat alternative bounds.
+    ///
+    /// Pairwise dominance is quadratic and only runs on at most 16 leaves,
+    /// keeping the first of identical leaves. Above that, identical leaves
+    /// first coalesce with a stable sort, keeping the first in order and with
+    /// it the representative orientations of its keys. Projections and
+    /// relabellings make distinct branches identical, so this keeps successive
+    /// operations from accumulating copies.
+    fn prune_flat_alternatives(mut leaves: Vec<Self>) -> Vec<Self> {
+        if leaves.len() > 16 {
+            let mut order = (0..leaves.len()).collect::<Vec<_>>();
+            order.sort_by(|&left, &right| leaves[left].cmp_branch(&leaves[right]));
+            let mut keep = vec![true; leaves.len()];
+            for pair in order.windows(2) {
+                if leaves[pair[0]].cmp_branch(&leaves[pair[1]]).is_eq() {
+                    keep[pair[1]] = false;
+                }
+            }
+            let mut keep = keep.into_iter();
+            leaves.retain(|_| keep.next().expect("one flag per leaf"));
+        }
+        if leaves.len() > 16 {
+            return leaves;
+        }
+        let mut pruned = Vec::<Self>::with_capacity(leaves.len());
+        for candidate in leaves {
+            if pruned
+                .iter()
+                .any(|existing| candidate.is_bounded_by(existing))
+            {
+                continue;
+            }
+            pruned.retain(|existing| !existing.is_bounded_by(&candidate));
+            pruned.push(candidate);
+        }
+        pruned
+    }
+
+    /// Total order on the flags and collision bounds of a flat branch. Equal
+    /// branches differ at most in the orientation of their representatives.
+    fn cmp_branch(&self, other: &Self) -> CmpOrdering {
+        self.selected_pair
+            .cmp(&other.selected_pair)
+            .then_with(|| match (self.overflow, other.overflow) {
+                (Some(left), Some(right)) => Self::compare(&left, &right),
+                (left, right) => left.is_some().cmp(&right.is_some()),
+            })
+            .then_with(|| self.indices.len().cmp(&other.indices.len()))
+            .then_with(|| {
+                self.oriented_entries()
+                    .zip(other.oriented_entries())
+                    .map(
+                        |(
+                            (left, total, base, dual),
+                            (right, other_total, other_base, other_dual),
+                        )| {
+                            Self::compare(&left, &right).then((total, base, dual).cmp(&(
+                                other_total,
+                                other_base,
+                                other_dual,
+                            )))
+                        },
+                    )
+                    .find(|ordering| ordering.is_ne())
+                    .unwrap_or(CmpOrdering::Equal)
+            })
     }
 
     pub(super) fn set_product_expr<'a>(&mut self, factors: impl IntoIterator<Item = &'a Self>) {
@@ -2124,17 +2207,28 @@ impl ExplicitIndexOccurrences {
             }
         }
         let mut values = AHashMap::<usize, BuiltOccurrenceExpr>::with_capacity(topo.len());
+        // Nodes whose leaves all map to themselves keep their identity, so
+        // pointer deduplication still recognises them beside their source.
+        let mut unchanged = AHashSet::<usize>::new();
         for &node in &topo {
             let ptr = Arc::as_ptr(node) as usize;
-            let evaluated = match node.as_ref() {
-                OccurrenceExpr::Leaf(leaf) => BuiltOccurrenceExpr::from_occurrences(leaf_fn(leaf)?),
+            let (evaluated, same) = match node.as_ref() {
+                OccurrenceExpr::Leaf(leaf) => {
+                    let mapped = leaf_fn(leaf)?;
+                    let same = mapped.expr.is_none() && mapped.same_flat(leaf);
+                    (BuiltOccurrenceExpr::from_occurrences(mapped), same)
+                }
                 OccurrenceExpr::Product(_) | OccurrenceExpr::Alternatives(_) => {
                     let mode = if matches!(node.as_ref(), OccurrenceExpr::Product(_)) {
                         OccurrenceMerge::Product
                     } else {
                         OccurrenceMerge::Alternatives
                     };
-                    let parts = flat_kids[&ptr]
+                    let kids = &flat_kids[&ptr];
+                    let same = kids
+                        .iter()
+                        .all(|child| unchanged.contains(&(Arc::as_ptr(child) as usize)));
+                    let parts = kids
                         .iter()
                         .map(|child| {
                             let cptr = Arc::as_ptr(child) as usize;
@@ -2147,11 +2241,48 @@ impl ExplicitIndexOccurrences {
                             }
                         })
                         .collect::<Vec<_>>();
-                    BuiltOccurrenceExpr::combine(parts, mode)
+                    if same {
+                        let mut selected_pair = false;
+                        let mut has_alternatives = matches!(mode, OccurrenceMerge::Alternatives);
+                        for part in &parts {
+                            match part {
+                                BuiltOccurrenceExpr::Flat(leaf) => {
+                                    selected_pair |= leaf.selected_pair;
+                                }
+                                BuiltOccurrenceExpr::Complex {
+                                    selected_pair: sp,
+                                    has_alternatives: ha,
+                                    ..
+                                } => {
+                                    selected_pair |= sp;
+                                    has_alternatives |= ha;
+                                }
+                            }
+                        }
+                        let reused = BuiltOccurrenceExpr::Complex {
+                            expr: Arc::clone(node),
+                            selected_pair,
+                            has_alternatives,
+                        };
+                        (reused, true)
+                    } else {
+                        (BuiltOccurrenceExpr::combine(parts, mode), false)
+                    }
                 }
             };
+            if same {
+                unchanged.insert(ptr);
+            }
             let shared = remaining_uses.get(&ptr).copied().unwrap_or(0) > 1;
-            values.insert(ptr, evaluated.share_if_needed(shared));
+            let evaluated = match evaluated {
+                BuiltOccurrenceExpr::Flat(leaf)
+                    if same && shared && (!leaf.is_empty() || leaf.overflow.is_some()) =>
+                {
+                    BuiltOccurrenceExpr::from_arc(node)
+                }
+                other => other.share_if_needed(shared),
+            };
+            values.insert(ptr, evaluated);
         }
         let mut result = values
             .remove(&(Arc::as_ptr(root) as usize))
@@ -2235,17 +2366,71 @@ impl ExplicitIndexOccurrences {
         Self::from_raw_entries(entries, OccurrenceMerge::Product, None, false)
     }
 
+    /// History of a product whose graph edges contract `left` with `right`.
+    ///
+    /// With both retained `interfaces`, the product of the two projections
+    /// records collisions between the exported ports. The result is always the
+    /// branch maximum with both source histories, so later collisions and
+    /// relabelling still observe every identity that either side bound,
+    /// including an overflow which only the root of a source records.
+    pub(crate) fn contracted(
+        left: &Self,
+        right: &Self,
+        interfaces: Option<(&PartialStructure, &PartialStructure)>,
+    ) -> Self {
+        let mut history = interfaces.map_or_else(Self::default, |(left_scope, right_scope)| {
+            let mut active = left.scoped(left_scope);
+            active.append(&right.scoped(right_scope));
+            active
+        });
+        history.branch_max(left);
+        history.branch_max(right);
+        history
+    }
+
     /// Export only identities which can meet the surrounding multiplicative scope.
+    ///
+    /// The projection is the branch maximum of the declared boundary and of
+    /// every additive branch of this history, each filtered to the boundary's
+    /// collision keys. An overflow which only the root records, as for
+    /// `Alternatives(x², y²) * x`, is lost when its key is filtered out.
     pub(crate) fn scoped(&self, interface: &PartialStructure) -> Self {
-        let boundary = Self::from_interface(interface);
+        self.projected(&Self::from_interface(interface))
+    }
+
+    /// The branch maximum of `boundary` and of every additive branch of this
+    /// history filtered to the collision keys of `boundary`, as
+    /// [`Self::scoped`] projects onto a declared interface.
+    pub(crate) fn projected(&self, boundary: &Self) -> Self {
+        // Alternatives take maxima and products saturating sums per key and
+        // orientation, so the root summary bounds every branch, and filtering
+        // per key preserves that bound. When the boundary also bounds the
+        // filtered root, it dominates every filtered branch and no branch
+        // correlation remains observable. The filtered root keeps its flags
+        // and representatives, and a retained overflow is never bounded.
+        let mut summary = self.without_expr();
+        summary.retain_flat(&mut |slot| boundary.count(*slot) != 0);
+        if self.expr.is_none() || summary.is_bounded_by(boundary) {
+            summary.branch_max(boundary);
+            summary
+        } else {
+            self.project_exactly(boundary)
+        }
+    }
+
+    /// Filter every leaf of the history to the keys of `boundary`, keeping the
+    /// additive structure, and take its branch maximum with `boundary`.
+    fn project_exactly(&self, boundary: &Self) -> Self {
         let mut result = self
             .transform_expr(&mut |leaf| {
+                #[cfg(test)]
+                SCOPED_PROJECTION_LEAVES.with(|count| count.set(count.get() + 1));
                 let mut filtered = leaf.without_expr();
                 filtered.retain_flat(&mut |slot| boundary.count(*slot) != 0);
                 Ok::<_, Infallible>(filtered)
             })
             .expect("infallible");
-        result.branch_max(&boundary);
+        result.branch_max(boundary);
         result
     }
 
@@ -2388,16 +2573,27 @@ impl ExplicitIndexOccurrences {
 
     /// Partition unwritten entries of a single branch over its surviving `written`
     /// counterpart into multiplicative counts (`s_total > w_total`) and alternative
-    /// orientation bounds (`s_total == w_total`), scoping every unwritten dummy.
+    /// orientation bounds (`s_total == w_total`), moving every unwritten selected
+    /// dummy to `target`.
     pub(crate) fn excess_over(
         &self,
         written: &Self,
-        scope: Symbol,
+        target: WrapTarget<'_>,
         select: impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
     ) -> (Self, Self) {
         let mut product_entries = Vec::new();
         let mut alt_entries = Vec::new();
         for (slot, s_total, s_base, s_dual) in self.oriented_entries() {
+            let representation = slot.rep().base();
+            if matches!(slot.aind(), AbstractIndex::Open { .. })
+                || !select(representation.slot(slot.aind()))
+            {
+                // Unselected identities do not move; merging their full retained
+                // bound via `branch_max` preserves history without double-counting
+                // pairs newly exposed by a scope collapse.
+                alt_entries.push((slot, s_total, s_base, s_dual));
+                continue;
+            }
             let (w_total, w_base, w_dual) = written.oriented_counts(slot);
             let extra_total = s_total.saturating_sub(w_total);
             let mut extra_base = s_base.saturating_sub(w_base);
@@ -2408,14 +2604,7 @@ impl ExplicitIndexOccurrences {
             if extra_total == 0 && extra_base == 0 && extra_dual == 0 {
                 continue;
             }
-            let representation = slot.rep().base();
-            let scoped_aind = if matches!(slot.aind(), AbstractIndex::Open { .. })
-                || !select(representation.slot(slot.aind()))
-            {
-                slot.aind()
-            } else {
-                slot.aind().scoped(scope)
-            };
+            let scoped_aind = target.index(slot);
             let representative = if extra_base != 0 {
                 representation.slot(scoped_aind)
             } else {
@@ -2462,19 +2651,22 @@ impl ExplicitIndexOccurrences {
         external_counts: &HashMap<Slot<LibraryRep, AbstractIndex>, usize, S>,
         scope: Symbol,
     ) -> Self {
-        self.scoped_dummies_matching(external_counts, scope, |_| true)
+        self.scoped_dummies_matching(external_counts, WrapTarget::Scope(scope), |_| true)
     }
 
+    /// Move every use of an identity which `select` accepts to `target`,
+    /// beyond the uses which `external_counts` keeps, so that mutually
+    /// exclusive branch occurrences stay alternatives.
     pub(crate) fn scoped_dummies_matching<S: BuildHasher>(
         &self,
         external_counts: &HashMap<Slot<LibraryRep, AbstractIndex>, usize, S>,
-        scope: Symbol,
+        target: WrapTarget<'_>,
         select: impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
     ) -> Self {
         let Some(root) = &self.expr else {
             return self.scoped_dummies_with(
                 |slot| external_counts.get(&slot).copied().unwrap_or(0),
-                scope,
+                target,
                 &select,
             );
         };
@@ -2487,7 +2679,7 @@ impl ExplicitIndexOccurrences {
                         {
                             slot
                         } else {
-                            slot.rep().slot(slot.aind().scoped(scope))
+                            slot.rep().slot(target.index(slot))
                         },
                     )
                 })
@@ -2514,7 +2706,7 @@ impl ExplicitIndexOccurrences {
                 .transform_expr(&mut |leaf| {
                     Ok::<_, Infallible>(leaf.scoped_dummies_with(
                         |slot| external_counts.get(&slot).copied().unwrap_or(0),
-                        scope,
+                        target,
                         &select,
                     ))
                 })
@@ -4207,7 +4399,7 @@ impl ExplicitIndexOccurrences {
                                             external_counts.get(&slot).copied().unwrap_or(0)
                                         }
                                     },
-                                    scope,
+                                    target,
                                     &select,
                                 ))
                                 .share_if_needed(shared);
@@ -4401,7 +4593,7 @@ impl ExplicitIndexOccurrences {
     fn scoped_dummies_with(
         &self,
         external_count: impl Fn(Slot<LibraryRep, AbstractIndex>) -> usize,
-        scope: Symbol,
+        target: WrapTarget<'_>,
         select: impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
     ) -> Self {
         #[cfg(test)]
@@ -4416,7 +4608,7 @@ impl ExplicitIndexOccurrences {
                 if matches!(slot.aind(), AbstractIndex::Open { .. }) || !select(base_slot) {
                     slot.aind()
                 } else {
-                    slot.aind().scoped(scope)
+                    target.index(slot)
                 };
             if scoped_aind == slot.aind() {
                 fixed_entries.push((slot, s_total, s_base, s_dual));
@@ -4539,6 +4731,12 @@ impl ExplicitIndexOccurrences {
 
     pub(super) fn is_empty(&self) -> bool {
         self.indices.is_empty()
+    }
+
+    /// Whether multiplying by a tensor with this history leaves its partner's
+    /// history unchanged: no index, no deferred overflow and no selected pair.
+    pub(super) fn is_neutral(&self) -> bool {
+        self.is_empty() && self.overflow.is_none() && !self.selected_pair
     }
 
     pub(super) fn entries(
@@ -6126,84 +6324,43 @@ pub enum ProductPlan {
 }
 
 impl ProductPlan {
-    fn named_pairs_are_ambiguous(pairs: &[PortPair]) -> bool {
-        pairs.iter().enumerate().any(|(position, pair)| {
-            pairs[..position]
-                .iter()
-                .any(|previous| previous.left == pair.left || previous.right == pair.right)
-        })
-    }
-
-    fn named(
-        left: &PartialStructure,
-        right: &PartialStructure,
-    ) -> Result<Self, TensorCompositionError> {
-        if left.canonical().is_scalar() || right.canonical().is_scalar() {
-            return Ok(Self::Scalar);
-        }
-        let candidates = compatible_pairs(left, right);
-        // Named slots determine every pairing, without the unresolved matching
-        // solver or any inspection of the tensor payloads.
-        if Self::named_pairs_are_ambiguous(&candidates) {
-            return Err(TensorCompositionError::Ambiguous(candidates));
-        }
-        Ok(if candidates.is_empty() {
-            Self::Outer
-        } else {
-            Self::Contract(candidates)
-        })
-    }
-
     /// Canonicalize the free interface once every surviving port is named.
     /// Unresolved survivors retain the order of their admitted occurrences.
+    /// Pair positions are valid logical positions of their operands.
     fn free_interface(
         left: &PartialStructure,
         right: &PartialStructure,
         pairs: &[PortPair],
     ) -> PartialStructure {
-        let left_positions = (0..left.canonical().order()).filter(|position| {
-            let position = left.layout().canonical_to_logical_position(*position);
-            !pairs.iter().any(|pair| pair.left == position)
-        });
-        let right_positions = (0..right.canonical().order()).filter(|position| {
-            let position = right.layout().canonical_to_logical_position(*position);
-            !pairs.iter().any(|pair| pair.right == position)
-        });
-        if left_positions.clone().all(|position| {
-            SymbolicTensor::index_is_named(
-                left.canonical()
-                    .get_aind(position)
-                    .expect("selected position is within the left interface"),
-            )
-        }) && right_positions.clone().all(|position| {
-            SymbolicTensor::index_is_named(
-                right
-                    .canonical()
-                    .get_aind(position)
-                    .expect("selected position is within the right interface"),
-            )
-        }) {
-            return Canonicalized::identity(left.canonical().merge_selected(
-                right.canonical(),
-                left_positions.map(SlotIndex),
-                right_positions.map(SlotIndex),
-            ));
+        // Contracted ports, marked at their canonical storage positions.
+        let mut contracted =
+            [left, right].map(|interface| vec![false; interface.canonical().order()]);
+        for pair in pairs {
+            contracted[0][left.layout().logical_to_canonical_position(pair.left)] = true;
+            contracted[1][right.layout().logical_to_canonical_position(pair.right)] = true;
         }
-        PartialStructure::from_logical_slots(
-            left.logical_slots()
-                .into_iter()
-                .enumerate()
-                .filter(|(position, _)| !pairs.iter().any(|pair| pair.left == *position))
-                .map(|(_, slot)| slot)
-                .chain(
-                    right
-                        .logical_slots()
-                        .into_iter()
-                        .enumerate()
-                        .filter(|(position, _)| !pairs.iter().any(|pair| pair.right == *position))
-                        .map(|(_, slot)| slot),
-                ),
-        )
+        let operands = [(left, &contracted[0]), (right, &contracted[1])];
+        if operands.iter().all(|(interface, contracted)| {
+            interface
+                .canonical()
+                .external_indices_iter()
+                .zip(contracted.iter())
+                .all(|(index, contracted)| *contracted || SymbolicTensor::index_is_named(index))
+        }) {
+            return Self::merge_free_ports(left, right, &contracted);
+        }
+        PartialStructure::from_logical_slots(operands.into_iter().flat_map(
+            |(interface, contracted)| {
+                interface
+                    .logical_slots()
+                    .into_iter()
+                    .enumerate()
+                    .filter(move |(position, _)| {
+                        !contracted[interface.layout().logical_to_canonical_position(*position)]
+                    })
+                    .map(|(_, slot)| slot)
+            },
+        ))
     }
 
     /// Allocate all graph-port assignments for this already-selected product.
@@ -6233,13 +6390,25 @@ impl ProductPlan {
 
     /// Apply a chosen positional composition to semantic or materialized ports.
     /// Relabeling an operand does not require choosing its pairings again.
-    /// See the [example](SymbolicTensor::compose).
+    /// Each operand owns its live private dummies, which are renamed apart as
+    /// for [`SymbolicTensor::multiply`]; the plan's public ports are never
+    /// renamed. See the [example](SymbolicTensor::compose).
     ///
     /// # Errors
     ///
     /// Rejects operands that do not satisfy this plan, invalid ports, incompatible
-    /// representations, ambiguous contractions, or invalid index multiplicities.
+    /// representations, ambiguous contractions, or index multiplicities which no
+    /// private renaming resolves.
     pub fn apply(
+        &self,
+        left: &SymbolicTensor<PartialStructure>,
+        right: &SymbolicTensor<PartialStructure>,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorCompositionError> {
+        left.hygienic_binary(right, |left, right| self.apply_prepared(left, right))
+    }
+
+    /// [`Self::apply`] to hygienically prepared operands.
+    fn apply_prepared(
         &self,
         left: &SymbolicTensor<PartialStructure>,
         right: &SymbolicTensor<PartialStructure>,
@@ -6260,21 +6429,24 @@ impl ProductPlan {
                     occurrences.validate()?;
                 }
                 let atom = left.expression.as_ref() * right.expression.as_ref();
-                let value =
+                let mut value =
                     SymbolicTensor::from_validated_parts(atom, interface, Arc::new(occurrences));
                 let value = if left.borrowed_parts().product_is_normalized()
                     && right.borrowed_parts().product_is_normalized()
                 {
                     value
                 } else {
-                    value.finish_parts()?
+                    value
+                        .proofs
+                        .inherit_interfaces([&left.proofs, &right.proofs]);
+                    value.finish_product_parts([left, right])?
                 };
                 value.validate_rewrite("multiply", &[left, right])
             }
-            Self::Outer => left.outer(right),
-            Self::Contract(pairs) => left.contract_ports(right, pairs),
+            Self::Outer => left.outer_prepared(right),
+            Self::Contract(pairs) => left.contract_ports_prepared(right, pairs),
             Self::Compose(left_channel, right_channel) => {
-                left.compose(right, *left_channel, *right_channel)
+                left.compose_prepared(right, *left_channel, *right_channel)
             }
         }
     }
@@ -6475,6 +6647,10 @@ impl SymbolicTensor<PartialStructure> {
         {
             let _ = self.proofs.normalized_product.set(true);
         }
+        // Inheriting the sources' facts reinstalls their private owners, yet
+        // a zero, as a projector which vanishes on equal factors, binds
+        // nothing and keeps only its nominal ports.
+        self.retire_zero_history();
         Ok(self)
     }
 
@@ -6946,16 +7122,22 @@ impl SymbolicTensor<PartialStructure> {
     /// order is unchanged. If any free port is unresolved or carries an internal
     /// open-axis marker, axes retain left-then-right logical order. A scalar
     /// operand also produces canonical named axes while preserving positional ports.
-    /// See the [example](Self::materialized).
+    /// Each operand owns its live private dummies, which are renamed apart as
+    /// for [`Self::multiply`]. See the [example](Self::materialized).
     ///
     /// # Errors
     ///
     /// Rejects equal explicit indices on compatible operand ports, invalid placeholder
-    /// scopes, or invalid index multiplicities.
+    /// scopes, or index multiplicities which no private renaming resolves.
     pub fn outer(
         &self,
         right: &SymbolicTensor<PartialStructure>,
     ) -> Result<Self, TensorCompositionError> {
+        self.hygienic_binary(right, Self::outer_prepared)
+    }
+
+    /// [`Self::outer`] of hygienically prepared operands.
+    fn outer_prepared(&self, right: &Self) -> Result<Self, TensorCompositionError> {
         let collisions = compatible_pairs(&self.structure, &right.structure)
             .into_iter()
             .filter(|pair| {
@@ -7005,17 +7187,34 @@ impl SymbolicTensor<PartialStructure> {
     /// including its positional-port convention. Leaf argument order is unchanged.
     /// See the [example](Self::materialized).
     ///
+    /// Each operand owns its live private dummies, which are renamed apart as
+    /// for [`Self::multiply`] before the selected ports contract. Public ports
+    /// are never renamed or reordered, so `positions` and the strict pairing
+    /// of equal explicit ports are unaffected.
+    ///
     /// # Errors
     ///
     /// Rejects invalid or incompatible port pairs, unequal explicit indices, missing
-    /// source ports, unsupported nested chains, or excessive index multiplicity.
+    /// source ports, unsupported nested chains, or excessive index multiplicity
+    /// which no private renaming resolves.
     pub fn contract_ports(
         &self,
         right: &SymbolicTensor<PartialStructure>,
         positions: &[PortPair],
     ) -> Result<SymbolicTensor<PartialStructure>, TensorCompositionError> {
+        self.hygienic_binary(right, |left, right| {
+            left.contract_ports_prepared(right, positions)
+        })
+    }
+
+    /// [`Self::contract_ports`] of hygienically prepared operands.
+    fn contract_ports_prepared(
+        &self,
+        right: &Self,
+        positions: &[PortPair],
+    ) -> Result<Self, TensorCompositionError> {
         if positions.is_empty() {
-            return self.outer(right);
+            return self.outer_prepared(right);
         }
         let left_slots = self.structure.logical_slots();
         let right_slots = right.structure.logical_slots();
@@ -7232,10 +7431,15 @@ impl SymbolicTensor<PartialStructure> {
 
     /// Join the selected output and input channels, retaining uncontracted spectator ports.
     ///
+    /// Each operand owns its live private dummies, which are renamed apart as
+    /// for [`Self::multiply`]; channels and spectator ports are public and
+    /// never renamed.
+    ///
     /// # Errors
     ///
     /// Rejects invalid or incompatible channels, ambiguous spectator contractions,
-    /// invalid index multiplicities, and unsupported nested chain scopes.
+    /// index multiplicities which no private renaming resolves, and unsupported
+    /// nested chain scopes.
     ///
     /// # Example
     ///
@@ -7267,6 +7471,18 @@ impl SymbolicTensor<PartialStructure> {
         left_channel: MatrixChannel,
         right_channel: MatrixChannel,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorCompositionError> {
+        self.hygienic_binary(right, |left, right| {
+            left.compose_prepared(right, left_channel, right_channel)
+        })
+    }
+
+    /// [`Self::compose`] of hygienically prepared operands.
+    fn compose_prepared(
+        &self,
+        right: &Self,
+        left_channel: MatrixChannel,
+        right_channel: MatrixChannel,
+    ) -> Result<Self, TensorCompositionError> {
         if left_channel.input == left_channel.output {
             return Err(TensorCompositionError::DegenerateChannel {
                 input: left_channel.input,
@@ -7447,7 +7663,7 @@ impl SymbolicTensor<PartialStructure> {
             if !self.structure.has_unresolved_ports() && !right.structure.has_unresolved_ports() {
                 value
             } else {
-                value.finish_parts()?
+                value.finish_product_parts([self, right])?
             };
         let value = if let Some(channel) = closed_channel {
             value.close_selected_chain(Some(channel), left_input.rep())?
@@ -7468,7 +7684,7 @@ impl SymbolicTensor<PartialStructure> {
             return Ok(ProductPlan::Scalar);
         }
         if Self::interface_is_named(&self.structure) && Self::interface_is_named(&right.structure) {
-            return ProductPlan::named(&self.structure, &right.structure);
+            return ProductPlan::named(&self.structure, &right.structure).map(|(plan, _)| plan);
         }
         let candidates = compatible_pairs(&self.structure, &right.structure);
         let left_slots = self.structure.logical_slots();
@@ -7627,10 +7843,36 @@ impl SymbolicTensor<PartialStructure> {
     /// endpoints even when canonical axes move their positions.
     /// See the [example](SymbolicTensor).
     ///
+    /// # Scoping
+    ///
+    /// Each operand is one scope and owns its live private dummies: only its
+    /// public ports meet the other operand. A private dummy which would meet a
+    /// name of the other operand is renamed to a fresh dummy before planning,
+    /// by exact representation, dimension and index, never renaming a public
+    /// port, bare scalar slot or scalar metadata. When the name is a port of
+    /// the other operand, the private dummy moves and the port stays free;
+    /// when both operands bind it privately, the right operand's dummy moves.
+    /// For `X_{ab} = A_{aij} B^{ij}_b` and `Y_{bc} = C_{bij} D^{ij}_c`, each
+    /// admitted on its own, `X * Y` is `(XY)_{ac}` and contracts only `b`.
+    /// A dummy bound with a single written use, such as `i` in `dot(Q_i, P)`
+    /// with a compact partner `P`, is private in the same way. The explicit
+    /// compositions [`Self::outer`], [`Self::contract_ports`],
+    /// [`Self::compose`], [`Self::dot`] and [`ProductPlan::apply`] scope their
+    /// operands identically while keeping their selected wiring strict.
+    ///
+    /// Parenthesization therefore sets the scopes of a reused name: in
+    /// `(A_i * B_i) * C_i` the first pair is closed and `C_i` stays free, while
+    /// `A_i * (B_i * C_i)` keeps `A_i` free. Raw admission of `A_i B_i C_i`
+    /// and products with ambiguous public ports, such as `T_{ii} * V^i`, are
+    /// still rejected. Producer-claimed private indices take their producer
+    /// scope first; see [`Self::multiply_many`] for batched products.
+    ///
     /// # Errors
     ///
     /// Rejects invalid source metadata, ambiguous compatible pairings, unsupported
-    /// channel composition, or excessive explicit-index multiplicity.
+    /// channel composition, or explicit-index multiplicity which no private
+    /// renaming resolves, such as a port meeting a pair retained by cancelled
+    /// history.
     pub fn multiply(
         &self,
         right: &SymbolicTensor<PartialStructure>,
@@ -7644,17 +7886,18 @@ impl SymbolicTensor<PartialStructure> {
                 ExplicitIndexOccurrences::product(&[source])?;
             }
         }
-        let has_private_owners =
-            self.proofs.private_owners.is_some() || right.proofs.private_owners.is_some();
-        let resolved;
-        let (left, right, merged_owners) = if has_private_owners {
-            let (factors, owners) = Self::resolve_private_collisions_for_product(&[self, right])?;
-            resolved = factors;
-            (resolved[0].as_ref(), resolved[1].as_ref(), owners)
+        let operands = [self, right];
+        let prepared = Self::hygienic_product_factors(&operands)?;
+        let [left, right] = [0, 1].map(|position| prepared.factor(position));
+        // Named operands plan and derive their free interface in one port merge.
+        let (plan, named_interface) = if Self::interface_is_named(&left.structure)
+            && Self::interface_is_named(&right.structure)
+        {
+            let (plan, interface) = ProductPlan::named(&left.structure, &right.structure)?;
+            (plan, Some(interface))
         } else {
-            (self, right, None)
+            (left.product_plan(right)?, None)
         };
-        let plan = left.product_plan(right)?;
         let compact_dot = matches!(&plan, ProductPlan::Contract(_))
             && left.rank() == 1
             && right.rank() == 1
@@ -7669,14 +7912,15 @@ impl SymbolicTensor<PartialStructure> {
             // The plan already checked pairing and ambiguity. Named free
             // interfaces use canonical order, including ports carried only by
             // zero and scalar operations.
-            let interface = match &plan {
-                ProductPlan::Scalar | ProductPlan::Outer => {
+            let interface = match (named_interface, &plan) {
+                (Some(interface), _) => interface,
+                (None, ProductPlan::Scalar | ProductPlan::Outer) => {
                     ProductPlan::free_interface(&left.structure, &right.structure, &[])
                 }
-                ProductPlan::Contract(pairs) => {
+                (None, ProductPlan::Contract(pairs)) => {
                     ProductPlan::free_interface(&left.structure, &right.structure, pairs)
                 }
-                ProductPlan::Compose(..) => unreachable!(),
+                (None, ProductPlan::Compose(..)) => unreachable!(),
             };
             // A scalar that normalized to one can still own hidden dummy indices.
             // Only the literal unit with neutral history leaves its partner's
@@ -7689,8 +7933,7 @@ impl SymbolicTensor<PartialStructure> {
                             return None;
                         }
                         let history = unit.proofs.occurrences.get()?;
-                        (history.is_empty() && history.overflow.is_none() && !history.selected_pair)
-                            .then_some(source)
+                        history.is_neutral().then_some(source)
                     });
             let occurrences = if let Some(history) =
                 unit_product.and_then(|source| source.proofs.occurrences.get())
@@ -7713,26 +7956,20 @@ impl SymbolicTensor<PartialStructure> {
                     .proofs
                     .owns_published_interface(expression.as_view(), &interface)
             {
-                let mut proofs = source.proofs.clone();
-                if has_private_owners {
-                    proofs.private_owners = merged_owners;
-                }
-                return Ok(Self {
+                let value = Self {
                     is_metric: matches!(expression.as_view(), AtomView::Fun(fun) if fun.get_symbol() == ETS.metric),
                     is_composite: !matches!(expression.as_view(), AtomView::Fun(_)),
                     expression,
                     structure: interface,
-                    proofs,
+                    proofs: source.proofs.clone(),
                     work: Default::default(),
-                });
+                };
+                return Ok(prepared.finish(value)?);
             }
             let mut value = Self::from_validated_parts(expression, interface, occurrences);
             value
                 .proofs
-                .inherit_interfaces([&generated, &left.proofs, &right.proofs]);
-            if has_private_owners {
-                value.proofs.private_owners = merged_owners;
-            }
+                .inherit_product_interfaces([&generated, &left.proofs, &right.proofs]);
             let _ = value.proofs.normalized_product.set(true);
             #[cfg(debug_assertions)]
             if compact_dot {
@@ -7744,13 +7981,10 @@ impl SymbolicTensor<PartialStructure> {
                     None,
                 );
             }
-            return Ok(value);
+            return Ok(prepared.finish(value)?);
         }
-        let mut value = plan.apply(left, right)?;
-        if has_private_owners {
-            value.proofs.private_owners = merged_owners;
-        }
-        Ok(value)
+        let value = plan.apply_prepared(left, right)?;
+        Ok(prepared.finish(value)?)
     }
 
     /// See the [example](Self::compose).
@@ -7842,9 +8076,13 @@ impl SymbolicTensor<PartialStructure> {
                     "reading point {reading_point} is outside a zero trace"
                 )));
             }
-            let value =
-                SymbolicTensor::from_validated_parts(Atom::Zero, interface, Arc::new(occurrences));
-            return value.validate_rewrite("trace_ports", &[self]);
+            let mut value =
+                SymbolicTensor::from_validated_parts(Atom::Zero, interface, Arc::new(occurrences))
+                    .validate_rewrite("trace_ports", &[self])?;
+            // The traced endpoints of a zero form a dead pair; only the
+            // remaining ports stay reserved.
+            value.retire_zero_history();
+            return Ok(value);
         }
 
         if !root_chain_channel_is_live(self, channel)
@@ -8339,10 +8577,16 @@ mod tests {
             &ports[3..4],
             &ports[3..4],
         );
-        assert!(matches!(
-            product.multiply(&probe),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        // An interior pair of the batch is renamed apart from a later free use.
+        let reused = rep().slot(AbstractIndex::Normal(99713));
+        test_support::assert_port_kept_beside_renamed_pair(
+            &product.multiply(&probe).unwrap(),
+            reused,
+        );
+        test_support::assert_port_kept_beside_renamed_pair(
+            &SymbolicTensor::multiply_many([&product, &probe]).unwrap(),
+            reused,
+        );
         let x = Atom::var(symbol!("many_factor_x"));
         let y = Atom::var(symbol!("many_factor_y"));
         let scalar = SymbolicTensor::infer((&x + &y).pow(7)).unwrap();
@@ -8351,7 +8595,7 @@ mod tests {
     }
 
     #[test]
-    fn multiply_many_keeps_cancelled_and_zero_history_and_closed_scopes() {
+    fn multiply_many_retires_zero_history_and_keeps_closed_scopes() {
         test_support::test_initialize();
         let slot = rep().slot(PartialIndex::Explicit(AbstractIndex::Normal(99721)));
         let a = partial_tensor(SPENSO_TAG.tensor_symbol("many_cancel_a"), &[slot], &[slot]);
@@ -8386,24 +8630,26 @@ mod tests {
             1
         );
 
-        // Multiplicative zero erases the payload while retaining both uses in
-        // this scope. This pair must still reject a subsequent third use.
+        // Multiplicative zero erases the payload and with it the pair it
+        // contracted, so a later use of that index is a fresh port.
         let scalar_zero = SymbolicTensor::infer(Atom::Zero).unwrap();
         let erased = assert_many_matches_fold(&[&pair, &scalar_zero, &scalar]);
         assert_eq!(erased.expression, Atom::Zero);
         assert!(erased.is_scalar());
         assert_eq!(
             erased.explicit_index_occurrences().unwrap().count(retained),
-            2
+            0
         );
         for result in [
             erased.multiply(&a),
             SymbolicTensor::multiply_many([&erased, &a]),
         ] {
-            assert!(matches!(result,
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { index, occurrences: 3 })
-                    if index == retained.aind()
-            ));
+            let ranked = result.unwrap();
+            assert_eq!(ranked.expression, Atom::Zero);
+            assert_eq!(
+                ranked.structure.logical_slots(),
+                a.structure.logical_slots()
+            );
         }
         let nominal = SymbolicTensor::from_declared_parts(
             Atom::Zero,
@@ -8447,14 +8693,14 @@ mod tests {
         );
         let pair = a.multiply(&b).unwrap();
         assert!(pair.is_scalar());
+        // The outer pair is renamed apart from a third, free use of its name.
         let third_use = |value: &SymbolicTensor<PartialStructure>| {
-            matches!(
-                value.multiply(&a),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { index, occurrences: 3 })
-                    if index == retained.aind()
-            )
+            test_support::assert_port_kept_beside_renamed_pair(
+                &value.multiply(&a).unwrap(),
+                retained,
+            );
         };
-        assert!(third_use(&pair));
+        third_use(&pair);
         let x = SymbolicTensor::infer(Atom::var(symbol!("collapsed_sum_x"))).unwrap();
         let zero = SymbolicTensor::infer(Atom::Zero).unwrap();
         let two = SymbolicTensor::infer(Atom::num(2)).unwrap();
@@ -8473,10 +8719,8 @@ mod tests {
                     .count(retained),
                 2
             );
-            assert!(third_use(&collapsed));
-            assert!(third_use(
-                &SymbolicTensor::multiply_many([&collapsed, &x]).unwrap()
-            ));
+            third_use(&collapsed);
+            third_use(&SymbolicTensor::multiply_many([&collapsed, &x]).unwrap());
             // A power repeats the contracted scalar, not its separate factors.
             assert_eq!(
                 collapsed.pow(&two).unwrap().expression,
@@ -8540,14 +8784,26 @@ mod tests {
         }
         let contracted = left.multiply(&right).unwrap();
         assert!(contracted.is_scalar());
+        // Live pairs are renamed apart from the probe's free ports. A zero
+        // keeps no dead pair, so the probe's ports survive as nominal ports.
+        let annihilated = contracted
+            .multiply(&SymbolicTensor::infer(Atom::Zero).unwrap())
+            .unwrap();
+        assert!(annihilated.is_zero());
         for probe in [&left, &right] {
-            assert!(matches!(
-                SymbolicTensor::multiply_many([&contracted, probe]),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity {
-                    index: AbstractIndex::Normal(99733),
-                    occurrences: 3
-                })
-            ));
+            let product = SymbolicTensor::multiply_many([&contracted, probe]).unwrap();
+            for index in [99733, 99739] {
+                test_support::assert_port_kept_beside_renamed_pair(
+                    &product,
+                    rep().slot(AbstractIndex::Normal(index)),
+                );
+            }
+            let ranked = SymbolicTensor::multiply_many([&annihilated, probe]).unwrap();
+            assert!(ranked.is_zero());
+            assert_eq!(
+                ranked.structure.logical_slots(),
+                probe.structure.canonical().external_structure()
+            );
         }
     }
 
@@ -8656,10 +8912,15 @@ mod tests {
         assert!(history.entries().all(|(_, count)| count == 1));
         let paired = assert_many_matches_fold(&[&result, &factors[22]]);
         assert_eq!(paired.rank(), factors.len() - 1);
-        assert!(matches!(
-            paired.multiply(&factors[22]),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        // The exact-dimension pair is renamed apart from a third use.
+        let port = factors[22].structure.logical_slots()[0];
+        let PartialIndex::Explicit(index) = port.aind else {
+            panic!("the probe has a named port");
+        };
+        test_support::assert_port_kept_beside_renamed_pair(
+            &paired.multiply(&factors[22]).unwrap(),
+            port.rep().slot(index),
+        );
     }
 
     #[test]
@@ -8921,7 +9182,7 @@ mod tests {
     }
 
     #[test]
-    fn multiply_many_keeps_dot_and_scalar_zero_history_in_one_named_run() {
+    fn multiply_many_retires_dot_and_scalar_zero_history_in_one_named_run() {
         test_support::test_initialize();
         let [i, j, k, l] = [99921, 99923, 99925, 99927].map(AbstractIndex::Normal);
         let slot = |index| rep().slot(PartialIndex::Explicit(index));
@@ -8955,9 +9216,11 @@ mod tests {
         assert!(actual.same_value(&expected));
         assert_eq!(actual.expression, Atom::Zero);
         assert_eq!(actual.structure.logical_slots(), [slot(k), slot(l)]);
+        // The zero keeps only its nominal ports: the dot and the hidden pair
+        // died with the payload and no longer reserve their indices.
         let history = actual.explicit_index_occurrences().unwrap();
-        assert_eq!(history.entries().count(), 4);
-        for (index, count) in [(i, 2), (j, 2), (k, 1), (l, 1)] {
+        assert_eq!(history.entries().count(), 2);
+        for (index, count) in [(i, 0), (j, 0), (k, 1), (l, 1)] {
             assert_eq!(history.count(rep().slot(index)), count);
         }
         for (index, probe) in [(i, &a), (j, &u)] {
@@ -8965,10 +9228,14 @@ mod tests {
                 actual.multiply(probe),
                 SymbolicTensor::multiply_many([&actual, probe]),
             ] {
-                assert!(matches!(result,
-                    Err(TensorCompositionError::InvalidExplicitMultiplicity { index: failed, occurrences: 3 })
-                        if failed == index
-                ));
+                let ranked = result.unwrap();
+                assert!(ranked.is_zero());
+                assert_eq!(
+                    ranked.structure.logical_slots(),
+                    PartialStructure::from_logical_slots([slot(k), slot(l), slot(index)])
+                        .canonical()
+                        .external_structure()
+                );
             }
         }
     }
@@ -9661,7 +9928,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_products_reject_hidden_multiplicity_and_explicit_outer_contractions() {
+    fn shared_products_rename_hidden_pairs_and_reject_explicit_outer_contractions() {
         let port = rep().slot(PartialIndex::Explicit(AbstractIndex::Normal(439)));
         let left = partial_tensor(
             SPENSO_TAG.tensor_symbol("shared_product_left"),
@@ -9687,11 +9954,22 @@ mod tests {
             &[port],
             &[port],
         );
+        // The hidden pair of the scalar is renamed apart from the free port.
+        let reused = rep().slot(AbstractIndex::Normal(439));
         for result in [&scalar * &extra, scalar.outer(&extra)] {
-            assert!(matches!(
-                result,
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            ));
+            test_support::assert_port_kept_beside_renamed_pair(&result.unwrap(), reused);
+        }
+        // A zero retires the pair, so the free port meets no hidden use.
+        let annihilated = scalar
+            .multiply(&SymbolicTensor::infer(Atom::Zero).unwrap())
+            .unwrap();
+        for result in [&annihilated * &extra, annihilated.outer(&extra)] {
+            let ranked = result.unwrap();
+            assert!(ranked.is_zero());
+            assert_eq!(
+                ranked.structure.logical_slots(),
+                extra.structure.logical_slots()
+            );
         }
     }
 
@@ -10304,24 +10582,26 @@ mod tests {
         assert_eq!(result.structure.logical_slots(), [slots[0], slots[5]]);
 
         // An internal pair remains visible to later products even after its
-        // ports have disappeared from the established external interface.
+        // ports have disappeared from the established external interface, so
+        // it is renamed apart from a later free use of its name.
         let extra = SymbolicTensor::infer(
             FunctionBuilder::new(SPENSO_TAG.tensor_symbol("admitted_product_extra"))
                 .add_arg(port_atom(slots[2]))
                 .finish(),
         )
         .unwrap();
-        assert!(matches!(
-            result.multiply(&extra),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        let reused = rep().slot(AbstractIndex::Normal(99102));
+        test_support::assert_port_kept_beside_renamed_pair(
+            &result.multiply(&extra).unwrap(),
+            reused,
+        );
         let history = Arc::clone(result.proofs.occurrences.get().unwrap());
         let produced =
             SymbolicTensor::from_validated_parts(result.expression, result.structure, history);
-        assert!(matches!(
-            produced.multiply(&extra),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        test_support::assert_port_kept_beside_renamed_pair(
+            &produced.multiply(&extra).unwrap(),
+            reused,
+        );
     }
 
     #[test]
@@ -10337,11 +10617,17 @@ mod tests {
         let inverse = SymbolicTensor::from_declared_parts(leaf.pow(-2), scalar).unwrap();
         // Construction metadata is authoritative even when ordinary algebra
         // would cancel these factors. Both admitted powers expose two uses of
-        // this identity, so their product conservatively rejects the collision.
-        assert!(matches!(
-            square.multiply(&inverse),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        // this identity, so the product renames the right pair apart instead
+        // of cancelling it by spelling.
+        let renamed = square.multiply(&inverse).unwrap();
+        assert!(renamed.is_scalar());
+        assert_ne!(renamed.expression, Atom::one());
+        let paired = rep().slot(AbstractIndex::Normal(99111));
+        assert_eq!(
+            renamed.explicit_index_occurrences().unwrap().count(paired),
+            2
+        );
+        assert_eq!(test_support::written_uses(&renamed, paired), 1);
 
         let scalar = SymbolicTensor::from_declared_parts(
             Atom::one() + leaf.pow(2),
@@ -10584,7 +10870,7 @@ mod tests {
     }
 
     #[test]
-    fn admitted_cancellation_and_zero_preserve_hidden_collisions_without_observation() {
+    fn admitted_cancellation_keeps_hidden_collisions_and_zero_retires_them_without_observation() {
         test_support::test_initialize();
         let index = AbstractIndex::Normal(99121);
         let slot = rep().slot(PartialIndex::Explicit(index));
@@ -10634,6 +10920,8 @@ mod tests {
             Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
         ));
 
+        // A zero binds nothing: the pair contracted against its nominal port
+        // is dead, so a later port of that name stays free.
         let zero_pair = zero.multiply(&a).unwrap();
         assert!(zero_pair.is_zero());
         assert!(zero_pair.is_scalar());
@@ -10642,12 +10930,14 @@ mod tests {
                 .explicit_index_occurrences()
                 .unwrap()
                 .count(rep().slot(index)),
-            2
+            0
         );
-        assert!(matches!(
-            zero_pair.multiply(&b),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        let ranked = zero_pair.multiply(&b).unwrap();
+        assert!(ranked.is_zero());
+        assert_eq!(
+            ranked.structure.logical_slots(),
+            b.structure.logical_slots()
+        );
         assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
         assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
         assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
@@ -10680,7 +10970,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_materialization_keeps_cancelled_explicit_history_and_nominal_zero_port() {
+    fn auto_materialization_keeps_the_nominal_zero_port_without_dead_history() {
         test_support::test_initialize();
         let index = AbstractIndex::Normal(99131);
         let leaf = |name| {
@@ -10710,13 +11000,13 @@ mod tests {
         let PartialIndex::Explicit(materialized_index) = port.aind else {
             panic!("the AUTO port is materialized");
         };
+        // The erased pair is dead; only the materialized nominal port stays.
         let occurrences = materialized.explicit_index_occurrences().unwrap();
-        assert_eq!(occurrences.count(rep().slot(index)), 2);
+        assert_eq!(occurrences.count(rep().slot(index)), 0);
         assert_eq!(occurrences.count(rep().slot(materialized_index)), 1);
-        assert!(matches!(
-            materialized.multiply(&left),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        let continued = materialized.multiply(&left).unwrap();
+        assert!(continued.is_zero());
+        assert_eq!(continued.rank(), 2);
     }
 
     #[test]
@@ -10935,10 +11225,12 @@ mod tests {
             let result = zero.multiply(&right).unwrap();
             assert!(result.is_zero());
             assert_eq!(result.structure.logical_slots(), expected);
-            assert!(matches!(
-                result.multiply(&probe),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            ));
+            // The nominal pair contracted into a zero is dead, so the probe
+            // reintroduces its index as a fresh nominal port.
+            let reopened = result.multiply(&probe).unwrap();
+            assert!(reopened.is_zero());
+            assert_eq!(reopened.rank(), expected.len() + 1);
+            assert!(reopened.structure.logical_slots().contains(&left_ports[2]));
         }
     }
 
@@ -11010,10 +11302,11 @@ mod tests {
                 .finish(),
         )
         .unwrap();
-        assert!(matches!(
-            square.multiply(&probe),
-            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-        ));
+        // The copies of a zero contract only dead pairs, so the probe's port
+        // stays free.
+        let product = square.multiply(&probe).unwrap();
+        assert!(product.is_zero());
+        assert_eq!(product.structure.logical_slots(), [ports[1]]);
     }
 
     #[test]
@@ -11238,10 +11531,13 @@ mod tests {
                         .count(rep().slot(AbstractIndex::Normal(11))),
                     2
                 );
-                assert!(matches!(
-                    paired.outer(&probe),
-                    Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-                ));
+                // The named pair is renamed apart beside the positional ports.
+                let outer = paired.outer(&probe).unwrap();
+                assert_eq!(outer.rank(), paired.rank() + 1);
+                test_support::assert_port_kept_beside_renamed_pair(
+                    &outer,
+                    rep().slot(AbstractIndex::Normal(11)),
+                );
             }
         }
     }
@@ -11854,18 +12150,19 @@ mod tests {
                     output: 2
                 },
             );
+            // The composed endpoint died with the zero payload.
             assert_eq!(
                 result
                     .explicit_index_occurrences()
                     .unwrap()
                     .count(representation.slot(AbstractIndex::Normal(30))),
-                2
+                0
             );
         }
     }
 
     #[test]
-    fn selected_zero_closure_removes_only_endpoints_and_keeps_hidden_collisions() {
+    fn selected_zero_closure_removes_only_endpoints_and_retires_their_history() {
         test_support::test_initialize();
         let representation = Minkowski {}.new_rep(4).cast::<LibraryRep>();
         let endpoint =
@@ -11921,13 +12218,15 @@ mod tests {
                 result.structure.logical_slots(),
                 [spectator(7), spectator(11)]
             );
+            // Closed endpoints die with the zero payload, so a later use of
+            // either index is a fresh nominal port.
             for index in [50, 90] {
                 assert_eq!(
                     result
                         .explicit_index_occurrences()
                         .unwrap()
                         .count(representation.slot(AbstractIndex::Normal(index))),
-                    2
+                    0
                 );
                 let probe = SymbolicTensor::infer(
                     FunctionBuilder::new(tensor_symbol!("selected_closure_probe"))
@@ -11935,10 +12234,10 @@ mod tests {
                         .finish(),
                 )
                 .unwrap();
-                assert!(matches!(
-                    result.multiply(&probe),
-                    Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-                ));
+                let ranked = result.multiply(&probe).unwrap();
+                assert!(ranked.is_zero());
+                assert_eq!(ranked.rank(), 3);
+                assert!(ranked.structure.logical_slots().contains(&endpoint(index)));
             }
         }
         let repeated = SymbolicTensor::composite_interface([endpoint(90), endpoint(90)]);
@@ -13535,6 +13834,403 @@ mod tests {
                 "unchanged: {leaf}"
             );
             assert!(closed.proofs.leaf_interfaces.fact(leaf).is_some(), "{leaf}");
+        }
+    }
+
+    /// The history which `SymbolicTensor::merge` publishes for one edge, with
+    /// the number of leaves its projections filtered.
+    fn contracted_history(
+        left: &ExplicitIndexOccurrences,
+        left_interface: &PartialStructure,
+        right: &ExplicitIndexOccurrences,
+        right_interface: &PartialStructure,
+    ) -> (ExplicitIndexOccurrences, usize) {
+        let before = SCOPED_PROJECTION_LEAVES.with(Cell::get);
+        let history = ExplicitIndexOccurrences::contracted(
+            left,
+            right,
+            Some((left_interface, right_interface)),
+        );
+        let work = SCOPED_PROJECTION_LEAVES.with(Cell::get) - before;
+        history.validate().unwrap();
+        (history, work)
+    }
+
+    fn history_nodes(history: &ExplicitIndexOccurrences) -> usize {
+        history.expr.as_ref().map_or(0, |root| {
+            ExplicitIndexOccurrences::collect_flat_dag(root).1.len()
+        })
+    }
+
+    fn closed_pair(
+        rep: Representation<LibraryRep>,
+        index: AbstractIndex,
+    ) -> ExplicitIndexOccurrences {
+        let mut pair = ExplicitIndexOccurrences::default();
+        pair.add(rep.slot(index), 1);
+        pair.add(rep.dual().slot(index), 1);
+        pair
+    }
+
+    fn summary(history: &ExplicitIndexOccurrences) -> Vec<(AbstractIndex, usize, usize, usize)> {
+        history
+            .oriented_entries()
+            .map(|(slot, count, base, dual)| (slot.aind(), count, base, dual))
+            .collect()
+    }
+
+    // More independent contractions than the flat pruning limit of 16. Before
+    // these fixes, each projection of this chain kept a doubling number of
+    // equivalent empty alternatives (1,151 at 24 pairs).
+    const SUCCESSIVE_PAIRS: usize = 24;
+
+    #[test]
+    fn successive_closed_contractions_do_not_retain_equivalent_projections() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let closed = PartialStructure::from_logical_slots([]);
+        let indices = (0..SUCCESSIVE_PAIRS)
+            .map(|offset| AbstractIndex::Normal(99_600 + offset))
+            .collect::<Vec<_>>();
+        let mut history = ExplicitIndexOccurrences::default();
+        for &index in &indices {
+            let work;
+            (history, work) =
+                contracted_history(&history, &closed, &closed_pair(rep, index), &closed);
+            // Empty boundaries contribute no filtered branch.
+            assert_eq!(work, 0);
+            let projected = history.scoped(&closed);
+            assert!(projected.is_empty() && !projected.has_branch_expr());
+            assert!(
+                projected
+                    .same_summary(&history.project_exactly(&ExplicitIndexOccurrences::default()))
+            );
+        }
+        let nodes = history_nodes(&history);
+        assert!(nodes <= 2 * SUCCESSIVE_PAIRS + 2, "{nodes} history nodes");
+        // Every closed pair remains an alternative with both orientations.
+        assert_eq!(
+            summary(&history),
+            indices
+                .iter()
+                .map(|&index| (index, 2, 1, 1))
+                .collect::<Vec<_>>()
+        );
+        assert!(history.has_branch_expr());
+        assert!(history.overflow.is_none() && !history.selected_pair);
+    }
+
+    #[test]
+    fn successive_contractions_behind_an_open_port_keep_its_later_history() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let port = AbstractIndex::Normal(99_590);
+        let open = PartialStructure::from_logical_slots([rep.slot(PartialIndex::Explicit(port))]);
+        let boundary = ExplicitIndexOccurrences::from_interface(&open);
+        let closed = PartialStructure::from_logical_slots([]);
+        // A second occurrence, as of an external index also consumed inside a
+        // compound metric, leaves the one-port boundary short of the history,
+        // so every projection of it takes the exact path.
+        for initial in [1, 2] {
+            let mut history = ExplicitIndexOccurrences::default();
+            history.add(rep.slot(port), initial);
+            for offset in 0..SUCCESSIVE_PAIRS {
+                let pair = closed_pair(rep, AbstractIndex::Normal(99_600 + offset));
+                let (next, work) = contracted_history(&history, &open, &pair, &closed);
+                let (swapped, swapped_work) = contracted_history(&pair, &closed, &history, &open);
+                // Each order filters every leaf of the history at most once.
+                let leaves = history_nodes(&history).max(1);
+                assert!(
+                    work <= leaves && swapped_work <= leaves,
+                    "{work}, {swapped_work}"
+                );
+                assert!(swapped.same_summary(&next));
+                history = next;
+                let projected = history.scoped(&open);
+                assert!(!projected.has_branch_expr());
+                assert!(projected.same_summary(&history.project_exactly(&boundary)));
+                assert_eq!(summary(&projected), [(port, initial, initial, 0)]);
+            }
+            let nodes = history_nodes(&history);
+            assert!(nodes <= 2 * SUCCESSIVE_PAIRS + 2, "{nodes} history nodes");
+            assert_eq!(
+                history.oriented_counts(rep.slot(port)),
+                (initial, initial, 0)
+            );
+            assert_eq!(summary(&history).len(), SUCCESSIVE_PAIRS + 1);
+
+            // A later product closes a single port occurrence with its dual.
+            if initial == 1 {
+                let mut closing = ExplicitIndexOccurrences::default();
+                closing.add(rep.dual().slot(port), 1);
+                let dual = PartialStructure::from_logical_slots([rep
+                    .dual()
+                    .slot(PartialIndex::Explicit(port))]);
+                let (closed_port, _) = contracted_history(&history, &open, &closing, &dual);
+                assert_eq!(closed_port.oriented_counts(rep.slot(port)), (2, 1, 1));
+                assert!(closed_port.scoped(&closed).is_empty());
+            }
+
+            // Relabelling transports the port through every retained branch.
+            // Another use of the original label remains a fresh identity, and
+            // a key already closed in another branch does not collide.
+            let relabel = |target: AbstractIndex| {
+                history
+                    .mapped(|slot| {
+                        Ok::<_, Infallible>(if slot.aind() == port {
+                            slot.rep().slot(target)
+                        } else {
+                            slot
+                        })
+                    })
+                    .unwrap()
+            };
+            let relabelled_port = AbstractIndex::Normal(99_591);
+            let relabelled = relabel(relabelled_port);
+            assert_eq!(
+                relabelled.oriented_counts(rep.slot(relabelled_port)),
+                (initial, initial, 0)
+            );
+            assert_eq!(relabelled.count(rep.slot(port)), 0);
+            assert_eq!(summary(&relabelled).len(), SUCCESSIVE_PAIRS + 1);
+            let used = AbstractIndex::Normal(99_600);
+            let reused = relabel(used);
+            assert!(reused.overflow.is_none());
+            assert_eq!(reused.oriented_counts(rep.slot(used)), (2, initial, 1));
+            assert_eq!(summary(&reused).len(), SUCCESSIVE_PAIRS);
+        }
+    }
+
+    #[test]
+    fn uncovered_or_flagged_projections_keep_their_exact_history() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let port = AbstractIndex::Normal(99_580);
+        let first = AbstractIndex::Normal(99_581);
+        let second = AbstractIndex::Normal(99_582);
+        let open = PartialStructure::from_logical_slots([rep.slot(PartialIndex::Explicit(port))]);
+        let boundary = ExplicitIndexOccurrences::from_interface(&open);
+        let closed = PartialStructure::from_logical_slots([]);
+        let mut second_pair = ExplicitIndexOccurrences::default();
+        second_pair.add(rep.slot(second), 2);
+
+        // One branch uses the port with the opposite orientation.
+        let mut oriented = ExplicitIndexOccurrences::default();
+        oriented.add(rep.slot(port), 1);
+        oriented.add(rep.slot(first), 2);
+        let mut dual_branch = ExplicitIndexOccurrences::default();
+        dual_branch.add(rep.dual().slot(port), 1);
+        oriented.branch_max(&dual_branch);
+        assert!(oriented.has_branch_expr());
+        // One branch already uses the port's key twice, the other its dual.
+        let mut repeated = ExplicitIndexOccurrences::default();
+        repeated.add(rep.slot(port), 2);
+        repeated.add(rep.slot(second), 2);
+        repeated.branch_max(&dual_branch);
+        assert!(repeated.has_branch_expr());
+        for (history, expected) in [(&oriented, (1, 1, 1)), (&repeated, (2, 2, 1))] {
+            let before = SCOPED_PROJECTION_LEAVES.with(Cell::get);
+            let projected = history.scoped(&open);
+            assert!(SCOPED_PROJECTION_LEAVES.with(Cell::get) > before);
+            let exact = history.project_exactly(&boundary);
+            assert!(projected.has_branch_expr());
+            assert!(projected.has_same_expr(&exact) && projected.same_summary(&exact));
+            assert_eq!(projected.oriented_counts(rep.slot(port)), expected);
+            assert_eq!(projected.count(rep.slot(first)), 0);
+            assert_eq!(projected.count(rep.slot(second)), 0);
+        }
+
+        // A selected pair survives a projection which the boundary covers.
+        let mut selected = closed_pair(rep, first);
+        selected.branch_max(&second_pair);
+        assert!(selected.has_branch_expr());
+        selected.selected_pair = true;
+        let projected = selected.scoped(&closed);
+        assert!(projected.selected_pair && projected.is_empty());
+
+        // A pending overflow survives even though its key is closed.
+        let mut overflowing = ExplicitIndexOccurrences::default();
+        overflowing.add(rep.slot(first), 3);
+        overflowing.branch_max(&second_pair);
+        assert!(overflowing.has_branch_expr());
+        let projected = overflowing.scoped(&closed);
+        assert_eq!(projected.overflow.map(|slot| slot.aind()), Some(first));
+        assert!(projected.validate().is_err());
+
+        // A root-only overflow, as of `Alternatives(x², y²) * x`, reaches the
+        // contracted history from its source in either input order.
+        let mut squares = ExplicitIndexOccurrences::default();
+        squares.add(rep.slot(first), 2);
+        squares.branch_max(&second_pair);
+        squares.add(rep.slot(first), 1);
+        assert_eq!(squares.overflow.map(|slot| slot.aind()), Some(first));
+        for (left, right) in [(&squares, &second_pair), (&second_pair, &squares)] {
+            let history =
+                ExplicitIndexOccurrences::contracted(left, right, Some((&closed, &closed)));
+            assert_eq!(history.overflow.map(|slot| slot.aind()), Some(first));
+            assert!(history.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn projections_keep_the_first_representative_orientation() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let port = AbstractIndex::Normal(99_560);
+        let other = AbstractIndex::Normal(99_561);
+        let representative_is_base = |history: &ExplicitIndexOccurrences| {
+            history
+                .indices
+                .iter()
+                .find(|slot| slot.aind() == port)
+                .map(|slot| slot.rep().rep.is_base())
+        };
+        let base_port = rep.slot(PartialIndex::Explicit(port));
+        let closed = PartialStructure::from_logical_slots([]);
+        let single = PartialStructure::from_logical_slots([base_port]);
+        let both = PartialStructure::from_logical_slots([
+            base_port,
+            rep.dual().slot(PartialIndex::Explicit(port)),
+        ]);
+        // A mixed pair first observed with its dual orientation.
+        let mut pair = ExplicitIndexOccurrences::default();
+        pair.add(rep.dual().slot(port), 1);
+        pair.add(rep.slot(port), 1);
+        let mut branched = pair.clone();
+        let mut alternative = ExplicitIndexOccurrences::default();
+        alternative.add(rep.slot(other), 2);
+        branched.branch_max(&alternative);
+        assert!(branched.has_branch_expr());
+        for history in [&pair, &branched] {
+            assert_eq!(representative_is_base(history), Some(false));
+            // A single declared base port leaves the pair uncovered.
+            assert_eq!(
+                representative_is_base(&history.scoped(&single)),
+                Some(false)
+            );
+            for (left, left_scope, right, right_scope) in [
+                (history, &single, &alternative, &closed),
+                (&alternative, &closed, history, &single),
+            ] {
+                let (contracted, _) = contracted_history(left, left_scope, right, right_scope);
+                assert_eq!(representative_is_base(&contracted), Some(false));
+            }
+            // Both declared orientations cover the pair.
+            let covered = history.scoped(&both);
+            assert!(!covered.has_branch_expr());
+            assert_eq!(covered.oriented_counts(rep.slot(port)), (2, 1, 1));
+            assert_eq!(representative_is_base(&covered), Some(false));
+        }
+    }
+
+    #[test]
+    fn matrix_chain_behind_a_repeated_spectator_does_not_retain_projected_copies() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let spectator = rep.slot(AbstractIndex::Normal(99_570));
+        let link = |step: usize| AbstractIndex::Normal(99_700 + step);
+        let ports = |slots: [Slot<LibraryRep, AbstractIndex>; 2]| {
+            PartialStructure::from_logical_slots(
+                slots.map(|slot| slot.rep().slot(PartialIndex::Explicit(slot.aind()))),
+            )
+        };
+        // `x² a₀` exposes `x` once, so its boundary never covers the history.
+        let mut history = ExplicitIndexOccurrences::default();
+        history.add(spectator, 2);
+        history.add(rep.slot(link(0)), 1);
+        for step in 0..SUCCESSIVE_PAIRS {
+            let incoming = rep.dual().slot(link(step));
+            let outgoing = rep.slot(link(step + 1));
+            let mut matrix = ExplicitIndexOccurrences::default();
+            matrix.add(incoming, 1);
+            matrix.add(outgoing, 1);
+            (history, _) = contracted_history(
+                &history,
+                &ports([spectator, rep.slot(link(step))]),
+                &matrix,
+                &ports([incoming, outgoing]),
+            );
+            let nodes = history_nodes(&history);
+            // One alternative per link, beside the boundary and spectator leaves.
+            assert!(nodes <= step + 8, "step {step}: {nodes} history nodes");
+        }
+        assert_eq!(history.oriented_counts(spectator), (2, 2, 0));
+        assert_eq!(
+            history.oriented_counts(rep.slot(link(SUCCESSIVE_PAIRS))),
+            (1, 1, 0)
+        );
+        for step in 0..SUCCESSIVE_PAIRS {
+            assert_eq!(history.oriented_counts(rep.slot(link(step))), (2, 1, 1));
+        }
+        assert!(history.overflow.is_none() && !history.selected_pair);
+    }
+
+    #[test]
+    fn projections_of_equal_complex_histories_share_their_copies() {
+        test_support::test_initialize();
+        let rep: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let [x, y, z] = [99_550, 99_551, 99_552].map(AbstractIndex::Normal);
+        let link = |step: usize| AbstractIndex::Normal(99_600 + step);
+        let ports = |slots: &[Slot<LibraryRep, AbstractIndex>]| {
+            PartialStructure::from_logical_slots(
+                slots
+                    .iter()
+                    .map(|slot| slot.rep().slot(PartialIndex::Explicit(slot.aind()))),
+            )
+        };
+        let open = |slots: &[Slot<LibraryRep, AbstractIndex>]| {
+            let mut history = ExplicitIndexOccurrences::default();
+            for &slot in slots {
+                history.add(slot, 1);
+            }
+            history
+        };
+        let closed = PartialStructure::from_logical_slots([]);
+        let [x, y, z, first] = [x, y, z, link(0)].map(|index| rep.slot(index));
+        // Fresh closed pairs, or a matrix chain moving the open link.
+        for chained in [false, true] {
+            // `Alternatives(x y, x x̄)` repeats `x`, so no later boundary covers
+            // it, and each projection rebuilds the branches beside `x y z`.
+            let (history, _) = contracted_history(
+                &closed_pair(rep, x.aind()),
+                &closed,
+                &open(&[x, y]),
+                &ports(&[x, y]),
+            );
+            let (mut history, _) = contracted_history(
+                &history,
+                &ports(&[x, y]),
+                &open(&[z, first]),
+                &ports(&[z, first]),
+            );
+            let mut port = first;
+            for step in 0..SUCCESSIVE_PAIRS {
+                let boundary = ports(&[x, y, z, port]);
+                let next = rep.slot(link(step + 1));
+                (history, _) = if chained {
+                    let incoming = rep.dual().slot(port.aind());
+                    port = next;
+                    let matrix = [incoming, next];
+                    contracted_history(&history, &boundary, &open(&matrix), &ports(&matrix))
+                } else {
+                    contracted_history(&history, &boundary, &closed_pair(rep, next.aind()), &closed)
+                };
+                // Rebuilding unchanged subgraphs doubled both chains at each
+                // step (about 164,000 nodes at step 14). Projections dropping
+                // each earlier link still rebuild one copy of every node
+                // holding it, so the matrix chain only stays quadratic.
+                let nodes = history_nodes(&history);
+                let bound = if chained {
+                    (step + 6) * (step + 6)
+                } else {
+                    2 * step + 16
+                };
+                assert!(nodes <= bound, "step {step}: {nodes} history nodes");
+            }
+            assert_eq!(history.oriented_counts(x), (2, 1, 1));
+            assert_eq!(history.oriented_counts(z), (1, 1, 0));
+            assert_eq!(history.oriented_counts(port), (1, 1, 0));
+            assert_eq!(summary(&history).len(), SUCCESSIVE_PAIRS + 4);
         }
     }
 }

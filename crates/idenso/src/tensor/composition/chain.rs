@@ -1,5 +1,6 @@
 //! Ordered symbolic products with explicit endpoints and their scalar contractions.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::iter;
 use std::slice;
@@ -83,8 +84,10 @@ impl SymbolicTensor<PartialStructure> {
             parts.coefficient * SPENSO_TAG.chain(port_atom(input), port_atom(output), [projected])
         };
         // Composition may have materialized anonymous ports into explicit
-        // contractions. Their history belongs to the composed carrier, even
-        // when the projected payload vanishes.
+        // contractions. Their history belongs to the composed carrier. When
+        // the projection vanishes, even on nonzero factors as an antisymmetric
+        // projector of equal factors, the final rewrite check retires it with
+        // the inherited owners.
         value.explicit_index_occurrences()?;
         let occurrences = Arc::clone(
             value
@@ -146,7 +149,9 @@ impl SymbolicTensor<PartialStructure> {
     }
 
     /// Fill selected ports and contract repeated compatible explicit indices.
-    /// Surviving ports retain their established order.
+    /// Surviving ports retain their established order. A zero binds nothing,
+    /// so the pairs it contracts are dead and only its surviving ports stay
+    /// reserved.
     pub fn indexed(
         &self,
         replacements: &HashMap<usize, AbstractIndex>,
@@ -157,12 +162,25 @@ impl SymbolicTensor<PartialStructure> {
         ))?
         .canonicalize_open_ports();
         value.set_algebra_structure(structure);
+        value.retire_zero_history();
         value.normalize_closed_root_chain()
     }
 
     /// Explicitly choose dot notation for the sole ports of two rank-one tensors.
     /// Unlike automatic multiplication, this does not require rank-one head tags.
+    /// Each operand owns its live private dummies, which are renamed apart as
+    /// for [`Self::multiply`]; the dotted ports are public and never renamed.
+    ///
+    /// # Errors
+    ///
+    /// Rejects operands which are not rank one, unequal explicit indices, or
+    /// index multiplicities which no private renaming resolves.
     pub fn dot(&self, right: &Self) -> Result<Self, TensorCompositionError> {
+        self.hygienic_binary(right, Self::dot_prepared)
+    }
+
+    /// [`Self::dot`] of hygienically prepared operands.
+    fn dot_prepared(&self, right: &Self) -> Result<Self, TensorCompositionError> {
         if self.rank() != 1 || right.rank() != 1 {
             return Err(TensorCompositionError::InvalidResultInterface(format!(
                 "dot requires rank-one operands, got ranks {} and {}",
@@ -191,7 +209,7 @@ impl SymbolicTensor<PartialStructure> {
             .proofs
             .inherit_interfaces([&generated, &self.proofs, &right.proofs]);
         result
-            .finish_parts()?
+            .finish_product_parts([self, right])?
             .validate_rewrite("dot", &[self, right])
     }
 
@@ -255,6 +273,15 @@ impl SymbolicTensor<PartialStructure> {
     }
 
     /// Build an ordered chain with explicit input and output slots.
+    ///
+    /// Factors join through [`Self::compose`], so each owns its live private
+    /// dummies, which are renamed apart from the chain built so far. A private
+    /// dummy spelling an endpoint is renamed apart from it as well.
+    ///
+    /// # Errors
+    ///
+    /// Rejects factors without a matrix channel, endpoints incompatible with
+    /// the factor channel, and the errors of [`Self::compose`].
     pub fn chain(
         start: LibrarySlot<AbstractIndex>,
         end: LibrarySlot<AbstractIndex>,
@@ -325,6 +352,24 @@ impl SymbolicTensor<PartialStructure> {
         if start.aind() == end.aind() {
             value.trace_ports(channel)
         } else {
+            // The endpoints become public ports, so a private dummy of the
+            // factors spelling one of them is renamed apart, as a product
+            // renames it beside a port of the same name. The history retains
+            // every flat private binding, so other chains classify nothing.
+            let endpoints = [start, end].map(|slot| slot.rep().base().slot(slot.aind()));
+            let history = value.explicit_index_occurrences()?;
+            let value = if endpoints
+                .iter()
+                .any(|&endpoint| history.count(endpoint) != 0)
+            {
+                let fresh = Self::reserved_dummies([&value]);
+                for endpoint in endpoints {
+                    fresh.reserve_index(endpoint.aind());
+                }
+                value.freshened_private_bindings(|key| endpoints.contains(&key), &fresh)?
+            } else {
+                Cow::Borrowed(&value)
+            };
             let mut value = value.indexed(&HashMap::from([
                 (channel.input, start.aind()),
                 (channel.output, end.aind()),
@@ -532,6 +577,7 @@ mod tests {
         structure::{dimension::Dimension, representation::ExtendibleReps},
     };
     use symbolica::atom::{AtomView, FunctionBuilder};
+    use symbolica::symbol;
 
     fn matrix(name: &str, rep: Representation<LibraryRep>) -> SymbolicTensor<PartialStructure> {
         SymbolicTensor::new(
@@ -547,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn zero_factor_projection_retains_materialized_contraction_history() {
+    fn zero_factor_projection_drops_dead_contraction_history() {
         test_support::test_initialize();
         let rep = ExtendibleReps::EUCLIDEAN.new_rep(Dimension::Concrete(3));
         let source = matrix("projected_history_zero", rep);
@@ -565,12 +611,8 @@ mod tests {
         assert!(projected.is_zero());
         assert_eq!(projected.structure, direct.structure);
         assert_eq!(selected, channel);
+        // The contracted `50` is dead in a zero, so a later port reuses it.
         let index = rep.slot(AbstractIndex::Normal(50));
-        assert_eq!(direct.explicit_index_occurrences().unwrap().count(index), 2);
-        assert_eq!(
-            projected.explicit_index_occurrences().unwrap().count(index),
-            2
-        );
         let probe = SymbolicTensor::infer(
             FunctionBuilder::new(SPENSO_TAG.tensor_symbol("projected_history_probe"))
                 .add_arg(index.to_atom())
@@ -578,11 +620,72 @@ mod tests {
         )
         .unwrap();
         for value in [direct, projected] {
-            assert!(matches!(
-                value.outer(&probe),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            ));
+            assert_eq!(value.explicit_index_occurrences().unwrap().count(index), 0);
+            let outer = value.outer(&probe).unwrap();
+            assert!(outer.is_zero());
+            assert_eq!(outer.rank(), value.rank() + 1);
         }
+    }
+
+    #[test]
+    fn vanishing_projection_drops_dead_contraction_history_and_owners() {
+        test_support::test_initialize();
+        let rep = ExtendibleReps::EUCLIDEAN.new_rep(Dimension::Concrete(3));
+        let source = matrix("projected_history_antisymmetric", rep);
+        let right = source
+            .reindex_interface_ports(&HashMap::from([(0, AbstractIndex::Normal(50))]))
+            .unwrap();
+        // Both nonzero factors become the same chain placeholder, so the
+        // projector itself vanishes, while composition contracted `50`.
+        let (projected, _) = SymbolicTensor::project_factors(
+            &[source.clone(), right],
+            FactorProjector::Antisymmetric,
+        )
+        .unwrap();
+        assert!(projected.is_zero());
+        assert_eq!(projected.rank(), 2);
+        let index = rep.slot(AbstractIndex::Normal(50));
+        assert_eq!(
+            projected.explicit_index_occurrences().unwrap().count(index),
+            0
+        );
+        let probe = SymbolicTensor::infer(
+            FunctionBuilder::new(SPENSO_TAG.tensor_symbol("projected_history_probe"))
+                .add_arg(index.to_atom())
+                .finish(),
+        )
+        .unwrap();
+        let outer = projected.outer(&probe).unwrap();
+        assert!(outer.is_zero());
+        assert_eq!(outer.rank(), 3);
+
+        // A vanishing projection does not take the owner of a claimed factor.
+        let closed = ["projected_owner_left", "projected_owner_right"].map(|name| {
+            FunctionBuilder::new(SPENSO_TAG.tensor_symbol(name))
+                .add_arg(
+                    rep.slot::<AbstractIndex, _>(AbstractIndex::Normal(51))
+                        .to_atom(),
+                )
+                .finish()
+        });
+        let claimed = source
+            .multiply(&SymbolicTensor::infer(&closed[0] * &closed[1]).unwrap())
+            .unwrap()
+            .claim_private_indices(symbol!("projected_history_owner"))
+            .unwrap();
+        assert!(claimed.proofs.private_owners.is_some());
+        let zero = source.try_sub(&source).unwrap();
+        let (projected, _) =
+            SymbolicTensor::project_factors(&[claimed, zero], FactorProjector::Symmetric).unwrap();
+        assert!(projected.is_zero());
+        assert!(projected.proofs.private_owners.is_none());
+        assert_eq!(
+            projected
+                .explicit_index_occurrences()
+                .unwrap()
+                .count(rep.slot(AbstractIndex::Normal(51))),
+            0
+        );
     }
 
     #[test]
@@ -750,12 +853,13 @@ mod tests {
             .unwrap();
         assert!(closed_zero.is_scalar());
         assert!(closed_zero.is_zero());
+        // A zero binds nothing: the pair its ports contracted is dead.
         assert_eq!(
             closed_zero
                 .explicit_index_occurrences()
                 .unwrap()
                 .count(rep.slot(index)),
-            2
+            0
         );
         let incompatible = ExtendibleReps::MINKOWSKI.new_rep(Dimension::Concrete(4));
         assert!(SymbolicTensor::chain(rep.slot(index), incompatible.slot(index), &[]).is_err());
