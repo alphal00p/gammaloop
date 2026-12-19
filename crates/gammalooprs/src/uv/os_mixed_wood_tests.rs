@@ -348,7 +348,7 @@ impl ProjectedWood {
     /// local/local, local/frozen, frozen/local and frozen/frozen sectors.
     fn assert_completed_disjoint_product(
         &self,
-        components: [(&[usize], ApproximationType); 2],
+        components: [(&[usize], ApproximationType, bool); 2],
     ) -> Result<()> {
         let union = self
             .forests
@@ -362,8 +362,8 @@ impl ProjectedWood {
         let mut nodes = self.forests.disconnected_component_nodes(union)?;
         nodes.sort_by_key(|node| edges(&self.graph, self.forests.source_spinney(*node).filter()));
         let mut expected = components.to_vec();
-        expected.sort_by_key(|(edges, _)| edges.to_vec());
-        for (node, (edges_expected, scheme)) in nodes.iter().zip(&expected) {
+        expected.sort_by_key(|(edges, _, _)| edges.to_vec());
+        for (node, (edges_expected, scheme, _)) in nodes.iter().zip(&expected) {
             let source = self.forests.source_spinney(*node);
             assert_eq!(&edges(&self.graph, source.filter()), edges_expected);
             assert_eq!(source.renormalization_scheme, *scheme);
@@ -425,7 +425,7 @@ impl ProjectedWood {
             );
             // A frozen OS factor is its vacuum finite addback: no fixed point.
             let owners = os_point_owners(sector.atom.expression());
-            for (factor, (_, scheme)) in [pair.0, pair.1].into_iter().zip(&expected) {
+            for (factor, (_, scheme, _)) in [pair.0, pair.1].into_iter().zip(&expected) {
                 if *scheme == ApproximationType::OS && !factor.frozen_lmbs().is_empty() {
                     assert!(os_point_owners(factor.atom.expression()).is_empty());
                 }
@@ -456,7 +456,7 @@ impl ProjectedWood {
                 ..Default::default()
             })?,
         )?;
-        for node in nodes {
+        for (node, (_, _, expects_vacuum_remainder)) in nodes.into_iter().zip(&expected) {
             let operation = &self.forests.graph[node];
             let computed = self.computed(node)?;
             let integrated = computed.integrated(operation)?;
@@ -479,24 +479,8 @@ impl ProjectedWood {
                 .active_sectors()
                 .iter()
                 .any(|sector| sector.integration_atom().expression() != sector.atom.expression());
-            // OS integrates its vacuum remainder; a certified gauge-boson
-            // two-point IR component integrates U - US, its soft jet cancelling
-            // over the gauge set. Every other component integrates its complete
-            // local term.
-            let spinney = self.forests.source_spinney(node);
-            let vacuum_policy = match spinney.renormalization_scheme {
-                ApproximationType::OS => true,
-                ApproximationType::IR => {
-                    spinney.dod == 2
-                        && self.graph.has_unbroken_gauge_boson_two_point_ward_identity(
-                            &self.graph.model,
-                            spinney.filter(),
-                        )
-                }
-                _ => false,
-            };
             assert_eq!(
-                differs, vacuum_policy,
+                differs, *expects_vacuum_remainder,
                 "only OS and certified gauge-boson two-point IR components integrate a vacuum remainder instead of the complete local term"
             );
         }
@@ -510,8 +494,8 @@ fn projected_disjoint_os_self_energy_and_muv_vertex_compose_completed_components
     let (wood, rejection) = ProjectedWood::certify(SELF_ENERGY_AND_VERTEX, false)?;
     assert!(rejection.contains("direct 3D disjoint replay supports only OS factors"));
     wood.assert_completed_disjoint_product([
-        (&[3, 4], ApproximationType::OS),
-        (&[6, 7, 8], ApproximationType::MUV),
+        (&[3, 4], ApproximationType::OS, true),
+        (&[6, 7, 8], ApproximationType::MUV, false),
     ])
 }
 
@@ -522,8 +506,8 @@ fn projected_disjoint_os_self_energy_and_ir_gluon_self_energy_compose_completed_
     let (wood, rejection) = ProjectedWood::certify(SELF_ENERGY_AND_GLUON_SELF_ENERGY, true)?;
     assert!(rejection.contains("direct 3D disjoint replay supports only OS factors"));
     wood.assert_completed_disjoint_product([
-        (&[3, 4], ApproximationType::OS),
-        (&[7, 8], ApproximationType::IR),
+        (&[3, 4], ApproximationType::OS, true),
+        (&[7, 8], ApproximationType::IR, true),
     ])
 }
 

@@ -3392,12 +3392,9 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
     // A degree-two IR gauge-boson two-point component of an unbroken gauge
     // theory keeps its soft jet S local but integrates only U - US: the
     // Slavnov-Taylor identity cancels the integrated jets over its gauge set,
-    // the q-independent snail that is its own jet included.
-    let certified_gauge_two_point = scheme == ApproximationType::IR
-        && current.dod() == 2
-        && ctx
-            .graph
-            .has_unbroken_gauge_boson_two_point_ward_identity(ctx.model, current.subgraph());
+    // the q-independent snail that is its own jet included. Evaluated lazily
+    // only on non-OS-ancestry IR degree-two sectors.
+    let mut certified_gauge_two_point: Option<bool> = None;
     if integrand.0.has_on_shell_ancestry
         && (scheme == ApproximationType::PolePart
             || (scheme == ApproximationType::MUV && current.dod() > 0 && !certified_muv_over_os))
@@ -3591,7 +3588,14 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                                 None => vacuum,
                             };
                             scheme_integrand = Some(finalize(vacuum)?);
-                        } else if certified_gauge_two_point {
+                        } else if current.dod() == 2
+                            && *certified_gauge_two_point.get_or_insert_with(|| {
+                                ctx.graph.has_unbroken_gauge_boson_two_point_ward_identity(
+                                    ctx.model,
+                                    current.subgraph(),
+                                )
+                            })
+                        {
                             // Its integrated soft jet A g^{mu nu} cancels over the
                             // gauge set, so dropping it in every certified
                             // member is the omission the snail's own jet makes.

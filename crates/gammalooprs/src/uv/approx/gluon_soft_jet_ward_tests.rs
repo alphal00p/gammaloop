@@ -596,3 +596,139 @@ fn gauge_boson_two_point_certificate_admits_only_unbroken_gauge_theories() -> Re
     }
     Ok(())
 }
+
+/// Mutated tensors, non-unit propagator powers, per-edge fermion mass
+/// overrides, mixed gluon/photon crowns and 1PR subgraphs with a bridge must
+/// all be refused by `has_unbroken_gauge_boson_two_point_ward_identity`.
+#[test]
+fn gauge_boson_two_point_certificate_refuses_tampered_or_reducible_components() -> Result<()> {
+    test_initialise()?;
+    let reference = QcdMassReference::new()?;
+    let settings = integrated_settings();
+    let model = reference.model();
+
+    // Baseline: a 1-loop top-quark gluon self-energy is certified.
+    let diagrams = two_point_diagrams(&reference, "g", 1, 2, 0)?;
+    let top_bubble = diagrams
+        .into_iter()
+        .find(|diagram| {
+            internal_particles(model, diagram)
+                .map(|particles| particles.iter().any(|p| p.pdg_code.abs() == 6))
+                .unwrap_or(false)
+        })
+        .expect("one-loop top-quark gluon bubble");
+    let baseline = Graph::from_feynkit(&top_bubble, None, true)?;
+    let component = full_component(&baseline, &settings, 1)?.subgraph().clone();
+    assert!(baseline.has_unbroken_gauge_boson_two_point_ward_identity(&baseline.model, &component));
+
+    // 1. Mutated vertex tensor.
+    let mut bad_vertex = baseline.clone();
+    let first_node = bad_vertex
+        .iter_nodes_of(&component)
+        .map(|(node, _, _)| node)
+        .next()
+        .expect("internal vertex");
+    let negated_vertex = -bad_vertex.underlying[first_node].num.value.expression();
+    bad_vertex.underlying[first_node].num.value = bad_vertex.underlying[first_node]
+        .num
+        .value
+        .with_checked_expression(negated_vertex)?;
+    assert!(
+        !bad_vertex.has_unbroken_gauge_boson_two_point_ward_identity(&bad_vertex.model, &component)
+    );
+
+    // 2. Mutated propagator tensor.
+    let mut bad_prop = baseline.clone();
+    let first_edge = bad_prop
+        .iter_edges_of(&component)
+        .map(|(_, edge_id, _)| edge_id)
+        .next()
+        .expect("internal edge");
+    let negated_prop = -bad_prop.underlying[first_edge].num.value.expression();
+    bad_prop.underlying[first_edge].num.value = bad_prop.underlying[first_edge]
+        .num
+        .value
+        .with_checked_expression(negated_prop)?;
+    assert!(
+        !bad_prop.has_unbroken_gauge_boson_two_point_ward_identity(&bad_prop.model, &component)
+    );
+
+    // 3. Non-unit vakint_edge_power.
+    let mut bad_power = baseline.clone();
+    bad_power.underlying[first_edge]
+        .extra_data
+        .vakint_edge_power = Some(2);
+    assert!(
+        !bad_power.has_unbroken_gauge_boson_two_point_ward_identity(&bad_power.model, &component)
+    );
+
+    // 4. Per-edge fermion mass override disagreeing with the model mass.
+    let mut bad_mass = baseline.clone();
+    let particle_id = bad_mass.underlying[first_edge].particle.particle();
+    bad_mass.underlying[first_edge].particle =
+        crate::graph::edge::PossibleParticle::MassOverriddenParticle {
+            particle: particle_id,
+            mass: Atom::num(2) * bad_mass.underlying[first_edge].mass_atom(&bad_mass.model),
+        };
+    assert!(
+        !bad_mass.has_unbroken_gauge_boson_two_point_ward_identity(&bad_mass.model, &component)
+    );
+
+    // 5. Mixed [gluon, photon] crown must be refused.
+    let mut mixed_crown = baseline.clone();
+    let photon_id = mixed_crown.model.particle_id("a")?;
+    let first_crown_edge = mixed_crown
+        .dummy_less_full_crown(&component)
+        .included_iter()
+        .map(|hedge| mixed_crown[&hedge])
+        .next()
+        .expect("crown edge");
+    mixed_crown.underlying[first_crown_edge].particle =
+        crate::graph::edge::PossibleParticle::Particle(photon_id);
+    assert!(
+        !mixed_crown
+            .has_unbroken_gauge_boson_two_point_ward_identity(&mixed_crown.model, &component)
+    );
+
+    // 6. A 1PR subgraph containing a bridge (two 1-loop bubbles joined by a gluon
+    // bridge) must be refused even though all fields and rules are pure QCD.
+    let one_pr_req = Request::amplitude(Process::new(["g"], ["g"]), Loops::total(2..=2))
+        .with_topology(TopologyRules::new().with_bridges(Bridges::Any))
+        .with_orders(Orders::new().exact("QCD", 4).exact("QED", 0));
+    let run = Run::default().threads(1);
+    let one_pr_result = one_pr_req
+        .generate(Arc::new(reference.model().clone()), &run)?
+        .build(
+            &NumeratorOptions::default().with_naming(Naming::prefix("R")),
+            &run,
+        )?;
+    let one_pr_diagram = one_pr_result
+        .diagrams()
+        .iter()
+        .find(|diagram| {
+            Graph::from_feynkit(diagram, None, true)
+                .ok()
+                .is_some_and(|graph| {
+                    let external: SuBitGraph = graph.external_filter();
+                    let internal = graph.full_filter().subtract(&external);
+                    let loops = graph.n_loops(&internal);
+                    loops == 2
+                        && graph.iter_edges_of(&internal).any(|(_, edge_id, _)| {
+                            graph.n_loops(&internal.subtract(&graph.get_edge_subgraph(edge_id)))
+                                == loops
+                        })
+                })
+        })
+        .expect("1PR two-loop gluon self-energy with a gluon bridge");
+    let one_pr_graph = Graph::from_feynkit(one_pr_diagram, None, true)?;
+    let external: SuBitGraph = one_pr_graph.external_filter();
+    let one_pr_internal = one_pr_graph.full_filter().subtract(&external);
+    assert!(
+        !one_pr_graph.has_unbroken_gauge_boson_two_point_ward_identity(
+            &one_pr_graph.model,
+            &one_pr_internal
+        ),
+        "1PR bridge component must be refused"
+    );
+    Ok(())
+}
