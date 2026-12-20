@@ -133,22 +133,96 @@ impl OfflinePySecDec {
 
     /// Evaluate `numerator * topo(I1L(muvsq,1))` through the method entry.
     fn evaluate(&self, settings: &VakintSettings, numerator: &str) -> Atom {
+        self.evaluate_on(settings, numerator, "topo(I1L(muvsq,1))")
+            .unwrap()
+    }
+
+    /// Evaluate `numerator * topology` through the method entry.
+    fn evaluate_on(
+        &self,
+        settings: &VakintSettings,
+        numerator: &str,
+        topology: &str,
+    ) -> Result<Atom, VakintError> {
         let engine = Vakint::new().unwrap();
-        let topology = vk_parse!("topo(I1L(muvsq,1))").unwrap();
+        let topology = vk_parse!(topology).unwrap();
         let mut matched = engine
             .match_topologies_for_settings(settings, topology.as_view())
             .unwrap()
             .unwrap();
         matched.apply_replacement_rules().unwrap();
-        settings.evaluation_order.0[0]
-            .evaluate_integral(
-                &engine,
-                settings,
-                vk_parse!(numerator).unwrap().as_view(),
-                &matched,
-            )
-            .unwrap()
+        settings.evaluation_order.0[0].evaluate_integral(
+            &engine,
+            settings,
+            vk_parse!(numerator).unwrap().as_view(),
+            &matched,
+        )
     }
+}
+
+/// The parameters that a generated package declares, as (identifier,
+/// default value) in declaration order: the real ones, then the complex ones.
+/// The identifier lists and the default lists name the same identifiers.
+fn declared_parameters(package: &str) -> Vec<(String, String)> {
+    let mut declared = Vec::new();
+    for (list, flag) in [
+        ("real_parameters", "--real-parameters"),
+        ("complex_parameters", "--complex-parameters"),
+    ] {
+        let names = package
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{list} = [")))
+            .unwrap_or_else(|| panic!("no {list} declaration"))
+            .split('\'')
+            .skip(1)
+            .step_by(2)
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let defaults = package
+            .lines()
+            .find(|line| line.contains(&format!("'{flag}'")))
+            .and_then(|line| line.split("default='").nth(1))
+            .and_then(|tail| tail.split('\'').next())
+            .unwrap_or_else(|| panic!("no {flag} defaults"));
+        let entries = defaults
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .split("\\n")
+            .map(|entry| entry.trim_start_matches(','))
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| {
+                let (value, name) = entry.split_once(" #").unwrap();
+                (name.to_string(), value.to_string())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            entries
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect::<Vec<_>>(),
+            "{list}"
+        );
+        declared.extend(entries);
+    }
+    declared
+}
+
+/// The identifiers of a generated numerator other than the regulator `eps`,
+/// the imaginary unit `I` and the loop momenta `k<n>`.
+fn numerator_identifiers(numerator: &str) -> std::collections::BTreeSet<String> {
+    regex::Regex::new(r"[A-Za-z][A-Za-z0-9]*")
+        .unwrap()
+        .find_iter(numerator)
+        .map(|identifier| identifier.as_str().to_string())
+        .filter(|identifier| {
+            identifier != "eps"
+                && identifier != "I"
+                && !regex::Regex::new(r"^k[0-9]+$")
+                    .unwrap()
+                    .is_match(identifier)
+        })
+        .collect()
 }
 
 impl Drop for OfflinePySecDec {
@@ -335,6 +409,189 @@ fn pysecdec_vanishing_coefficients_give_zero() {
         )
         .unwrap();
     assert!(result.is_zero());
+}
+
+/// A generated alias never takes the PySecDec spelling of a user symbol: with
+/// the squared mass `vacuumPSDUnumericalPSDUcoefficientPSDU0` (the encoded
+/// spelling of the first alias) set to 3 and the projected numerator 1, the
+/// package declares the mass with 3 and a distinct alias with 1, and the
+/// numerator names only the alias.
+#[cfg(unix)]
+#[test]
+fn pysecdec_aliases_avoid_the_encoded_spellings_of_user_symbols() {
+    let offline = OfflinePySecDec::new();
+    let mut settings = offline.settings("1", true);
+    let mass = "vacuumPSDUnumericalPSDUcoefficientPSDU0";
+    let EvaluationMethod::PySecDec(options) = &mut settings.evaluation_order.0[0] else {
+        unreachable!()
+    };
+    options
+        .numerical_parameters
+        .insert(mass.into(), Complex::new(3.0, 0.0));
+    offline.prepare(Complex::new(1.0, 0.0), 0, 0);
+    let result = offline
+        .evaluate_on(&settings, "1", &format!("topo(I1L({mass},1))"))
+        .unwrap();
+    assert!(!result.is_zero());
+    let declared = declared_parameters(&offline.captured("run_pySecDec.py"));
+    let names = declared
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names.len(), declared.len(), "{declared:?}");
+    let value = |name: &str| {
+        let text = &declared
+            .iter()
+            .find(|(declared, _)| declared == name)
+            .unwrap()
+            .1;
+        text.parse::<f64>()
+            .unwrap_or_else(|_| panic!("{name}: {text}"))
+    };
+    assert_eq!(value(mass), 3.0, "{declared:?}");
+    let aliases = numerator_identifiers(&offline.captured("numerator.txt"));
+    assert_eq!(aliases.len(), 1, "{aliases:?}");
+    let alias = aliases.into_iter().next().unwrap();
+    assert_ne!(alias, mass);
+    assert!(
+        alias.starts_with("vacuumPSDUnumericalPSDUcoefficientPSDU"),
+        "{alias}"
+    );
+    assert_eq!(value(&alias), 1.0, "{declared:?}");
+}
+
+/// Two identifiers with one PySecDec spelling are refused before a run. The
+/// identifiers are spelled as the adapter spells a mass or numerator symbol.
+#[test]
+fn pysecdec_identifier_collisions_are_refused() {
+    Vakint::initialize_vakint_symbols();
+    let identifier =
+        |symbol| crate::utils::undress_vakint_symbols(&crate::utils::get_full_name(&symbol));
+    let (a_b, a_psdu_b) = (
+        symbolica::symbol!("user_space::a_b"),
+        symbolica::symbol!("user_space::aPSDUb"),
+    );
+    assert_eq!(
+        crate::utils::pysecdec_encode(&identifier(a_b)),
+        crate::utils::pysecdec_encode(&identifier(a_psdu_b))
+    );
+    let options = PySecDecOptions {
+        numerical_parameters: [
+            (identifier(a_b), Complex::new(2.0, 0.0)),
+            (identifier(a_psdu_b), Complex::new(5.0, 0.0)),
+        ]
+        .into_iter()
+        .collect(),
+        ..PySecDecOptions::default()
+    };
+    let masses = std::collections::BTreeMap::from([(
+        crate::utils::pysecdec_encode(&identifier(a_b)),
+        identifier(a_b),
+    )]);
+    let error = options
+        .integral_parameters(&masses, [a_psdu_b])
+        .unwrap_err();
+    assert!(
+        matches!(&error, VakintError::PySecDecError(message) if message.contains("aPSDUb")),
+        "{error}"
+    );
+    // The same identifier as mass and numerator symbol is declared once.
+    let declared = options.integral_parameters(&masses, [a_b]).unwrap();
+    assert_eq!(declared.len(), 1);
+}
+
+/// The regulator is renamed to PySecDec's `eps` by symbol, not by text: with
+/// the regulator `u` and the ordinary mass `muvsq`, every identifier of the
+/// projected numerator is a declared parameter and the result is the
+/// tadpole series.
+#[cfg(unix)]
+#[test]
+fn pysecdec_regulator_is_renamed_by_symbol() {
+    let offline = OfflinePySecDec::new();
+    let mut settings = offline.settings("1", true);
+    settings.epsilon_symbol = "u".into();
+    offline.prepare(Complex::new(1.0, 0.0), 0, 0);
+    let result = offline.evaluate(&settings, "1");
+    let numerator = offline.captured("numerator.txt");
+    let declared = declared_parameters(&offline.captured("run_pySecDec.py"))
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect::<std::collections::BTreeSet<_>>();
+    let identifiers = numerator_identifiers(&numerator);
+    assert!(!identifiers.is_empty(), "{numerator}");
+    assert!(
+        identifiers.is_subset(&declared),
+        "{identifiers:?} / {declared:?}"
+    );
+    assert!(
+        identifiers
+            .contains(&"vacuum_numerical_coefficient_0".replace('_', crate::PYSECDEC_UNDERSCORE)),
+        "{numerator}"
+    );
+    assert_tadpole_series(
+        &settings,
+        &result,
+        Complex::new(1.0, 0.0),
+        -1,
+        "regulator u",
+    );
+}
+
+/// A nonzero coefficient component outside the binary64 range is refused,
+/// instead of underflowing to an exact zero, with and without projection.
+#[cfg(unix)]
+#[test]
+fn pysecdec_out_of_range_coefficients_are_refused() {
+    for project in [false, true] {
+        for numerator in ["10^(-400)", "1+10^(-400)*𝑖"] {
+            let offline = OfflinePySecDec::new();
+            let settings = offline.settings("1", project);
+            offline.prepare(Complex::new(1.0, 0.0), 0, 0);
+            let result = offline.evaluate_on(&settings, numerator, "topo(I1L(muvsq,1))");
+            assert!(
+                matches!(&result, Err(VakintError::EvaluationError(message)) if message.contains("binary64")),
+                "project={project}: {numerator}: {result:?}"
+            );
+        }
+    }
+}
+
+/// A literal squared mass is a typed error of the adapter, not a panic.
+#[cfg(unix)]
+#[test]
+fn pysecdec_literal_masses_are_a_typed_error() {
+    let offline = OfflinePySecDec::new();
+    let settings = offline.settings("1", true);
+    offline.prepare(Complex::new(1.0, 0.0), 0, 0);
+    let result = offline.evaluate_on(&settings, "1", "topo(I1L(1,1))");
+    assert!(
+        matches!(result, Err(VakintError::UnsupportedPySecDecMass(_, _))),
+        "{result:?}"
+    );
+}
+
+/// An output of one stream is a typed error before any stream is logged, also
+/// with INFO logging enabled and an unquiet run.
+#[cfg(unix)]
+#[test]
+fn pysecdec_single_stream_output_is_a_typed_error() {
+    log::set_max_level(log::LevelFilter::Info);
+    let offline = OfflinePySecDec::new();
+    let mut settings = offline.settings("1", false);
+    let EvaluationMethod::PySecDec(options) = &mut settings.evaluation_order.0[0] else {
+        unreachable!()
+    };
+    options.quiet = false;
+    std::fs::write(
+        offline.directory.join("out.prepared"),
+        "ep^(-1)*(1.0+(0.0)*I)",
+    )
+    .unwrap();
+    let result = offline.evaluate_on(&settings, "1", "topo(I1L(muvsq,1))");
+    assert!(
+        matches!(&result, Err(VakintError::EvaluationError(message)) if message.contains("returned 1 streams")),
+        "{result:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------

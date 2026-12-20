@@ -354,10 +354,7 @@ impl ScalarTerms {
         coefficient_order: i64,
         reserved: &[Atom],
     ) -> Result<(Atom, PySecDecOptions, i64), VakintError> {
-        use symbolica::domains::{
-            float::{Complex, RealLike},
-            rational::Rational,
-        };
+        use symbolica::domains::{float::Complex, rational::Rational};
 
         let _ = vakint.scalar_numerator(settings, self.expression().as_view())?;
         let params = vakint.params_from_complex_f64(settings, &options.numerical_parameters);
@@ -411,8 +408,8 @@ impl ScalarTerms {
                             "contract Lorentz traces before constructing scalar coefficient sectors".into(),
                         ));
                     }
-                    value.re += term.re.to_f64();
-                    value.im += term.im.to_f64();
+                    value.re += binary64(&term.re)?;
+                    value.im += binary64(&term.im)?;
                 }
                 if !value.re.is_finite() || !value.im.is_finite() {
                     return Err(VakintError::EvaluationError(
@@ -431,6 +428,23 @@ impl ScalarTerms {
         for expression in reserved {
             used.extend(expression.get_all_symbols(true));
         }
+        // PySecDec identifiers are encoded spellings, and the encoding is not
+        // injective: an alias must also avoid the encoded spelling of every
+        // symbol of the request, the settings and the declared parameters.
+        let mut spellings = used
+            .iter()
+            .map(|symbol| {
+                crate::utils::pysecdec_encode(&crate::utils::undress_vakint_symbols(
+                    &crate::utils::get_full_name(symbol),
+                ))
+            })
+            .collect::<BTreeSet<_>>();
+        spellings.extend(
+            options
+                .numerical_parameters
+                .keys()
+                .map(|name| crate::utils::pysecdec_encode(name)),
+        );
         let mut options = options.clone();
         let mut kernel = Atom::zero();
         let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
@@ -458,7 +472,10 @@ impl ScalarTerms {
                 serial += 1;
                 let alias = Atom::var(symbol);
                 let name = crate::utils::undress_vakint_symbols(&alias.to_canonical_string());
-                if used.insert(symbol) && !options.numerical_parameters.contains_key(&name) {
+                if !options.numerical_parameters.contains_key(&name)
+                    && !spellings.contains(&crate::utils::pysecdec_encode(&name))
+                    && used.insert(symbol)
+                {
                     break (alias, name);
                 }
             };
@@ -467,6 +484,23 @@ impl ScalarTerms {
         }
         Ok((kernel, options, common_power))
     }
+}
+
+/// `component` as a binary64 value for the numerical integrator. A nonzero
+/// component outside the normal binary64 range is refused: it would otherwise
+/// underflow to an exact zero (or lose digits as a subnormal), or overflow.
+fn binary64(component: &symbolica::domains::float::Float) -> Result<f64, VakintError> {
+    use symbolica::domains::float::{RealLike, SingleFloat};
+    let value = component.to_f64();
+    if component.is_zero() {
+        return Ok(0.0);
+    }
+    if !value.is_normal() {
+        return Err(VakintError::EvaluationError(format!(
+            "a numerical numerator coefficient component {component} is outside the binary64 range of the numerical integrator"
+        )));
+    }
+    Ok(value)
 }
 
 /// The pole of the integral normalization, which a backend cannot expand: the
