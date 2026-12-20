@@ -17,8 +17,9 @@ use spenso::network::parsing::ParseState;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::shadowing;
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
+use spenso::structure::partial::PartialStructure;
 use spenso::structure::representation::RepName;
-use spenso::structure::slot::{SlotMatch, SlotMatcher};
+use spenso::structure::slot::{ParseableAind, SlotMatch, SlotMatcher};
 use spenso::symbolica_init_lazy_static;
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 
@@ -28,9 +29,10 @@ use super::{
     has_four_dimensional_trace_rep, is_minkowski_slot,
 };
 use crate::dirac::{
-    AGS, BmhvSpaces, GammaOutput, GammaScheme, LorentzSpace, SharedLabelKey, SplitLabels,
+    AGS, BmhvSpaces, GammaOutput, GammaScheme, Larin, LorentzSpace, SharedLabelKey, SplitLabels,
 };
 use crate::representations::Bispinor;
+use crate::tensor::inference::TensorInferenceError;
 use crate::tensor::{AlgebraSettings, ReductionStatus, SymbolicTensor};
 
 /// One matrix of a word.
@@ -1773,7 +1775,7 @@ impl BmhvSpaces {
     }
 
     /// Evaluate a `trace(...)` function node directly inside
-    /// [`Self::evaluate_closed_traces`], memoised in `memo` with fresh internal
+    /// [`SymbolicTensor::evaluate_closed_traces`], memoised in `memo` with fresh internal
     /// dummies allocated from `labels`.
     pub(crate) fn evaluate_trace_node(
         &self,
@@ -2113,42 +2115,7 @@ impl BmhvSpaces {
         kind: WordKind,
         output: WordOutput,
     ) -> Option<Atom> {
-        let tensor = SymbolicTensor::infer(word.clone()).ok()?;
-        let reduced = tensor.simplify_algebra_isolated(settings).ok()?;
-        if reduced.reduction_status() != ReductionStatus::Complete {
-            return None;
-        }
-        let reduced = match output {
-            WordOutput::Raw => reduced,
-            WordOutput::Dots => reduced.to_dots().ok().unwrap_or(reduced),
-        };
-        let value = reduced.into_expression();
-        let mut dirac = false;
-        value.visitor(&mut |node| {
-            if let AtomView::Fun(function) = node {
-                let symbol = function.get_symbol();
-                if kind == WordKind::Chain && symbol == SPENSO_TAG.chain {
-                    return false;
-                }
-                dirac |= [
-                    AGS.gamma,
-                    AGS.gammaconj,
-                    AGS.gammaadj,
-                    AGS.gamma5,
-                    AGS.projp,
-                    AGS.projm,
-                    AGS.gamma0,
-                    AGS.charge_conjugation,
-                    AGS.sigma,
-                ]
-                .contains(&symbol)
-                    || crate::dirac::Larin::matrix_heads().contains(&symbol)
-                    || symbol == SPENSO_TAG.chain
-                    || symbol == SPENSO_TAG.trace;
-            }
-            !dirac
-        });
-        (!dirac).then_some(value)
+        evaluate_word_raw_isolated(word, settings, kind, output)
     }
 
     /// Rename every internal explicit-slot index of `value` (any slot index not
@@ -2385,6 +2352,367 @@ impl BmhvSpaces {
             if function.get_symbol().has_tag(&SPENSO_TAG.rank1)
                 && function.iter().last() == Some(slot))
     }
+}
+
+/// Evaluate a single isolated Dirac word under `settings`, returning `None` if
+/// reduction is incomplete (`Capped` or `Deferred`) or leaves a residual Dirac
+/// object (outside a `chain` when `kind == WordKind::Chain`).
+fn evaluate_word_raw_isolated(
+    word: &Atom,
+    settings: &AlgebraSettings,
+    kind: WordKind,
+    output: WordOutput,
+) -> Option<Atom> {
+    let tensor = SymbolicTensor::infer(word.clone()).ok()?;
+    let reduced = tensor.simplify_algebra_isolated(settings).ok()?;
+    if reduced.reduction_status() != ReductionStatus::Complete {
+        return None;
+    }
+    let reduced = match output {
+        WordOutput::Raw => reduced,
+        WordOutput::Dots => reduced.to_dots().ok().unwrap_or(reduced),
+    };
+    let value = reduced.into_expression();
+    let mut dirac = false;
+    value.visitor(&mut |node| {
+        if let AtomView::Fun(function) = node {
+            let symbol = function.get_symbol();
+            if kind == WordKind::Chain && symbol == SPENSO_TAG.chain {
+                return false;
+            }
+            dirac |= [
+                AGS.gamma,
+                AGS.gammaconj,
+                AGS.gammaadj,
+                AGS.gamma5,
+                AGS.projp,
+                AGS.projm,
+                AGS.gamma0,
+                AGS.charge_conjugation,
+                AGS.sigma,
+            ]
+            .contains(&symbol)
+                || Larin::matrix_heads().contains(&symbol)
+                || symbol == SPENSO_TAG.chain
+                || symbol == SPENSO_TAG.trace;
+        }
+        !dirac
+    });
+    (!dirac).then_some(value)
+}
+
+/// Rename every internal explicit-slot index of `value` (any unwrapped,
+/// non-concrete, non-open explicit slot index not in `free`) to a fresh dummy
+/// allocated from `dummies`.
+fn freshen_internal_dummies(
+    value: &Atom,
+    free: &[Atom],
+    dummies: &ParseState<AbstractIndex>,
+) -> Option<Atom> {
+    let mut matcher = SlotMatcher::default();
+    let mut renamed: HashMap<Atom, Atom> = HashMap::new();
+    let mut valid = true;
+    value.visitor(&mut |node| {
+        if !valid {
+            return false;
+        }
+        if let SlotMatch::Explicit(slot) = matcher.classify(node) {
+            let index = slot.index();
+            if !free.iter().any(|label| label.as_view() == index) {
+                let is_plain_slot = matches!(node, AtomView::Fun(f) if f.get_nargs() == 2);
+                if !is_plain_slot
+                    || slot.is_concrete_index()
+                    || slot.representation().wrapper().is_some()
+                    || BmhvSpaces::is_open_index(index)
+                {
+                    valid = false;
+                    return false;
+                }
+                let owned = index.to_owned();
+                renamed
+                    .entry(owned)
+                    .or_insert_with(|| dummies.fresh_index().to_atom());
+            }
+            return false;
+        }
+        true
+    });
+    if !valid {
+        return None;
+    }
+    if renamed.is_empty() {
+        return Some(value.clone());
+    }
+    Some(value.replace_map(|node, _, out| {
+        let AtomView::Fun(function) = node else {
+            return;
+        };
+        if function.get_nargs() != 2 || !function.get_symbol().has_tag(&SPENSO_TAG.representation) {
+            return;
+        }
+        if let Some(new_index) = renamed.get(&function.get(1).to_owned()) {
+            **out = FunctionBuilder::new(function.get_symbol())
+                .add_arg(function.get(0))
+                .add_arg(new_index.as_view())
+                .finish();
+        }
+    }))
+}
+
+/// Extract `(start_spinor, end_spinor)` for a separate explicit-spinor
+/// four-dimensional Dirac matrix (gamma, `gamma5`, chiral projectors, `gamma0`, or
+/// Larin markers).
+fn separate_dirac_trace_matrix(factor: AtomView<'_>) -> Option<(AtomView<'_>, AtomView<'_>)> {
+    let AtomView::Fun(function) = factor else {
+        return None;
+    };
+    let head = function.get_symbol();
+    let nargs = function.get_nargs();
+    if (head == AGS.gamma || head == Larin::axial_symbol()) && nargs == 3 {
+        let (start, end) = (function.get(0), function.get(1));
+        return has_four_dimensional_spin_endpoints(start, end).then_some((start, end));
+    }
+    if [AGS.gamma5, AGS.projp, AGS.projm, AGS.gamma0].contains(&head) && nargs == 2 {
+        let (start, end) = (function.get(0), function.get(1));
+        return has_four_dimensional_spin_endpoints(start, end).then_some((start, end));
+    }
+    if head == Larin::pseudoscalar_symbol() && nargs == 3 {
+        let (start, end) = (function.get(1), function.get(2));
+        return has_four_dimensional_spin_endpoints(start, end).then_some((start, end));
+    }
+    None
+}
+
+/// Evaluate every closed Dirac trace in `tensor` (both pre-collected
+/// `trace(...)` nodes and explicit-spinor closed loops) to a fixed point under
+/// the Dirac scheme in `settings`, leaving open chains, outer projections,
+/// outer Levi-Civita tensors, and `Pow(...)` subtrees untouched.
+pub(crate) fn evaluate_closed_traces(
+    tensor: &SymbolicTensor<PartialStructure>,
+    settings: &AlgebraSettings,
+    reserve_extra: Option<AtomView<'_>>,
+) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
+    let Some(gamma) = settings.gamma else {
+        return Ok(tensor.clone());
+    };
+    if gamma.output != GammaOutput::Reduced || !gamma.evaluate_traces {
+        return Ok(tensor.clone());
+    }
+    let bmhv = match gamma.scheme {
+        GammaScheme::Bmhv(spaces) => Some(spaces),
+        GammaScheme::FourDimensional
+        | GammaScheme::AnticommutingGamma5Pairs
+        | GammaScheme::Ndr
+        | GammaScheme::Larin
+        | GammaScheme::Kks => None,
+    };
+    let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
+    if let Some(extra) = reserve_extra {
+        dummies.reserve_indices(extra);
+    }
+    let bmhv_free = bmhv
+        .map(|spaces| spaces.free_full_slots(tensor))
+        .unwrap_or_default();
+    let bmhv_labels = SplitLabels::new(&dummies, &bmhv_free);
+    let bmhv_memo = bmhv.map(|_| WordMemo::new(settings).closed_only());
+    let cache: RefCell<HashMap<Atom, Option<Atom>>> = RefCell::new(HashMap::new());
+    let eval_trace = |trace_atom: &Atom| -> Option<Atom> {
+        let free = BmhvSpaces::infer_word_free_indices(trace_atom.as_view())?;
+        let known = cache.borrow().get(trace_atom).cloned();
+        match known {
+            Some(Some(cached)) => freshen_internal_dummies(&cached, &free, &dummies),
+            Some(None) => None,
+            None => {
+                let raw = evaluate_word_raw_isolated(
+                    trace_atom,
+                    settings,
+                    WordKind::Trace,
+                    WordOutput::Raw,
+                );
+                let fresh = raw
+                    .as_ref()
+                    .and_then(|value| freshen_internal_dummies(value, &free, &dummies));
+                cache.borrow_mut().insert(trace_atom.clone(), raw);
+                fresh
+            }
+        }
+    };
+    let eval_closed_cycles = |factors: &[AtomView<'_>]| -> Option<Atom> {
+        let matrices: Vec<_> = factors
+            .iter()
+            .enumerate()
+            .filter_map(|(position, factor)| {
+                separate_dirac_trace_matrix(*factor).map(|(start, end)| (position, start, end))
+            })
+            .collect();
+        if matrices.is_empty() {
+            return None;
+        }
+        let mut slot_counts: Vec<(AtomView<'_>, usize)> = Vec::with_capacity(factors.len() * 2);
+        for factor in factors {
+            BmhvSpaces::count_representation_slots(*factor, 1, &mut slot_counts);
+        }
+        let occurrences = |needle: AtomView<'_>| {
+            slot_counts
+                .iter()
+                .find(|(slot, _)| *slot == needle)
+                .map_or(0, |(_, count)| *count)
+        };
+        let next: Vec<Option<usize>> = matrices
+            .iter()
+            .map(|matrix| {
+                if occurrences(matrix.2) != 2 {
+                    return None;
+                }
+                let mut after = matrices
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, other)| other.1 == matrix.2)
+                    .map(|(at, _)| at);
+                let first = after.next()?;
+                after.next().is_none().then_some(first)
+            })
+            .collect();
+        let mut has_previous = vec![false; matrices.len()];
+        for &after in next.iter().flatten() {
+            has_previous[after] = true;
+        }
+        let mut used = vec![false; matrices.len()];
+        // Mark open lines as used so only closed cycles remain.
+        for first in 0..matrices.len() {
+            if has_previous[first] {
+                continue;
+            }
+            used[first] = true;
+            let mut current = first;
+            while let Some(after) = next[current].filter(|after| !used[*after]) {
+                used[after] = true;
+                current = after;
+            }
+        }
+        let mut consumed = vec![false; factors.len()];
+        let mut values = Atom::one();
+        let mut evaluated = false;
+        for first in 0..matrices.len() {
+            if used[first] {
+                continue;
+            }
+            let mut cycle = vec![first];
+            used[first] = true;
+            let mut current = first;
+            let closed = loop {
+                match next[current] {
+                    Some(after) if after == first => break true,
+                    Some(after) if !used[after] => {
+                        cycle.push(after);
+                        used[after] = true;
+                        current = after;
+                    }
+                    _ => break false,
+                }
+            };
+            if !closed {
+                continue;
+            }
+            let cycle_product = cycle
+                .iter()
+                .fold(Atom::one(), |acc, &at| acc * factors[matrices[at].0]);
+            let Some(value) = eval_trace(&cycle_product) else {
+                continue;
+            };
+            for &at in &cycle {
+                consumed[matrices[at].0] = true;
+            }
+            values *= value;
+            evaluated = true;
+        }
+        if !evaluated {
+            return None;
+        }
+        let product = factors
+            .iter()
+            .zip(&consumed)
+            .filter(|(_, consumed)| !**consumed)
+            .fold(values, |product, (factor, _)| product * *factor);
+        (BmhvSpaces::indexed_powers(product.as_view())
+            <= factors
+                .iter()
+                .map(|factor| BmhvSpaces::indexed_powers(*factor))
+                .sum::<usize>())
+        .then_some(product)
+    };
+    let mut expression = tensor.expression.clone();
+    let mut fixed: HashSet<Atom> = HashSet::new();
+    let pass_term = |term: AtomView<'_>| -> Atom {
+        term.replace_map(|node, context, out| {
+            // Never rewrite a trace or Dirac loop inside a `Pow`: fresh
+            // internal dummies in the base would repeat across factors.
+            if matches!(node, AtomView::Pow(_)) {
+                **out = node.to_owned();
+                return;
+            }
+            let nested;
+            let labels = if context.function_level == 0 {
+                &bmhv_labels
+            } else {
+                nested = bmhv_labels.scoped();
+                &nested
+            };
+            if let AtomView::Fun(function) = node
+                && function.get_symbol() == SPENSO_TAG.trace
+            {
+                let rewritten = match (bmhv, bmhv_memo.as_ref()) {
+                    (Some(spaces), Some(memo)) => spaces.evaluate_trace_node(node, labels, memo),
+                    _ => eval_trace(&node.to_owned()),
+                };
+                if let Some(rewritten) = rewritten {
+                    **out = rewritten;
+                }
+                return;
+            }
+            let factors = match node {
+                AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                AtomView::Fun(_) => vec![node],
+                _ => return,
+            };
+            let rewritten = match (bmhv, bmhv_memo.as_ref()) {
+                (Some(spaces), Some(memo)) => spaces
+                    .full_cycles(&factors, labels)
+                    .or_else(|| spaces.evaluate_dirac_words(&factors, labels, true, memo)),
+                _ => eval_closed_cycles(&factors),
+            };
+            if let Some(rewritten) = rewritten {
+                **out = rewritten;
+            }
+        })
+    };
+    loop {
+        let next = match expression.as_view() {
+            AtomView::Add(sum) => {
+                let mut terms = Vec::with_capacity(sum.get_nargs());
+                for term in sum.iter() {
+                    let owned = term.to_owned();
+                    if fixed.contains(&owned) {
+                        terms.push(owned);
+                        continue;
+                    }
+                    let rewritten = pass_term(term);
+                    if rewritten == owned {
+                        fixed.insert(owned);
+                    }
+                    terms.push(rewritten);
+                }
+                Atom::sum(terms)
+            }
+            view => pass_term(view),
+        };
+        if next == expression {
+            break;
+        }
+        dummies.reserve_indices(next.as_view());
+        expression = next;
+    }
+    tensor.with_identity_result(expression, None)
 }
 
 #[cfg(test)]

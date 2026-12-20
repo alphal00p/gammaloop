@@ -8,6 +8,7 @@ use symbolica::function;
 use super::*;
 use crate::dirac::simplify::global_word_memo_count_for;
 use crate::epsilon::EpsilonConvention;
+use spenso::mink;
 
 fn spin_slot(name: &str) -> Atom {
     bis!(4, symbol!(&format!("bmhv_ct::{name}")))
@@ -56,7 +57,6 @@ fn collect_explicit_indices(atom: AtomView<'_>) -> HashSet<Atom> {
 #[test]
 fn evaluate_closed_traces_matches_full_algebra_and_oracle() {
     test_initialize();
-    let spaces = spaces();
     let settings = bmhv_settings();
     let mut seed = 0x5eed_c701;
     let kinematics = Kinematics::new(6, 4, &mut seed);
@@ -78,9 +78,7 @@ fn evaluate_closed_traces_matches_full_algebra_and_oracle() {
     let combined = &chiral_trace * &full_loop + &mixed_loop;
 
     let tensor = SymbolicTensor::infer(combined.clone()).unwrap();
-    let traced = spaces
-        .evaluate_closed_traces(&tensor, &settings, None)
-        .unwrap();
+    let traced = tensor.evaluate_closed_traces(&settings, None).unwrap();
     for head in [
         SPENSO_TAG.trace,
         AGS.gamma,
@@ -128,7 +126,6 @@ fn evaluate_closed_traces_matches_full_algebra_and_oracle() {
 #[test]
 fn evaluate_closed_traces_preserves_open_chains_embeddings_and_epsilons() {
     test_initialize();
-    let spaces = spaces();
     let settings = bmhv_settings();
 
     let closed_loop = separate_gamma("c0", "c1", vector("p0", Bar))
@@ -145,9 +142,7 @@ fn evaluate_closed_traces_preserves_open_chains_embeddings_and_epsilons() {
     let expr = &closed_loop * &open_line * &outer_proj * &outer_eps;
 
     let tensor = SymbolicTensor::infer(expr.clone()).unwrap();
-    let traced = spaces
-        .evaluate_closed_traces(&tensor, &settings, None)
-        .unwrap();
+    let traced = tensor.evaluate_closed_traces(&settings, None).unwrap();
     let traced_expr = traced.expression();
 
     // The closed loop was evaluated (its P- and spinor loop disappeared), while
@@ -184,8 +179,9 @@ fn evaluate_closed_traces_preserves_open_chains_embeddings_and_epsilons() {
     let collected_open = open(vec![gamma!(slot(Full, "mu")), gamma!(vector("p2", Bar))]);
     let collected_trace = closed(vec![gamma!(vector("p0", Bar)), gamma!(vector("p1", Bar))]);
     let mixed = &collected_open * &collected_trace;
-    let mixed_traced = spaces
-        .evaluate_closed_traces(&SymbolicTensor::infer(mixed).unwrap(), &settings, None)
+    let mixed_traced = SymbolicTensor::infer(mixed)
+        .unwrap()
+        .evaluate_closed_traces(&settings, None)
         .unwrap();
     assert!(mixed_traced.expression().contains(&collected_open));
     assert!(!contains_head(
@@ -204,8 +200,8 @@ fn evaluate_closed_traces_skips_powers_and_honors_reserve_extra() {
 
     let power_trace = closed(vec![gamma!(slot(Full, "mu")), gamma!(slot(Full, "nu"))]).pow(2);
     let power_tensor = SymbolicTensor::infer(power_trace.clone()).unwrap();
-    let power_out = spaces
-        .evaluate_closed_traces(&power_tensor, &settings, None)
+    let power_out = power_tensor
+        .evaluate_closed_traces(&settings, None)
         .unwrap();
     assert_eq!(
         power_out.expression(),
@@ -217,8 +213,8 @@ fn evaluate_closed_traces_skips_powers_and_honors_reserve_extra() {
     // of the freshly allocated dummies in the evaluated trace collide with them.
     let free_trace = closed(vec![gamma!(slot(Full, "mu")), gamma!(slot(Full, "nu"))]);
     let trace_tensor = SymbolicTensor::infer(free_trace).unwrap();
-    let first = spaces
-        .evaluate_closed_traces(&trace_tensor, &settings, None)
+    let first = trace_tensor
+        .evaluate_closed_traces(&settings, None)
         .unwrap();
     let first_dummies: HashSet<Atom> = collect_explicit_indices(first.expression().as_view())
         .into_iter()
@@ -235,8 +231,8 @@ fn evaluate_closed_traces_skips_powers_and_honors_reserve_extra() {
             .add_arg(spaces.slot(Bar, idx.clone()))
             .finish()
     });
-    let second = spaces
-        .evaluate_closed_traces(&trace_tensor, &settings, Some(extra.as_view()))
+    let second = trace_tensor
+        .evaluate_closed_traces(&settings, Some(extra.as_view()))
         .unwrap();
     let second_dummies: HashSet<Atom> = collect_explicit_indices(second.expression().as_view())
         .into_iter()
@@ -248,17 +244,20 @@ fn evaluate_closed_traces_skips_powers_and_honors_reserve_extra() {
     );
 }
 
-/// `evaluate_closed_traces` is a no-op when trace evaluation is disabled,
-/// `GammaOutput::Chains` is requested, or `settings` selects another scheme.
+/// `SymbolicTensor::evaluate_closed_traces` is a no-op when gamma is disabled,
+/// trace evaluation is disabled, or `GammaOutput::Chains` is requested.
 #[test]
-fn evaluate_closed_traces_respects_disabled_traces_chains_and_other_schemes() {
+fn evaluate_closed_traces_respects_disabled_traces_and_chains() {
     test_initialize();
     let spaces = spaces();
     let input = closed(vec![gamma!(slot(Full, "a")), gamma!(slot(Full, "a"))]);
     let tensor = SymbolicTensor::infer(input.clone()).unwrap();
 
-    let other = BmhvSpaces::new(symbol!("bmhv_ct_other::d"), symbol!("bmhv_ct_other::dh")).unwrap();
     let inert_settings = [
+        AlgebraSettings {
+            gamma: None,
+            ..Default::default()
+        },
         AlgebraSettings {
             gamma: Some(
                 GammaSimplifySettings::default()
@@ -274,19 +273,9 @@ fn evaluate_closed_traces_respects_disabled_traces_chains_and_other_schemes() {
             }),
             ..Default::default()
         },
-        AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::default()),
-            ..Default::default()
-        },
-        AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(other))),
-            ..Default::default()
-        },
     ];
     for settings in inert_settings {
-        let out = spaces
-            .evaluate_closed_traces(&tensor, &settings, None)
-            .unwrap();
+        let out = tensor.evaluate_closed_traces(&settings, None).unwrap();
         assert_eq!(out.expression(), &input);
     }
 }
@@ -453,4 +442,144 @@ fn infer_word_free_indices_hardening_guards() {
         BmhvSpaces::infer_word_free_indices(valid.as_view()),
         Some(vec![ext])
     );
+}
+
+/// `SymbolicTensor::evaluate_closed_traces` works across all `GammaScheme`s
+/// (`Bmhv`, `FourDimensional`, `AnticommutingGamma5Pairs`, and `Larin`),
+/// reducing closed traces and explicit-spinor loops while leaving open chains,
+/// outer Levi-Civita tensors, `Pow` subtrees, and ambiguous NDR traces intact.
+#[test]
+fn symbolic_tensor_evaluate_closed_traces_supports_all_schemes() {
+    test_initialize();
+
+    // 1. BMHV: reduces hatted axial trace via `SymbolicTensor::evaluate_closed_traces`.
+    let bmhv_settings = bmhv_settings();
+    let bmhv_expr =
+        trace!(bis!(4); [gamma5!(), gamma!(slot(Hat, "sm1")), gamma5!(), gamma!(slot(Hat, "sm2"))]);
+    let bmhv_tensor = SymbolicTensor::infer(bmhv_expr).unwrap();
+    assert_eq!(
+        bmhv_tensor
+            .evaluate_closed_traces(&bmhv_settings, None)
+            .unwrap()
+            .expression()
+            .expand(),
+        Atom::num(4) * ETS.metric_literal(slot(Hat, "sm1"), slot(Hat, "sm2"))
+    );
+
+    // 2. FourDimensional: evaluates both pre-collected `trace(...)` and
+    // explicit-spinor closed loops while leaving open chains, outer `eps`,
+    // and `Pow` subtrees untouched.
+    let four_d = AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::FourDimensional)),
+        ..Default::default()
+    };
+    let a = mink!(4, symbol!("st_4d::a"));
+    let b = mink!(4, symbol!("st_4d::b"));
+    let open_chain = separate_gamma("o1", "o2", mink!(4, symbol!("st_4d::o")));
+    let outer_eps = FunctionBuilder::new(*crate::epsilon::EPSILON_SYMBOL)
+        .add_arg(mink!(4, symbol!("st_4d::e1")))
+        .add_arg(mink!(4, symbol!("st_4d::e2")))
+        .add_arg(mink!(4, symbol!("st_4d::e3")))
+        .add_arg(mink!(4, symbol!("st_4d::e4")))
+        .finish();
+    let closed_loop = separate_gamma("l1", "l2", a.clone()) * separate_gamma("l2", "l1", b.clone());
+    let precollected = trace!(bis!(4); [gamma!(a.clone()), gamma!(b.clone())]);
+    let mixed = &open_chain * &outer_eps * (&closed_loop + &precollected);
+    let reduced = SymbolicTensor::infer(mixed)
+        .unwrap()
+        .evaluate_closed_traces(&four_d, None)
+        .unwrap();
+    assert!(!contains_head(
+        reduced.expression().as_view(),
+        SPENSO_TAG.trace
+    ));
+    assert!(contains_head(reduced.expression().as_view(), AGS.gamma));
+    assert!(contains_head(
+        reduced.expression().as_view(),
+        *crate::epsilon::EPSILON_SYMBOL
+    ));
+    let expected_4d =
+        &open_chain * &outer_eps * (Atom::num(8) * ETS.metric_literal(a.clone(), b.clone()));
+    assert_eq!(reduced.expression().expand(), expected_4d.expand());
+
+    // Pow subtree is skipped under non-BMHV schemes too.
+    let pow_trace = trace!(bis!(4); [gamma!(a.clone()), gamma!(b.clone())]).pow(2);
+    let pow_reduced = SymbolicTensor::infer(pow_trace.clone())
+        .unwrap()
+        .evaluate_closed_traces(&four_d, None)
+        .unwrap();
+    assert_eq!(pow_reduced.expression(), &pow_trace);
+
+    // 3. NDR: even-γ5 d-dim trace reduces, while an ambiguous single-γ5 d-dim
+    // trace is left untouched.
+    let ndr = AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Ndr)),
+        ..Default::default()
+    };
+    let ndr_rep = Minkowski {}.new_rep(symbol!("st_ndr::d"));
+    let mu = ndr_rep.to_symbolic([Atom::var(symbol!("st_ndr::mu"))]);
+    let nu = ndr_rep.to_symbolic([Atom::var(symbol!("st_ndr::nu"))]);
+    let even_ndr = trace!(bis!(4); [gamma5!(), gamma!(mu.clone()), gamma5!(), gamma!(nu.clone())]);
+    let even_reduced = SymbolicTensor::infer(even_ndr)
+        .unwrap()
+        .evaluate_closed_traces(&ndr, None)
+        .unwrap();
+    assert_eq!(
+        even_reduced.expression().expand(),
+        Atom::num(-4) * ETS.metric_literal(mu, nu)
+    );
+    let ambiguous_ndr = trace!(bis!(4); [
+        gamma5!(),
+        gamma!(ndr_rep.to_symbolic([Atom::var(symbol!("st_ndr::m1"))])),
+        gamma!(ndr_rep.to_symbolic([Atom::var(symbol!("st_ndr::m2"))])),
+        gamma!(ndr_rep.to_symbolic([Atom::var(symbol!("st_ndr::m3"))])),
+        gamma!(ndr_rep.to_symbolic([Atom::var(symbol!("st_ndr::m4"))])),
+    ]);
+    let ambiguous_reduced = SymbolicTensor::infer(ambiguous_ndr.clone())
+        .unwrap()
+        .evaluate_closed_traces(&ndr, None)
+        .unwrap();
+    assert_eq!(ambiguous_reduced.expression(), &ambiguous_ndr);
+
+    // 4. Larin: explicit-spinor closed loop with `Larin::axial_current`
+    // evaluates while preserving an adjacent open chain.
+    let larin = AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Larin)),
+        ..Default::default()
+    };
+    let larin_rep = Minkowski {}.new_rep(symbol!("st_larin::d"));
+    let lmu = larin_rep.to_symbolic([Atom::var(symbol!("st_larin::mu"))]);
+    let lnu = larin_rep.to_symbolic([Atom::var(symbol!("st_larin::nu"))]);
+    let lrho = larin_rep.to_symbolic([Atom::var(symbol!("st_larin::rho"))]);
+    let lsig = larin_rep.to_symbolic([Atom::var(symbol!("st_larin::sig"))]);
+    let axial = FunctionBuilder::new(crate::dirac::Larin::axial_symbol())
+        .add_arg(spin_slot("la1"))
+        .add_arg(spin_slot("la2"))
+        .add_arg(lmu.clone())
+        .finish();
+    let larin_loop = axial
+        * separate_gamma("la2", "la3", lnu.clone())
+        * separate_gamma("la3", "la4", lrho.clone())
+        * separate_gamma("la4", "la1", lsig.clone());
+    let larin_open = separate_gamma(
+        "lo1",
+        "lo2",
+        larin_rep.to_symbolic([Atom::var(symbol!("st_larin::o"))]),
+    );
+    let larin_expr = &larin_open * &larin_loop;
+    let larin_reduced = SymbolicTensor::infer(larin_expr)
+        .unwrap()
+        .evaluate_closed_traces(&larin, None)
+        .unwrap();
+    let larin_expected = &larin_open
+        * SymbolicTensor::infer(larin_loop)
+            .unwrap()
+            .simplify_algebra(&larin)
+            .unwrap()
+            .expression();
+    assert!(!contains_head(
+        larin_reduced.expression().as_view(),
+        SPENSO_TAG.trace
+    ));
+    assert_eq!(larin_reduced.expression().expand(), larin_expected.expand());
 }

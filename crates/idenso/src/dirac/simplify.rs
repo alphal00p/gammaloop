@@ -54,7 +54,7 @@ use super::{AGS, BmhvSpaces};
 
 mod bmhv_words;
 pub use bmhv_words::global_word_memo_enabled;
-pub(crate) use bmhv_words::{WordMemo, initialize_word_memo};
+pub(crate) use bmhv_words::{WordMemo, evaluate_closed_traces, initialize_word_memo};
 #[cfg(test)]
 pub(crate) use bmhv_words::{global_word_memo_count_for, word_memo_test_switch};
 mod kks;

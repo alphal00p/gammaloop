@@ -416,7 +416,9 @@ pub use bmhv::{BmhvError, BmhvSpaces, LorentzSpace};
 pub(crate) use bmhv::{SharedLabelKey, SplitLabels};
 #[cfg(test)]
 pub(crate) use simplify::word_memo_test_switch;
-pub(crate) use simplify::{DiracSimplifier, WordMemo, initialize_word_memo};
+pub(crate) use simplify::{
+    DiracSimplifier, WordMemo, evaluate_closed_traces, initialize_word_memo,
+};
 pub use simplify::{
     GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings, KksTrace, KksTraceError,
     Larin, global_word_memo_enabled,
