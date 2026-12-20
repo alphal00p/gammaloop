@@ -3,17 +3,54 @@ use std::{collections::HashSet, fmt, sync::Arc};
 use crate::utils::vakint_macros::{vk_parse, vk_symbol};
 use colored::Colorize;
 use symbolica::{
-    atom::{Atom, AtomCore, AtomView, FunctionArgument, FunctionBuilder, SliceType},
+    atom::{Atom, AtomCore, AtomView, FunctionArgument, FunctionBuilder, SliceType, Symbol},
     function,
     id::{Condition, Match},
-    poly::PolyVariable,
+    solve::SolveCoverage,
 };
 
 use crate::{
     EvaluationOrder, Integral, ReplacementRules, VakintError, function_condition,
-    get_individual_momenta, get_individual_momenta_from_atom, get_node_ids, get_prop_with_id,
-    graph::Graph, symbols::S,
+    get_individual_momenta, get_individual_momenta_from_atom, get_prop_with_id, graph::Graph,
+    symbols::S,
 };
+mod momentum_mapping;
+
+pub(crate) use momentum_mapping::{MatroidProfile, integer_line_vector};
+
+/// The power-colored line-matroid profile of a long-form input (see
+/// [`MatroidProfile`]), or `None` when it is not such a long form, a power is
+/// not a positive integer or a momentum coefficient is not an integer.
+pub(crate) fn power_colored_matroid_profile(
+    input: AtomView,
+    loop_count: usize,
+) -> Result<Option<MatroidProfile>, VakintError> {
+    Ok(
+        momentum_mapping::MomentumInput::from_expression(input, loop_count)?
+            .and_then(|source| source.power_colored_matroid_profile()),
+    )
+}
+
+/// The verified power-preserving maps between two long forms at the level of
+/// their line matroids (the incidence graphs may differ by Whitney twists),
+/// offered to `accept` one at a time until it returns `true` (`Some(true)`);
+/// `None` when either input is not such a long form.
+pub(crate) fn find_power_preserving_matroid_momentum_map(
+    source: AtomView,
+    target: AtomView,
+    loop_count: usize,
+    accept: impl FnMut(&[Atom]) -> Result<bool, VakintError>,
+) -> Result<Option<bool>, VakintError> {
+    let (Some(source), Some(target)) = (
+        momentum_mapping::MomentumInput::from_expression(source, loop_count)?,
+        momentum_mapping::MomentumInput::from_expression(target, loop_count)?,
+    ) else {
+        return Ok(None);
+    };
+    source.find_power_preserving_matroid_map(&target, accept)
+}
+pub use momentum_mapping::MomentumMatchLimits;
+
 pub enum TopologyContractions {
     Custom(Vec<Vec<usize>>),
     Automatic,
@@ -27,8 +64,7 @@ impl fmt::Display for Topologies {
         write!(
             f,
             "{}",
-            self.0
-                .iter()
+            self.iter()
                 .enumerate()
                 .map(|(i, t)| format!("{}) {}", i + 1, t))
                 .collect::<Vec<_>>()
@@ -38,6 +74,15 @@ impl fmt::Display for Topologies {
 }
 
 impl Topologies {
+    pub(super) fn iter(&self) -> impl Iterator<Item = &Topology> {
+        // Preserve custom/base order and keep the unknown fallback last.
+        self.0
+            .iter()
+            .filter(|t| !matches!(t, Topology::Unknown(_)))
+            .chain(self.0.iter().filter(|t| matches!(t, Topology::Unknown(_))))
+    }
+
+    /// Construct the ordinary one-through-four-loop registry.
     pub fn generate_topologies() -> Result<Self, VakintError> {
         // ==
         // One-loop topology
@@ -113,7 +158,16 @@ impl Topologies {
                 vk_parse!("I3L(msq(1),pow(1),pow(2),pow(3),pow(4),pow(5),pow(6))")
                     .unwrap()
                     .as_view(),
-                TopologyContractions::Automatic,
+                // These contraction IDs are established public short forms.
+                // Keep their representatives stable when graph quotient or
+                // canonical-labeling implementations choose another isomorph.
+                TopologyContractions::Custom(vec![
+                    vec![],
+                    vec![6],
+                    vec![1, 6],
+                    vec![3, 6],
+                    vec![1, 3, 6],
+                ]),
                 EvaluationOrder::all_but_fmft(),
             )?
             .0,
@@ -307,20 +361,121 @@ impl Topologies {
         Ok(Topologies(topologies))
     }
 
+    /// Match the currently available base/custom and explicitly loaded data.
     pub fn match_topologies_to_user_input(
         &self,
         input: AtomView,
         allow_unknown_integrals: bool,
     ) -> Result<Option<ReplacementRules>, VakintError> {
-        for topology in self.0.iter() {
-            if matches!(topology, Topology::Unknown(_)) && !allow_unknown_integrals {
-                continue;
+        let match_started = std::time::Instant::now();
+        // The optional five-loop parser must not narrow the legacy Unknown
+        // contract before any five-loop matching data has been installed.
+        if self
+            .iter()
+            .any(|topology| matches!(topology, Topology::FiveLoop(_)))
+            && let Some(source) = momentum_mapping::MomentumInput::from_expression(input, 5)?
+        {
+            log::debug!(target: "vakint::five_loop_match", "phase=native_input_ready elapsed_seconds={:.6}", match_started.elapsed().as_secs_f64());
+            if let Some(replacement) = source.match_topologies(
+                self.iter()
+                    .filter(|topology| matches!(topology, Topology::FiveLoop(_))),
+            )? {
+                return Ok(Some(replacement));
             }
-            if let Some(replacement_rules) = topology.match_topology_to_user_input(input)? {
-                return Ok(Some(replacement_rules));
+        } else {
+            // A validated five-loop long form cannot be a lower-loop topology.
+            // In particular factorized five-loop incidence can otherwise trigger
+            // expensive unsuccessful lower-loop pattern permutations.
+            log::debug!(target: "vakint::five_loop_match", "phase=legacy_sweep_begin");
+            for topology in self.iter() {
+                if matches!(topology, Topology::Unknown(_)) {
+                    continue;
+                }
+                if let Topology::FiveLoop(integral) = topology {
+                    if let Some(mut replacement) =
+                        integral.match_integral_to_short_user_input(input)?
+                    {
+                        replacement.canonical_topology = topology.clone();
+                        return Ok(Some(replacement));
+                    }
+                    // Five-loop integral classes can have different graph incidence.
+                    // Their long form has one native verified momentum-mapping path.
+                    continue;
+                }
+                if let Some(replacement_rules) = topology.match_topology_to_user_input(input)? {
+                    return Ok(Some(replacement_rules));
+                }
+            }
+            log::debug!(target: "vakint::five_loop_match", "phase=legacy_sweep_end elapsed_seconds={:.6}", match_started.elapsed().as_secs_f64());
+        }
+        if allow_unknown_integrals {
+            for topology in self
+                .0
+                .iter()
+                .filter(|topology| matches!(topology, Topology::Unknown(_)))
+            {
+                if let Some(replacement) = topology.match_topology_to_user_input(input)? {
+                    return Ok(Some(replacement));
+                }
             }
         }
         Ok(None)
+    }
+
+    /// Scope-aware exact witness selection for long-form five-loop inputs.
+    /// Ordinary and lower-loop matching retain their existing fast behavior.
+    /// `None` from the criterion means only an ordinary scope rejection; typed
+    /// errors propagate. If no witness is admitted, retain an exact witness so
+    /// the caller can attempt a partial reduction outside recorded coverage.
+    pub fn match_topologies_to_user_input_with_acceptance<K: Ord>(
+        &self,
+        input: AtomView,
+        allow_unknown_integrals: bool,
+        limits: MomentumMatchLimits,
+        mut criterion: impl FnMut(&ReplacementRules) -> Result<Option<K>, VakintError>,
+    ) -> Result<Option<ReplacementRules>, VakintError> {
+        self.match_topologies_to_user_input_with_selection(
+            input,
+            allow_unknown_integrals,
+            limits,
+            |witnesses| momentum_mapping::first_minimal_acceptance(witnesses, &mut criterion),
+        )
+    }
+
+    /// Like [`Self::match_topologies_to_user_input_with_acceptance`], but the
+    /// caller selects among all verified long-form witnesses at once (by index;
+    /// `None` keeps the ordinary first witness). The selector is called at most
+    /// once with the verified witnesses; with the parametric/short-form
+    /// fallback it is called with that single witness only to propagate errors.
+    pub fn match_topologies_to_user_input_with_selection(
+        &self,
+        input: AtomView,
+        allow_unknown_integrals: bool,
+        limits: MomentumMatchLimits,
+        mut select: impl FnMut(&[ReplacementRules]) -> Result<Option<usize>, VakintError>,
+    ) -> Result<Option<ReplacementRules>, VakintError> {
+        if self
+            .iter()
+            .any(|topology| matches!(topology, Topology::FiveLoop(_)))
+            && let Some(source) = momentum_mapping::MomentumInput::from_expression(input, 5)?
+            && let Some(candidate) = source.match_topologies_with_selection(
+                self.iter()
+                    .filter(|topology| matches!(topology, Topology::FiveLoop(_))),
+                limits,
+                &mut select,
+            )?
+        {
+            return Ok(Some(candidate));
+        }
+        let matched = self.match_topologies_to_user_input(input, allow_unknown_integrals)?;
+        if let Some(candidate) = &matched
+            && matches!(candidate.canonical_topology, Topology::FiveLoop(_))
+        {
+            // The unchanged parametric/short-form fallback may supply one
+            // extra exact witness, but never suppress a criterion error.
+            let _ = select(std::slice::from_ref(candidate))?;
+        }
+        Ok(matched)
     }
 }
 
@@ -331,6 +486,7 @@ pub enum Topology {
     TwoLoop(Integral),
     ThreeLoop(Integral),
     FourLoop(Integral),
+    FiveLoop(Integral),
     Unknown(Integral),
 }
 
@@ -341,6 +497,7 @@ impl fmt::Display for Topology {
             Topology::TwoLoop(i) => write!(f, "{}{}{}", "TwoLoop(".magenta(), i, ")".magenta()),
             Topology::ThreeLoop(i) => write!(f, "{}{}{}", "ThreeLoop(".magenta(), i, ")".magenta()),
             Topology::FourLoop(i) => write!(f, "{}{}{}", "FourLoop(".magenta(), i, ")".magenta()),
+            Topology::FiveLoop(i) => write!(f, "{}{}{}", "FiveLoop(".magenta(), i, ")".magenta()),
             Topology::Unknown(i) => write!(f, "{}{}{}", "Unknown(".red(), i, ")".red()),
         }
     }
@@ -353,12 +510,35 @@ impl From<Integral> for Topology {
             2 => Topology::TwoLoop(i),
             3 => Topology::ThreeLoop(i),
             4 => Topology::FourLoop(i),
+            5 => Topology::FiveLoop(i),
             _ => Topology::Unknown(i),
         }
     }
 }
 
+#[cfg(test)]
+#[path = "topologies/routing_tests.rs"]
+mod routing_tests;
+
 impl Topology {
+    /// The same exact head is used by native contraction generation and the
+    /// cheap optional-catalogue gate; input names are never prefix-matched.
+    pub(super) fn contracted_short_symbol(head: Symbol, contraction: &[usize]) -> Symbol {
+        if contraction.is_empty() {
+            head
+        } else {
+            vk_symbol!(format!(
+                "{}_pinch_{}",
+                head,
+                contraction
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join("_")
+            ))
+        }
+    }
+
     pub fn generate_topology_with_contraction(
         n_tot_props: usize,
         canonical_expression: AtomView,
@@ -368,17 +548,9 @@ impl Topology {
     ) -> Result<Topology, VakintError> {
         let mut contracted_canonical_expression = canonical_expression.to_owned();
         let mut contracted_short_expression = short_expression.to_owned();
-        let mut nodes_to_merge = vec![];
 
         for prop_id in contraction.iter() {
-            if let Some(m) = get_prop_with_id(contracted_canonical_expression.as_view(), *prop_id) {
-                let (left_node_id, right_node_id) = get_node_ids(&m).unwrap();
-                if right_node_id > left_node_id {
-                    nodes_to_merge.push((right_node_id, left_node_id));
-                } else {
-                    nodes_to_merge.push((left_node_id, right_node_id));
-                }
-            } else {
+            if get_prop_with_id(contracted_canonical_expression.as_view(), *prop_id).is_none() {
                 return Err(VakintError::InvalidIntegralFormat(format!(
                     "Cannot contract propagatore id {} as it is not found in integral: {}",
                     prop_id, contracted_canonical_expression
@@ -403,28 +575,23 @@ impl Topology {
             }
         }
 
-        let mut old_contracted_canonical_expression = contracted_canonical_expression.clone();
-        'replace_contracted_nodes: loop {
-            for (old_node_id, new_node_id) in nodes_to_merge.iter() {
-                for (lhs, rhs) in [
-                    (
-                        format!("edge({},nr_)", old_node_id),
-                        format!("edge({},nr_)", new_node_id),
-                    ),
-                    (
-                        format!("edge(nl_,{})", old_node_id),
-                        format!("edge(nl_,{})", new_node_id),
-                    ),
-                ] {
-                    contracted_canonical_expression = contracted_canonical_expression
-                        .replace(vk_parse!(lhs.as_str()).unwrap().to_pattern())
-                        .with(vk_parse!(rhs.as_str()).unwrap().to_pattern());
-                }
-            }
-            if old_contracted_canonical_expression == contracted_canonical_expression {
-                break 'replace_contracted_nodes;
-            }
-            old_contracted_canonical_expression = contracted_canonical_expression.clone();
+        let mut contracted_graph = Graph::new_from_atom(canonical_expression, n_tot_props)?;
+        contracted_graph.contract_edges(&contraction.iter().copied().collect());
+        for edge in contracted_graph.edges.values() {
+            contracted_canonical_expression = contracted_canonical_expression
+                .replace(
+                    vk_parse!(format!("prop({},edge(nl_,nr_),args__)", edge.id))
+                        .unwrap()
+                        .to_pattern(),
+                )
+                .with(
+                    vk_parse!(format!(
+                        "prop({},edge({},{}),args__)",
+                        edge.id, edge.left_node_id, edge.right_node_id
+                    ))
+                    .unwrap()
+                    .to_pattern(),
+                );
         }
 
         // let tt: Topology = Integral::new(
@@ -435,8 +602,9 @@ impl Topology {
         // )?
         // .into();
         // println!("tt={}", tt);
-        contracted_canonical_expression =
-            Topology::force_an_lmb(contracted_canonical_expression.as_view(), n_tot_props)?;
+        let (rotated_expression, parent_coordinates) =
+            Self::canonicalize_lmb(contracted_canonical_expression.as_view(), n_tot_props)?;
+        contracted_canonical_expression = rotated_expression;
         // if contracted_short_expression.to_canonical_string()
         //     == String::from("I3L(msq(1),0,pow(2),pow(3),pow(4),pow(5),0)")
         // {
@@ -454,7 +622,7 @@ impl Topology {
                     let topo_name = if let Match::FunctionName(f) =
                         match_in.get(vk_symbol!("TopoName_")).unwrap()
                     {
-                        f.to_string()
+                        *f
                     } else {
                         panic!("Topology name must correspond to a function name.");
                     };
@@ -465,17 +633,9 @@ impl Topology {
                     } else {
                         panic!("Topology arguments must be wrapped in Symbolica Arg construction.");
                     };
-                    let mut res = FunctionBuilder::new(vk_symbol!(
-                        format!(
-                            "{}_pinch_{}",
-                            topo_name,
-                            contraction
-                                .iter()
-                                .map(|i| i.to_string())
-                                .collect::<Vec<_>>()
-                                .join("_")
-                        )
-                        .as_str()
+                    let mut res = FunctionBuilder::new(Self::contracted_short_symbol(
+                        topo_name,
+                        &contraction,
                     ));
                     for a in args.iter() {
                         res = a.to_owned().add_arg_to_function_builder(res);
@@ -483,19 +643,74 @@ impl Topology {
                     res.finish()
                 });
         }
-        Ok(Integral::new(
+        let mut integral = Integral::new(
             n_tot_props,
             Some(contracted_canonical_expression),
             Some(contracted_short_expression),
             applicable_evaluation_methods,
-        )?
-        .into())
+        )?;
+        integral.parent_routing = Some((canonical_expression.to_owned(), parent_coordinates));
+        Ok(integral.into())
+    }
+
+    fn solve_loop_coordinates(
+        system: &[Atom],
+        variables: &[Atom],
+    ) -> Result<Vec<Atom>, VakintError> {
+        // The general solve API also accepts nonlinear equations. Retain the
+        // native linearity gate before asking it for a complete routing branch.
+        Atom::system_to_matrix::<u8, _, _>(system, variables).map_err(|error| {
+            VakintError::InvalidIntegralFormat(format!(
+                "Could not form the linear system to force the loop momentum basis: {error:?}"
+            ))
+        })?;
+        let solutions = Atom::solve(system)
+            .wrt_with_exponent::<u8, _>(variables)
+            .map_err(|error| {
+                VakintError::InvalidIntegralFormat(format!(
+                    "Could not solve the linear system to force the loop momentum basis: {error:?}"
+                ))
+            })?;
+        // A routing witness must be unique and unconditional. Free coordinates
+        // or exceptional parameter conditions cannot be dropped when changing
+        // the numerator and every propagator simultaneously.
+        if solutions.coverage() != SolveCoverage::Complete || !solutions.coverage_guard().is_empty()
+        {
+            return Err(VakintError::InvalidIntegralFormat(format!(
+                "Loop momentum basis requires complete guard-free coverage: {solutions:?}"
+            )));
+        }
+        if solutions.len() != 1 {
+            return Err(VakintError::InvalidIntegralFormat(format!(
+                "Expected one loop momentum basis, found {} solution branches",
+                solutions.len()
+            )));
+        }
+        let solution = &solutions[0];
+        if !solution.is_point() || solution.coordinates().len() != variables.len() {
+            return Err(VakintError::InvalidIntegralFormat(format!(
+                "Loop momentum basis is not unique and unconditional: {solution:?}"
+            )));
+        }
+        Ok(solution
+            .coordinates()
+            .iter()
+            .map(|(_, value)| value.clone())
+            .collect())
     }
 
     pub fn force_an_lmb(
         input_canonical_expression: AtomView,
         n_props: usize,
     ) -> Result<Atom, VakintError> {
+        Self::canonicalize_lmb(input_canonical_expression, n_props)
+            .map(|(expression, _)| expression)
+    }
+
+    fn canonicalize_lmb(
+        input_canonical_expression: AtomView,
+        n_props: usize,
+    ) -> Result<(Atom, Arc<[Atom]>), VakintError> {
         let mut loop_mom_ids: HashSet<i64> = HashSet::new();
         let mut momenta = vec![];
         let mut prop_ids = vec![];
@@ -503,8 +718,12 @@ impl Topology {
             if let Some(m) = get_prop_with_id(input_canonical_expression, prop_id) {
                 prop_ids.push(prop_id);
                 let q = m.get(&vk_symbol!("q_")).unwrap().to_owned();
-                for (_s, (_a_id, mom_id)) in get_individual_momenta_from_atom(q.as_view())?.iter() {
-                    loop_mom_ids.insert(*mom_id);
+                // External heads p(i) of a propagator-type routing are not loops.
+                for (head, (_a_id, mom_id)) in get_individual_momenta_from_atom(q.as_view())?.iter()
+                {
+                    if *head != S.p {
+                        loop_mom_ids.insert(*mom_id);
+                    }
                 }
                 momenta.push((prop_id, q));
             }
@@ -528,7 +747,10 @@ impl Topology {
         }
         // if !need_to_force_lmb && False {
         if !need_to_force_lmb {
-            return Ok(input_canonical_expression.to_owned());
+            let coordinates = (1..=n_loops)
+                .map(|index| function!(S.k, Atom::num(index)))
+                .collect::<Vec<_>>();
+            return Ok((input_canonical_expression.to_owned(), coordinates.into()));
         }
 
         let g = Graph::new_from_atom(input_canonical_expression, n_props)?;
@@ -538,9 +760,10 @@ impl Topology {
         // println!("lmb: {:?}", lmb);
         if lmb.len() != n_loops {
             return Err(VakintError::InvalidIntegralFormat(format!(
-                "Loop momentum basis identified does not have the same loop count ({}) as detected for this topology ({}).",
+                "Loop momentum basis identified does not have the same loop count ({}) as detected for this topology ({}): {}.",
                 lmb.len(),
-                n_loops
+                n_loops,
+                g
             )));
         }
 
@@ -562,9 +785,14 @@ impl Topology {
         );
 
         let mut system = vec![];
+        let mut parent_coordinates = Vec::with_capacity(n_loops);
         for (i_lmb, lmb_edge_id) in lmb.iter().enumerate() {
             if let Some(m) = get_prop_with_id(input_canonical_expression, *lmb_edge_id as usize) {
                 let mut q = m.get(&vk_symbol!("q_")).unwrap().to_owned();
+                // The defining equation is k_new(i)=q_old(LMB edge i).
+                // Retain this direction before the existing solve computes
+                // the opposite direction used to rewrite the propagators.
+                parent_coordinates.push(q.clone());
                 for (src, (trgt, (_trgt_symbol, _trgt_rotated_symbol))) in
                     mom_vecs_to_symbols.iter()
                 {
@@ -586,45 +814,7 @@ impl Topology {
         //     "variables: {:?}",
         //     variables.iter().map(|a| a.to_string()).collect::<Vec<_>>()
         // );
-        let solutions = match Atom::solve(&system).wrt_with_exponent::<u8, _>(variables.as_slice())
-        {
-            Ok(solutions) => solutions,
-            Err(e) => {
-                return Err(VakintError::InvalidIntegralFormat(format!(
-                    "Could not solve the linear system to force the loop momentum basis: {:?}",
-                    e
-                )));
-            }
-        };
-        let solution = match solutions.iter().as_slice() {
-            [solution] if solution.free_variables().is_empty() => solution,
-            _ => {
-                return Err(VakintError::InvalidIntegralFormat(format!(
-                    "Could not solve the linear system to force the loop momentum basis: expected one fully determined solution, got {} branch(es)",
-                    solutions.len()
-                )));
-            }
-        };
-        let basis_change = Arc::new(
-            variables
-                .iter()
-                .map(|variable| {
-                    let polynomial_variable: PolyVariable = variable.clone().try_into().map_err(
-                        |e| {
-                            VakintError::InvalidIntegralFormat(format!(
-                                "Could not solve the linear system to force the loop momentum basis: {:?}",
-                                e
-                            ))
-                        },
-                    )?;
-                    solution.get(&polynomial_variable).cloned().ok_or_else(|| {
-                        VakintError::InvalidIntegralFormat(format!(
-                            "Could not solve the linear system to force the loop momentum basis: no value for {polynomial_variable}"
-                        ))
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        );
+        let basis_change = Arc::new(Self::solve_loop_coordinates(&system, &variables)?);
         // println!(
         //     "basis_change: {:?}",
         //     basis_change
@@ -674,7 +864,7 @@ impl Topology {
 
         // println!("Rotated topology: {}", rotated_result);
 
-        Ok(rotated_result)
+        Ok((rotated_result, parent_coordinates.into()))
     }
 
     pub fn get_integral(&self) -> &Integral {
@@ -683,6 +873,7 @@ impl Topology {
             | Topology::TwoLoop(i)
             | Topology::ThreeLoop(i)
             | Topology::FourLoop(i)
+            | Topology::FiveLoop(i)
             | Topology::Unknown(i) => i,
         }
     }
@@ -693,6 +884,7 @@ impl Topology {
             | Topology::TwoLoop(i)
             | Topology::ThreeLoop(i)
             | Topology::FourLoop(i)
+            | Topology::FiveLoop(i)
             | Topology::Unknown(i) => i,
         }
     }
