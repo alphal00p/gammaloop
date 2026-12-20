@@ -1,0 +1,34 @@
+[
+  [
+    -3,
+    "2"
+  ],
+  [
+    -2,
+    "23/3"
+  ],
+  [
+    -1,
+    "1/2*(𝜋^2+35)"
+  ],
+  [
+    0,
+    "1/12*(-24*symbolica::zeta(3)+23*𝜋^2+275)"
+  ],
+  [
+    1,
+    "19/240*𝜋^4+89/3*symbolica::zeta(3)+35/8*𝜋^2-189/8"
+  ],
+  [
+    2,
+    "-1*((1/2*symbolica::zeta(3)*𝜋^2+6/5*symbolica::zeta(5))+(87/32*𝜋^4+32/3*log(2)^2*𝜋^2-32/3*log(2)^4-256*symbolica::polylog(4,1/2))-525/2*symbolica::zeta(3)-275/48*𝜋^2+14917/48)"
+  ],
+  [
+    3,
+    "(631/60480*𝜋^6+symbolica::zeta(3)^2)+(89/12*symbolica::zeta(3)*𝜋^2-6223/5*symbolica::zeta(5)+272/15*log(2)*𝜋^4+64/3*log(2)^3*𝜋^2-64/5*log(2)^5+1536*symbolica::polylog(5,1/2))+(-4219/192*𝜋^4-80*log(2)^2*𝜋^2+80*log(2)^4+1920*symbolica::polylog(4,1/2))+15965/12*symbolica::zeta(3)-189/32*𝜋^2-48005/32"
+  ],
+  [
+    4,
+    "-1*((19/240*symbolica::zeta(3)*𝜋^4+3/10*symbolica::zeta(5)*𝜋^2+6/7*symbolica::zeta(7))+(516419/72576*𝜋^6+9961/6*symbolica::zeta(3)^2+856/15*log(2)^2*𝜋^4+88/3*log(2)^4*𝜋^2-64/5*log(2)^6-64*symbolica::polylog(4,1/2)*𝜋^2-9216*symbolica::polylog(6,1/2)-3840*vakint::s6)+(-525/8*symbolica::zeta(3)*𝜋^2+18621/2*symbolica::zeta(5)-136*log(2)*𝜋^4-160*log(2)^3*𝜋^2+96*log(2)^5-11520*symbolica::polylog(5,1/2))+(13907/128*𝜋^4+1160/3*log(2)^2*𝜋^2-1160/3*log(2)^4-9280*symbolica::polylog(4,1/2))-43309/8*symbolica::zeta(3)+14917/192*𝜋^2+1108525/192)"
+  ]
+]

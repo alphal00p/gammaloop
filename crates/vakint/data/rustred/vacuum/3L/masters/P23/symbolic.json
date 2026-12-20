@@ -1,0 +1,30 @@
+[
+  [
+    -3,
+    "3/2"
+  ],
+  [
+    -2,
+    "6"
+  ],
+  [
+    -1,
+    "(3/8*𝜋^2-2*3^(1/2)*vakint::cl2)+33/2"
+  ],
+  [
+    0,
+    "(-3/2*symbolica::zeta(3)+3^(1/2)*(17/90*𝜋^3+1/10*log(3)^2*𝜋-24/5*vakint::PolylogImag(3,3^(1/2)*𝑖/3)))+(3/2*𝜋^2-8*3^(1/2)*vakint::cl2)+39"
+  ],
+  [
+    1,
+    "-1*((-19/320*𝜋^4+3^(1/2)*(17/90*log(3)*𝜋^3+1/30*log(3)^3*𝜋+1/2*vakint::cl2*𝜋^2-28/5*vakint::cl4+48/5*vakint::PolylogImag(4,3^(1/2)*𝑖/3)))+(6*symbolica::zeta(3)+3^(1/2)*(-34/45*𝜋^3-2/5*log(3)^2*𝜋+96/5*vakint::PolylogImag(3,3^(1/2)*𝑖/3)))+(-33/8*𝜋^2+22*3^(1/2)*vakint::cl2)-171/2)"
+  ],
+  [
+    2,
+    "(-3/8*symbolica::zeta(3)*𝜋^2-9/10*symbolica::zeta(5)+3^(1/2)*(163/2430*𝜋^5+14/27*log(2)*symbolica::zeta(3)*𝜋-2/81*log(2)^2*𝜋^3+2/81*log(2)^4*𝜋+16/27*symbolica::polylog(4,1/2)*𝜋+53/540*log(3)^2*𝜋^3+1/120*log(3)^4*𝜋+6*vakint::cl2*symbolica::zeta(3)-2*vakint::PolylogImag(3,3^(1/2)*𝑖/3)*𝜋^2-11/15*vakint::cl4*log(3)+12/5*vakint::PolylogImag(4,3^(1/2)*𝑖/3)*log(3)+2/3*vakint::GPLReal(0,0,(1-3^(1/2)*𝑖)/2,-1,1)*𝜋+6*vakint::GPLImag(0,1,1,1,(-1-3^(1/2)*𝑖)/2,1)))+(19/80*𝜋^4+3^(1/2)*(-34/45*log(3)*𝜋^3-2/15*log(3)^3*𝜋-2*vakint::cl2*𝜋^2+112/5*vakint::cl4-192/5*vakint::PolylogImag(4,3^(1/2)*𝑖/3)))+(-33/2*symbolica::zeta(3)+3^(1/2)*(187/90*𝜋^3+11/10*log(3)^2*𝜋-264/5*vakint::PolylogImag(3,3^(1/2)*𝑖/3)))+(39/4*𝜋^2-52*3^(1/2)*vakint::cl2)+180"
+  ],
+  [
+    3,
+    "(631/80640*𝜋^6+3/4*symbolica::zeta(3)^2+3^(1/2)*(-17/90*symbolica::zeta(3)*𝜋^3-17/360*log(3)*𝜋^5-1/10*log(3)^2*symbolica::zeta(3)*𝜋-1/120*log(3)^3*𝜋^3-19/240*vakint::cl2*𝜋^4+24/5*vakint::PolylogImag(3,3^(1/2)*𝑖/3)*symbolica::zeta(3)+7/5*vakint::cl4*𝜋^2-12/5*vakint::PolylogImag(4,3^(1/2)*𝑖/3)*𝜋^2+1/3*vakint::T111bar4))+(-3/2*symbolica::zeta(3)*𝜋^2-18/5*symbolica::zeta(5)+3^(1/2)*(326/1215*𝜋^5+56/27*log(2)*symbolica::zeta(3)*𝜋-8/81*log(2)^2*𝜋^3+8/81*log(2)^4*𝜋+64/27*symbolica::polylog(4,1/2)*𝜋+53/135*log(3)^2*𝜋^3+1/30*log(3)^4*𝜋+24*vakint::cl2*symbolica::zeta(3)-8*vakint::PolylogImag(3,3^(1/2)*𝑖/3)*𝜋^2-44/15*vakint::cl4*log(3)+48/5*vakint::PolylogImag(4,3^(1/2)*𝑖/3)*log(3)+8/3*vakint::GPLReal(0,0,(1-3^(1/2)*𝑖)/2,-1,1)*𝜋+24*vakint::GPLImag(0,1,1,1,(-1-3^(1/2)*𝑖)/2,1)))+(209/320*𝜋^4+3^(1/2)*(-187/90*log(3)*𝜋^3-11/30*log(3)^3*𝜋-11/2*vakint::cl2*𝜋^2+308/5*vakint::cl4-528/5*vakint::PolylogImag(4,3^(1/2)*𝑖/3)))+(-39*symbolica::zeta(3)+3^(1/2)*(221/45*𝜋^3+13/5*log(3)^2*𝜋-624/5*vakint::PolylogImag(3,3^(1/2)*𝑖/3)))+(171/8*𝜋^2-114*3^(1/2)*vakint::cl2)+741/2"
+  ]
+]
