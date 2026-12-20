@@ -165,3 +165,35 @@ fn one_to_four_loop_witnesses_map_every_user_routing_onto_the_canonical_lines() 
     }
     assert_eq!(loop_counts, BTreeSet::from([1, 2, 3, 4]));
 }
+
+#[test]
+fn five_loop_witnesses_map_every_user_routing_onto_the_canonical_lines() {
+    let vakint = Vakint::new().unwrap();
+    vakint
+        .topologies
+        .prepare_five_loop_catalogue_for_tests()
+        .unwrap();
+    // Parents (no deleted slot) and one contracted and one factorized sector.
+    let census = &five_loop::data::CENSUS;
+    let selected = census
+        .iter()
+        .enumerate()
+        .filter(|(_, witness)| witness.deleted_slots.is_empty())
+        .map(|(index, _)| index)
+        .chain(
+            census
+                .iter()
+                .position(|witness| !witness.deleted_slots.is_empty()),
+        )
+        .chain(census.iter().position(|witness| witness.factorized))
+        .collect::<BTreeSet<_>>();
+    let five_loop = vakint
+        .topologies
+        .iter()
+        .filter(|topology| matches!(topology, Topology::FiveLoop(_)))
+        .collect::<Vec<_>>();
+    assert_eq!(five_loop.len(), census.len());
+    for index in selected {
+        assert_all_user_routings(five_loop[index], &vakint.topologies);
+    }
+}
