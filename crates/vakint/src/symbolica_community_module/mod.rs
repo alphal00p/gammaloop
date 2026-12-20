@@ -476,7 +476,7 @@ impl VakintEvaluationMethodWrapper {
 
     #[pyo3(signature = (substitute_masters = None))]
     #[classmethod]
-    /// Create the opt-in FORM-independent RustRed scalar-integral evaluation method.
+    /// Create the FORM-independent RustRed scalar-integral evaluation method, the first method of the default evaluation order.
     ///
     /// This method leaves Vakint's tensor-reduction selection unchanged. It uses
     /// the shipped one- through three-loop RustRed programs for equal-mass vacuum
@@ -712,7 +712,7 @@ impl VakintWrapper {
     /// run_time_decimal_precision : Optional[int]
     ///     The decimal precision to be used during the evaluation. Default is 17.
     /// evaluation_order : Optional[Sequence[VakintEvaluationMethod]]
-    ///     A list of `VakintEvaluationMethod` instances specifying the order in which evaluation methods are to be applied. Default is all available methods in a sensible order.
+    ///     A list of `VakintEvaluationMethod` instances specifying the order in which evaluation methods are to be applied. Default: the methods whose external dependencies are usable with `form_exe_path` and `python_exe_path`, in the order RustRed, AlphaLoop, MATAD, FMFT, pySecDec; RustRed alone, which needs neither FORM nor pySecDec, when FORM is unavailable. An explicit order, including an empty one, is kept as given, and a requested method whose dependency is missing reports it.
     /// epsilon_symbol : Optional[Expression]
     ///     The symbol to be used for the dimensional regularisation parameter epsilon. Default is "ε".
     /// mu_r_sq_symbol : Optional[Expression]
@@ -763,25 +763,22 @@ impl VakintWrapper {
         } else {
             LoopNormalizationFactor::MSbar
         };
-        // let eval_order = if let Some(eo) = evaluation_order {
-        //     let mut eval_stack = vec![];
-        //     for m in eo.iter() {
-        //         let method = Python::with_gil(|py| m.extract::<VakintEvaluationMethodWrapper>(py))?;
-        //         eval_stack.push(method.method);
-        //     }
-        //     EvaluationOrder(eval_stack)
-        // } else {
-        //     EvaluationOrder::all()
-        // };
-        let eval_order = if let Some(eo) = evaluation_order {
-            EvaluationOrder(
-                eo.iter()
-                    .map(|m| m.method.clone())
-                    .collect::<Vec<EvaluationMethod>>(),
-            )
-        } else {
-            EvaluationOrder::all()
-        };
+        // Resolve the executables first: an omitted order keeps only the
+        // methods whose dependencies are usable with them, as the Rust default
+        // does. An explicit order, empty or not, is kept as given.
+        let form_exe_path = form_exe_path.unwrap_or("form".into());
+        let python_exe_path = python_exe_path.unwrap_or("python3".into());
+        let eval_order = EvaluationOrder::requested_or_available(
+            evaluation_order.map(|eo| {
+                EvaluationOrder(
+                    eo.iter()
+                        .map(|m| m.method.clone())
+                        .collect::<Vec<EvaluationMethod>>(),
+                )
+            }),
+            &form_exe_path,
+            &python_exe_path,
+        );
         let eps_symbol = if let Some(es) = epsilon_symbol {
             es.to_string()
         } else {
@@ -797,8 +794,8 @@ impl VakintWrapper {
             run_time_decimal_precision: run_time_decimal_precision.unwrap_or(17),
             epsilon_symbol: eps_symbol,
             mu_r_sq_symbol: mu_r_sq_sym,
-            form_exe_path: form_exe_path.unwrap_or("form".into()),
-            python_exe_path: python_exe_path.unwrap_or("python3".into()),
+            form_exe_path,
+            python_exe_path,
             verify_numerator_identification: verify_numerator_identification.unwrap_or(true),
             integral_normalization_factor: norm_factor,
             allow_unknown_integrals: allow_unknown_integrals.unwrap_or(true),
