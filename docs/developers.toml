@@ -1068,12 +1068,13 @@ end_anchor = "    /// Optional parent directory for uniquely named external-back
 # epsilon depth are distinct policies. Complete-numerator mode does not itself select
 # FORM; scalar evaluation has its own policy.
 # Reviewed 2026-12-20 (pending owner confirmation): RustRed vacuum evaluation adds scalar-evaluation settings (RustRed resources, threads, Ordered weight arithmetic and step
-# cache, application and numerator limits, unknown master coefficients)
+# cache, application, numerator, product and momentum-match limits, the five-loop artifact path,
+# unknown master coefficients)
 # next to the evaluation order. Tensor backend, coefficient-one projection, dot notation and epsilon depth
 # remain distinct policies.
 # No-impact attestation 2026-12-21: the unknown-master-coefficient documentation records that
 # GammaLoop's integrated UV settings turn the option off explicitly; behavior is unchanged.
-digest = "4d6c082b441ddfa3ba1df6c8b5bf91d87277934c"
+digest = "7456c874c9e73d5126f274f77cdc2d58d6a5d909"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
@@ -2105,7 +2106,7 @@ anchor = "pub struct Vakint {"
 # selection and scalar evaluation policy are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration replaces AtomPrinter/PrintOptions with render().with(RenderOptions::file_no_namespace()) and Atom::add_many with Atom::sum; output and evaluation are unchanged.
 # Reviewed 2026-12-20 (pending owner confirmation): Vakint evaluates massive vacuum integrals with RustRed's
-# ordered reduction from shipped (1L-3L) or external (4L) data, returns tracked-precision
+# ordered reduction from shipped (1L-3L) or external (4L, 5L) data, returns tracked-precision
 # NumericalEvaluationResult values, and adds master inspection and display forms; the FORM-based backends,
 # pySecDec and native FeynKit tensor reduction remain. The architecture note does not describe the RustRed path
 # yet: owner update required.
@@ -2123,7 +2124,7 @@ anchor = "pub struct Vakint {"
 # No-impact attestation 2026-12-21: VakintSettings::exact_input_binary_precision gives callers
 # the binary precision at which an exactly known parameter is credited with the requested
 # digits. get_binary_precision, topology, backend and evaluation contracts are unchanged.
-digest = "c16c18d2146d207e1e3d7233ff5b15a3350f9120"
+digest = "7fe94d887757657aa4b5e9ec68af2a33d1da73f8"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
@@ -2135,10 +2136,10 @@ anchor = "pub fn match_topologies_to_user_input("
 # Reviewed: the main CI repair removes a one-element loop while preserving
 # the exact guarded replacement and topology-matching behavior.
 # Reviewed 2026-12-20 (pending owner confirmation): RustRed vacuum evaluation adds power-preserving momentum maps with bounded alternatives and
-# routing witnesses for RustRed inputs; registered five-loop topologies (none at one to four loops) match
+# routing witnesses for RustRed inputs; registered five-loop topologies (the five-loop catalogue) match
 # through one native verified momentum mapping before the lower-loop sweep. Owner review of the note's matching
 # description required.
-digest = "fb71398d83c9652639e60e9ed3f5e83c28662c24"
+digest = "831b52312b5acffdc123c7fa382506bad4b9cceb"
 
 [[section.note.scope]]
 path = "crates/vakint/src/graph.rs"
