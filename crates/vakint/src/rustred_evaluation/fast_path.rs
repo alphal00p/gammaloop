@@ -473,11 +473,19 @@ type ParsedNumerator = BTreeMap<Atom, Vec<ScalarTerm>>;
 /// vocabulary (topologies, masters, staged inputs, and the scale logarithms
 /// `logmUVmu` and `log_mu_sq` that the normalization replaces over the whole
 /// combined result) and no floating-point number, so the legacy path
-/// multiplies it through unchanged.
+/// multiplies it through unchanged. Nor does it contain what the legacy
+/// path's final `simplify_real` rewrites over the combined result: a
+/// logarithm or exponential (also as a power of `e`), Euler's constant, or a
+/// power with a sum as its exponent.
 fn is_spectator(factor: AtomView<'_>, epsilons: &[Symbol], dimension: Symbol) -> bool {
     let reserved = [
         vk_symbol!("logmUVmu"),
         vk_symbol!("log_mu_sq"),
+        Symbol::LOG,
+        Symbol::EXP,
+        Symbol::E,
+        S.euler_gamma,
+        symbolica::transcendental::euler_gamma(),
         S.k,
         S.p,
         S.dot,
@@ -516,6 +524,7 @@ fn is_spectator(factor: AtomView<'_>, epsilons: &[Symbol], dimension: Symbol) ->
                 let head = function.get_symbol();
                 head != S.g && head != S.metric && free(head)
             }
+            AtomView::Pow(power) => !matches!(power.get_base_exp().1, AtomView::Add(_)),
             _ => true,
         };
         admissible
@@ -785,6 +794,17 @@ impl Vakint {
         // series in epsilon; decline if the mass itself depends on epsilon.
         if matched.mass_squared.contains_symbol(epsilon)
             || matched.mass_squared.contains_symbol(S.form_epsilon)
+        {
+            return Ok(None);
+        }
+        // The normalization replaces its scale logarithms `logmUVmu` and
+        // `log_mu_sq` over the result; a mass spelled with them is protected
+        // only on the existing path, which multiplies the mass in before the
+        // normalization. Decline it here.
+        if matched.mass_squared.contains_symbol(vk_symbol!("logmUVmu"))
+            || matched
+                .mass_squared
+                .contains_symbol(vk_symbol!("log_mu_sq"))
         {
             return Ok(None);
         }

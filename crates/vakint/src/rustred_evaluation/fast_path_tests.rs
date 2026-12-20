@@ -441,3 +441,96 @@ fn shadow_returns_the_existing_value() {
     }
     assert_eq!(value.expand(), reference);
 }
+
+/// The fast route serves `input` exactly when `served`, directly and in the
+/// shadow run; the shadow value is always the existing one. Returns the
+/// existing value of the whole input.
+fn assert_route(engine: &Vakint, settings: &VakintSettings, input: &str, served: bool) -> Atom {
+    let expression = canonical(engine, settings, input);
+    let reference = legacy(engine, settings, &expression);
+    let mut value = Atom::Zero;
+    for term in &expression.0 {
+        let existing = legacy(engine, settings, &VakintExpression(vec![term.clone()]));
+        let direct = engine.evaluate_scalar_vacuum_fast(settings, term);
+        let shadow = engine
+            .evaluate_scalar_vacuum_shadow(settings, term)
+            .unwrap();
+        assert_eq!(
+            shadow.value.expand(),
+            existing,
+            "{input}: never the fast value"
+        );
+        if served {
+            assert_eq!(
+                direct.map(|fast| fast.expand()),
+                Some(existing),
+                "{input}: direct"
+            );
+            assert_eq!(shadow.verdict, super::FastPathShadowVerdict::Identical);
+        } else {
+            assert!(direct.is_none(), "{input}: the fast path served {term:?}");
+            assert_eq!(shadow.verdict, super::FastPathShadowVerdict::Declined);
+        }
+        value += shadow.value;
+    }
+    assert_eq!(value.expand(), reference, "{input}");
+    reference
+}
+
+/// A mass spelled with a scale logarithm that the normalization replaces
+/// (`vakint::logmUVmu`, `vakint::log_mu_sq`) keeps its value on the existing
+/// path: the value of an ordinary mass symbol renamed afterwards, with the
+/// distinct scale `mursq`. The fast route declines it, directly and in the
+/// shadow run.
+#[test]
+fn masses_spelled_with_the_normalization_vocabulary_keep_their_value() {
+    let engine = Vakint::new().unwrap();
+    for nterms in [2, 4] {
+        let settings = settings(nterms);
+        let control = assert_route(
+            &engine,
+            &settings,
+            "topo(I1L(user_space::mass_control,1))",
+            true,
+        );
+        for spelling in ["vakint::logmUVmu", "vakint::log_mu_sq"] {
+            let input = format!("topo(I1L({spelling},1))");
+            let value = assert_route(&engine, &settings, &input, false);
+            let renamed = control
+                .replace(
+                    vakint_parse!("user_space::mass_control")
+                        .unwrap()
+                        .to_pattern(),
+                )
+                .with(vakint_parse!(spelling).unwrap().to_pattern())
+                .expand();
+            assert!(
+                (&value - &renamed).expand().is_zero(),
+                "{input} (nterms {nterms}): {value} differs from the renamed control {renamed}"
+            );
+        }
+    }
+}
+
+/// A spectator that the existing path's final `simplify_real` rewrites over
+/// the combined result (`log(x^2)` into `2*log(x)`, products of exponentials)
+/// is declined by the fast route, directly and in the shadow run, and the
+/// existing path decides. A polynomial spectator is still served.
+#[test]
+fn fast_path_declines_spectators_that_simplification_rewrites() {
+    let engine = Vakint::new().unwrap();
+    let settings = settings(2);
+    let _ = assert_route(
+        &engine,
+        &settings,
+        "user_space::x^2*topo(I1L(muvsq,1))",
+        true,
+    );
+    for input in [
+        "log(user_space::x^2)*topo(I1L(muvsq,1))",
+        "exp(user_space::x)*topo(I1L(muvsq,1))",
+        "user_space::x^(user_space::a+1)*topo(I1L(muvsq,1))",
+    ] {
+        let _ = assert_route(&engine, &settings, input, false);
+    }
+}

@@ -333,6 +333,47 @@ impl MATAD {
     ) -> Result<Atom, VakintError> {
         let settings = &self.settings;
         crate::citations::USED_CITATIONS.record(crate::citations::CitationSource::Matad);
+        // The normalization below introduces the scale logarithms `logmUVmu`
+        // and `log_mu_sq` and replaces them over the whole result at the end.
+        // A physical mass spelled with them must keep its value: rename those
+        // symbols, in the mass and wherever the mass occurs, to fresh symbols
+        // for the normalization and restore them afterwards.
+        let placeholders = [vk_symbol!("logmUVmu"), vk_symbol!("log_mu_sq")]
+            .into_iter()
+            .filter(|placeholder| muv_sq_atom.contains_symbol(*placeholder))
+            .collect::<Vec<_>>();
+        let mut occupied = HashSet::new();
+        if !placeholders.is_empty() {
+            occupied.extend(evaluated_integral.get_all_symbols(true));
+            occupied.extend(muv_sq_atom.get_all_symbols(true));
+        }
+        let mut protected = Vec::new();
+        for placeholder in placeholders {
+            let fresh = (0_usize..)
+                .map(|index| vk_symbol!(format!("protected_mass_symbol_{index}")))
+                .find(|candidate| !occupied.contains(candidate))
+                .expect("an unbounded candidate range has a free symbol");
+            occupied.insert(fresh);
+            protected.push((Atom::var(placeholder), Atom::var(fresh)));
+        }
+        let protect = |value: Atom| {
+            protected.iter().fold(value, |value, (from, to)| {
+                value.replace(from.to_pattern()).with(to.to_pattern())
+            })
+        };
+        let restore = |value: Atom| {
+            protected.iter().fold(value, |value, (from, to)| {
+                value.replace(to.to_pattern()).with(from.to_pattern())
+            })
+        };
+        let protected_mass;
+        let muv_sq_atom = if protected.is_empty() {
+            muv_sq_atom
+        } else {
+            evaluated_integral = protect(evaluated_integral);
+            protected_mass = protect(muv_sq_atom.clone());
+            &protected_mass
+        };
         let mut normalization = vk_parse!(
             format!(
                 "(
@@ -477,7 +518,7 @@ impl MATAD {
             .replace(vk_parse!("log_mu_sq").unwrap().to_pattern())
             .with(log_mu_sq.to_pattern());
 
-        Ok(evaluated_integral)
+        Ok(restore(evaluated_integral))
     }
 }
 
