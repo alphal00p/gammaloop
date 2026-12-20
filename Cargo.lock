@@ -7756,6 +7756,7 @@ dependencies = [
  "arrayvec",
  "colored",
  "eyre",
+ "feynkit-generator",
  "feynkit-graph",
  "feynkit-kinematics",
  "feynkit-model",

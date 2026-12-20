@@ -314,6 +314,40 @@ mod tests {
     }
 
     #[test]
+    fn five_loop_internal_prepass_keeps_degree_eleven_compact_with_indexed_public_setting() {
+        let vakint = Vakint::new().unwrap();
+        vakint
+            .topologies
+            .prepare_five_loop_catalogue_for_tests()
+            .unwrap();
+        let settings = VakintSettings {
+            rustred_artifact_path: Some("/prepass-does-not-load-this-artifact".into()),
+            use_dot_product_notation: false,
+            evaluation_order: crate::EvaluationOrder(vec![crate::EvaluationMethod::RustRed(
+                crate::RustRedEvaluationOptions {
+                    master_mode: crate::RustRedMasterMode::Retain,
+                },
+            )]),
+            ..Default::default()
+        };
+        let input = vk_parse!("(dot(k(1),k(1))-1)^11*topo(I5L_32745(1,0,0,0,0,1,0,0,1,1,0,1,16))")
+            .unwrap()
+            .expand();
+        let mut expression = crate::VakintExpression::try_from(input).unwrap();
+        expression
+            .canonicalize(&settings, &vakint.topologies, false)
+            .unwrap();
+        let expected = expression.0[0].numerator.clone();
+        expression.0[0]
+            .tensor_reduce_for_evaluation(&vakint, &settings)
+            .unwrap();
+        let scalar =
+            VakintTerm::scalar_product_form(&settings, expression.0[0].numerator.as_view())
+                .unwrap();
+        assert!((scalar - expected).expand().together().is_zero());
+    }
+
+    #[test]
     fn expanded_closed_scalar_degree_eleven_uses_native_invariant_dots() {
         Vakint::initialize_vakint_symbols();
         let settings = VakintSettings {

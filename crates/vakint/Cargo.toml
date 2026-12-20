@@ -55,6 +55,8 @@ features = ["integer-gmp", "float-mpfr", "tracing_max_level_info"]
 symbolica-data = { workspace = true }
 
 [dev-dependencies]
+# Five-loop generated-census unit tests.
+feynkit-generator = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 
 [features]

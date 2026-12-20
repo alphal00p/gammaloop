@@ -517,6 +517,29 @@ fn rule_tables_are_the_verified_data_digests() {
     assert_eq!(after.inserts, before.inserts);
     assert!(after.hits > before.hits);
     assert_eq!(after.programs[0].data_version, overridden.version);
+    // Five-loop packages: application.json pins every payload; bare paths
+    // and package directories are identified by it alone here.
+    let packages = tempfile::tempdir().unwrap();
+    let identity = |name: &str, contents: &str| {
+        let package = packages.path().join(name);
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(package.join("application.json"), contents).unwrap();
+        let identity = super::saved_application_digest(&data, &package).unwrap();
+        assert_eq!(
+            identity,
+            super::saved_application_digest(&data, &package.join("application.json")).unwrap()
+        );
+        identity
+    };
+    let official = identity("official", r#"{"payloads":[{"blake3":"aa"}]}"#);
+    assert_eq!(
+        official,
+        identity("copy", r#"{"payloads":[{"blake3":"aa"}]}"#)
+    );
+    assert_ne!(
+        official,
+        identity("bare", r#"{"payloads":[{"blake3":"bb"}]}"#)
+    );
 }
 
 /// Each four-loop program is keyed by the declared (load-verified) sha256 of

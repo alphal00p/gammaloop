@@ -558,6 +558,62 @@ impl RustRedData {
         Self::load(source, manifest, max_loop_count)
     }
 
+    /// Recognize only the already authenticated pack's exact IBP path.
+    pub(super) fn directory_root_for_ibps(
+        &self,
+        loop_count: usize,
+        path: &Path,
+    ) -> Option<PathBuf> {
+        let pack = self.loops.get(&loop_count)?;
+        let Source::Directory(root) = &pack.source else {
+            return None;
+        };
+        let expected = root.join(format!("{loop_count}L/ibps"));
+        if path == expected {
+            return Some(root.clone());
+        }
+        // Resolve parent aliases without following a replaced terminal symlink.
+        // The ordinary pack validator must reject that symlink, not classify
+        // its target as an unrelated bare application.
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        let candidate = parent
+            .unwrap_or_else(|| Path::new("."))
+            .canonicalize()
+            .ok()?
+            .join(path.file_name()?);
+        (candidate == expected).then(|| root.clone())
+    }
+
+    /// Authenticate a mutable checkout before preserving this snapshot's native owners.
+    pub(super) fn matches_directory(
+        &self,
+        path: &Path,
+        max_loop_count: usize,
+    ) -> Result<bool, RustRedEvaluationError> {
+        let root = path.canonicalize().map_err(failure)?;
+        if self.loops.len() != max_loop_count
+            || self.loops.values().any(
+                |pack| !matches!(&pack.source, Source::Directory(directory) if directory == &root),
+            )
+        {
+            return Ok(false);
+        }
+        let source = Source::Directory(root);
+        let manifest: ReleaseManifest =
+            serde_json::from_slice(&source.read("manifest.json")?).map_err(failure)?;
+        // This is the same complete schema/checksum/coverage validation used by
+        // ordinary loading. It deliberately precedes an identity reuse decision.
+        let loops = Self::load_loops(&source, &manifest, max_loop_count)?;
+        Ok(self.version == manifest.version
+            && loops.iter().all(|(count, pack)| {
+                self.loops
+                    .get(count)
+                    .is_some_and(|current| current.manifest_sha256 == pack.manifest_sha256)
+            }))
+    }
+
     pub(super) fn vendored() -> Result<Arc<Self>, RustRedEvaluationError> {
         static DATA: OnceCell<Arc<RustRedData>> = OnceCell::new();
         Self::initialize_vendored(&DATA)
@@ -683,6 +739,8 @@ impl Vakint {
     /// engine reads: the loaded external data, otherwise the shipped data;
     /// four loops count only with their programs (as the reduction requires
     /// them). `None` when this engine forbids vacuum data or cannot read them.
+    /// A configured application package (`rustred_artifact_path`) adds five
+    /// loops at evaluation and is not counted here.
     ///
     /// ```no_run
     /// let vakint = vakint::Vakint::new()?;
@@ -741,6 +799,19 @@ impl Vakint {
             )
             .as_bytes(),
         );
+        if let Ok(guard) = self.rustred_application.lock()
+            && let Some(app) = guard.as_ref()
+        {
+            hasher.update(b"|app:");
+            hasher.update(app.path.to_string_lossy().as_bytes());
+            hasher.update(
+                format!(
+                    "|{:?}|{:?}|{:?}",
+                    app.options, app.product_limits, app.application
+                )
+                .as_bytes(),
+            );
+        }
         Ok(format!("{:x}", hasher.finalize()))
     }
 
@@ -789,7 +860,7 @@ impl Vakint {
             return self.load_external_data_on(root, loop_count, n_cores);
         }
         let family = super::artifact::shipped_family_for_loop_count(loop_count)
-            .ok_or_else(|| failure("4L/5L IBPs require a local external-data pack"))?;
+            .ok_or_else(|| failure("4L/5L IBPs require a local external-data pack; the explicit saved-application API also accepts a bare 5L application"))?;
         let path = if path.is_dir() {
             path.join("rules.rrbin")
         } else {
@@ -824,14 +895,22 @@ impl Vakint {
         self.activate_external_data(Arc::new(data), n_cores)
     }
 
-    /// Validate and activate loaded packs.
+    /// Validate and activate loaded packs; a five-loop application is
+    /// prepared with its routes verified on `n_cores` workers.
     pub(super) fn activate_external_data(
         &mut self,
         data: Arc<RustRedData>,
-        _n_cores: usize,
+        n_cores: usize,
     ) -> Result<(), VakintError> {
         let mut staged = self.clone();
         staged.rustred_data = Some(Arc::clone(&data));
+        staged.rustred_application = Arc::default();
+        if data.loops.contains_key(&5) {
+            staged.saved_application(&crate::VakintSettings {
+                n_cores,
+                ..Default::default()
+            })?;
+        }
         crate::execution::checkpoint()?;
         *self = staged;
         // Programs whose rule tables changed are no longer reachable.
@@ -843,7 +922,8 @@ impl Vakint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vakint_parse;
+    use crate::{RustRedMasterMode, VakintSettings, vakint_parse};
+    use std::collections::BTreeSet;
 
     fn vendored_directory() -> tempfile::TempDir {
         let directory = tempfile::tempdir().unwrap();
@@ -955,6 +1035,140 @@ mod tests {
         assert!(read().unwrap_err().to_string().contains("SHA256 mismatch"));
         fs::write(pack.join("route-preparation.rrbin"), addon).unwrap();
         assert_eq!(read().unwrap(), addon);
+    }
+
+    #[test]
+    fn known_directory_ibps_path_still_requires_valid_root_manifest() {
+        let directory = vendored_directory();
+        let data = RustRedData::from_directory(directory.path(), "latest", 3).unwrap();
+        let ibps = directory.path().join("3L/ibps").canonicalize().unwrap();
+        let root = data.directory_root_for_ibps(3, &ibps).unwrap();
+        #[cfg(unix)]
+        let root_manifest = fs::read(root.join("manifest.json")).unwrap();
+        assert_eq!(root, directory.path().canonicalize().unwrap());
+        assert!(
+            data.directory_root_for_ibps(3, &directory.path().join("1L/masters"))
+                .is_none()
+        );
+        assert!(
+            RustRedData::vendored()
+                .unwrap()
+                .directory_root_for_ibps(3, &ibps)
+                .is_none()
+        );
+        fs::remove_file(root.join("manifest.json")).unwrap();
+        assert_eq!(data.directory_root_for_ibps(3, &ibps), Some(root.clone()));
+        assert!(data.matches_directory(&root, 3).is_err());
+        #[cfg(unix)]
+        {
+            fs::write(root.join("manifest.json"), &root_manifest).unwrap();
+            let outside = tempfile::tempdir().unwrap();
+            fs::rename(&ibps, directory.path().join("3L/original-ibps")).unwrap();
+            std::os::unix::fs::symlink(outside.path(), &ibps).unwrap();
+            assert_eq!(
+                RustRedData::release_root(&ibps).unwrap(),
+                Some(root.clone())
+            );
+            assert_eq!(data.directory_root_for_ibps(3, &ibps), Some(root.clone()));
+            let parent_alias = directory.path().join("three-loop-alias");
+            std::os::unix::fs::symlink(ibps.parent().unwrap(), &parent_alias).unwrap();
+            let relative_terminal = parent_alias.join("ibps");
+            assert_eq!(
+                data.directory_root_for_ibps(3, &relative_terminal),
+                Some(root.clone())
+            );
+            assert!(
+                data.directory_root_for_ibps(3, &ibps.canonicalize().unwrap())
+                    .is_none()
+            );
+            assert!(
+                data.matches_directory(&root, 3)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("symlink")
+            );
+            fs::remove_file(root.join("manifest.json")).unwrap();
+            assert!(RustRedData::release_root(&ibps).unwrap().is_none());
+            assert_eq!(data.directory_root_for_ibps(3, &ibps), Some(root.clone()));
+            assert!(data.matches_directory(&root, 3).is_err());
+        }
+        fs::write(root.join("manifest.json"), b"{broken-json").unwrap();
+        assert_eq!(data.directory_root_for_ibps(3, &ibps), Some(root.clone()));
+        assert!(data.matches_directory(&root, 3).is_err());
+    }
+
+    #[test]
+    fn directory_reuse_checks_content_identity_and_rejects_corruption() {
+        let directory = vendored_directory();
+        let data = RustRedData::from_directory(directory.path(), "latest", 3).unwrap();
+        let mut engine = Vakint::new().unwrap();
+        engine.rustred_data = Some(Arc::clone(&data));
+        let application = Arc::clone(&engine.rustred_application);
+        assert!(data.matches_directory(directory.path(), 3).unwrap());
+        assert!(
+            !RustRedData::vendored()
+                .unwrap()
+                .matches_directory(directory.path(), 3)
+                .unwrap()
+        );
+        let different_directory = tempfile::tempdir().unwrap();
+        assert!(
+            !data
+                .matches_directory(different_directory.path(), 3)
+                .unwrap()
+        );
+
+        let coverage_path = directory
+            .path()
+            .join("1L")
+            .join(&data.loops[&1].manifest.coverage);
+        let coverage = fs::read(&coverage_path).unwrap();
+        fs::write(&coverage_path, b"corrupt payload").unwrap();
+        assert!(data.matches_directory(directory.path(), 3).is_err());
+        assert!(engine.load_external_data(directory.path(), 3).is_err());
+        assert!(Arc::ptr_eq(&data, &engine.rustred_data().unwrap()));
+        assert!(Arc::ptr_eq(&application, &engine.rustred_application));
+        fs::write(&coverage_path, &coverage).unwrap();
+        assert!(data.matches_directory(directory.path(), 3).unwrap());
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            let outside_path = outside.path().join("coverage.json");
+            fs::write(&outside_path, &coverage).unwrap();
+            fs::remove_file(&coverage_path).unwrap();
+            std::os::unix::fs::symlink(&outside_path, &coverage_path).unwrap();
+            assert!(data.matches_directory(directory.path(), 3).is_err());
+            fs::remove_file(&coverage_path).unwrap();
+            fs::write(&coverage_path, &coverage).unwrap();
+        }
+
+        let manifest_path = directory.path().join("1L/manifest.json");
+        let mut manifest = fs::read(&manifest_path).unwrap();
+        manifest.push(b'\n');
+        fs::write(&manifest_path, &manifest).unwrap();
+        let release_path = directory.path().join("manifest.json");
+        let mut release: ReleaseManifest =
+            serde_json::from_slice(&fs::read(&release_path).unwrap()).unwrap();
+        release
+            .loop_packs
+            .iter_mut()
+            .find(|pack| pack.loop_count == 1)
+            .unwrap()
+            .manifest_sha256 = format!("{:x}", Sha256::digest(&manifest));
+        fs::write(&release_path, serde_json::to_vec(&release).unwrap()).unwrap();
+        // A valid new raw manifest is a different snapshot even when its parsed
+        // mathematical payload happens to be unchanged.
+        assert!(!data.matches_directory(directory.path(), 3).unwrap());
+
+        let mut overridden = (*data).clone();
+        let mut pack = (*overridden.loops[&1]).clone();
+        pack.source = Source::Override {
+            original: Arc::new(pack.source),
+            path: format!("1L/{}", pack.manifest.coverage),
+            bytes: coverage.into(),
+        };
+        overridden.loops.insert(1, Arc::new(pack));
+        assert!(!overridden.matches_directory(directory.path(), 3).unwrap());
     }
 
     #[test]
@@ -1412,5 +1626,226 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires an authenticated 5L external-data pack; no IBP application is loaded"]
+    fn authentic_five_loop_declared_terminals_remain_uncomputed() {
+        Vakint::initialize_vakint_symbols();
+        let source = Source::Directory(
+            super::super::test_data::external_path_through(5)
+                .canonicalize()
+                .unwrap(),
+        );
+        let release: ReleaseManifest =
+            serde_json::from_slice(&source.read("manifest.json").unwrap()).unwrap();
+        assert_eq!(release.schema, RELEASE_SCHEMA);
+        let pack = release
+            .loop_packs
+            .iter()
+            .find(|pack| pack.loop_count == 5)
+            .unwrap();
+        // Authenticate the real 5L pack and its payloads without constructing
+        // an IBP application, attaching caches, or loading lower-loop packs.
+        let data = Arc::new(LoopData::load(source, pack, &release.version).unwrap());
+        // Every declared terminal is either uncomputed (the 640 terminals of
+        // the v0.2.0 release) or a known master with published coefficients.
+        assert!(!data.manifest.masters.is_empty());
+        for terminal in &data.manifest.masters {
+            let uncomputed = terminal["status"] == "not_computed";
+            if uncomputed {
+                assert_eq!(terminal["kind"], "uncomputed-terminal");
+            } else {
+                assert_eq!(terminal["status"], "accepted");
+                assert_eq!(terminal["kind"], "known-master");
+            }
+            assert_eq!(
+                terminal["coefficients"].as_array().unwrap().is_empty(),
+                uncomputed
+            );
+            assert_eq!(
+                terminal["available_epsilon_powers"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty(),
+                uncomputed
+            );
+        }
+        // The first uncomputed terminal, else the first declared one; the
+        // declared-terminal errors below need an uncomputed terminal.
+        let uncomputed = data
+            .manifest
+            .masters
+            .iter()
+            .find(|terminal| terminal["status"] == "not_computed");
+        let terminal = uncomputed.unwrap_or(&data.manifest.masters[0]);
+        let identity = terminal["master_id"].as_str().unwrap();
+        let powers: Vec<i64> = serde_json::from_value(terminal["powers"].clone()).unwrap();
+        // The signed-index identity encodes the indices (m = minus, p = plus).
+        let indices = powers
+            .iter()
+            .map(|power| {
+                if *power < 0 {
+                    format!("m{}", -power)
+                } else {
+                    format!("p{power}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("_");
+        assert!(identity.starts_with("L5_"), "{identity}");
+        assert!(identity.ends_with(&format!("_{indices}")), "{identity}");
+        let family = data
+            .manifest
+            .families
+            .iter()
+            .find(|family| family["sha256"] == terminal["family_sha256"])
+            .unwrap();
+        let graph = data
+            .path(terminal["parent_graph"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(graph.is_file());
+        assert_eq!(graph.extension().unwrap(), "dot");
+        let loops = BTreeMap::from([(5, Arc::clone(&data))]);
+        let catalog = super::super::masters::MasterCatalog::load(&loops, &release.version).unwrap();
+        let master = catalog.symbol(family["fingerprint"].as_str().unwrap(), &powers);
+        let settings = VakintSettings {
+            epsilon_symbol: "ep".into(),
+            number_of_terms_in_epsilon_expansion: 6,
+            run_time_decimal_precision: 32,
+            ..Default::default()
+        };
+        let retained = catalog
+            .finalize(master.clone(), &settings, 5, RustRedMasterMode::Retain)
+            .unwrap();
+        assert_eq!(retained, master);
+        let mut direct_error = String::new();
+        let mut retained_error = String::new();
+        if uncomputed.is_some() {
+            direct_error = catalog
+                .finalize(master.clone(), &settings, 5, RustRedMasterMode::Numerical)
+                .unwrap_err()
+                .to_string();
+            let symbolic_error = catalog
+                .finalize(master.clone(), &settings, 5, RustRedMasterMode::Symbolic)
+                .unwrap_err()
+                .to_string();
+            retained_error = catalog
+                .resolve_numerical(retained, &settings)
+                .unwrap_err()
+                .to_string();
+            for error in [&direct_error, &symbolic_error, &retained_error] {
+                assert!(error.contains(identity), "{error}");
+                assert!(
+                    error.contains("declared terminal has no computed coefficients"),
+                    "{error}"
+                );
+                assert!(error.contains(&release.version), "{error}");
+                assert!(error.contains(graph.to_str().unwrap()), "{error}");
+                assert!(!error.contains("undeclared residual master"), "{error}");
+            }
+        }
+        // The common-family graph is a powered representative (P640 of the
+        // v0.2.0 release), not a certified parent for an arbitrary residual
+        // in that family. Reuse the
+        // authenticated metadata's maximal-parent references without inferring
+        // another routing from positive slots alone.
+        let parent_references = data
+            .manifest
+            .masters
+            .iter()
+            .map(|master| {
+                let relative = master["parent_graph"].as_str().unwrap();
+                data.read(relative).unwrap();
+                data.path(relative).unwrap().unwrap()
+            })
+            .collect::<BTreeSet<_>>();
+        let expected_parents = [30527, 30699, 31740, 32745]
+            .map(|sector| {
+                data.path(&format!("graphs/parent-{sector}.dot"))
+                    .unwrap()
+                    .unwrap()
+            })
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        assert_eq!(parent_references, expected_parents);
+        let family_graph = data
+            .path(family["graph"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        let family_bytes = fs::read(&family_graph).unwrap();
+        assert!(data.manifest.masters.iter().any(|declared| {
+            data.read(&format!(
+                "{}/graph.dot",
+                declared["directory"].as_str().unwrap()
+            ))
+            .unwrap()
+                == family_bytes
+        }));
+        let mut dotted_powers = powers.clone();
+        dotted_powers[1] += 1;
+        let unknown = catalog.symbol(family["fingerprint"].as_str().unwrap(), &dotted_powers);
+        assert!(!catalog.masters.contains_key(&unknown));
+        for mode in [RustRedMasterMode::Symbolic, RustRedMasterMode::Numerical] {
+            let error = catalog
+                .finalize(unknown.clone(), &settings, 5, mode)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("undeclared residual master"), "{error}");
+            assert!(error.contains("no unique parent inferred"), "{error}");
+            for parent in &parent_references {
+                assert_eq!(
+                    error.matches(parent.to_str().unwrap()).count(),
+                    1,
+                    "{error}"
+                );
+            }
+            let positions = parent_references
+                .iter()
+                .map(|parent| error.find(parent.to_str().unwrap()).unwrap())
+                .collect::<Vec<_>>();
+            assert!(
+                positions.windows(2).all(|pair| pair[0] < pair[1]),
+                "{error}"
+            );
+            assert!(!error.contains(family_graph.to_str().unwrap()), "{error}");
+            let cancel_unknown =
+                vakint_parse!("ep^-2*((1-ep)^-1-1-ep)-(1-ep)^-1").unwrap() * &unknown;
+            assert!(
+                catalog
+                    .finalize(cancel_unknown, &settings, 5, mode)
+                    .unwrap()
+                    .is_zero()
+            );
+        }
+        // The cancellation is meromorphic and requires exact combination of
+        // rational epsilon coefficients before inspecting the unavailable data.
+        let prefactor = vakint_parse!("ep^-2*((1-ep)^-1-1-ep)-(1-ep)^-1").unwrap();
+        let cancelling = prefactor * master;
+        assert!(!cancelling.is_zero());
+        assert!(
+            catalog
+                .finalize(
+                    cancelling.clone(),
+                    &settings,
+                    5,
+                    RustRedMasterMode::Numerical
+                )
+                .unwrap()
+                .is_zero()
+        );
+        assert!(
+            catalog
+                .resolve_numerical(cancelling, &settings)
+                .unwrap()
+                .is_zero()
+        );
+        eprintln!(
+            "Authenticated {} declared/uncomputed terminals in {}; selected {identity}, powers {powers:?}, graph {}; Retain and both exact-cancellation routes passed. Direct error: {direct_error}; retained-catalog error: {retained_error}",
+            data.manifest.masters.len(),
+            release.version,
+            graph.display(),
+        );
     }
 }
