@@ -1,0 +1,698 @@
+//! Regression tests of the evaluation boundaries: the numerical (PySecDec)
+//! boundary without the external executable, method selection before and
+//! after tensor projection, explicit bindings of the numerical evaluators and
+//! the temporary symbols that are restored over a result.
+
+use std::path::PathBuf;
+
+use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::domains::float::{Complex, Float, RealLike, SingleFloat};
+
+use crate::symbols::S;
+use crate::utils::vakint_macros::{vk_parse, vk_symbol};
+use crate::{
+    EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, MATADOptions, Momentum,
+    PySecDecOptions, RustRedEvaluationOptions, RustRedMasterMode, TensorReductionMethod, Vakint,
+    VakintError, VakintSettings,
+};
+
+type Parameters<T> = std::collections::HashMap<String, T, ahash::RandomState>;
+
+fn complex_parameters(
+    settings: &VakintSettings,
+    values: &[(&str, f64, f64)],
+) -> Parameters<Complex<Float>> {
+    crate::params_from_complex_f64(
+        &values
+            .iter()
+            .map(|(name, re, im)| (name.to_string(), Complex::new(*re, *im)))
+            .collect(),
+        settings.run_time_decimal_precision,
+    )
+}
+
+fn assert_close(actual: f64, expected: f64, tolerance: f64, what: &str) {
+    assert!(
+        (actual - expected).abs() <= tolerance * (1.0 + expected.abs()),
+        "{what}: {actual} != {expected}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The numerical boundary, with an offline stand-in for the PySecDec run
+// ---------------------------------------------------------------------------
+
+/// The raw coefficients of the unit-mass one-loop tadpole in PySecDec's
+/// normalization, from `ε^-1`: residue one, finite part `1-γ` and the
+/// order-ε term (as in the manual validation in
+/// `tests/integral_evaluation_pysecdec_tests.rs`).
+fn tadpole() -> [f64; 3] {
+    let gamma = std::f64::consts::EULER_GAMMA;
+    [
+        1.0,
+        1.0 - gamma,
+        1.0 - gamma + gamma * gamma / 2.0 + std::f64::consts::PI.powi(2) / 12.0,
+    ]
+}
+
+/// A stand-in for the Python interpreter that runs `run_pySecDec.py`: it
+/// records the generated package inputs and returns a prepared output.
+struct OfflinePySecDec {
+    directory: PathBuf,
+}
+
+impl OfflinePySecDec {
+    #[cfg(unix)]
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = crate::create_unique_tmp_run_dir(None, "vakint_offline_pysecdec").unwrap();
+        let script = directory.join("python");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\ncp run_pySecDec.py numerator.txt '{0}/'\ncp '{0}/out.prepared' out.txt\n",
+                directory.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Self { directory }
+    }
+
+    /// One-loop tadpole settings: PySecDec only, two requested terms.
+    fn settings(&self, normalization: &str, project_onto_tensor_integrals: bool) -> VakintSettings {
+        let mut options = PySecDecOptions::default();
+        options
+            .numerical_parameters
+            .insert("user_space::phase".into(), Complex::new(1.0, 2.0));
+        VakintSettings {
+            project_onto_tensor_integrals,
+            number_of_terms_in_epsilon_expansion: 2,
+            integral_normalization_factor: LoopNormalizationFactor::Custom(format!(
+                "({normalization})*({})",
+                LoopNormalizationFactor::pySecDec.to_expression()
+            )),
+            evaluation_order: EvaluationOrder(vec![EvaluationMethod::PySecDec(options)]),
+            python_exe_path: self.directory.join("python").display().to_string(),
+            temporary_directory: Some(self.directory.display().to_string()),
+            clean_tmp_dir: true,
+            ..VakintSettings::default()
+        }
+    }
+
+    /// The integrator's output for the kernel `coefficient * ε^shift`: the
+    /// tadpole series times the kernel, from the pole `-1` through
+    /// `max_order`, with zero errors.
+    fn prepare(&self, coefficient: Complex<f64>, shift: i64, max_order: i64) {
+        let series = tadpole();
+        let mut central = Vec::new();
+        let mut errors = Vec::new();
+        for pole in -1..=max_order {
+            let index = pole - shift + 1;
+            let value = if (0..3).contains(&index) {
+                coefficient * series[index as usize]
+            } else {
+                Complex::new(0.0, 0.0)
+            };
+            central.push(format!(
+                "ep^({pole})*({:.17}+({:.17})*I)",
+                value.re, value.im
+            ));
+            errors.push(format!("ep^({pole})*(0.0+(0.0)*I)"));
+        }
+        std::fs::write(
+            self.directory.join("out.prepared"),
+            format!("{}\n{}", central.join("+"), errors.join("+")),
+        )
+        .unwrap();
+    }
+
+    fn captured(&self, file: &str) -> String {
+        std::fs::read_to_string(self.directory.join(file)).unwrap()
+    }
+
+    /// Evaluate `numerator * topo(I1L(muvsq,1))` through the method entry.
+    fn evaluate(&self, settings: &VakintSettings, numerator: &str) -> Atom {
+        let engine = Vakint::new().unwrap();
+        let topology = vk_parse!("topo(I1L(muvsq,1))").unwrap();
+        let mut matched = engine
+            .match_topologies_for_settings(settings, topology.as_view())
+            .unwrap()
+            .unwrap();
+        matched.apply_replacement_rules().unwrap();
+        settings.evaluation_order.0[0]
+            .evaluate_integral(
+                &engine,
+                settings,
+                vk_parse!(numerator).unwrap().as_view(),
+                &matched,
+            )
+            .unwrap()
+    }
+}
+
+impl Drop for OfflinePySecDec {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+/// The result's coefficients from `first_power` through the finite term are
+/// `coefficient` times the tadpole series, and no other order survives.
+fn assert_tadpole_series(
+    settings: &VakintSettings,
+    result: &Atom,
+    coefficient: Complex<f64>,
+    first_power: i64,
+    what: &str,
+) {
+    let parameters = complex_parameters(
+        settings,
+        &[
+            ("muvsq", 1.0, 0.0),
+            ("mursq", 1.0, 0.0),
+            ("user_space::phase", 1.0, 2.0),
+        ],
+    );
+    let (central, _) = Vakint::full_numerical_evaluation(
+        settings,
+        result.as_view(),
+        &Default::default(),
+        &parameters,
+        None,
+    )
+    .unwrap();
+    for (power, value) in central.get_epsilon_coefficients() {
+        assert!(
+            value.is_zero() || (first_power..=0).contains(&power),
+            "{what}: unexpected coefficient at ε^{power}: {value}"
+        );
+    }
+    for (power, factor) in (first_power..=0).zip(tadpole()) {
+        let actual = central.get_epsilon_coefficient(power);
+        let expected = coefficient * factor;
+        assert_close(
+            actual.re.to_f64(),
+            expected.re,
+            1e-12,
+            &format!("{what}: Re ε^{power}"),
+        );
+        assert_close(
+            actual.im.to_f64(),
+            expected.im,
+            1e-12,
+            &format!("{what}: Im ε^{power}"),
+        );
+    }
+}
+
+/// A pole in the numerator coefficient: `phase/ε` with phase `1+2i` and two
+/// requested terms. The coefficient's pole is factored out of the integrand,
+/// the integral is requested through order one, and the result starts at
+/// `ε^-2` with coefficient `1+2i`.
+#[cfg(unix)]
+#[test]
+fn pysecdec_numerator_pole_requests_the_next_order() {
+    for project in [false, true] {
+        let offline = OfflinePySecDec::new();
+        let settings = offline.settings("1", project);
+        offline.prepare(Complex::new(1.0, 2.0), 0, 1);
+        let result = offline.evaluate(&settings, "user_space::phase/ε");
+        let package = offline.captured("run_pySecDec.py");
+        assert!(
+            package.contains("requested_orders = [1]"),
+            "project={project}"
+        );
+        assert!(
+            package.contains("range(-n_loops,1+1,1)"),
+            "project={project}"
+        );
+        let numerator = offline.captured("numerator.txt");
+        assert!(!numerator.contains("eps"), "project={project}: {numerator}");
+        assert!(
+            !numerator.contains("phase"),
+            "project={project}: {numerator}"
+        );
+        if project {
+            // pySecDec sees the alias with its underscores spelled out.
+            let alias = "vacuum_numerical_coefficient_0".replace('_', crate::PYSECDEC_UNDERSCORE);
+            assert!(numerator.contains(&alias), "{numerator}");
+            assert!(package.contains(&format!("'{alias}'")), "{package}");
+        } else {
+            assert!(numerator.contains('I'), "{numerator}");
+        }
+        assert_tadpole_series(
+            &settings,
+            &result,
+            Complex::new(1.0, 2.0),
+            -2,
+            &format!("phase/ε, project={project}"),
+        );
+    }
+}
+
+/// A pole in the normalization: the backend sees the regularized
+/// normalization through order one, and the pole is divided out afterwards.
+/// An evanescent numerator `phase*ε^2` then needs its coefficient order two.
+#[cfg(unix)]
+#[test]
+fn pysecdec_normalization_pole_requests_the_next_order() {
+    for project in [false, true] {
+        for (numerator, shift, first_power) in [
+            ("user_space::phase", 0, -2),
+            ("user_space::phase*ε^2", 2, 0),
+        ] {
+            let offline = OfflinePySecDec::new();
+            let settings = offline.settings("eps^-1", project);
+            offline.prepare(Complex::new(1.0, 2.0), shift, 1);
+            let result = offline.evaluate(&settings, numerator);
+            let package = offline.captured("run_pySecDec.py");
+            assert!(package.contains("requested_orders = [1]"), "{numerator}");
+            assert_tadpole_series(
+                &settings,
+                &result,
+                Complex::new(1.0, 2.0),
+                first_power,
+                &format!("{numerator} with ε^-1 normalization, project={project}"),
+            );
+        }
+    }
+}
+
+/// A parameter that occurs only inside a function is evaluated at the
+/// requested point with its coefficient; nothing undeclared reaches the
+/// integrator.
+#[cfg(unix)]
+#[test]
+fn pysecdec_coefficient_functions_are_evaluated_at_the_point() {
+    let sine = Complex::new(1.0f64.sin() * 2.0f64.cosh(), 1.0f64.cos() * 2.0f64.sinh());
+    for project in [false, true] {
+        let offline = OfflinePySecDec::new();
+        let settings = offline.settings("1", project);
+        offline.prepare(sine, 0, 0);
+        let result = offline.evaluate(&settings, "sin(user_space::phase)");
+        for file in ["numerator.txt", "run_pySecDec.py"] {
+            assert!(
+                !offline.captured(file).contains("phase"),
+                "project={project}: {file} names the parameter"
+            );
+        }
+        assert_tadpole_series(
+            &settings,
+            &result,
+            sine,
+            -1,
+            &format!("sin, project={project}"),
+        );
+    }
+}
+
+/// A numerator that vanishes at the point gives zero without a run.
+#[test]
+fn pysecdec_vanishing_coefficients_give_zero() {
+    let mut options = PySecDecOptions::default();
+    options
+        .numerical_parameters
+        .insert("user_space::phase".into(), Complex::new(1.0, 2.0));
+    let settings = VakintSettings {
+        evaluation_order: EvaluationOrder(vec![EvaluationMethod::PySecDec(options)]),
+        python_exe_path: "/nonexistent/vakint-offline-python".into(),
+        ..VakintSettings::default()
+    };
+    let engine = Vakint::new().unwrap();
+    let topology = vk_parse!("topo(I1L(muvsq,1))").unwrap();
+    let mut matched = engine
+        .match_topologies_for_settings(&settings, topology.as_view())
+        .unwrap()
+        .unwrap();
+    matched.apply_replacement_rules().unwrap();
+    let result = settings.evaluation_order.0[0]
+        .evaluate_integral(
+            &engine,
+            &settings,
+            vk_parse!("(user_space::phase-1-2𝑖)/ε").unwrap().as_view(),
+            &matched,
+        )
+        .unwrap();
+    assert!(result.is_zero());
+}
+
+// ---------------------------------------------------------------------------
+// Method selection and input staging around tensor projection
+// ---------------------------------------------------------------------------
+
+fn numerical(settings: &VakintSettings, result: &Atom) -> Vec<(i64, Complex<Float>)> {
+    // The open metric of a rank-two result is the same in both values.
+    let closed = result.replace_map(|part, _, out| {
+        if let AtomView::Fun(function) = part
+            && (function.get_symbol() == S.g
+                || function.get_symbol() == spenso::network::library::symbolic::ETS.metric)
+        {
+            **out = Atom::num(1);
+        }
+    });
+    let parameters = complex_parameters(settings, &[("muvsq", 1.0, 0.0), ("mursq", 1.0, 0.0)]);
+    Vakint::full_numerical_evaluation_without_error(
+        settings,
+        closed.as_view(),
+        &Default::default(),
+        &parameters,
+        None,
+    )
+    .unwrap()
+    .get_epsilon_coefficients()
+}
+
+/// Equal Laurent coefficients at every order of either value (an absent
+/// order is zero).
+fn assert_same_value(settings: &VakintSettings, float: &Atom, exact: &Atom, what: &str) {
+    let components = |value: &Atom| {
+        numerical(settings, value)
+            .into_iter()
+            .map(|(power, value)| (power, (value.re.to_f64(), value.im.to_f64())))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let float = components(float);
+    let exact = components(exact);
+    assert!(!exact.is_empty(), "{what}: a nonzero reference");
+    for power in float.keys().chain(exact.keys()) {
+        let value = float.get(power).copied().unwrap_or_default();
+        let expected = exact.get(power).copied().unwrap_or_default();
+        assert_close(value.0, expected.0, 1e-14, &format!("{what}: Re ε^{power}"));
+        assert_close(value.1, expected.1, 1e-14, &format!("{what}: Im ε^{power}"));
+    }
+}
+
+/// A finite literal multiplying a rank-two tensor with distinct free indices
+/// is staged only once its method is known after projection: the staging
+/// decision does not inspect the unprojected numerator. Covered: FeynKit
+/// reduction with MATAD, mixed float and exact summands, a float in another
+/// summand, and a RustRed-first order with an analytic fallback.
+#[test]
+fn float_literals_stage_after_projection() {
+    let engine = Vakint::new().unwrap();
+    let rustred = EvaluationMethod::RustRed(RustRedEvaluationOptions {
+        master_mode: RustRedMasterMode::Numerical,
+    });
+    let matad = EvaluationMethod::MATAD(MATADOptions::default());
+    for (order, label) in [
+        (vec![matad.clone()], "MATAD"),
+        (vec![rustred.clone(), matad.clone()], "RustRed then MATAD"),
+        (vec![matad, rustred], "MATAD then RustRed"),
+    ] {
+        let settings = VakintSettings {
+            evaluation_order: EvaluationOrder(order),
+            tensor_reduction_method: TensorReductionMethod::FeynKit,
+            number_of_terms_in_epsilon_expansion: 3,
+            ..VakintSettings::default()
+        };
+        for (float, exact) in [
+            (
+                "1.25`30*k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))",
+                "5/4*k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))",
+            ),
+            (
+                "1.25`30*k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))+3*topo(I1L(muvsq,1))",
+                "5/4*k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))+3*topo(I1L(muvsq,1))",
+            ),
+            (
+                "k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))+1.25`30*topo(I1L(muvsq,1))",
+                "k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))+5/4*topo(I1L(muvsq,1))",
+            ),
+        ] {
+            let what = format!("{label}: {float}");
+            let float_value = engine
+                .evaluate(&settings, vk_parse!(float).unwrap().as_view())
+                .unwrap_or_else(|error| panic!("{what}: {error}"));
+            let exact_value = engine
+                .evaluate(&settings, vk_parse!(exact).unwrap().as_view())
+                .unwrap_or_else(|error| panic!("{label}: {exact}: {error}"));
+            assert_same_value(&settings, &float_value, &exact_value, &what);
+        }
+    }
+    // A symbolic MATAD entry does not stage, numerical RustRed does: the
+    // literal stays untracked before projection. A double pole of the
+    // coefficient exceeds MATAD's depth at five terms, and RustRed, selected
+    // after projection, stages it; at three terms MATAD keeps it.
+    let symbolic_matad = EvaluationMethod::MATAD(MATADOptions {
+        expand_masters: true,
+        susbstitute_masters: true,
+        substitute_hpls: false,
+        direct_numerical_substition: false,
+    });
+    for terms in [3, 5] {
+        let settings = VakintSettings {
+            evaluation_order: EvaluationOrder(vec![
+                symbolic_matad.clone(),
+                EvaluationMethod::RustRed(RustRedEvaluationOptions {
+                    master_mode: RustRedMasterMode::Numerical,
+                }),
+            ]),
+            number_of_terms_in_epsilon_expansion: terms,
+            ..VakintSettings::default()
+        };
+        let what = format!("symbolic MATAD then RustRed, {terms} terms");
+        let float_value = engine
+            .evaluate(
+                &settings,
+                vk_parse!("1.25`30*ε^-2*k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))")
+                    .unwrap()
+                    .as_view(),
+            )
+            .unwrap_or_else(|error| panic!("{what}: {error}"));
+        let exact_value = engine
+            .evaluate(
+                &settings,
+                vk_parse!("5/4*ε^-2*k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))")
+                    .unwrap()
+                    .as_view(),
+            )
+            .unwrap_or_else(|error| panic!("{what}: {error}"));
+        assert_same_value(&settings, &float_value, &exact_value, &what);
+    }
+}
+
+/// Before projection, only the methods selection can still choose are
+/// examined: up to and including the first method whose support does not
+/// depend on the Laurent depth.
+#[test]
+fn selectable_methods_stop_at_the_first_definite_method() {
+    let engine = Vakint::new().unwrap();
+    let rustred = EvaluationMethod::RustRed(RustRedEvaluationOptions::default());
+    let matad = EvaluationMethod::MATAD(MATADOptions::default());
+    let topology = vk_parse!("topo(I1L(muvsq,1))").unwrap();
+    for (order, expected) in [
+        (vec![rustred.clone(), matad.clone()], vec!["RustRed"]),
+        (
+            vec![matad.clone(), rustred.clone()],
+            vec!["MATAD", "RustRed"],
+        ),
+        (vec![matad.clone()], vec!["MATAD"]),
+    ] {
+        let settings = VakintSettings {
+            evaluation_order: EvaluationOrder(order),
+            ..VakintSettings::default()
+        };
+        let mut matched = engine
+            .match_topologies_for_settings(&settings, topology.as_view())
+            .unwrap()
+            .unwrap();
+        matched.apply_replacement_rules().unwrap();
+        let names = engine
+            .selectable_methods(&settings, &matched.canonical_topology)
+            .into_iter()
+            .map(EvaluationMethod::name)
+            .collect::<Vec<_>>();
+        assert_eq!(names, expected);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Numerical evaluators: index structure and explicit bindings
+// ---------------------------------------------------------------------------
+
+/// The ε coefficients of one numerical evaluation, or its error.
+type Coefficients = Result<Vec<(i64, Complex<Float>)>, VakintError>;
+
+fn evaluators(
+    settings: &VakintSettings,
+    input: &Atom,
+    parameters: &Parameters<Float>,
+    externals: &std::collections::HashMap<usize, Momentum, ahash::RandomState>,
+) -> [Coefficients; 3] {
+    let partial = Vakint::partial_numerical_evaluation(
+        settings,
+        input.as_view(),
+        parameters,
+        &Default::default(),
+        Some(externals),
+    )
+    .and_then(|value| {
+        Vakint::full_numerical_evaluation_without_error(
+            settings,
+            value.as_view(),
+            &Default::default(),
+            &Default::default(),
+            None,
+        )
+    })
+    .map(|value| value.get_epsilon_coefficients());
+    let full = Vakint::full_numerical_evaluation(
+        settings,
+        input.as_view(),
+        parameters,
+        &Default::default(),
+        Some(externals),
+    )
+    .map(|(value, _)| value.get_epsilon_coefficients());
+    let without_error = Vakint::full_numerical_evaluation_without_error(
+        settings,
+        input.as_view(),
+        parameters,
+        &Default::default(),
+        Some(externals),
+    )
+    .map(|value| value.get_epsilon_coefficients());
+    [partial, full, without_error]
+}
+
+/// An index occurring more than twice in a product, also through an even
+/// power of an indexed vector, is refused before dot notation pairs it; an
+/// explicit binding of a scalar product keeps precedence over the external
+/// components in every pass, also when a trace is contracted.
+#[test]
+fn numerical_evaluators_validate_indices_and_keep_bindings() {
+    Vakint::initialize_vakint_symbols();
+    let settings = VakintSettings {
+        form_exe_path: "/nonexistent/vakint-numerical-binding-form".into(),
+        ..VakintSettings::default()
+    };
+    let component = |value: &str| settings.real_to_prec(value);
+    let externals = (1..=4)
+        .map(|index| {
+            (
+                index,
+                Momentum::Real((
+                    component(if index == 1 { "2" } else { "1" }),
+                    component("0"),
+                    component("0"),
+                    component("0"),
+                )),
+            )
+        })
+        .collect();
+    for invalid in [
+        "p(1,mu)^4",
+        "p(1,mu)*p(2,mu)*p(3,mu)*p(4,mu)",
+        "p(1,mu)^3*p(2,mu)",
+    ] {
+        let input = vk_parse!(invalid).unwrap();
+        for (route, result) in ["partial", "full", "without error"]
+            .into_iter()
+            .zip(evaluators(
+                &settings,
+                &input,
+                &Default::default(),
+                &externals,
+            ))
+        {
+            assert!(
+                matches!(result, Err(VakintError::InvalidNumerator(_))),
+                "{route}: {invalid} gave {result:?}"
+            );
+        }
+    }
+    let mut bound = Parameters::<Float>::default();
+    bound.insert("dot(p(1),p(1))".into(), component("7"));
+    for (input, expected) in [
+        ("dot(p(1),p(1))", vec![(0, 7.0)]),
+        ("dot(p(1),p(1))+g(mu,mu)", vec![(0, 11.0), (1, -2.0)]),
+        ("dot(p(2),p(2))+g(mu,mu)", vec![(0, 5.0), (1, -2.0)]),
+    ] {
+        let atom = vk_parse!(input).unwrap();
+        for (route, result) in ["partial", "full", "without error"]
+            .into_iter()
+            .zip(evaluators(&settings, &atom, &bound, &externals))
+        {
+            let result = result.unwrap_or_else(|error| panic!("{route}: {input}: {error}"));
+            let nonzero = result
+                .into_iter()
+                .filter(|(_, value)| !value.is_zero())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                nonzero.len(),
+                expected.len(),
+                "{route}: {input}: {nonzero:?}"
+            );
+            for ((power, value), (expected_power, expected_value)) in nonzero.iter().zip(&expected)
+            {
+                assert_eq!(power, expected_power, "{route}: {input}");
+                assert_close(
+                    value.re.to_f64(),
+                    *expected_value,
+                    1e-25,
+                    &format!("{route}: {input}"),
+                );
+                assert_close(value.im.to_f64(), 0.0, 1e-25, &format!("{route}: {input}"));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Temporary symbols restored over a result
+// ---------------------------------------------------------------------------
+
+fn rename(value: &Atom, from: &str, to: &str) -> Atom {
+    value
+        .replace(Atom::var(vk_symbol!(from)).to_pattern())
+        .with(Atom::var(vk_symbol!(to)).to_pattern())
+}
+
+/// A held spectator sum never takes the name of the renormalization scale or
+/// of a symbol of another summand: the result is the same as under other
+/// names. Numerical MATAD in MSbar through the finite term.
+#[test]
+fn spectator_sums_avoid_the_scale_and_every_summand() {
+    let engine = Vakint::new().unwrap();
+    let base = VakintSettings {
+        evaluation_order: EvaluationOrder::matad_only(None),
+        integral_normalization_factor: LoopNormalizationFactor::MSbar,
+        number_of_terms_in_epsilon_expansion: 2,
+        ..VakintSettings::default()
+    };
+    let clash = "vakint::spectator_sum_0";
+    // The scale named like the first held sum.
+    let input = vk_parse!("(user_space::a+user_space::b)*topo(I1L(muvsq,1))").unwrap();
+    let reference = engine.evaluate(&base, input.as_view()).unwrap();
+    let renamed = VakintSettings {
+        mu_r_sq_symbol: clash.into(),
+        ..base.clone()
+    };
+    let value = engine.evaluate(&renamed, input.as_view()).unwrap();
+    assert!(value.contains_symbol(vk_symbol!(clash)), "{value}");
+    assert_eq!(rename(&value, clash, "mursq"), reference);
+    // A summand naming the first held sum, in both allocation orders.
+    for (first, second) in [
+        ("user_space::a+user_space::b", clash),
+        (clash, "user_space::a+user_space::b"),
+    ] {
+        let input = |name: &str| {
+            vk_parse!(&format!(
+                "({})*topo(I1L(muvsq,1))+({})*topo(I1L(muvsq,2))",
+                first.replace(clash, name),
+                second.replace(clash, name)
+            ))
+            .unwrap()
+        };
+        let reference = engine
+            .evaluate(&base, input("user_space::c").as_view())
+            .unwrap();
+        let value = engine.evaluate(&base, input(clash).as_view()).unwrap();
+        assert_eq!(
+            rename(&value, clash, "user_space::c"),
+            reference,
+            "{first} | {second}"
+        );
+    }
+}

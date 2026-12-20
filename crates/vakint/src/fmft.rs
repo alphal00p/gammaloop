@@ -1,21 +1,21 @@
 use std::collections::{BTreeMap, HashMap};
 
+#[cfg(test)]
+mod expansion_tests;
+mod finalize;
+#[cfg(test)]
+mod routing_tests;
+
 use crate::fmft_numerics::{MASTERS_EXPANSION, MASTERS_NUMERIC_SUBSTITUTIONS};
+use crate::utils::get_full_name;
 use crate::utils::vakint_macros::{vk_parse, vk_symbol};
-use crate::utils::{self, set_precision_in_polynomial_atom, undress_vakint_symbols};
-use crate::utils::{get_full_name, set_precision_in_float_atom};
-use crate::{
-    fmft_numerics::{ADDITIONAL_CONSTANTS, POLY_GAMMA_SUBSTITUTIONS},
-    gt_condition,
-};
+use crate::utils::{self, undress_vakint_symbols};
 use colored::Colorize;
 use log::debug;
 use regex::Regex;
-use symbolica::atom::Symbol;
 use symbolica::printer::{RenderExt, RenderOptions};
 use symbolica::{
     atom::{Atom, AtomCore, AtomView},
-    domains::{integer::Integer, rational::Rational},
     function,
     id::Condition,
 };
@@ -31,6 +31,19 @@ pub struct FMFT {
 impl FMFT {
     pub fn with_settings(settings: VakintSettings) -> Self {
         FMFT { settings }
+    }
+
+    /// Signed FMFT momentum IDs for each registered physical propagator.
+    fn oriented_edge_map(integral_name: &str) -> Result<&'static [i32], VakintError> {
+        match integral_name.split("_pinch_").next().unwrap() {
+            "I4L_H" => Ok(&[2, 3, 4, 5, 6, 7, 8, 9, 1]),
+            "I4L_X" => Ok(&[2, 3, 4, 5, 6, 7, 8, 9, 10]),
+            "I4L_BMW" => Ok(&[3, 4, 5, 6, 7, 8, 9, 10]),
+            "I4L_FG" => Ok(&[1, 3, 4, 5, -6, 7, 8, 9]),
+            _ => Err(VakintError::InvalidGenericExpression(format!(
+                "Integral {integral_name} is not supported by FMFT."
+            ))),
+        }
     }
 
     pub fn process_fmft_form_output(
@@ -77,6 +90,7 @@ impl FMFT {
     }
 
     pub fn expand_masters(&self, result: AtomView) -> Result<Atom, VakintError> {
+        symbolica_data::Asset::prepare(crate::data_assets::ALL, "vakint/numerics/fmft_numerics/")?;
         let mut r = result.to_owned();
         r.repeat_map(Box::new(move |av: AtomView| {
             let mut res = av.to_owned();
@@ -89,37 +103,38 @@ impl FMFT {
             }
             res
         }));
-        if let Some(m) = r
-            .pattern_match(&vk_parse!("GammaArgs(x_,y_)").unwrap().into(), None, None)
-            .next()
-        {
-            return Err(VakintError::FMFTError(format!(
-                "FMFT result contains a Gamma function whose numerical evaluation is not implemented in vakint: Gamma({}+{}*{})",
-                m.get(&S.x_).unwrap(),
-                m.get(&S.y_).unwrap(),
-                self.settings.epsilon_symbol
-            )));
-        }
-        Ok(r)
+        Ok(Vakint::normalize_gamma_functions(r.as_view()))
     }
 
+    /// Substitute numerical master data while retaining each finite source's identity.
+    /// Laurent expansion and normalization precede tracked numerical evaluation.
     pub fn substitute_masters(&self, result: AtomView) -> Result<Atom, VakintError> {
+        symbolica_data::Asset::prepare(crate::data_assets::ALL, "vakint/numerics/fmft_numerics/")?;
+        crate::citations::USED_CITATIONS.record(crate::citations::CitationSource::Fmft);
         let processed_constants = MASTERS_NUMERIC_SUBSTITUTIONS
             .iter()
+            // These names have exact definitions backed by arbitrary-precision
+            // evaluators. Numerical tables are historical validation data.
+            .filter(|(source, _)| {
+                !["D6", "T1ep", "T1ep2"]
+                    .iter()
+                    .any(|name| **source == Atom::var(vk_symbol!(*name)))
+            })
             .map(|(src, (trgt, condition))| {
-                (
+                Ok((
                     src,
                     (
-                        set_precision_in_polynomial_atom(
+                        crate::precision::legacy::stage_table(
+                            src.as_view(),
                             trgt.as_view(),
                             vk_symbol!("ep"),
-                            &self.settings,
-                        ),
+                            "FMFT",
+                        )?,
                         condition.clone(),
                     ),
-                )
+                ))
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, VakintError>>()?;
         // for (a, (b, _c)) in processed_constants.clone() {
         //     println!("{} -> {}", a, b);
         // }
@@ -135,81 +150,55 @@ impl FMFT {
             res
         }));
         // println!("DONE! {}", r);
-        Ok(r)
-    }
-
-    pub fn substitute_poly_gamma(&self, result: AtomView) -> Result<Atom, VakintError> {
-        let processed_constants = POLY_GAMMA_SUBSTITUTIONS
-            .iter()
-            .map(|(src, trgt)| {
-                (
-                    src,
-                    set_precision_in_float_atom(trgt.as_view(), &self.settings),
-                )
-            })
-            .collect::<Vec<_>>();
-        let mut r = result.to_owned();
-
-        r = r
-            .replace(vk_parse!("Gamma(n_)").unwrap().to_pattern())
-            .when(Condition::from((S.n_, gt_condition(0))))
-            .with_map(move |match_in| {
-                let n = get_integer_from_atom(match_in.get(S.n_).unwrap().to_atom().as_view())
-                    .unwrap() as u32;
-                Atom::num(Integer::factorial(n - 1))
-            });
-        r.repeat_map(Box::new(move |av: AtomView| {
-            let mut res = av.to_owned();
-            for (src, trgt) in processed_constants.iter() {
-                res = res.replace(src.to_pattern()).with(trgt.to_pattern());
-            }
-            res
-        }));
-
-        if let Some(m) = r
-            .pattern_match(&vk_parse!("PolyGamma(x_,y_)").unwrap().into(), None, None)
-            .next()
-        {
-            return Err(VakintError::FMFTError(format!(
-                "FMFT result contains a PolyGamma function whose numerical evaluation is not implemented in vakint: PolyGamma({},{})",
-                m.get(&S.x_).unwrap(),
-                m.get(&S.y_).unwrap()
-            )));
-        }
-        Ok(r)
+        Ok(Vakint::normalize_gamma_functions(r.as_view()))
     }
 
     pub fn substitute_additional_constants(&self, result: AtomView) -> Result<Atom, VakintError> {
-        let processed_constants = ADDITIONAL_CONSTANTS
-            .iter()
-            .map(|(src, trgt)| {
-                (
-                    src,
-                    set_precision_in_float_atom(trgt.as_view(), &self.settings),
-                )
-            })
-            .collect::<Vec<_>>();
-        let mut r = result.to_owned();
-        r.repeat_map(Box::new(move |av: AtomView| {
-            let mut res = av.to_owned();
-            for (src, trgt) in processed_constants.iter() {
-                res = res.replace(src.to_pattern()).with(trgt.to_pattern());
-            }
-            res
-        }));
-
-        Ok(r)
+        crate::citations::USED_CITATIONS.record(crate::citations::CitationSource::Fmft);
+        crate::precision::materialize(result, &self.settings, &HashMap::new(), None)
     }
 }
 
 impl Vakint {
-    pub(super) fn fmft_evaluate(
+    pub fn fmft_evaluate(
         &self,
         settings: &VakintSettings,
         input_numerator: AtomView,
         integral_specs: &ReplacementRules,
         options: &FMFTOptions,
     ) -> Result<Atom, VakintError> {
+        let staged = self.fmft_reduce(settings, input_numerator, integral_specs, options)?;
+        if options.expand_masters && options.susbstitute_masters {
+            let catalog = self.rustred_data()?;
+            crate::precision::materialize(
+                staged.as_view(),
+                settings,
+                &HashMap::new(),
+                Some(&catalog.masters),
+            )
+        } else {
+            Ok(staged)
+        }
+    }
+
+    pub(crate) fn fmft_reduce(
+        &self,
+        settings: &VakintSettings,
+        input_numerator: AtomView,
+        integral_specs: &ReplacementRules,
+        options: &FMFTOptions,
+    ) -> Result<Atom, VakintError> {
+        let staged_input = if options.expand_masters && options.susbstitute_masters {
+            Some(crate::precision::legacy::stage_table(
+                function!(vk_symbol!("input_coefficient"), 0).as_view(),
+                input_numerator,
+                vk_symbol!(&settings.epsilon_symbol),
+                "Input",
+            )?)
+        } else {
+            None
+        };
+        let input_numerator = staged_input.as_ref().map_or(input_numerator, Atom::as_view);
         let integral = integral_specs.canonical_topology.get_integral();
 
         debug!(
@@ -254,22 +243,9 @@ impl Vakint {
         let (muv_atom, muv_sq_atom) =
             Vakint::identify_uv_mass_symbols(integral.canonical_expression.as_ref().unwrap())?;
 
-        // Here we map the propagators in the correct order for the definition of the topology in FMFT
-        let vakint_to_fmft_edge_map = match integral_name.as_str().split("_pinch_").next().unwrap()
-        {
-            "I4L_H" => vec![2, 3, 4, 5, 6, 7, 8, 9, 1],
-            "I4L_X" => vec![2, 3, 4, 5, 6, 7, 8, 9, 10],
-            "I4L_BMW" => vec![3, 4, 5, 6, 7, 8, 9, 10],
-            "I4L_FG" => vec![1, 3, 4, 5, 6, 7, 8, 9],
-            _ => {
-                return Err(VakintError::InvalidGenericExpression(format!(
-                    "Integral {} is not supported by FMFT.",
-                    integral_name
-                )));
-            }
-        };
+        let vakint_to_fmft_edge_map = FMFT::oriented_edge_map(&integral_name)?;
 
-        let mut numerator = Vakint::convert_to_dot_notation(settings, input_numerator)?;
+        let mut numerator = Vakint::expand_to_dot_notation(input_numerator);
 
         if utils::could_match(
             &function!(S.dot, function!(S.p, S.id1_a), function!(S.k, S.id2_a)).to_pattern(),
@@ -308,7 +284,7 @@ impl Vakint {
             }
         }
 
-        let vakint_to_fmft_edge_map_copy = vakint_to_fmft_edge_map.clone();
+        let vakint_to_fmft_edge_map_copy = vakint_to_fmft_edge_map;
         let muv_sq_atom_clone = muv_sq_atom.clone();
         numerator = numerator.replace(
                 function!(S.dot, function!(S.k, S.id1_a), function!(S.k, S.id2_a))
@@ -336,7 +312,8 @@ impl Vakint {
                     // in FMFT, the loop momenta dot products need to be written p<i>.p<i>
                     // The outter dot will be converted to an inner dot in the next step
                     // Again we must normalize by the dimensionality muv^2
-                    vk_parse!(format!("dot(p{},p{})", i_edge1, i_edge2).as_str()).unwrap()
+                    Atom::num(i_edge1.signum() * i_edge2.signum())
+                        * vk_parse!(format!("dot(p{},p{})", i_edge1.abs(), i_edge2.abs()).as_str()).unwrap()
                         * (muv_sq_atom_clone.clone())
                 }
             );
@@ -382,7 +359,7 @@ impl Vakint {
         let integral_string = powers
             .iter()
             .zip(vakint_to_fmft_edge_map)
-            .map(|(pwr, fmft_edge_index)| format!("d{}^{}", fmft_edge_index, -pwr))
+            .map(|(pwr, fmft_edge_index)| format!("d{}^{}", fmft_edge_index.abs(), -pwr))
             .collect::<Vec<_>>()
             .join("*");
 
@@ -439,7 +416,8 @@ impl Vakint {
         }
         vars.insert("additional_symbols".into(), additional_symbols_str);
 
-        let rendered = Self::render_template(include_str!("../templates/run_fmft.txt"), &vars);
+        let template = crate::data_assets::TEMPLATES_RUN_FMFT_TXT.text()?;
+        let rendered = Self::render_template(&template, &vars);
 
         crate::citations::USED_CITATIONS.record(crate::citations::CitationSource::Fmft);
         let form_result = self.run_form(
@@ -475,129 +453,11 @@ impl Vakint {
         )
         .unwrap();
 
-        let fmft_normalization_correction = vk_parse!(
-            format!(
-                "(
-                (1𝑖*(𝜋^((4-2*{eps})/2)))\
-              * exp(-({eps})*EulerGamma)\
-              * exp(-({eps})*(logmUVmu+log_mu_sq))\
-             )^{n_loops}",
-                eps = settings.epsilon_symbol,
-                n_loops = integral.n_loops
-            )
-            .as_str()
+        fmft.stage_master_expression(
+            evaluated_integral,
+            integral.n_loops as i64,
+            &muv_sq_atom,
+            options,
         )
-        .unwrap();
-
-        // Adjust normalization factor
-        let mut complete_normalization = fmft_normalization_correction
-            * settings
-                .get_integral_normalization_factor_atom()?
-                .replace(S.n_loops.to_pattern())
-                .with(Atom::num(integral.n_loops as i64).to_pattern());
-        complete_normalization = complete_normalization
-            .replace(Atom::var(vk_symbol!(settings.epsilon_symbol.as_str())).to_pattern())
-            .with(vk_parse!("ep").unwrap().to_pattern());
-
-        evaluated_integral *= complete_normalization;
-
-        if options.expand_masters {
-            let expansion_depth =
-                settings.number_of_terms_in_epsilon_expansion - (integral.n_loops as i64) - 1;
-            debug!(
-                "{}: Expanding master integrals with terms up to and including {}^{} ...",
-                "FMFT".green(),
-                settings.epsilon_symbol,
-                expansion_depth
-            );
-            evaluated_integral = fmft.expand_masters(evaluated_integral.as_view())?;
-
-            debug!(
-                "{}: Series expansion of the result up to and including terms of order {}^{} ...",
-                "FMFT".green(),
-                settings.epsilon_symbol,
-                expansion_depth
-            );
-            evaluated_integral = match evaluated_integral.series(
-                vk_symbol!("ep"),
-                Atom::Zero.as_view(),
-                Rational::from(expansion_depth),
-            ) {
-                Ok(a) => a,
-                Err(e) => return Err(VakintError::SymbolicaError(e.to_string())),
-            }
-            .to_atom();
-
-            // Sanity check
-            if let Some(m) = evaluated_integral
-                .pattern_match(&vk_parse!("Oep(x_,y_)").unwrap().to_pattern(), None, None)
-                .next()
-            {
-                return Err(VakintError::FMFTError(format!(
-                    "FMFT expansion yielded terms beyond expansion depth supported: Oep({},{})",
-                    m.get(&S.x_).unwrap(),
-                    m.get(&S.y_).unwrap(),
-                )));
-            }
-
-            if options.susbstitute_masters {
-                debug!(
-                    "{}: Substituting master integrals coefficient with their numerical evaluations...",
-                    "FMFT".green()
-                );
-                evaluated_integral = fmft.substitute_masters(evaluated_integral.as_view())?;
-                debug!(
-                    "{}: Substituting PolyGamma and period constants...",
-                    "FMFT".green()
-                );
-                evaluated_integral = evaluated_integral.expand();
-                evaluated_integral = fmft.substitute_poly_gamma(evaluated_integral.as_view())?;
-                evaluated_integral =
-                    fmft.substitute_additional_constants(evaluated_integral.as_view())?;
-                // Sanity check
-                if let Some(m) = evaluated_integral
-                    .pattern_match(&vk_parse!("Oep(x_,y_)").unwrap().to_pattern(), None, None)
-                    .next()
-                {
-                    return Err(VakintError::FMFTError(format!(
-                        "FMFT expansion yielded terms beyond expansion depth supported: Oep({},{})",
-                        m.get(&S.x_).unwrap(),
-                        m.get(&S.y_).unwrap(),
-                    )));
-                }
-            }
-        }
-
-        evaluated_integral = evaluated_integral
-            .replace(vk_parse!("ep").unwrap().to_pattern())
-            .with(Atom::var(vk_symbol!(settings.epsilon_symbol.as_str())).to_pattern());
-
-        if !settings.use_dot_product_notation {
-            evaluated_integral = Vakint::convert_from_dot_notation(evaluated_integral.as_view());
-        }
-
-        let log_muv_mu_sq = function!(
-            Symbol::LOG,
-            muv_sq_atom / Atom::var(vk_symbol!(settings.mu_r_sq_symbol.as_str()))
-        );
-
-        let log_mu_sq = function!(
-            Symbol::LOG,
-            Atom::var(vk_symbol!(settings.mu_r_sq_symbol.as_str()))
-        );
-
-        evaluated_integral = evaluated_integral
-            .replace(vk_parse!("logmUVmu").unwrap().to_pattern())
-            .with((log_muv_mu_sq).to_pattern());
-        evaluated_integral = evaluated_integral
-            .replace(vk_parse!("log_mu_sq").unwrap().to_pattern())
-            .with((log_mu_sq).to_pattern());
-
-        // println!(
-        //     "evaluated_integral: {}",
-        //     evaluated_integral.to_canonical_string()
-        // );
-
-        Ok(evaluated_integral)
     }
 }

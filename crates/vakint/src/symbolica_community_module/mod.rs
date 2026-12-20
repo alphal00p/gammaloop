@@ -1,22 +1,24 @@
 use symbolica::api::python::{Citation, SymbolicaCommunityModule};
+mod diagram_integral;
 
 use std::collections::HashMap;
 use std::env;
 
-use pyo3::types::{PyModule, PyModuleMethods, PyType};
+use pyo3::types::{PyAnyMethods, PyDict, PyModule, PyModuleMethods, PyType};
 use pyo3::{
     Bound, FromPyObject, PyAny, PyClass, PyErr, PyRef, Python, exceptions, pyclass, pymethods,
 };
 use pyo3::{Py, PyResult};
 use symbolica::api::python::PythonExpression;
-use symbolica::atom::{Atom, Symbol};
+use symbolica::atom::{Atom, AtomView, Symbol};
 use symbolica::domains::float::{Complex, Float, RealLike};
 
 use crate::symbols::S;
 use crate::{
     AlphaLoopOptions, EvaluationMethod, EvaluationOrder, FMFTOptions, LoopNormalizationFactor,
-    MATADOptions, NumericalEvaluationResult, PySecDecOptions, TensorReductionMethod, Vakint,
-    VakintError, VakintExpression, VakintSettings, vakint_symbol,
+    MATADOptions, NumericalEvaluationResult, PySecDecOptions, RustRedEvaluationOptions,
+    RustRedMasterMode, TensorReductionMethod, Vakint, VakintError, VakintExpression,
+    VakintSettings, vakint_symbol,
 };
 
 #[cfg(feature = "python-stubs")]
@@ -55,12 +57,16 @@ macro_rules! define_vakint_python_surface {
     ($($class:ty),+ $(,)?) => {
         pub(crate) fn initialize_vakint(m: &Bound<'_, PyModule>) -> PyResult<()> {
             $(<$class as ModuleInit>::init(m)?;)+
+            m.add_function(pyo3::wrap_pyfunction!(
+                diagram_integral::integral_from_diagram,
+                m
+            )?)?;
             Ok(())
         }
 
-        /// The classes registered on `symbolica.community.hepkit.vakint`.
+        /// The public classes and functions registered on `symbolica.community.hepkit.vakint`.
         #[cfg(feature = "python-stubs")]
-        pub const PYTHON_STUB_SURFACE: &[&str] = &[$(<$class as PyClass>::NAME,)+];
+        pub const PYTHON_STUB_SURFACE: &[&str] = &[$(<$class as PyClass>::NAME,)+ "integral_from_diagram"];
     };
 }
 
@@ -112,9 +118,57 @@ impl<'a, 'py> FromPyObject<'a, 'py> for NumericalEvaluationResultWrapper {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[spenso_macros::track_usage(record_usage)]
 #[pymethods]
 impl NumericalEvaluationResultWrapper {
+    /// Return a native Symbolica expression without rounding coefficients to Python floats.
+    ///
+    /// The default variable is `vakint::ε`. Use `Vakint.numerical_result_to_expression`
+    /// when the originating engine has a custom epsilon symbol.
+    #[pyo3(signature = (epsilon_symbol = None))]
+    pub fn to_expression(
+        &self,
+        epsilon_symbol: Option<PythonExpression>,
+    ) -> PyResult<PythonExpression> {
+        let epsilon = match epsilon_symbol.as_ref().map(|e| e.expr.as_view()) {
+            None => vakint_symbol!("ε"),
+            Some(AtomView::Var(v)) => v.get_symbol(),
+            Some(_) => {
+                return Err(exceptions::PyValueError::new_err(
+                    "epsilon_symbol must be a Symbolica variable",
+                ));
+            }
+        };
+        Ok(self
+            .value
+            .to_atom(epsilon)
+            .map_err(vakint_to_python_error)?
+            .into())
+    }
+
+    /// Display through Symbolica's native rich expression printer.
+    pub fn _repr_html_(&self) -> PyResult<String> {
+        self.to_expression(None)?._repr_html_()
+    }
+
+    /// Return Symbolica's `FormattedOutput`; keyword options are forwarded unchanged.
+    #[gen_stub(override_return_type(
+        type_repr = "symbolica.FormattedOutput",
+        imports = ("symbolica")
+    ))]
+    #[pyo3(signature = (**options))]
+    pub fn formatted(
+        &self,
+        py: Python<'_>,
+        options: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Py<PyAny>> {
+        Ok(Py::new(py, self.to_expression(None)?)?
+            .bind(py)
+            .call_method("formatted", (), options)?
+            .unbind())
+    }
+
     /// String representation of the numerical result.
     ///
     /// ## Examples
@@ -155,9 +209,12 @@ impl NumericalEvaluationResultWrapper {
     pub fn to_list(&self) -> PyResult<Vec<(i64, (f64, f64))>> {
         Ok(self
             .value
-            .0
+            .coefficients()
             .iter()
-            .map(|(exp, coeff)| (*exp, (coeff.re.to_f64(), coeff.im.to_f64())))
+            .map(|(exp, coeff)| {
+                let coeff = coeff.value();
+                (*exp, (coeff.re.to_f64(), coeff.im.to_f64()))
+            })
             .collect())
     }
     #[new]
@@ -183,7 +240,8 @@ impl NumericalEvaluationResultWrapper {
     ///    A list of tuples, each containing an integer exponent of epsilon and a tuple of two floats
     ///    representing the real and imaginary parts of the coefficient.
     pub fn __new__(values: Vec<(i64, (f64, f64))>) -> PyResult<NumericalEvaluationResultWrapper> {
-        let r = NumericalEvaluationResult(
+        // Python floats carry f64 precision.
+        let r = NumericalEvaluationResult::from_values(
             values
                 .iter()
                 .map(|(eps_pwr, (re, im))| {
@@ -193,6 +251,7 @@ impl NumericalEvaluationResultWrapper {
                     )
                 })
                 .collect::<Vec<_>>(),
+            f64::DIGITS,
         );
         Ok(NumericalEvaluationResultWrapper { value: r })
     }
@@ -272,9 +331,32 @@ impl<'a, 'py> FromPyObject<'a, 'py> for VakintExpressionWrapper {
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
+#[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
 #[spenso_macros::track_usage(record_usage)]
 #[pymethods]
 impl VakintExpressionWrapper {
+    /// Display through Symbolica's native rich expression printer.
+    pub fn _repr_html_(&self) -> PyResult<String> {
+        self.to_expression()?._repr_html_()
+    }
+
+    /// Return Symbolica's `FormattedOutput`; keyword options are forwarded unchanged.
+    #[gen_stub(override_return_type(
+        type_repr = "symbolica.FormattedOutput",
+        imports = ("symbolica")
+    ))]
+    #[pyo3(signature = (**options))]
+    pub fn formatted(
+        &self,
+        py: Python<'_>,
+        options: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Py<PyAny>> {
+        Ok(Py::new(py, self.to_expression()?)?
+            .bind(py)
+            .call_method("formatted", (), options)?
+            .unbind())
+    }
+
     /// String representation of the VakintExpression.
     ///
     pub fn __str__(&self) -> PyResult<String> {
@@ -389,6 +471,46 @@ impl VakintEvaluationMethodWrapper {
     ) -> PyResult<VakintEvaluationMethodWrapper> {
         Ok(VakintEvaluationMethodWrapper {
             method: EvaluationMethod::AlphaLoop(AlphaLoopOptions::default()),
+        })
+    }
+
+    #[pyo3(signature = (substitute_masters = None))]
+    #[classmethod]
+    /// Create the opt-in FORM-independent RustRed scalar-integral evaluation method.
+    ///
+    /// This method leaves Vakint's tensor-reduction selection unchanged. It uses
+    /// the shipped one- through three-loop RustRed programs for equal-mass vacuum
+    /// families, and four-loop external data once they are loaded into the engine.
+    /// The default FeynKit tensor prepass is also FORM-independent; explicitly
+    /// choosing the historical AlphaLoop tensor prepass still requires FORM.
+    ///
+    /// ## Examples
+    /// ```python
+    /// >>> from symbolica.community.hepkit.vakint import VakintEvaluationMethod
+    /// >>> rustred_method = VakintEvaluationMethod.new_rustred_method(
+    /// ...     substitute_masters=True
+    /// ... )
+    /// >>> "RustRed" in str(rustred_method)
+    /// True
+    /// ```
+    ///
+    /// Parameters
+    /// ----------
+    ///
+    /// substitute_masters : Optional[bool]
+    ///    Whether to substitute Vakint's known master evaluations. Default is True.
+    pub fn new_rustred_method(
+        _cls: &Bound<'_, PyType>,
+        substitute_masters: Option<bool>,
+    ) -> PyResult<VakintEvaluationMethodWrapper> {
+        Ok(VakintEvaluationMethodWrapper {
+            method: EvaluationMethod::RustRed(RustRedEvaluationOptions {
+                master_mode: if substitute_masters.unwrap_or(true) {
+                    RustRedMasterMode::Numerical
+                } else {
+                    RustRedMasterMode::Retain
+                },
+            }),
         })
     }
 
@@ -819,7 +941,8 @@ impl VakintWrapper {
     ) -> PyResult<PythonExpression> {
         let value = result
             .value
-            .to_atom(vakint_symbol!(self.settings.epsilon_symbol.clone()));
+            .to_atom(vakint_symbol!(self.settings.epsilon_symbol.clone()))
+            .map_err(vakint_to_python_error)?;
 
         Ok(value.into())
     }
