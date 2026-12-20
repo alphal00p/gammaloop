@@ -1264,6 +1264,12 @@ pub(crate) fn evaluation_inputs(
         })?;
         parameters.insert(symbol, value.clone());
     }
+    // Expansion, dot notation and metric contraction would rewrite a bound
+    // subtree (an expression-valued key such as `dot(p(1),p(1))+1`, or an
+    // indexed square such as `p(1,mu)^2`) before its binding applies. Replace
+    // every maximal bound subtree by a fresh scalar identity that carries the
+    // same tracked value; the original keys stay in the map.
+    let expression = protect_bound_subtrees(expression.as_view(), &mut parameters)?;
     // Dot notation pairs equal indices and rewrites even powers of an indexed
     // vector: validate the index structure, outside the bound subtrees, first.
     index_multiplicities(expression.as_view(), &parameters)?;
@@ -1420,6 +1426,57 @@ pub(crate) fn evaluation_inputs(
     Ok((expression, parameters))
 }
 
+/// `expression` with every maximal subtree that `parameters` binds replaced
+/// by a fresh scalar symbol of the private namespace
+/// `vakint_bound_inputs`, which `parameters` then binds to the same value.
+/// Symbols already present in the expression or the map are never reused.
+fn protect_bound_subtrees(
+    expression: AtomView,
+    parameters: &mut HashMap<Atom, Complex<Float>>,
+) -> Result<Atom, VakintError> {
+    let compound = parameters
+        .keys()
+        .any(|key| !matches!(key.as_view(), AtomView::Var(_)));
+    if !compound {
+        // A bound symbol is already a scalar identity.
+        return Ok(expression.to_owned());
+    }
+    let mut occupied = expression.get_all_symbols(true);
+    for key in parameters.keys() {
+        occupied.extend(key.get_all_symbols(true));
+    }
+    let mut fresh = HashMap::<Atom, Atom>::new();
+    let mut next = 0_usize;
+    let protected = expression.replace_map(|part, _, out| {
+        if matches!(part, AtomView::Var(_)) {
+            return;
+        }
+        let key = part.to_owned();
+        if !parameters.contains_key(&key) {
+            return;
+        }
+        let symbol = fresh.entry(key).or_insert_with(|| {
+            loop {
+                let candidate = symbolica::symbol!(format!("vakint_bound_inputs::b{next}"));
+                next += 1;
+                if !occupied.contains(&candidate) {
+                    break Atom::var(candidate);
+                }
+            }
+        });
+        **out = symbol.clone();
+    });
+    for (key, symbol) in fresh {
+        let value = parameters[&key].clone();
+        if parameters.insert(symbol, value).is_some() {
+            return Err(VakintError::EvaluationError(
+                "a protected input identity collides with a parameter".into(),
+            ));
+        }
+    }
+    Ok(protected)
+}
+
 /// The Lorentz indices of `view` and how often each occurs, as
 /// [`crate::lorentz::LorentzTensor`] counts them, without contracting: an
 /// index occurs at most twice in a product, and an indexed tensor can only
@@ -1483,17 +1540,24 @@ fn index_multiplicities<V>(
                     "open Lorentz indices inside a scalar exponent: {view}"
                 )));
             }
-            let open = index_multiplicities(base, bound)?
-                .into_iter()
-                .filter(|(_, count)| *count == 1)
+            let base = index_multiplicities(base, bound)?;
+            let open = base
+                .iter()
+                .filter(|(_, count)| **count == 1)
+                .map(|(index, _)| index.clone())
                 .collect::<Vec<_>>();
-            if !open.is_empty() {
+            if open.is_empty() {
+                // A closed base keeps its original counts, not multiplied by
+                // the exponent: its dummy indices are used up for the
+                // enclosing product, as in `LorentzTensor`.
+                indices.extend(base);
+            } else {
                 if !matches!(i64::try_from(exponent), Ok(2)) {
                     return Err(VakintError::InvalidNumerator(format!(
                         "an indexed tensor can only have power two: {view}"
                     )));
                 }
-                indices.extend(open.into_iter().map(|(index, _)| (index, 2)));
+                indices.extend(open.into_iter().map(|index| (index, 2)));
             }
         }
         _ => {}

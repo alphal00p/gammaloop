@@ -823,6 +823,80 @@ fn numerical_evaluators_validate_indices_and_keep_bindings() {
     }
 }
 
+/// A binding of a compound subtree keeps its value through expansion, dot
+/// notation and metric contraction, and a closed power keeps the original
+/// count of its dummy index for the enclosing product: the same in the three
+/// numerical evaluators. With `p(1) = (2,0,0,0)` and `p(2) = (1,0,0,0)`:
+/// `(dot(p(1),p(1))+1)^2` is 49 with `dot(p(1),p(1))+1` bound to 7 (25 from
+/// the components alone), `p(1,mu)^2` bound to 7 is 7, and
+/// `(1+p(1,mu)^2)^2*p(2,nu)^2` is 25, while the repeated contraction
+/// `(1+p(1,mu)^2)^2*p(2,mu)^2` is refused.
+#[test]
+fn numerical_evaluators_protect_bound_subtrees_and_closed_powers() {
+    Vakint::initialize_vakint_symbols();
+    let settings = VakintSettings {
+        form_exe_path: "/nonexistent/vakint-numerical-binding-form".into(),
+        ..VakintSettings::default()
+    };
+    let component = |value: &str| settings.real_to_prec(value);
+    let externals = (1..=2)
+        .map(|index| {
+            (
+                index,
+                Momentum::Real((
+                    component(if index == 1 { "2" } else { "1" }),
+                    component("0"),
+                    component("0"),
+                    component("0"),
+                )),
+            )
+        })
+        .collect();
+    for (input, binding, expected) in [
+        ("(dot(p(1),p(1))+1)^2", Some("dot(p(1),p(1))+1"), 49.0),
+        ("(dot(p(1),p(1))+1)^2", None, 25.0),
+        ("p(1,mu)^2", Some("p(1,mu)^2"), 7.0),
+        ("p(1,mu)^2", None, 4.0),
+        ("(1+p(1,mu)^2)^2*p(2,nu)^2", None, 25.0),
+    ] {
+        let mut bound = Parameters::<Float>::default();
+        if let Some(binding) = binding {
+            bound.insert(binding.into(), component("7"));
+        }
+        let atom = vk_parse!(input).unwrap();
+        for (route, result) in ["partial", "full", "without error"]
+            .into_iter()
+            .zip(evaluators(&settings, &atom, &bound, &externals))
+        {
+            let what = format!("{route}: {input} with {binding:?}");
+            let result = result.unwrap_or_else(|error| panic!("{what}: {error}"));
+            let nonzero = result
+                .into_iter()
+                .filter(|(_, value)| !value.is_zero())
+                .collect::<Vec<_>>();
+            assert_eq!(nonzero.len(), 1, "{what}: {nonzero:?}");
+            assert_eq!(nonzero[0].0, 0, "{what}");
+            assert_close(nonzero[0].1.re.to_f64(), expected, 1e-25, &what);
+            assert_close(nonzero[0].1.im.to_f64(), 0.0, 1e-25, &what);
+        }
+    }
+    let invalid = vk_parse!("(1+p(1,mu)^2)^2*p(2,mu)^2").unwrap();
+    for (route, result) in ["partial", "full", "without error"]
+        .into_iter()
+        .zip(evaluators(
+            &settings,
+            &invalid,
+            &Default::default(),
+            &externals,
+        ))
+    {
+        assert!(
+            matches!(result, Err(VakintError::InvalidNumerator(_))),
+            "{route}: {invalid} gave {result:?}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Temporary symbols restored over a result
 // ---------------------------------------------------------------------------
