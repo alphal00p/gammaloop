@@ -1,4 +1,5 @@
-//! Finite admitted physical-numerator controls, not a rectangular census of the saved application.
+//! The external five-loop saved-application fixture suite (the `r2` of the file names): finite
+//! admitted physical-numerator controls, not a rectangular census of the saved application.
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 use rustred::{
@@ -103,7 +104,7 @@ fn lowering_keys(fixture: &Fixture) -> Result<()> {
 }
 
 #[test]
-fn r2_physical_fixture_native_lowering_and_dot_transport() -> Result<()> {
+fn physical_fixture_native_lowering_and_dot_transport() -> Result<()> {
     Vakint::initialize_vakint_symbols();
     for fixture in [
         fixtures::homogeneous_factor()?,
@@ -278,7 +279,7 @@ fn one_loop(power: i64, result: &RustRedSymbolicEvaluation) -> Result<Atom> {
 
 #[test]
 #[ignore = "external five-loop saved application; symbolic homogeneous physical numerator"]
-fn external_r2_homogeneous_factor_numerator_matches_independent_one_loop_products() -> Result<()> {
+fn external_homogeneous_factor_numerator_matches_independent_one_loop_products() -> Result<()> {
     let (engine, settings) = engine()?;
     let fixture = fixtures::homogeneous_factor()?;
     let result = evaluate(&engine, &settings, &fixture)?;
@@ -295,7 +296,7 @@ fn external_r2_homogeneous_factor_numerator_matches_independent_one_loop_product
 
 #[test]
 #[ignore = "external five-loop saved application; genuine cross-factor scalar degree2"]
-fn external_r2_cross_factor_contraction_matches_independent_one_loop_products() -> Result<()> {
+fn external_cross_factor_contraction_matches_independent_one_loop_products() -> Result<()> {
     let (engine, settings) = engine()?;
     let fixture = fixtures::cross_factor()?;
     let result = evaluate(&engine, &settings, &fixture)?;
@@ -315,7 +316,7 @@ fn external_r2_cross_factor_contraction_matches_independent_one_loop_products() 
 
 #[test]
 #[ignore = "external five-loop saved application; potentially slow connected irreducible numerator"]
-fn external_r2_connected_irreducible_numerator_matches_exact_lowered_pieces() -> Result<()> {
+fn external_connected_irreducible_numerator_matches_exact_lowered_pieces() -> Result<()> {
     let (engine, settings) = engine()?;
     let fixture = fixtures::connected()?;
     evaluate(&engine, &settings, &fixture)?;
@@ -324,7 +325,7 @@ fn external_r2_connected_irreducible_numerator_matches_exact_lowered_pieces() ->
 
 #[test]
 #[ignore = "external five-loop saved application; six existing positive-line native DOT pinch controls"]
-fn external_r2_existing_native_cancellation_controls() -> Result<()> {
+fn external_existing_native_cancellation_controls() -> Result<()> {
     let (engine, settings) = engine()?;
     let fixtures = cancellation_fixtures::fixtures(&engine)?;
     cancellation_fixtures::verify_fixture_shapes(&fixtures)?;
