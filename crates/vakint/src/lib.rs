@@ -4039,7 +4039,7 @@ impl VakintTerm {
         if nonvacuum {
             self.numerator = Vakint::convert_to_dot_notation(settings, self.numerator.as_view())?;
         } else if settings.tensor_reduction_method == TensorReductionMethod::FeynKit {
-            self.tensor_reduce_feynkit(settings, false, None)?;
+            self.tensor_reduce_feynkit(settings, false)?;
         } else if !settings.project_onto_tensor_integrals {
             // Validate and contract existing Lorentz factors before FORM can
             // cancel an odd sector; malformed dummy indices must still error.
@@ -4301,17 +4301,14 @@ impl VakintTerm {
         };
         // Native external slots belong to the existing tensor owner, including
         // their free interfaces. Integrated tensors still require the prepass.
-        term.tensor_reduce_feynkit(&scalar_settings, true, None)?;
+        term.tensor_reduce_feynkit(&scalar_settings, true)?;
         Ok(term.numerator)
     }
 
-    /// `external`: the external momentum of a p-integral term, declared to the
-    /// reducer as an external vector (`None` for a vacuum term).
     fn tensor_reduce_feynkit(
         &mut self,
         settings: &VakintSettings,
         scalar_only: bool,
-        external: Option<&Atom>,
     ) -> Result<(), VakintError> {
         initialize_spenso_reps();
         let epsilon = vk_parse!(&settings.epsilon_symbol).map_err(VakintError::SymbolicaError)?;
@@ -4372,14 +4369,7 @@ impl VakintTerm {
                         && get_integer_from_atom(vector.get(0)).is_some())
             };
             let loop_invariant = function.get_symbol() == S.dot
-                && (arguments.iter().all(|argument| bare_vector(*argument, S.k))
-                    // A p-integral's `dot(k, external)` is a scalar invariant
-                    // of its family, not tensor rank.
-                    || external.is_some_and(|external| {
-                        arguments
-                            .iter()
-                            .all(|argument| bare_vector(*argument, S.k) || *argument == external.as_view())
-                    }));
+                && arguments.iter().all(|argument| bare_vector(*argument, S.k));
             let representations = arguments
                 .iter()
                 .map(|argument| Self::compact_spenso_minkowski_vector_representation(*argument))
@@ -4419,13 +4409,7 @@ impl VakintTerm {
             **out = alias.clone();
         });
         let indexed_numerator = Vakint::convert_from_dot_notation(tensor_numerator.as_view());
-        let mut reducer = TensorReducer::new(dimension.clone()).with_integrated_head(S.k);
-        if let Some(external) = external {
-            reducer = reducer.with_external_vector(Self::compact_external_vector(
-                external.as_view(),
-                &dimension,
-            )?)?;
-        }
+        let reducer = TensorReducer::new(dimension.clone()).with_integrated_head(S.k);
         let mut next_bridge_dummy = Self::next_dot_dummy_index(indexed_numerator.as_view());
         let lorentz = TensorCollectFilter::Reps([Minkowski {}.into()]);
         // The frontend still carries Vakint's raw-index k/p/g leaves here.
@@ -4488,34 +4472,6 @@ impl VakintTerm {
         }
         self.numerator = reduced;
         Ok(())
-    }
-
-    /// The compact Spenso form `p(1, mink(D))` of a p-integral's external
-    /// momentum head `p(1)`, with its dimension cooked as
-    /// [`Self::tensor_reduce_feynkit_term`] cooks the numerator's slots.
-    fn compact_external_vector(
-        external: AtomView<'_>,
-        dimension: &Atom,
-    ) -> Result<Atom, VakintError> {
-        let AtomView::Fun(head) = external else {
-            return Err(VakintError::InvalidNumerator(format!(
-                "p-integral: the external momentum {external} is not a vector head"
-            )));
-        };
-        let representation = FunctionBuilder::new(Minkowski::selfless_symbol())
-            .add_arg(dimension)
-            .finish();
-        let compact = FunctionBuilder::new(head.get_symbol())
-            .add_args(head.iter().collect::<Vec<_>>())
-            .add_arg(representation)
-            .finish();
-        idenso::CookSettings::indices()
-            .with_mode(idenso::CookMode::ReversibleEncoding)
-            .with_representation_payloads(true, true)
-            .try_cook(compact.as_view())
-            .map_err(|error| {
-                feynkit_tensor::TensorReductionError::TensorAlgebra(error.to_string()).into()
-            })
     }
 
     fn tensor_reduce_feynkit_term(
@@ -7859,8 +7815,8 @@ Evaluated (n_loops=1, mu_r=1) :
         // One summand at a time: the unmerged expansion of a large sum is
         // many times the size of the merged one.
         let expanded = crate::utils::expand_merging(atom);
-        // Input the passes cannot match, such as a p-integral numerator that
-        // is in dot notation already, is returned unchanged.
+        // Input the passes cannot match, such as a numerator that is in dot
+        // notation already, is returned unchanged.
         if !Self::dot_notation_passes_may_apply(expanded.as_view()) {
             debug_assert_eq!(
                 Self::dot_notation_passes(expanded.clone()),
@@ -10140,7 +10096,7 @@ mod tests {
                         integral: Atom::one(),
                         vectors: Vec::new(),
                     };
-                    term.tensor_reduce_feynkit(&settings, false, None).unwrap();
+                    term.tensor_reduce_feynkit(&settings, false).unwrap();
                     let actual = if use_dot_product_notation {
                         term.numerator
                     } else {
@@ -10156,11 +10112,7 @@ mod tests {
                         integral: Atom::one(),
                         vectors: Vec::new(),
                     };
-                    assert!(
-                        scalar_only
-                            .tensor_reduce_feynkit(&settings, true, None)
-                            .is_err()
-                    );
+                    assert!(scalar_only.tensor_reduce_feynkit(&settings, true).is_err());
                     assert_eq!(scalar_only.numerator, input);
                 }
             }
@@ -10270,8 +10222,8 @@ mod tests {
         let ordered = symbolica::symbol!("vakint::ordered_dot_skip_regression");
         let mu = vk_symbol!("mu");
         // No pattern can match: the passes are skipped and would return the
-        // input unchanged. The second and third inputs have the tensor
-        // structure of a five-loop p-integral numerator.
+        // input unchanged. The second and third inputs are tensor numerators
+        // with external vectors and loop-external scalar products.
         let skipped = [
             "1",
             "p(0,mu)*p(0,nu)*dot(k(1),p(1))*ep+g(mu,nu)*dot(p(0),p(0))*dot(k(2),k(2))",
@@ -10410,7 +10362,7 @@ mod tests {
                 integral: Atom::one(),
                 vectors: Vec::new(),
             };
-            term.tensor_reduce_feynkit(&settings, false, None).unwrap();
+            term.tensor_reduce_feynkit(&settings, false).unwrap();
             let actual = if use_dot_product_notation {
                 term.numerator
             } else {
@@ -10426,11 +10378,7 @@ mod tests {
                 integral: Atom::one(),
                 vectors: Vec::new(),
             };
-            assert!(
-                rejected
-                    .tensor_reduce_feynkit(&settings, true, None)
-                    .is_err()
-            );
+            assert!(rejected.tensor_reduce_feynkit(&settings, true).is_err());
             assert_eq!(rejected.numerator, input);
         }
     }
@@ -10460,7 +10408,7 @@ mod tests {
                 integral: Atom::one(),
                 vectors: Vec::new(),
             };
-            term.tensor_reduce_feynkit(&settings, false, None).unwrap();
+            term.tensor_reduce_feynkit(&settings, false).unwrap();
             let actual = if use_dot_product_notation {
                 term.numerator
             } else {
@@ -10472,11 +10420,7 @@ mod tests {
                 integral: Atom::one(),
                 vectors: Vec::new(),
             };
-            assert!(
-                rejected
-                    .tensor_reduce_feynkit(&settings, true, None)
-                    .is_err()
-            );
+            assert!(rejected.tensor_reduce_feynkit(&settings, true).is_err());
             assert_eq!(rejected.numerator, input);
         }
     }

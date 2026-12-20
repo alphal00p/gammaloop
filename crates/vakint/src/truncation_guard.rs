@@ -371,8 +371,8 @@ fn missing_orders(
     describe: impl Fn(&Atom) -> String,
 ) -> MissingMasterOrders {
     // master -> (first missing order, last surviving order, lowest affected
-    // result order). The p-integral expansion writes every unknown order j of
-    // a master as its own marker Oep(j, master) (a table's single tail
+    // result order). An expansion can write every unknown order j of a master
+    // as its own marker Oep(j, master) (a table's single tail
     // Oep(k, master) stands for all orders from k on); one entry per master.
     let mut tails = BTreeMap::<String, (i64, i64, i64)>::new();
     let expanded = expression.expand();
