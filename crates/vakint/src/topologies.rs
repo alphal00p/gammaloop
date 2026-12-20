@@ -1,4 +1,8 @@
-use std::{collections::HashSet, fmt, sync::Arc};
+use std::{
+    collections::HashSet,
+    fmt,
+    sync::{Arc, OnceLock},
+};
 
 use crate::utils::vakint_macros::{vk_parse, vk_symbol};
 use colored::Colorize;
@@ -14,9 +18,65 @@ use crate::{
     get_individual_momenta, get_individual_momenta_from_atom, get_prop_with_id, graph::Graph,
     symbols::S,
 };
+mod catalogue;
+pub(crate) mod five_loop;
+pub(crate) use catalogue::FiveLoopCatalogue;
+pub use catalogue::FiveLoopCatalogueStatistics;
 mod momentum_mapping;
 
-pub(crate) use momentum_mapping::{MatroidProfile, integer_line_vector};
+/// Canonical power-colored incidence graph of a long-form `topo(prop(...)*...)`
+/// input with `loop_count` loop momenta, or `None` when the input is not such a
+/// long form or a power is not a positive integer.
+pub(crate) fn power_colored_canonical_graph(
+    input: AtomView,
+    loop_count: usize,
+) -> Result<Option<symbolica::graph::Graph<u8, symbolica::graph::Empty>>, VakintError> {
+    match momentum_mapping::MomentumInput::from_expression(input, loop_count)? {
+        Some(source) => source.power_colored_canonical_graph(),
+        None => Ok(None),
+    }
+}
+
+/// The verified power-preserving unimodular loop-momentum maps from the long
+/// form `source` onto the long form `target`, offered to `accept` one at a time
+/// until it returns `true` (`Some(true)`); `None` when either input is not such
+/// a long form.
+pub(crate) fn find_power_preserving_momentum_map(
+    source: AtomView,
+    target: AtomView,
+    loop_count: usize,
+    accept: impl FnMut(&[Atom]) -> Result<bool, VakintError>,
+) -> Result<Option<bool>, VakintError> {
+    let (Some(source), Some(target)) = (
+        momentum_mapping::MomentumInput::from_expression(source, loop_count)?,
+        momentum_mapping::MomentumInput::from_expression(target, loop_count)?,
+    ) else {
+        return Ok(None);
+    };
+    source.find_power_preserving_map(&target, accept)
+}
+
+/// Every verified power-preserving unimodular loop-momentum map from the
+/// long form `source` onto the long form `target` (images of the source loop
+/// momenta in the target's), or `None` when either is not such a long form.
+/// Used by the tests; evaluation stops at the first accepted map
+/// ([`find_power_preserving_momentum_map`]).
+#[cfg(test)]
+pub(crate) fn power_preserving_momentum_maps(
+    source: AtomView,
+    target: AtomView,
+    loop_count: usize,
+) -> Result<Option<Vec<Vec<Atom>>>, VakintError> {
+    let (Some(source), Some(target)) = (
+        momentum_mapping::MomentumInput::from_expression(source, loop_count)?,
+        momentum_mapping::MomentumInput::from_expression(target, loop_count)?,
+    ) else {
+        return Ok(None);
+    };
+    source.power_preserving_maps(&target)
+}
+
+pub(crate) use momentum_mapping::{MatroidProfile, integer_line_vector, matroid_basis_counts};
 
 /// The power-colored line-matroid profile of a long-form input (see
 /// [`MatroidProfile`]), or `None` when it is not such a long form, a power is
@@ -50,6 +110,8 @@ pub(crate) fn find_power_preserving_matroid_momentum_map(
     source.find_power_preserving_matroid_map(&target, accept)
 }
 pub use momentum_mapping::MomentumMatchLimits;
+#[cfg(test)]
+pub(crate) use momentum_mapping::first_minimal_acceptance;
 
 pub enum TopologyContractions {
     Custom(Vec<Vec<usize>>),
@@ -57,7 +119,29 @@ pub enum TopologyContractions {
 }
 
 #[derive(Debug, Clone)]
-pub struct Topologies(Vec<Topology>);
+pub struct Topologies(Vec<Topology>, OnceLock<Arc<FiveLoopCatalogue>>, Arc<()>);
+
+/// A retained incarnation, not a graph hash or an allocation-address integer.
+/// Clones share the immutable base registry; replacing the public registry
+/// gives a different identity. The optional catalogue is installed separately.
+#[derive(Debug, Clone)]
+pub(crate) struct RegistryIdentity {
+    base: Arc<()>,
+    catalogue: Option<Arc<FiveLoopCatalogue>>,
+}
+
+impl PartialEq for RegistryIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.base, &other.base)
+            && match (&self.catalogue, &other.catalogue) {
+                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for RegistryIdentity {}
 
 impl fmt::Display for Topologies {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -74,28 +158,32 @@ impl fmt::Display for Topologies {
 }
 
 impl Topologies {
-    pub(super) fn iter(&self) -> impl Iterator<Item = &Topology> {
-        // Preserve custom/base order and keep the unknown fallback last.
-        self.0
-            .iter()
-            .filter(|t| !matches!(t, Topology::Unknown(_)))
-            .chain(self.0.iter().filter(|t| matches!(t, Topology::Unknown(_))))
+    pub(crate) fn registry_identity(&self) -> RegistryIdentity {
+        RegistryIdentity {
+            base: Arc::clone(&self.2),
+            catalogue: self.1.get().cloned(),
+        }
     }
 
-    /// Construct the ordinary one-through-four-loop registry.
+    /// Construct the ordinary one-through-four-loop registry. The saved
+    /// five-loop catalogue is installed only by successful artifact loading.
     pub fn generate_topologies() -> Result<Self, VakintError> {
         // ==
         // One-loop topology
         // ==
-        let mut topologies = Topologies(vec![
-            Integral::new(
-                1,
-                Some(vk_parse!("topo(prop(1,edge(1,1),k(1),msq(1),pow(1)))").unwrap()),
-                Some(vk_parse!("I1L(msq(1),pow(1))").unwrap()),
-                EvaluationOrder::all_but_fmft(),
-            )?
-            .into(),
-        ]);
+        let mut topologies = Topologies(
+            vec![
+                Integral::new(
+                    1,
+                    Some(vk_parse!("topo(prop(1,edge(1,1),k(1),msq(1),pow(1)))").unwrap()),
+                    Some(vk_parse!("I1L(msq(1),pow(1))").unwrap()),
+                    EvaluationOrder::all_but_fmft(),
+                )?
+                .into(),
+            ],
+            OnceLock::new(),
+            Arc::new(()),
+        );
         // ==
         // Two-loop topologies
         // ==
@@ -358,10 +446,11 @@ impl Topologies {
                 applicable_evaluation_methods.clone(),
             )?);
         }
-        Ok(Topologies(topologies))
+        Ok(Topologies(topologies, OnceLock::new(), Arc::new(())))
     }
 
     /// Match the currently available base/custom and explicitly loaded data.
+    /// This registry-only API never prepares a catalogue or opens an artifact.
     pub fn match_topologies_to_user_input(
         &self,
         input: AtomView,

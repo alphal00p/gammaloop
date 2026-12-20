@@ -16,6 +16,18 @@ impl EdgeGraph {
         Self::marked(graph, None)
     }
 
+    /// The same edge-marked graph with every physical edge marked by a
+    /// nonzero color (e.g. its power): automorphisms and the canonical form
+    /// then preserve colors.
+    pub fn new_colored(graph: &Graph<Empty, Atom>, colors: &[u8]) -> Result<Self, VakintError> {
+        if colors.len() != graph.edges().len() || colors.contains(&0) {
+            return Err(invalid(
+                "edge colors must be nonzero, one per physical edge",
+            ));
+        }
+        Self::marked(graph, Some(colors))
+    }
+
     fn marked(graph: &Graph<Empty, Atom>, colors: Option<&[u8]>) -> Result<Self, VakintError> {
         let mut marked = Graph::new();
         for _ in graph.nodes() {
