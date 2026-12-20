@@ -38,7 +38,7 @@ class Vakint:
         run_time_decimal_precision : Optional[int]
             The decimal precision to be used during the evaluation. Default is 17.
         evaluation_order : Optional[Sequence[VakintEvaluationMethod]]
-            A list of `VakintEvaluationMethod` instances specifying the order in which evaluation methods are to be applied. Default is all available methods in a sensible order.
+            A list of `VakintEvaluationMethod` instances specifying the order in which evaluation methods are to be applied. Default: the methods whose external dependencies are usable with `form_exe_path` and `python_exe_path`, in the order RustRed, AlphaLoop, MATAD, FMFT, pySecDec; RustRed alone, which needs neither FORM nor pySecDec, when FORM is unavailable. An explicit order, including an empty one, is kept as given, and a requested method whose dependency is missing reports it.
         epsilon_symbol : Optional[Expression]
             The symbol to be used for the dimensional regularisation parameter epsilon. Default is "ε".
         mu_r_sq_symbol : Optional[Expression]
@@ -273,7 +273,7 @@ class VakintEvaluationMethod:
     @classmethod
     def new_rustred_method(cls, substitute_masters: typing.Optional[builtins.bool] = None) -> VakintEvaluationMethod:
         r"""
-        Create the opt-in FORM-independent RustRed scalar-integral evaluation method.
+        Create the FORM-independent RustRed scalar-integral evaluation method, the first method of the default evaluation order.
 
         This method leaves Vakint's tensor-reduction selection unchanged. It uses
         the shipped one- through three-loop RustRed programs for equal-mass vacuum

@@ -2781,6 +2781,20 @@ impl EvaluationOrder {
         order
     }
 
+    /// The order a caller asked for, kept as given (an empty order, and
+    /// methods whose external dependencies are unusable, which then report
+    /// the missing dependency when an operation needs it), or
+    /// [`EvaluationOrder::available`] for these executables when the order is
+    /// omitted: the default of the Python constructor, as of
+    /// [`VakintSettings::default`].
+    pub fn requested_or_available(
+        requested: Option<Self>,
+        form_exe_path: &str,
+        python_exe_path: &str,
+    ) -> Self {
+        requested.unwrap_or_else(|| Self::available(form_exe_path, python_exe_path))
+    }
+
     pub fn adjust(
         &mut self,
         quiet: Option<bool>,

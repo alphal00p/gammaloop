@@ -567,6 +567,95 @@ fn staged_literals_pass_numerator_identification() {
     }
 }
 
+/// An omitted evaluation order, the default of the Python constructor, keeps
+/// the methods whose dependencies are usable with the given executables:
+/// without FORM, RustRed alone, which evaluates the one-loop tadpole; with an
+/// interpreter that cannot import pySecDec, every method but pySecDec, and
+/// RustRed still first. An explicit order is kept as given: empty, or naming
+/// a method whose dependency is missing, which then reports it.
+#[cfg(unix)]
+#[test]
+fn omitted_evaluation_order_follows_the_available_dependencies() {
+    use std::os::unix::fs::PermissionsExt;
+    let names = |order: &EvaluationOrder| {
+        order
+            .0
+            .iter()
+            .map(EvaluationMethod::name)
+            .collect::<Vec<_>>()
+    };
+    let engine = Vakint::new().unwrap();
+    let tadpole = vk_parse!("topo(I1L(muvsq,1))").unwrap();
+    let missing_form = "/missing/form";
+    let order = EvaluationOrder::requested_or_available(None, missing_form, "python3");
+    assert_eq!(names(&order), vec!["RustRed"]);
+    let settings = VakintSettings {
+        evaluation_order: order,
+        form_exe_path: missing_form.into(),
+        ..VakintSettings::default()
+    };
+    let value = engine.evaluate(&settings, tadpole.as_view()).unwrap();
+    let reference = engine
+        .evaluate(
+            &VakintSettings {
+                evaluation_order: EvaluationOrder::rustred_only(),
+                ..settings.clone()
+            },
+            tadpole.as_view(),
+        )
+        .unwrap();
+    assert_eq!(value, reference);
+
+    // An interpreter that runs but cannot import pySecDec.
+    let directory =
+        crate::create_unique_tmp_run_dir(None, "vakint_python_without_pysecdec").unwrap();
+    let python = directory.join("python");
+    std::fs::write(&python, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let python = python.display().to_string();
+    let order = EvaluationOrder::requested_or_available(None, "form", &python);
+    let available = names(&order);
+    assert_eq!(available.first(), Some(&"RustRed"), "{available:?}");
+    assert!(!available.contains(&"pySecDec"), "{available:?}");
+    let settings = VakintSettings {
+        evaluation_order: order,
+        python_exe_path: python.clone(),
+        ..VakintSettings::default()
+    };
+    assert_eq!(
+        engine.evaluate(&settings, tadpole.as_view()).unwrap(),
+        reference
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+
+    // Explicit orders are kept as given.
+    assert!(
+        EvaluationOrder::requested_or_available(
+            Some(EvaluationOrder(vec![])),
+            missing_form,
+            "python3"
+        )
+        .0
+        .is_empty()
+    );
+    let order = EvaluationOrder::requested_or_available(
+        Some(EvaluationOrder::matad_only(None)),
+        missing_form,
+        "python3",
+    );
+    assert_eq!(names(&order), vec!["MATAD"]);
+    let settings = VakintSettings {
+        evaluation_order: order,
+        form_exe_path: missing_form.into(),
+        ..VakintSettings::default()
+    };
+    let error = engine
+        .evaluate(&settings, tadpole.as_view())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("FORM"), "{error}");
+}
+
 /// Before projection, only the methods selection can still choose are
 /// examined: up to and including the first method whose support does not
 /// depend on the Laurent depth.
