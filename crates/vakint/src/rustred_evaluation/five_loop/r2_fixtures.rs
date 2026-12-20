@@ -1,4 +1,5 @@
-//! Finite physical numerator inputs, never reduction-engine topology dispatch.
+//! Finite physical numerator inputs of the external five-loop saved-application fixture suite
+//! (the `r2` of the file names), never reduction-engine topology dispatch.
 use std::collections::BTreeSet;
 
 use feynkit_graph::{DiagramEdge, DiagramVertex, FeynmanDiagram, IntegralFamily};
@@ -32,7 +33,7 @@ pub(super) struct Fixture {
 fn diagram(banana: bool) -> Result<FeynmanDiagram> {
     let model = Model::phi_3_4();
     let particle = model.particle_id("phi")?;
-    let mut builder = FeynmanDiagram::builder(model.clone(), "physical_r2_control");
+    let mut builder = FeynmanDiagram::builder(model.clone(), "physical_numerator_control");
     let left = builder.add_vertex(DiagramVertex {
         name: "left".into(),
         interaction: None,
