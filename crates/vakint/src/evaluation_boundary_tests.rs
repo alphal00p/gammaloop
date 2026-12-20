@@ -13,7 +13,7 @@ use crate::utils::vakint_macros::{vk_parse, vk_symbol};
 use crate::{
     EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, MATADOptions, Momentum,
     PySecDecOptions, RustRedEvaluationOptions, RustRedMasterMode, TensorReductionMethod, Vakint,
-    VakintError, VakintSettings,
+    VakintError, VakintSettings, VakintTerm,
 };
 
 type Parameters<T> = std::collections::HashMap<String, T, ahash::RandomState>;
@@ -469,6 +469,101 @@ fn float_literals_stage_after_projection() {
             )
             .unwrap_or_else(|error| panic!("{what}: {error}"));
         assert_same_value(&settings, &float_value, &exact_value, &what);
+    }
+}
+
+/// Numerator identification accepts the validated `NumericalSource(...)`
+/// leaves that Vakint stages for a finite literal as opaque scalars of its
+/// verification copy: RustRed alone, two terms, verification on and off, the
+/// same value as the exact coefficient for a scalar, the rank-two tensor and
+/// mixed float and exact sums. A user function, an unmatched loop momentum,
+/// an undeclared scalar and a forged source next to a staged literal are
+/// still refused.
+#[test]
+fn staged_literals_pass_numerator_identification() {
+    let engine = Vakint::new().unwrap();
+    for verify_numerator_identification in [false, true] {
+        let settings = VakintSettings {
+            evaluation_order: EvaluationOrder::rustred_only(),
+            number_of_terms_in_epsilon_expansion: 2,
+            verify_numerator_identification,
+            ..VakintSettings::default()
+        };
+        for (float, exact) in [
+            ("1.25`30*topo(I1L(muvsq,1))", "5/4*topo(I1L(muvsq,1))"),
+            (
+                "1.25`30*k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))",
+                "5/4*k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))",
+            ),
+            (
+                "1.25`30*topo(I1L(muvsq,1))+3*topo(I1L(muvsq,2))",
+                "5/4*topo(I1L(muvsq,1))+3*topo(I1L(muvsq,2))",
+            ),
+            (
+                "1.25`30*k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))+3*topo(I1L(muvsq,1))",
+                "5/4*k(1,mu)*k(1,nu)*topo(I1L(muvsq,2))+3*topo(I1L(muvsq,1))",
+            ),
+        ] {
+            let what = format!("verify={verify_numerator_identification}: {float}");
+            let float_value = engine
+                .evaluate(&settings, vk_parse!(float).unwrap().as_view())
+                .unwrap_or_else(|error| panic!("{what}: {error}"));
+            let exact_value = engine
+                .evaluate(&settings, vk_parse!(exact).unwrap().as_view())
+                .unwrap_or_else(|error| panic!("{what}: {exact}: {error}"));
+            assert_same_value(&settings, &float_value, &exact_value, &what);
+        }
+    }
+    let settings = VakintSettings {
+        evaluation_order: EvaluationOrder::rustred_only(),
+        number_of_terms_in_epsilon_expansion: 2,
+        verify_numerator_identification: true,
+        ..VakintSettings::default()
+    };
+    let integral = vk_parse!("topo(I1L(muvsq,1))").unwrap();
+    let mut matched = engine
+        .topologies
+        .match_topologies_to_user_input(integral.as_view(), false)
+        .unwrap()
+        .unwrap();
+    matched.apply_replacement_rules().unwrap();
+    let staged = |numerator: &str| {
+        Vakint::stage_input_coefficients(&settings, vk_parse!(numerator).unwrap().as_view())
+            .unwrap()
+    };
+    let mut accepted = VakintTerm {
+        integral: integral.clone(),
+        numerator: staged("1.25`30"),
+        vectors: Vec::new(),
+    };
+    assert!(
+        accepted.numerator.contains_symbol(S.numerical_source),
+        "{}",
+        accepted.numerator
+    );
+    accepted
+        .apply_numerator_replacement_rules(&matched, &settings)
+        .unwrap();
+    for numerator in [
+        staged("1.25`30*user_space::f(3)"),
+        staged("1.25`30*dot(k(99),k(99))"),
+        staged("1.25`30*user_space::undeclared"),
+        staged("1.25`30")
+            * vk_parse!("NumericalSource(vakint_sources::forged,0,0,5/4,100)").unwrap(),
+    ] {
+        let mut term = VakintTerm {
+            integral: integral.clone(),
+            numerator,
+            vectors: Vec::new(),
+        };
+        let original = term.clone();
+        let result = term.apply_numerator_replacement_rules(&matched, &settings);
+        assert!(
+            matches!(result, Err(VakintError::NumeratorNotReplaced(_, _))),
+            "{}: {result:?}",
+            original.numerator
+        );
+        assert_eq!(term, original);
     }
 }
 
