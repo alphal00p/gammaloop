@@ -352,33 +352,46 @@ impl PrivateIndexAllocator {
     }
 
     /// Rename the indices of `expr` outside `interface` to fresh indices.
-    /// Scalar function payloads stay opaque to the tensor interface.
     pub(super) fn freshen(&mut self, expr: &Atom, interface: &[Atom]) -> Atom {
         let mut private_indices = HashMap::new();
-        expr.replace_map(|part, _, output| {
-            if let Ok(slot) = Slot::<LibraryRep, Aind>::try_from(part) {
-                if !interface.contains(&part.to_owned()) {
-                    let fresh = private_indices.entry(slot.aind()).or_insert_with(|| {
-                        loop {
-                            let name = format!("{}_index_{}", self.prefix, self.next);
-                            self.next += 1;
-                            if get_symbol!(name.as_str()).is_none() {
-                                break Atom::var(symbol!(&name));
-                            }
+        map_private_indices(expr, interface, |slot| {
+            private_indices
+                .entry(slot.aind())
+                .or_insert_with(|| {
+                    loop {
+                        let name = format!("{}_index_{}", self.prefix, self.next);
+                        self.next += 1;
+                        if get_symbol!(name.as_str()).is_none() {
+                            break Atom::var(symbol!(&name));
                         }
-                    });
-                    **output = slot.rep().to_symbolic([fresh.clone()]);
-                } else {
-                    output.set_from_view(&part);
-                }
-            } else if let AtomView::Fun(function) = part
-                && !part.is_tensorial(StrictTensorFilter::Tagged)
-                && ![*SYM, *ANTISYM, *CYCLIC].contains(&function.get_symbol())
-            {
-                output.set_from_view(&part);
-            }
+                    }
+                })
+                .clone()
         })
     }
+}
+
+/// Replace the index of every tensor slot of `expr` outside `interface` by
+/// `index(slot)`. Scalar function payloads stay opaque to the tensor interface.
+fn map_private_indices(
+    expr: &Atom,
+    interface: &[Atom],
+    mut index: impl FnMut(&Slot<LibraryRep, Aind>) -> Atom,
+) -> Atom {
+    expr.replace_map(|part, _, output| {
+        if let Ok(slot) = Slot::<LibraryRep, Aind>::try_from(part) {
+            if !interface.contains(&part.to_owned()) {
+                **output = slot.rep().to_symbolic([index(&slot)]);
+            } else {
+                output.set_from_view(&part);
+            }
+        } else if let AtomView::Fun(function) = part
+            && !part.is_tensorial(StrictTensorFilter::Tagged)
+            && ![*SYM, *ANTISYM, *CYCLIC].contains(&function.get_symbol())
+        {
+            output.set_from_view(&part);
+        }
+    })
 }
 
 /// Dense component count of the open interface of `tensor`, if finite.
@@ -408,67 +421,86 @@ pub(super) fn is_lorentz_rep(rep: LibraryRep) -> bool {
     base == LibraryRep::from(Minkowski {}) || base == LibraryRep::from(Lorentz {})
 }
 
-/// Referenced families whose bodies differ from another referenced family's body
-/// only by a scalar prefactor, such as an integrand and its counterterm with
-/// different coupling powers.
+/// Referenced families that share a formal-dependent factor with a referenced
+/// family of a different body, such as an integrand and its local
+/// counterterms, or families differing only by a coupling power.
 ///
-/// Their contributions may cancel exactly between the families. Monomial-basis
-/// slices are separate per family and lose such cancellations to rounding, so
-/// these families keep their joint-component lowering. `cache_formals` must
-/// cover every referenced formal position.
+/// Such families cancel against each other through their common factored sums,
+/// for example the Minkowski products outside a UV subgraph, and this
+/// cancellation may be exact. Monomial-basis slices multiply these sums out
+/// separately per family, so the cancellation is lost to rounding; these
+/// families keep their joint-component lowering. Families with equal bodies
+/// share their lowered shadow and stay eligible. `cache_formals` must cover
+/// every referenced formal position.
 ///
-/// Matching is structural after renaming formal arguments: prefactors are
-/// function-free multiplicative factors, and private tensor indices are compared
-/// by name. Pairs differing by scalar function prefactors or renamed private
-/// indices are not grouped; overmatching only disables an optimization.
-pub(crate) fn scalar_proportional_families(
+/// Factors are the top-level multiplicative factors, or the bases of their
+/// powers, that depend on a formal argument beyond being a bare formal. They
+/// are compared after replacing every formal argument by one placeholder and
+/// every private tensor index by another, so argument order and the private
+/// index names of combined families do not hide a shared factor. Overmatching
+/// only disables an optimization.
+pub(crate) fn shared_factor_families(
     definitions: &[Arc<NumeratorDefinition>],
     referenced: &HashSet<usize>,
     cache_formals: &CacheFormals,
 ) -> HashSet<usize> {
-    let mut bodies_by_cofactor = HashMap::<Atom, Vec<(usize, Atom)>>::new();
+    let formal_placeholder = symbol!("gammalooprs::numerator_shared_factor_formal");
+    let index_placeholder = Atom::var(symbol!("gammalooprs::numerator_shared_factor_index"));
+    let mut bodies = HashMap::new();
+    let mut families_by_factor = HashMap::<Atom, Vec<usize>>::new();
     for &family_index in referenced {
         let definition = &definitions[family_index];
-        let formals = definition
-            .args
-            .iter()
-            .cloned()
-            .map(Atom::from)
+        let formal_count = definition.args.len();
+        let formals = FormalBinding::new(
+            &definition
+                .args
+                .iter()
+                .cloned()
+                .map(Atom::from)
+                .collect::<Vec<_>>(),
+        );
+        let expression = definition.rhs.expression();
+        bodies.insert(
+            family_index,
+            formals.normalize(expression, cache_formals.vars(formal_count)),
+        );
+        let interface = definition
+            .rhs
+            .structure()
+            .logical_slots()
+            .into_iter()
+            .map(|slot| slot.to_atom())
             .collect::<Vec<_>>();
-        let formal_vars = cache_formals.vars(formals.len());
-        let formal_var_set = formal_vars.iter().copied().collect::<HashSet<_>>();
-        let body = definition.rhs.expression().replace_map(|view, _, out| {
-            if let Some(position) = formals.iter().position(|formal| formal.as_view() == view) {
-                **out = Atom::var(formal_vars[position]);
-            }
-        });
-        // Prefactor factors contain no formal argument and no function.
-        let is_prefactor = |factor: AtomView<'_>| {
-            let mut prefactor = true;
-            factor.visitor(&mut |part| {
-                prefactor &= match part {
-                    AtomView::Fun(_) => false,
-                    AtomView::Var(var) => !formal_var_set.contains(&var.get_symbol()),
-                    _ => true,
-                };
-                prefactor
-            });
-            prefactor
+        let erased = formals.normalize(
+            &map_private_indices(expression, &interface, |_| index_placeholder.clone()),
+            &vec![formal_placeholder; formal_count],
+        );
+        let factors = match erased.as_view() {
+            AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+            body => vec![body],
         };
-        let cofactor = match body.as_view() {
-            AtomView::Mul(product) => {
-                Atom::product(product.iter().filter(|factor| !is_prefactor(*factor)))
+        for factor in factors {
+            let base = match factor {
+                AtomView::Pow(power) => power.get_base_exp().0,
+                _ => factor,
+            };
+            let is_bare_formal =
+                matches!(base, AtomView::Var(var) if var.get_symbol() == formal_placeholder);
+            if !is_bare_formal && base.contains_symbol(formal_placeholder) {
+                families_by_factor
+                    .entry(base.to_owned())
+                    .or_default()
+                    .push(family_index);
             }
-            _ => body.clone(),
-        };
-        bodies_by_cofactor
-            .entry(cofactor)
-            .or_default()
-            .push((family_index, body));
+        }
     }
-    bodies_by_cofactor
+    families_by_factor
         .into_values()
-        .filter(|members| members.iter().any(|(_, body)| *body != members[0].1))
-        .flat_map(|members| members.into_iter().map(|(family_index, _)| family_index))
+        .filter(|members| {
+            members
+                .iter()
+                .any(|member| bodies[member] != bodies[&members[0]])
+        })
+        .flatten()
         .collect()
 }

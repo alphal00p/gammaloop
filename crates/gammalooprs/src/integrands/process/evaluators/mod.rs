@@ -106,7 +106,7 @@ use compact_factors::COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES;
 use family_prep::{
     COMPONENT_COLLECTION_TEST_STATE, CacheFormals, CombinedFamilies, FamilyCatalog, FamilySymbols,
     FormalSupportFactors, MONOMIAL_BASIS_MAX_COMPONENT_BYTES, OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES,
-    combine_numerator_families, factor_disconnected_tensor_families, scalar_proportional_families,
+    combine_numerator_families, factor_disconnected_tensor_families, shared_factor_families,
 };
 #[cfg(test)]
 use subexpr_sharing::{SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES, SharedComponentSubexpressions};
@@ -5408,7 +5408,57 @@ mod tests {
     }
 
     #[test]
-    fn scalar_proportional_families_keep_joint_components_and_preserve_values() {
+    fn shared_factor_families_cover_renamed_and_non_proportional_subtraction_terms() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::shared_factor_family");
+        let [x, g, w, s0, t0, s1, t1, s2, t2, s3, r4, r5] = [
+            "x", "g", "w", "s0", "t0", "s1", "t1", "s2", "t2", "s3", "r4", "r5",
+        ]
+        .map(|name| Atom::var(symbol!(&format!("evaluator_test::shared_factor_{name}"))));
+        let definition = |index: usize, formals: &[&Atom], rhs: Atom| {
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: FunctionBuilder::new(family)
+                        .add_arg(Atom::num(index as i64))
+                        .add_args(formals.iter().copied())
+                        .finish(),
+                    rhs,
+                    tags: vec![Atom::num(index as i64)],
+                    args: formals
+                        .iter()
+                        .map(|formal| Indeterminate::try_from((*formal).clone()).unwrap())
+                        .collect(),
+                })
+                .unwrap(),
+            )
+        };
+        let definitions = [
+            // An integrand and a local counterterm sharing the factored sum
+            // `x + s*g` outside their differing subgraph factor.
+            definition(0, &[&s0, &t0], (&x + &s0 * &g) * (&g + &t0 * &x)),
+            definition(1, &[&s1, &t1], (&x + &s1 * &g) * (&w + &t1 * &x)),
+            // Family 0 up to formal order: a distinct canonical body.
+            definition(2, &[&t2, &s2], (&x + &s2 * &g) * (&g + &t2 * &x)),
+            // Unrelated to the others.
+            definition(3, &[&s3], &g * (&w + &s3 * &g)),
+            // Equal positional bodies share one lowered shadow.
+            definition(4, &[&r4], &w * (&g + &r4 * &w)),
+            definition(5, &[&r5], &w * (&g + &r5 * &w)),
+        ];
+        assert_eq!(
+            shared_factor_families(
+                &definitions,
+                &(0..definitions.len()).collect::<HashSet<_>>(),
+                &CacheFormals::for_definitions(&definitions),
+            ),
+            HashSet::from([0, 1, 2])
+        );
+    }
+
+    #[test]
+    fn shared_factor_families_keep_joint_components_and_preserve_values() {
         test_initialise().unwrap();
         let family = symbol!("evaluator_test::proportional_family");
         let x = Atom::var(symbol!("evaluator_test::proportional_x"));
@@ -5417,39 +5467,50 @@ mod tests {
         let r = Atom::var(symbol!("evaluator_test::proportional_r"));
         let mu = parse_lit!(spenso::mink(4, 1));
         let nu = parse_lit!(spenso::mink(4, 2));
-        let lorentz = function!(spenso::network::library::symbolic::ETS.metric, &mu, &nu);
+        let lorentz = function!(ETS.metric, &mu, &nu);
         let pad = (1..=80).fold(Atom::Zero, |acc, k| acc + x.pow(k));
         let polynomial = |su: &Atom, st: &Atom| -> Atom {
             &x + su.pow(2) * x.pow(2) + su * st.pow(3) * (&x + Atom::num(2)) + st.pow(2) * 3
         };
-        // An integrand and its counterterm: equal bodies up to coupling powers.
-        let formals = [
-            [
-                Atom::var(symbol!("evaluator_test::proportional_su0")),
-                Atom::var(symbol!("evaluator_test::proportional_st0")),
-            ],
-            [
-                Atom::var(symbol!("evaluator_test::proportional_su1")),
-                Atom::var(symbol!("evaluator_test::proportional_st1")),
-            ],
+        // An integrand and its counterterm: equal bodies up to coupling powers,
+        // the names of their private indices and the order of their formals,
+        // as for combined families with freshened private indices.
+        let su = [
+            Atom::var(symbol!("evaluator_test::proportional_su0")),
+            Atom::var(symbol!("evaluator_test::proportional_su1")),
+        ];
+        let st = [
+            Atom::var(symbol!("evaluator_test::proportional_st0")),
+            Atom::var(symbol!("evaluator_test::proportional_st1")),
+        ];
+        let rho = [
+            parse_lit!(spenso::mink(4, 3)),
+            parse_lit!(spenso::mink(4, 5)),
         ];
         let prefactors = [g.pow(6), -g.pow(4)];
-        let mut definitions = formals
-            .iter()
-            .zip(&prefactors)
-            .enumerate()
-            .map(|(index, ([su, st], prefactor))| {
+        let formal_order = |index: usize| {
+            if index == 0 {
+                [&su[index], &st[index]]
+            } else {
+                [&st[index], &su[index]]
+            }
+        };
+        let mut definitions = (0..2)
+            .map(|index| {
+                let formals = formal_order(index);
                 Arc::new(
                     NumeratorDefinition::try_from(FnMapEntry {
                         inlining: InliningPolicy::Always,
                         is_alias: false,
-                        lhs: function!(family, index, su.clone(), st.clone()),
-                        rhs: prefactor * &lorentz * polynomial(su, st),
+                        lhs: function!(family, index, formals[0], formals[1]),
+                        rhs: &prefactors[index]
+                            * function!(ETS.metric, &mu, &rho[index])
+                            * function!(ETS.metric, &rho[index], &nu)
+                            * polynomial(&su[index], &st[index]),
                         tags: vec![Atom::num(index as i64)],
-                        args: vec![
-                            Indeterminate::try_from(su.clone()).unwrap(),
-                            Indeterminate::try_from(st.clone()).unwrap(),
-                        ],
+                        args: formals
+                            .map(|formal| Indeterminate::try_from(formal.clone()).unwrap())
+                            .to_vec(),
                     })
                     .unwrap(),
                 )
@@ -5468,7 +5529,7 @@ mod tests {
         ));
         let referenced = (0..definitions.len()).collect::<HashSet<_>>();
         assert_eq!(
-            scalar_proportional_families(
+            shared_factor_families(
                 &definitions,
                 &referenced,
                 &CacheFormals::for_definitions(&definitions),
@@ -5480,7 +5541,12 @@ mod tests {
         let w_ref = &w;
         let calls = Atom::sum((0..2).flat_map(|index| {
             sign_tuples.iter().enumerate().map(move |(k, &(su, st))| {
-                (w_ref + Atom::num(k as i64)) * function!(family, index, su, st)
+                let call = if index == 0 {
+                    function!(family, index, su, st)
+                } else {
+                    function!(family, index, st, su)
+                };
+                (w_ref + Atom::num(k as i64)) * call
             })
         }));
         let root = calls * function!(family, 2, 3);

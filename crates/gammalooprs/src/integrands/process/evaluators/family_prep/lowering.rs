@@ -26,7 +26,7 @@ use crate::numerator::aind::Aind;
 use super::super::EvaluatorStack;
 use super::catalog::{
     CallSurvey, FamilyCatalog, FormalBinding, PrivateIndexAllocator,
-    open_interface_component_count, scalar_proportional_families,
+    open_interface_component_count, shared_factor_families,
 };
 use super::family_cache::{
     self, AliasScope, CachedFamilyBody, CanonicalFamilyKey, CollectionStats, ComponentAxis,
@@ -441,8 +441,9 @@ struct FamilyLowerer<'a, 'c> {
     ctx: &'a FamilyPrepContext<'c>,
     survey: &'a CallSurvey,
     cache_formals: CacheFormals,
-    /// Families whose joint-component lowering keeps cancellations exact.
-    proportional_families: HashSet<usize>,
+    /// Families whose joint-component lowering keeps their mutual
+    /// cancellations exact.
+    shared_factor_families: HashSet<usize>,
     alias_symbol: Symbol,
 }
 
@@ -453,13 +454,13 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
         survey: &'a CallSurvey,
     ) -> Self {
         let cache_formals = CacheFormals::for_definitions(definitions);
-        let proportional_families =
-            scalar_proportional_families(definitions, &survey.referenced, &cache_formals);
+        let shared_factor_families =
+            shared_factor_families(definitions, &survey.referenced, &cache_formals);
         Self {
             ctx,
             survey,
             cache_formals,
-            proportional_families,
+            shared_factor_families,
             alias_symbol: family_cache::cache_alias_symbol(),
         }
     }
@@ -727,12 +728,12 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
             .map(|(_, raw)| raw.as_view().get_byte_size())
             .max()
             .unwrap_or(0);
-        let proportional = self.proportional_families.contains(&family_index);
+        let shares_factor = self.shared_factor_families.contains(&family_index);
         let eligible = body.aliases.is_empty()
             && signature.captured_arguments.is_empty()
             && formal_count > 0
             && unique_calls >= MONOMIAL_BASIS_MIN_UNIQUE_CALLS
-            && !proportional
+            && !shares_factor
             && entries > 0;
         if !eligible {
             if entries >= MONOMIAL_SKIP_LOG_MIN_ENTRIES && formal_count > 0 {
@@ -740,8 +741,8 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
                     stage = "evaluator_family_monomial_basis_skipped",
                     reason = if unique_calls < MONOMIAL_BASIS_MIN_UNIQUE_CALLS {
                         "too_few_calls"
-                    } else if proportional {
-                        "scalar_proportional_family"
+                    } else if shares_factor {
+                        "shared_factor_family"
                     } else {
                         "ineligible"
                     },
