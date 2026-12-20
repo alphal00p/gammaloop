@@ -575,7 +575,9 @@ fn whole_numerator_and_tensor_projection_preserve_structured_open_slots() {
         );
     }
     // A tensor square closes its own pair of ports. Three distinct vectors
-    // instead expose the invalid three-way Einstein index intended here.
+    // instead expose the invalid three-way Einstein index intended here. The
+    // scoped Lorentz contraction that precedes FeynKit's reducer refuses it
+    // first and names the index; FeynKit's own refusal is accepted as well.
     let malformed = vakint_parse!("k(1,mu)*p(1,mu)*p(2,mu)*topo(I1L(muvsq,1))").unwrap();
     for project_onto_tensor_integrals in [true, false] {
         vakint.settings.project_onto_tensor_integrals = project_onto_tensor_integrals;
@@ -583,7 +585,9 @@ fn whole_numerator_and_tensor_projection_preserve_structured_open_slots() {
         assert!(
             matches!(result, Err(vakint::VakintError::FeynKitTensorReduction(
                 feynkit_tensor::TensorReductionError::AmbiguousIndex { ref index, integrated: 1, outside: 2 }
-            )) if index == &vakint_parse!("mu").unwrap()),
+            )) if index == &vakint_parse!("mu").unwrap())
+                || matches!(&result, Err(vakint::VakintError::InvalidNumerator(message))
+                    if message == "Lorentz index mu is contracted more than once"),
             "projection={project_onto_tensor_integrals}: {result:?}"
         );
     }
