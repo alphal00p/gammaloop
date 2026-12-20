@@ -245,7 +245,7 @@ use symbols::{EXTERNAL_MOMENTUM_SYMBOL, LOOP_MOMENTUM_SYMBOL, METRIC_SYMBOL, S};
 
 use crate::{
     symbols::DOT_SYMBOL,
-    utils::{get_full_name, pysecdec_decode, pysecdec_encode, to_symbol, undress_vakint_symbols},
+    utils::{get_full_name, pysecdec_encode, to_symbol, undress_vakint_symbols},
 };
 
 pub enum Momentum {
@@ -505,6 +505,10 @@ pub enum VakintError {
     MissingFormOutput(String, String, String),
     #[error("Symbolica could not parse PySecDec output:\n{0}\nError:{1}")]
     PySecDecOutputParsingError(String, String),
+    #[error(
+        "Vakint's PySecDec adapter requires every squared propagator mass to be a symbol or the square of a symbol; unsupported squared mass {0} in:\n{1}"
+    )]
+    UnsupportedPySecDecMass(String, String),
     #[error("Symbolica could not parse FORM output:\n{0}\nError:{1}")]
     FormOutputParsingError(String, String),
     #[error(transparent)]
@@ -2100,43 +2104,52 @@ impl Default for PySecDecOptions {
 impl PySecDecOptions {
     fn integral_parameters(
         &self,
-        masses: &HashSet<String>,
+        masses: &BTreeMap<String, String>,
         numerator_symbols: impl IntoIterator<Item = Symbol>,
     ) -> Result<BTreeMap<String, Complex<f64>>, VakintError> {
         let mut parameters = BTreeMap::new();
-        // println!(
-        //     "self.numerical_parameters: {}",
-        //     self
-        //         .numerical_parameters
-        //         .iter()
-        //         .map(|(k, v)| format!("{}: {}", k, v))
-        //         .collect::<Vec<_>>()
-        //         .join(","),
-        // );
-        for m in masses {
-            let cooked_m_symbol = undress_vakint_symbols(&pysecdec_decode(m));
-            let alternative_form = to_symbol(&cooked_m_symbol)?
+        // The identifier behind each PySecDec spelling. The encoding is not
+        // injective: two identifiers with one spelling would share one
+        // declared value, so they are refused before the run.
+        let mut origins = BTreeMap::from([
+            ("eps".to_string(), "the regulator".to_string()),
+            ("I".to_string(), "the imaginary unit".to_string()),
+        ]);
+        let mut claim = |encoded: &str, original: &str| -> Result<(), VakintError> {
+            match origins.entry(encoded.to_owned()) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(original.to_owned());
+                    Ok(())
+                }
+                std::collections::btree_map::Entry::Occupied(entry) if entry.get() == original => {
+                    Ok(())
+                }
+                std::collections::btree_map::Entry::Occupied(entry) => {
+                    Err(VakintError::PySecDecError(format!(
+                        "'{}' and '{original}' have the same PySecDec identifier '{encoded}'; rename one of them",
+                        entry.get()
+                    )))
+                }
+            }
+        };
+        for (encoded, cooked_m_symbol) in masses {
+            claim(encoded, cooked_m_symbol)?;
+            let alternative_form = to_symbol(cooked_m_symbol)?
                 .get_name()
                 .replace("::{}::", "::");
             // Allow for both string representation: namespace::symbol_name *and namespace::{<attributes>}::symbol_name
-            // println!("Looking for mass symbol: {}", cooked_m_symbol);
-            // println!(
-            //     "Also trying: {}",
-            //     alternative_form
-            // );
-            let entry = self.numerical_parameters.get(&cooked_m_symbol).map_or(
+            let entry = self.numerical_parameters.get(cooked_m_symbol).map_or(
                 self.numerical_parameters
                     .get(to_symbol(&alternative_form.clone())?.get_name()),
                 Some,
             );
-            // println!("Accessing: {}", cooked_m_symbol);
             if let Some(num_m) = entry {
                 if num_m.im != 0.0 {
                     return Err(VakintError::EvaluationError(format!(
                         "Vakint's PySecDec adapter requires real pole masses; parameter '{cooked_m_symbol}' has a nonzero imaginary part."
                     )));
                 }
-                parameters.insert(m.clone(), *num_m);
+                parameters.insert(encoded.clone(), *num_m);
             } else {
                 return Err(VakintError::EvaluationError(format!(
                     "Missing specification of numerical value for mass '{}' or '{}'. Specify it in the PySecDecOptions of Vakint.",
@@ -2150,20 +2163,15 @@ impl PySecDecOptions {
                 .get_name()
                 .replace("::{}::", "::");
             // Allow for both string representation: namespace::symbol_name *and namespace::{<attributes>}::symbol_name
-            // println!(
-            //     "Looking for additional numerator symbol: {}",
-            //     param_first_form
-            // );
-            // println!("Also trying: {}",
-            //     alternative_form
-            // );
             let entry = self
                 .numerical_parameters
                 .get(&param_first_form)
                 .map_or(self.numerical_parameters.get(&alternative_form), Some);
 
             if let Some(num_additional_param) = entry {
-                parameters.insert(pysecdec_encode(&param_first_form), *num_additional_param);
+                let encoded = pysecdec_encode(&param_first_form);
+                claim(&encoded, &param_first_form)?;
+                parameters.insert(encoded, *num_additional_param);
             } else {
                 return Err(VakintError::EvaluationError(format!(
                     "Missing specification of numerical value for additional numerator symbol '{}' or '{}'. Specify it in the PySecDecOptions of Vakint.",
@@ -6780,102 +6788,75 @@ Evaluated (n_loops=1, mu_r=1) :
                 }
             }
 
-            let mut m = Atom::new();
             let power_list_map = integral_specs.get_propagator_property_list("pow_");
 
             let mass_list_map = integral_specs.get_propagator_property_list("mUVsq_");
-            let mut masses = HashSet::new();
+            // PySecDec spelling of each mass -> its identifier.
+            let mut masses = BTreeMap::new();
             let mut power_list: Vec<i64> = vec![];
 
             let mut loop_momenta_ids_found = HashSet::new();
-            let pysecdec_propagators = format!(
-                "[{}]",
-                integral
-                    .graph
-                    .edges
-                    .iter()
-                    .map(|(e_id, e)| format!(
-                        "'({})**2{}'",
-                        {
-                            m = e.momentum.clone();
-                            power_list.push(
-                                power_list_map
-                                    .get(e_id)
-                                    .unwrap()
-                                    .to_owned()
-                                    .try_into()
-                                    .unwrap(),
-                            );
-                            for i_loop in 1..=integral.n_loops {
-                                let p = vk_parse!(format!("k({})", i_loop).as_str()).unwrap();
-                                if utils::could_match(&p.to_pattern(), m.as_view()) {
-                                    loop_momenta_ids_found.insert(i_loop);
-                                }
-                                m = m.replace(p.to_pattern()).with(
-                                    vk_parse!(format!("k{}", i_loop).as_str())
-                                        .unwrap()
-                                        .to_pattern(),
-                                );
-                            }
-                            m.as_view()
-                                .render()
-                                .with(&RenderOptions::file_no_namespace())
-                                .to_string()
-                        },
-                        {
-                            //let m = mass_list_map.get(e_id).unwrap().to_owned();
-                            let (m, m_sq) = match mass_list_map.get(e_id).unwrap().to_owned() {
-                                Atom::Var(s) => (
-                                    Atom::pow(&Atom::Var(s.clone()), Atom::num(1) / Atom::num(2)),
-                                    Atom::Var(s.clone()),
-                                ),
-                                Atom::Pow(m) => {
-                                    let base = m.to_pow_view().get_base().to_owned();
-                                    let exp = m.to_pow_view().get_exp();
-                                    match base {
-                                        Atom::Var(s) if exp == Atom::num(2).as_view() => {
-                                            (Atom::Var(s.clone()), Atom::Pow(m.clone()))
-                                        }
-
-                                        _ => {
-                                            panic!(
-                                                "Could not find mass symbol in integral:\n{}",
-                                                integral
-                                            );
-                                        }
-                                    }
-                                }
-                                _ => {
-                                    panic!("Could not find mass symbol in integral:\n{}", integral);
-                                }
-                            };
-
-                            if m.is_zero() {
-                                "".into()
-                            } else {
-                                let mass_symbol_to_add = match (m.clone(), m_sq.clone()) {
-                                    (Atom::Var(a), _) => a.get_symbol(),
-                                    (_, Atom::Var(asq)) => asq.get_symbol(),
-                                    _ => panic!(
-                                        "Could not find mass symbol for integral:\n{}",
-                                        integral
-                                    ),
-                                };
-                                masses.insert(pysecdec_encode(&undress_vakint_symbols(
-                                    &get_full_name(&mass_symbol_to_add),
-                                )));
-                                format!(
-                                    "-{}",
-                                    pysecdec_encode(&undress_vakint_symbols(
-                                        &m_sq.to_canonical_string()
-                                    ))
-                                )
-                            }
+            let mut propagators = Vec::with_capacity(integral.graph.edges.len());
+            for (e_id, e) in integral.graph.edges.iter() {
+                let mut m = e.momentum.clone();
+                power_list.push(
+                    power_list_map
+                        .get(e_id)
+                        .unwrap()
+                        .to_owned()
+                        .try_into()
+                        .unwrap(),
+                );
+                for i_loop in 1..=integral.n_loops {
+                    let p = vk_parse!(format!("k({})", i_loop).as_str()).unwrap();
+                    if utils::could_match(&p.to_pattern(), m.as_view()) {
+                        loop_momenta_ids_found.insert(i_loop);
+                    }
+                    m = m.replace(p.to_pattern()).with(
+                        vk_parse!(format!("k{}", i_loop).as_str())
+                            .unwrap()
+                            .to_pattern(),
+                    );
+                }
+                let momentum = m
+                    .as_view()
+                    .render()
+                    .with(&RenderOptions::file_no_namespace())
+                    .to_string();
+                // Each mass is a declared real parameter of the package: the
+                // squared mass is a symbol or the square of a symbol.
+                let m_sq = mass_list_map.get(e_id).unwrap().to_owned();
+                let mass_symbol = match m_sq.as_view() {
+                    AtomView::Var(symbol) => Some(symbol.get_symbol()),
+                    AtomView::Pow(power) => match power.get_base_exp() {
+                        (AtomView::Var(symbol), exponent) if exponent == Atom::num(2).as_view() => {
+                            Some(symbol.get_symbol())
                         }
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            );
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(mass_symbol) = mass_symbol else {
+                    return Err(VakintError::UnsupportedPySecDecMass(
+                        m_sq.to_canonical_string(),
+                        integral.to_string(),
+                    ));
+                };
+                let identifier = undress_vakint_symbols(&get_full_name(&mass_symbol));
+                let encoded = pysecdec_encode(&identifier);
+                if let Some(other) = masses.insert(encoded.clone(), identifier.clone())
+                    && other != identifier
+                {
+                    return Err(VakintError::PySecDecError(format!(
+                        "'{other}' and '{identifier}' have the same PySecDec identifier '{encoded}'; rename one of them"
+                    )));
+                }
+                propagators.push(format!(
+                    "'({momentum})**2-{}'",
+                    pysecdec_encode(&undress_vakint_symbols(&m_sq.to_canonical_string()))
+                ));
+            }
+            let pysecdec_propagators = format!("[{}]", propagators.join(", "));
             let n_loops_in_topology = loop_momenta_ids_found.len();
 
             // This should always hold, because pinched higher loops that reduce the loop counts must be captured by lower loop count topologies.
@@ -6977,12 +6958,25 @@ Evaluated (n_loops=1, mu_r=1) :
             // coefficient orders needed by multi-loop poles. Keep the complete
             // namespace and parenthesize complex numeric coefficients before
             // encoding the expression for PySecDec.
-            let numerator_expression = Vakint::serialize_expression(processed_numerator.as_view());
+            // Rename the regulator to PySecDec's `eps` by symbol identity
+            // before serialization: a textual replacement of its spelling
+            // would also rewrite every identifier that contains it.
+            let regulator = vk_symbol!(settings.epsilon_symbol.as_str());
+            let pysecdec_regulator = vk_symbol!("eps");
+            if regulator != pysecdec_regulator
+                && processed_numerator.contains_symbol(pysecdec_regulator)
+            {
+                return Err(VakintError::PySecDecError(format!(
+                    "the numerator symbol {} has the PySecDec spelling of the regulator; rename it",
+                    Atom::var(pysecdec_regulator)
+                )));
+            }
+            let renamed_numerator = processed_numerator
+                .replace(Atom::var(regulator).to_pattern())
+                .with(Atom::var(pysecdec_regulator).to_pattern());
+            let numerator_expression = Vakint::serialize_expression(renamed_numerator.as_view());
             let mut numerator_string =
-                pysecdec_encode(&undress_vakint_symbols(&numerator_expression).replace(
-                    &undress_vakint_symbols(settings.epsilon_symbol.as_str()),
-                    "eps",
-                ));
+                pysecdec_encode(&undress_vakint_symbols(&numerator_expression));
             // Serialized complex numbers always include their numeric imaginary
             // coefficient (also +/-1). Match that token, not an imaginary
             // character inside a namespaced user parameter identifier.
@@ -7192,6 +7186,7 @@ Evaluated (n_loops=1, mu_r=1) :
             settings.temporary_directory.clone(),
         )?;
 
+        Self::check_pysecdec_streams(&pysecdec_output)?;
         if !options.quiet {
             info!(
                 "PySecDec raw output:\ncentral: {}\nerror : {}",
@@ -7213,6 +7208,18 @@ Evaluated (n_loops=1, mu_r=1) :
         )
     }
 
+    /// PySecDec's output is two streams: central values and statistical
+    /// errors. Checked before any stream is read.
+    fn check_pysecdec_streams(output: &[String]) -> Result<(), VakintError> {
+        if output.len() != 2 {
+            return Err(VakintError::EvaluationError(format!(
+                "PySecDec returned {} streams; expected central values and statistical errors",
+                output.len(),
+            )));
+        }
+        Ok(())
+    }
+
     /// Preserve the independent finite coefficients before normalization mixes
     /// epsilon orders. The numerical integrator itself never sees private leaves.
     fn process_pysecdec_output(
@@ -7221,12 +7228,7 @@ Evaluated (n_loops=1, mu_r=1) :
         source_id: usize,
         output: &[String],
     ) -> Result<Atom, VakintError> {
-        if output.len() != 2 {
-            return Err(VakintError::EvaluationError(format!(
-                "PySecDec returned {} streams; expected central values and statistical errors",
-                output.len(),
-            )));
-        }
+        Self::check_pysecdec_streams(output)?;
         let log_mu_sq = function!(
             Symbol::LOG,
             vk_parse!(settings.mu_r_sq_symbol.as_str()).unwrap()
@@ -9331,7 +9333,10 @@ mod tests {
             ..PySecDecOptions::default()
         };
         let encoded_mass = pysecdec_encode(&undress_vakint_symbols(&get_full_name(&mass)));
-        let masses = HashSet::from([encoded_mass.clone()]);
+        let masses = BTreeMap::from([(
+            encoded_mass.clone(),
+            undress_vakint_symbols(&get_full_name(&mass)),
+        )]);
         let values = options
             .integral_parameters(&masses, [mass, alias, real_alias])
             .unwrap();
