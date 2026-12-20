@@ -33,6 +33,13 @@ pub(crate) fn is_source(part: AtomView) -> bool {
     matches!(part, AtomView::Fun(function) if function.get_symbol() == S.numerical_source)
 }
 
+/// A `NumericalSource(...)` leaf that Vakint staged itself: its identity
+/// decodes, names a known backend and matches its payload digest. A forged or
+/// malformed leaf is not one.
+pub(crate) fn is_validated_source(part: AtomView) -> bool {
+    matches!(decode(part), Ok(Some(_)))
+}
+
 pub(crate) fn coefficient_power(monomial: AtomView, epsilon: Symbol) -> Result<i64, VakintError> {
     match monomial {
         AtomView::Var(variable) if variable.get_symbol() == epsilon => Ok(1),

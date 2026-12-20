@@ -3847,17 +3847,26 @@ impl VakintTerm {
             // A vanishing mass prefactor must not hide an unmatched momentum
             // or scalar coefficient. Check structure without assigning masses
             // arbitrary values, which could also introduce spurious poles.
+            // A finite literal that Vakint staged as a validated
+            // `NumericalSource(...)` leaf is an opaque scalar of this copy
+            // only; any other function, a forged source included, and any
+            // undeclared symbol are refused.
             let mut has_function = false;
+            let mut has_foreign_symbol = false;
             test.visitor(&mut |part| {
-                has_function |= matches!(part, AtomView::Fun(_));
-                !has_function
+                if precision::legacy::is_validated_source(part) {
+                    return false;
+                }
+                match part {
+                    AtomView::Fun(_) => has_function = true,
+                    AtomView::Var(variable) => {
+                        has_foreign_symbol |= !mass_parameters.contains(&variable.get_symbol())
+                    }
+                    _ => {}
+                }
+                !(has_function || has_foreign_symbol)
             });
-            if has_function
-                || test
-                    .get_all_symbols(true)
-                    .iter()
-                    .any(|symbol| !mass_parameters.contains(symbol))
-            {
+            if has_function || has_foreign_symbol {
                 return Err(VakintError::NumeratorNotReplaced(
                     EXTERNAL_MOMENTUM_SYMBOL.into(),
                     test.to_string(),
