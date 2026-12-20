@@ -464,7 +464,7 @@ impl VakintSettings {
             //Custom("1".to_string()),
             number_of_terms_in_epsilon_expansion: 5,
             project_onto_tensor_integrals: true,
-            // ..Default::default()
+            ..Default::default()
         }
     }
 }

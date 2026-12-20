@@ -1170,7 +1170,7 @@ fn vakint_expression_evaluate_integral() {}
     title = "Numerical Laurent result",
     summary = "Stores numerical Laurent coefficients by power of the dimensional regulator.",
     format = "rust-markdown",
-    source = "crates/vakint/src/lib.rs",
+    source = "crates/vakint/src/precision.rs",
     source_id = "vakint::NumericalEvaluationResult"
 )]
 fn vakint_numerical_evaluation_result() {}
