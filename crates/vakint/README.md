@@ -34,7 +34,15 @@ RustRed's one- to three-loop programs and master coefficients are shipped with t
 [vakint-external-data](https://github.com/alphal00p/vakint-external-data); Vakint downloads
 nothing. `Vakint::load_external_data(path, 4)` validates and loads a local checkout, and loading a
 maximum loop count installs every lower loop count as well. A RustRed entry of the evaluation
-order whose four-loop data is not loaded yields to the next supporting backend.
+order whose four- or five-loop data is not loaded yields to the next supporting backend.
+
+Five-loop massive vacuum integrals of the registered five-loop topologies are reduced with a
+RustRed saved application that the caller supplies: `Vakint::with_rustred_application(settings,
+path)` loads it and records it in `VakintSettings::rustred_artifact_path`. Their master
+coefficients come from the five-loop external data (`Vakint::load_external_data(path, 5)`).
+Neither is shipped or downloaded. `rustred_product_limits` bounds the reduction of lower-loop
+factor products and `rustred_momentum_match_limits` the search for an admitted five-loop
+momentum routing.
 
 RustRed's master mode (`RustRedMasterMode`) retains the masters, expands them symbolically, or
 substitutes their numerical values (the default). Evaluation refuses a result that needs master

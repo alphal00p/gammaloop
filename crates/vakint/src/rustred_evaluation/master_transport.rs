@@ -164,7 +164,6 @@ pub(super) fn resource_error(error: &VakintError) -> bool {
 }
 
 /// Substitute the loop momenta k(1..) of `numerator` simultaneously.
-#[cfg(test)]
 pub(super) fn transport_numerator(numerator: &Atom, images: &[Atom]) -> Atom {
     let placeholder =
         |axis: usize| Atom::var(vk_symbol!(format!("vakint_master_transport_{axis}")));

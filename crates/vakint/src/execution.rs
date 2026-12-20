@@ -65,6 +65,17 @@ impl Scope {
         }
         false
     }
+
+    fn is_cancelled(&self) -> bool {
+        let mut scope = Some(self);
+        while let Some(current) = scope {
+            if current.request.is_cancelled() {
+                return true;
+            }
+            scope = current.outer.as_deref();
+        }
+        false
+    }
 }
 
 thread_local! {
@@ -95,6 +106,11 @@ impl RequestScopes {
     /// Run `operation` on this (worker) thread inside the carried scopes.
     pub(crate) fn run<R>(&self, operation: impl FnOnce() -> R) -> R {
         with_scopes(Some(Arc::clone(&self.0)), operation)
+    }
+
+    /// Whether the request or an enclosing one was cancelled.
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
     }
 }
 
@@ -252,8 +268,10 @@ pub const MAX_DEFAULT_N_CORES: usize = 10;
 /// Ordered weight arithmetic selected by [`crate::VakintSettings::default`]
 /// and the Python bindings, in the text form of [`OrderedWeightArithmetic`].
 /// Changing this constant changes the default of every Vakint entry point.
-/// `modular_polynomial` is the fastest arithmetic up to four loops; every
-/// arithmetic returns the same exact result.
+/// `modular_polynomial` is the fastest arithmetic up to four loops; five-loop
+/// requests (vacuum and p) default to `modular_sampled`, see
+/// `five_loop_ordered_weight_arithmetic`; every arithmetic returns the same
+/// exact result.
 pub const DEFAULT_ORDERED_WEIGHT_ARITHMETIC: &str = "modular_polynomial";
 
 /// Default [`crate::VakintSettings::n_cores`]: the cores available to this
@@ -552,6 +570,7 @@ mod tests {
             // outer one is restored after it.
             Cancellation::default().run_coarse(|| {
                 assert!(checkpoint().is_err());
+                assert!(Cancellation::current().unwrap().is_cancelled());
             });
             assert!(checkpoint().is_err());
         });
