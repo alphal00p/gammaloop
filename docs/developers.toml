@@ -1061,10 +1061,11 @@ end_anchor = "    /// Optional parent directory for uniquely named external-back
 # epsilon depth are distinct policies. Complete-numerator mode does not itself select
 # FORM; scalar evaluation has its own policy.
 # Reviewed 2026-12-20 (pending owner confirmation): RustRed vacuum evaluation adds scalar-evaluation settings (RustRed resources, threads, Ordered weight arithmetic and step
-# cache, application and numerator limits, unknown master coefficients)
+# cache, application, numerator, product and momentum-match limits, the five-loop artifact path,
+# unknown master coefficients)
 # next to the evaluation order. Tensor backend, coefficient-one projection, dot notation and epsilon depth
 # remain distinct policies.
-digest = "f829517d0ef46b31463206740b0c0d48061364a6"
+digest = "e83a6c95f2fa190dbe7465cfffa932cea115b391"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
@@ -2072,11 +2073,11 @@ anchor = "pub struct Vakint {"
 # selection and scalar evaluation policy are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration replaces AtomPrinter/PrintOptions with render().with(RenderOptions::file_no_namespace()) and Atom::add_many with Atom::sum; output and evaluation are unchanged.
 # Reviewed 2026-12-20 (pending owner confirmation): Vakint evaluates massive vacuum integrals with RustRed's
-# ordered reduction from shipped (1L-3L) or external (4L) data, returns tracked-precision
+# ordered reduction from shipped (1L-3L) or external (4L, 5L) data, returns tracked-precision
 # NumericalEvaluationResult values, and adds master inspection and display forms; the FORM-based backends,
 # pySecDec and native FeynKit tensor reduction remain. The architecture note does not describe the RustRed path
 # yet: owner update required.
-digest = "5ae209cf7a86705c0dd4dd9b7144d16b226f1d93"
+digest = "a59dac2bee1b45e59469a710db5a210ffbdf970d"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
@@ -2088,10 +2089,10 @@ anchor = "pub fn match_topologies_to_user_input("
 # Reviewed: the main CI repair removes a one-element loop while preserving
 # the exact guarded replacement and topology-matching behavior.
 # Reviewed 2026-12-20 (pending owner confirmation): RustRed vacuum evaluation adds power-preserving momentum maps with bounded alternatives and
-# routing witnesses for RustRed inputs; registered five-loop topologies (none at one to four loops) match
+# routing witnesses for RustRed inputs; registered five-loop topologies (the five-loop catalogue) match
 # through one native verified momentum mapping before the lower-loop sweep. Owner review of the note's matching
 # description required.
-digest = "fb71398d83c9652639e60e9ed3f5e83c28662c24"
+digest = "831b52312b5acffdc123c7fa382506bad4b9cceb"
 
 [[section.note.scope]]
 path = "crates/vakint/src/graph.rs"
