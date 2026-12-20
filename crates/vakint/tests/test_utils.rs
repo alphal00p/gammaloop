@@ -1460,9 +1460,68 @@ fn epsilon_orders(
     )
 }
 
+/// The tracked accuracy of `result`, read on the original coefficients before
+/// [`epsilon_orders`] rebuilds them from their midpoints: a coefficient
+/// compared at `digits` (`prec` for the poles, `finite_digits` from ε^0 on)
+/// achieves at least `digits - 2` significant digits, the precision that the
+/// comparison threshold `10^(2-digits)` reads, in every component that is not
+/// an exact zero or a negligible imaginary zero. A coefficient below the
+/// requested precision carries its precision warning, and no warning reports
+/// fewer digits than its order is compared at.
+fn tracked_accuracy(
+    result: &NumericalEvaluationResult,
+    prec: u32,
+    finite_digits: u32,
+) -> Result<(), String> {
+    let compared = |power: i64| if power < 0 { prec } else { finite_digits };
+    for (&power, coefficient) in result.coefficients() {
+        let needed = compared(power).saturating_sub(2);
+        let precision = coefficient.precision();
+        let negligible = coefficient.imaginary_negligible_zero();
+        let mut achieved = None::<u32>;
+        for (part, component, skip) in [
+            ("Re", precision.real(), false),
+            ("Im", precision.imaginary(), negligible),
+        ] {
+            if component.exact_zero() || skip {
+                continue;
+            }
+            let digits = component.significant_digits().unwrap_or(0);
+            if digits < needed {
+                return Err(format!(
+                    "ε^{power} {part}: {digits} significant digits achieved, {needed} needed"
+                ));
+            }
+            achieved = Some(achieved.map_or(digits, |least| least.min(digits)));
+        }
+        if let Some(achieved) = achieved
+            && achieved < result.requested_decimal_precision()
+            && !result.warnings().iter().any(|warning| {
+                warning.epsilon_power == Some(power) && warning.achieved_decimal_precision.is_some()
+            })
+        {
+            return Err(format!(
+                "ε^{power}: {achieved} digits achieved below the requested {} without a precision warning",
+                result.requested_decimal_precision()
+            ));
+        }
+    }
+    for warning in result.warnings() {
+        let needed = compared(warning.epsilon_power.unwrap_or(-1)).saturating_sub(2);
+        if warning
+            .achieved_decimal_precision
+            .is_some_and(|achieved| achieved < needed)
+        {
+            return Err(format!("precision warning: {}", warning.message));
+        }
+    }
+    Ok(())
+}
+
 /// Match `result` against `reference`: the poles to `prec` digits, with the
 /// relative threshold `10^(2-prec)`, and the coefficients from ε^0 on to
-/// `finite_digits`, with `10^(2-finite_digits)`. Both use `max_pull`.
+/// `finite_digits`, with `10^(2-finite_digits)`. Both use `max_pull`. A result
+/// without a separate statistical error must first pass [`tracked_accuracy`].
 fn matches_reference(
     result: &NumericalEvaluationResult,
     error: Option<&NumericalEvaluationResult>,
@@ -1471,6 +1530,11 @@ fn matches_reference(
     finite_digits: u32,
     max_pull: f64,
 ) -> (bool, String) {
+    if error.is_none()
+        && let Err(message) = tracked_accuracy(result, prec, finite_digits)
+    {
+        return (false, format!("tracked accuracy: {message}"));
+    }
     for (finite, digits) in [(false, prec), (true, finite_digits)] {
         let error = error.map(|error| epsilon_orders(error, finite, digits));
         let (matches, message) = epsilon_orders(result, finite, digits).does_approx_match(

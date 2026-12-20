@@ -281,15 +281,25 @@ fn scalar_rustred_matches_substituted_matad_through_two_loops() {
     let parameter_values = HashMap::from([("muvsq".to_owned(), 1.0), ("mursq".to_owned(), 1.0)]);
     let rustred_parameters = vakint.params_from_f64(&rustred, &parameter_values);
     let matad_parameters = vakint.params_from_f64(&matad, &parameter_values);
+    // Each input with the poles it must have, known independently of the
+    // symbolic oracle: the one-loop tadpole of power one has a simple pole
+    // (Gamma(-1+eps)), and the pinched sunrise factorizes into tadpoles of
+    // powers two and one, with a double pole (Gamma(eps)*Gamma(-1+eps)). A
+    // truncated oracle that loses such a pole fails this control instead of
+    // reading the absent monomial as a proven zero.
     let inputs = [
-        vakint_parse!("topo(I1L(muvsq,4))").unwrap(),
-        vakint_parse!("topo(I2L(muvsq,2,2,1))").unwrap(),
-        vakint_parse!("topo(I2L_pinch_3(muvsq,2,1,0))").unwrap(),
+        (vakint_parse!("topo(I1L(muvsq,1))").unwrap(), vec![-1]),
+        (vakint_parse!("topo(I1L(muvsq,4))").unwrap(), vec![]),
+        (vakint_parse!("topo(I2L(muvsq,2,2,1))").unwrap(), vec![]),
+        (
+            vakint_parse!("topo(I2L_pinch_3(muvsq,2,1,0))").unwrap(),
+            vec![-2, -1],
+        ),
     ];
     let epsilon = vakint_parse!(&matad.epsilon_symbol).unwrap();
     let absolute_threshold = Float::with_val(matad.get_binary_precision(), 1.0e-25);
 
-    for input in inputs {
+    for (input, required_poles) in inputs {
         let rustred_result = vakint.evaluate_integral(&rustred, input.as_view()).unwrap();
         let matad_result = vakint.evaluate_integral(&matad, input.as_view()).unwrap();
         let (rustred_numerical, _) = Vakint::full_numerical_evaluation(
@@ -324,6 +334,19 @@ fn scalar_rustred_matches_substituted_matad_through_two_loops() {
                 .map(|(_, coefficient)| coefficient.expand().together())
                 .unwrap_or(Atom::Zero)
         };
+        for &power in &required_poles {
+            assert!(
+                !exact_pole(power).is_zero(),
+                "{input}: the symbolic oracle lacks the required epsilon^{power} pole"
+            );
+            for (name, result) in [("RustRed", &rustred_numerical), ("MATAD", &matad_numerical)] {
+                let value = result.get_epsilon_coefficient(power);
+                assert!(
+                    value.re.norm() >= absolute_threshold || value.im.norm() >= absolute_threshold,
+                    "{input}: {name} lacks the required epsilon^{power} pole"
+                );
+            }
+        }
         // At most two loops: every pole order through epsilon^-3 is examined,
         // whether or not a numerical result lists it.
         let poles = rustred_numerical
