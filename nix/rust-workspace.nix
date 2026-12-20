@@ -71,17 +71,29 @@
 
   cargoVendorDirForLock = cargoLock: craneLib.vendorCargoDeps {
     inherit cargoLock;
-    overrideVendorGitCheckout = packages: drv:
-      if lib.any (package: package.name == "symbolica-typst-plugin") packages
+    overrideVendorGitCheckout = packages: drv: let
+      source = (builtins.head packages).source;
+      github = "git+https://github.com/";
+      repository = lib.splitString "/" (lib.removePrefix github (builtins.head (lib.splitString "?" (builtins.head (lib.splitString "#" source)))));
+    in
+      if lib.hasPrefix github source && lib.any (package: builtins.elem package.name [
+        "symbolica-typst-plugin"
+        "rustred"
+        "rustred-app"
+        "rustred-campaign-contract"
+        "rustred-order"
+        "rustred-resources"
+        "rustred-topology"
+      ]) packages
       then
         drv.overrideAttrs (_: {
-          # Fetch the exact Cargo.lock revision even if upstream branches move;
-          # the archive has the same contents as the Git checkout.
+          # Fetch the exact Cargo.lock revision even if upstream branches move
+          # or carry optional submodules; the archive has the crate contents.
           src = builtins.fetchTree {
             type = "github";
-            owner = "symbolica-dev";
-            repo = "symbolica-typst-plugin";
-            rev = lib.last (lib.splitString "#" (builtins.head packages).source);
+            owner = builtins.elemAt repository 0;
+            repo = lib.removeSuffix ".git" (builtins.elemAt repository 1);
+            rev = lib.last (lib.splitString "#" source);
           };
         })
       else drv;
@@ -141,6 +153,9 @@
     (workspaceRoot + "/crates/linnet-render-py/src/view.py")
     (workspaceRoot + "/crates/linnet-render-py/src/view.js")
     (workspaceRoot + "/crates/linnet-render-py/src/iframe.js")
+    (workspaceRoot + "/crates/vakint/data.json")
+    (workspaceRoot + "/crates/vakint/src/display_forms.json")
+    (workspaceRoot + "/crates/vakint/data")
     (workspaceRoot + "/crates/vakint/form_src")
     (workspaceRoot + "/crates/vakint/templates")
   ];
@@ -529,7 +544,10 @@
       "crates/linnet-render-py/src/iframe.js"
     ];
     vakint = [
+      "crates/vakint/data.json"
+      "crates/vakint/data"
       "crates/vakint/form_src"
+      "crates/vakint/src/display_forms.json"
       "crates/vakint/templates"
     ];
   };
@@ -597,7 +615,13 @@
     ];
     "alphal00p-docs-macros" = ["crates/alphal00p-docs-macros/tests/ui"];
     "alphal00p-docs-python-exporter" = ["crates/linnet-py/python/symbolica/community/graph/__init__.pyi" "docs/api/python"];
-    vakint = ["crates/vakint/python/symbolica/community/hepkit/vakint/__init__.py"];
+    vakint = [
+      "crates/vakint/python/symbolica/community/hepkit/vakint/__init__.py"
+      "crates/vakint/src/display_forms.golden"
+      "crates/vakint/tests/fixtures"
+      "crates/vakint/tests/inputs"
+      "crates/vakint/tests/resources"
+    ];
     clinnet = [
       "assets/embedded/drawing/templates/impl/physics-edge-style.typ"
       "assets/embedded/drawing/templates/layout-core.typ"
@@ -735,7 +759,7 @@
     assets = lib.fileset.toSource {
       root = workspaceRoot;
       fileset = lib.fileset.unions
-        (workspacePackageExtraFilesetsForSourcePackages "production" ["linnet-render-py"]);
+        (workspacePackageExtraFilesetsForSourcePackages "production" ["linnet-render-py" "vakint"]);
     };
   in pkgs.runCommand "gammaloop-render-data" {
     nativeBuildInputs = [pkgs.python313];
@@ -744,7 +768,7 @@
     import json, os, shutil
     from pathlib import Path
     destination = Path(os.environ["out"])
-    for consumer in ("linnet-render-py",):
+    for consumer in ("linnet-render-py", "vakint"):
         root = Path("${assets}") / "crates" / consumer
         for asset in json.loads((root / "data.json").read_text())["assets"]:
             name, path = Path(asset["name"]), Path(asset["path"])

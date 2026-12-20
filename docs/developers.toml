@@ -1067,7 +1067,11 @@ end_anchor = "    /// Optional parent directory for uniquely named external-back
 # Reviewed 2026-10-15: Tensor backend, coefficient-one projection, dot notation and
 # epsilon depth are distinct policies. Complete-numerator mode does not itself select
 # FORM; scalar evaluation has its own policy.
-digest = "70d8d2815a16186713fb2b25f84643e27554481e"
+# Reviewed 2026-12-20 (pending owner confirmation): RustRed vacuum evaluation adds scalar-evaluation settings (RustRed resources, threads, Ordered weight arithmetic and step
+# cache, application and numerator limits, unknown master coefficients)
+# next to the evaluation order. Tensor backend, coefficient-one projection, dot notation and epsilon depth
+# remain distinct policies.
+digest = "f829517d0ef46b31463206740b0c0d48061364a6"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
@@ -1077,7 +1081,10 @@ end_anchor = "    fn tensor_reduce_form("
 # Reviewed 2026-10-15: Native and AlphaLoop dispatch share topology validation.
 # AlphaLoop distinguishes complete-numerator and coefficient-one FORM projection;
 # scalar evaluation order is independent.
-digest = "22a7663f68fb673976a0dcf4d701abed6134db8a"
+# Reviewed 2026-12-20 (pending owner confirmation): the native FeynKit dispatch calls the reducer in its
+# full-numerator mode (no scalar-only restriction, no external prefactor); dispatch and topology validation are
+# unchanged.
+digest = "748ad425872bcf0f45c076cf0e3327b07b542608"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/numerator/symbolica_ext.rs"
@@ -2095,7 +2102,12 @@ anchor = "pub struct Vakint {"
 # contract. Scalar-private metadata stays opaque; factorization, tensor backend
 # selection and scalar evaluation policy are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration replaces AtomPrinter/PrintOptions with render().with(RenderOptions::file_no_namespace()) and Atom::add_many with Atom::sum; output and evaluation are unchanged.
-digest = "223ccee5a0f3fbfa3a7fb8f702a898ed318f9214"
+# Reviewed 2026-12-20 (pending owner confirmation): Vakint evaluates massive vacuum integrals with RustRed's
+# ordered reduction from shipped (1L-3L) or external (4L) data, returns tracked-precision
+# NumericalEvaluationResult values, and adds master inspection and display forms; the FORM-based backends,
+# pySecDec and native FeynKit tensor reduction remain. The architecture note does not describe the RustRed path
+# yet: owner update required.
+digest = "c97aaadbc5f47a4afaaf964638cd145a5be80a60"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
@@ -2106,13 +2118,20 @@ anchor = "pub fn match_topologies_to_user_input("
 # Reviewed 2026-10-01: Documented registered MATAD MM0 and M00 one-scale sunset topologies.
 # Reviewed: the main CI repair removes a one-element loop while preserving
 # the exact guarded replacement and topology-matching behavior.
-digest = "f4efb1593e4f4ca2c4290f913a3629e5f8512a94"
+# Reviewed 2026-12-20 (pending owner confirmation): RustRed vacuum evaluation adds power-preserving momentum maps with bounded alternatives and
+# routing witnesses for RustRed inputs; registered five-loop topologies (none at one to four loops) match
+# through one native verified momentum mapping before the lower-loop sweep. Owner review of the note's matching
+# description required.
+digest = "fb71398d83c9652639e60e9ed3f5e83c28662c24"
 
 [[section.note.scope]]
 path = "crates/vakint/src/graph.rs"
 symbol = "vakint::graph::Graph::new_from_atom"
 anchor = "pub fn new_from_atom("
-digest = "39e48cf8f2a5f368b6eac525e5b2e19ebe41854e"
+# Reviewed 2026-12-20 (pending owner confirmation): new_from_atom is unchanged. The native graph adds nodes and
+# edges in id order, edge contraction merges whole equivalence classes before relabelling, and get_one_lmb takes
+# the complement of a native spanning forest over every component instead of pattern-matching cycles.
+digest = "40e3ccc5640c6a15c73dfe0076136a805d906f91"
 
 [[section.note.scope]]
 path = "crates/vakint/src/symbolica_community_module/mod.rs"
@@ -2133,7 +2152,10 @@ anchor = "pub struct VakintWrapper {"
 # No-impact attestation 2026-10-15: Move the unchanged citation-recording helper
 # before the test module to satisfy Clippy in the Community feature configuration.
 # Runtime registration, signatures and evaluation behavior are unchanged.
-digest = "c1fbf434f541ddde88b36ccdf74d4d086904d411"
+# Reviewed 2026-12-20 (pending owner confirmation): the Python module adds RustRed method construction
+# (`substitute_masters` selects numerical or retained masters), `to_expression`, `formatted` and `_repr_html_`
+# displays and the `integral_from_diagram` stub entry; evaluation and error conversion stay in Rust.
+digest = "cff7bdb447153d59fd824bad5188f0644150b0c7"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lorentz.rs"
@@ -2154,12 +2176,20 @@ digest = "8375e68bc00affeb538695d1c5f460271cf2d4f6"
 path = "crates/vakint/src/projection.rs"
 symbol = "vakint::projection::ScalarTerms analytic coefficient boundary"
 anchor = "impl ScalarTerms {"
-end_anchor = "    /// Every coefficient is evaluated at the supplied point before one"
+end_anchor = "/// One instance per VakintExpression operation; its slot family and cache"
 # Reviewed 2026-10-15: Scalar loop inventory, collision-checked coefficient
 # protection, backend kernels and Laurent guards share this owner. Both scalar modes
 # preserve coefficient factors; whole-FORM protection additionally requires a closed
 # Lorentz interface.
-digest = "faee7fa232d9dd355e96826a5a49f66db9de802c"
+# Reviewed 2026-12-20 (pending owner confirmation): AlphaLoop, MATAD and FMFT terms evaluate through
+# AnalyticKernel (backend_kernel aliases, a Laurent depth from coefficient and normalization poles, exact
+# epsilon_series truncation) and pySecDec terms through numerical_kernel and NumericalKernel (the integral order
+# from the same pole bounds, exact complex coefficients, the regularized normalization); SpectatorSums reserve
+# every request and settings symbol. Method selection takes the first method of the evaluation order that
+# supports the required depth and refuses when none does. The scope ends at VacuumProjection and includes
+# NormalizationPole, AnalyticKernel, NumericalKernel and SpectatorSums. Owner confirmation of the note's
+# backend-kernel statement required.
+digest = "20ff86701ff3a3aeabbfc0b5216679d729705fa5"
 
 [[section.note]]
 id = "cff-surface-cache-ownership"
@@ -2882,7 +2912,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # No-impact attestation 2026-12-19 (pending owner confirmation): add graph_showcase.py
 # to alphal00p-docs-builder's notebook source allowlist alongside layout_stream.py and
 # rendering_api.py; production and runtime source-tier ownership are unchanged.
-digest = "4a5647f0e5048007469d65213bd57b2f2386a4b4"
+# Reviewed 2026-12-20 (pending owner confirmation): vakint production sources add data.json, data and
+# src/display_forms.json (embedded at compile time); its test sources add src/display_forms.golden, tests/fixtures
+# and tests/resources.
+digest = "676451c3785c8cd879eda9e243f5c8c8e486f693"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
