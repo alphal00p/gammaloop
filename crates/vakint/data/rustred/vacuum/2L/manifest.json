@@ -1,0 +1,523 @@
+{
+  "schema": "vakint.external-data.loop.v1",
+  "version": "v0.2.3",
+  "loop_count": 2,
+  "dimension": "4-2*epsilon",
+  "normalization": "FMFTandMATAD",
+  "unit_mass_squared": true,
+  "families": [
+    {
+      "coordinates": [
+        {
+          "kind": "loop_loop",
+          "left": 0,
+          "right": 0
+        },
+        {
+          "kind": "loop_loop",
+          "left": 0,
+          "right": 1
+        },
+        {
+          "kind": "loop_loop",
+          "left": 1,
+          "right": 1
+        }
+      ],
+      "denominators": [
+        {
+          "coefficients": [
+            "1",
+            "0",
+            "0"
+          ],
+          "constant": "-1"
+        },
+        {
+          "coefficients": [
+            "0",
+            "0",
+            "1"
+          ],
+          "constant": "-1"
+        },
+        {
+          "coefficients": [
+            "1",
+            "2",
+            "1"
+          ],
+          "constant": "-1"
+        }
+      ],
+      "dimension": "rustred::{}::d",
+      "external_momenta": [],
+      "fingerprint": "rustred-integral-family-v2;N36:rustred-two-loop-unit-mass-sunset-v1;L2;2:k1;2:k2;E0;P1;1:d;Q2,0,3;M;RY1,1;I+1;X1;Y1,1;I+1;X0;D3;RY1,1;I-1;X0;Y1,1;I+1;X0;RY1,1;I+1;X0;Y1,1;I+1;X0;RY1,0;Y1,1;I+1;X0;RY1,0;Y1,1;I+1;X0;RY1,1;I-1;X0;Y1,1;I+1;X0;RY1,0;Y1,1;I+1;X0;RY1,0;Y1,1;I+1;X0;RY1,1;I+1;X0;Y1,1;I+1;X0;RY1,1;I-1;X0;Y1,1;I+1;X0;RY1,1;I+1;X0;Y1,1;I+1;X0;RY1,1;I+2;X0;Y1,1;I+1;X0;RY1,1;I+1;X0;Y1,1;I+1;X0;G0;U3;RY1,0;Y1,1;I+1;X0;RY1,0;Y1,1;I+1;X0;RY1,0;Y1,1;I+1;X0;",
+      "loop_momenta": [
+        "k1",
+        "k2"
+      ],
+      "power_shifts": [
+        "0",
+        "0",
+        "0"
+      ],
+      "sha256": "ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1",
+      "coordinate_index_base": 0,
+      "denominator_convention": "constant + sum_j coefficients[j] * coordinates[j]",
+      "graph": "graphs/ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1.dot",
+      "aliases": [
+        "K3"
+      ]
+    }
+  ],
+  "masters": [
+    {
+      "alias": "K3",
+      "epsilon_range": [
+        -2,
+        3
+      ],
+      "exact_basis_expression": "(Gam(1,1)/(ep*(ep-1)))^2",
+      "family_sha256": "ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1",
+      "loop_count": 2,
+      "master_id": "L2_ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1_p0_p1_p1",
+      "powers": [
+        0,
+        1,
+        1
+      ],
+      "basis_expression_namespace": "vakint",
+      "basis_expression_convention": "internal pre-normalization Minkowski MATAD at unit mass squared",
+      "exact_mapping_source": "src/rustred_evaluation/artifact.rs",
+      "name": "P1",
+      "directory": "masters/P1",
+      "status": "accepted",
+      "significant_digits": 20000,
+      "symbolic_powers": [
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3
+      ],
+      "graph_definition": {
+        "dimension": "4-2*epsilon",
+        "denominators": [
+          "-1*UFO::{}::mUV^2+spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor}::K(0,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)),gammalooprs::{spenso::rank1,spenso::tensor}::K(0,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)))",
+          "-1*UFO::{}::mUV^2+spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor}::K(1,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)),gammalooprs::{spenso::rank1,spenso::tensor}::K(1,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)))"
+        ],
+        "edge_powers": [
+          [
+            0,
+            1
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "family_powers": [
+          0,
+          1,
+          1
+        ],
+        "graph_edge_to_family_slot": [
+          [
+            0,
+            1
+          ],
+          [
+            1,
+            2
+          ]
+        ],
+        "numerator": "1",
+        "overall_factor": "1",
+        "symmetry_factor": "1",
+        "mass_parameter": {
+          "UFO::mUV": "1"
+        },
+        "model_mass": "UFO::{}::mUV",
+        "expected_ordered_defining_edge_ids": [
+          0,
+          1
+        ],
+        "normalization": "(i*pi^(d/2)*exp(-EulerGamma*epsilon))^(-2)",
+        "negative_index_factors": [],
+        "original_loop_momentum_images": [
+          [
+            "vakint::{spenso::tensor,spenso::rank1}::k(1)",
+            "-1*gammalooprs::{spenso::rank1,spenso::tensor}::K(0)+gammalooprs::{spenso::rank1,spenso::tensor}::K(1)"
+          ],
+          [
+            "vakint::{spenso::tensor,spenso::rank1}::k(2)",
+            "gammalooprs::{spenso::rank1,spenso::tensor}::K(0)"
+          ]
+        ],
+        "graph_scalar_product_dimension": "feynkit_graph::D; FastSecDec binds D=4-2*epsilon",
+        "source_scalar_product_label": "feynkit_graph::D"
+      },
+      "fastsecdec_configuration": {
+        "input": {
+          "graph": "masters/P1/graph.dot",
+          "model": "model.json"
+        },
+        "parameters": {
+          "UFO::mUV": "1"
+        },
+        "integral": {
+          "dimension": "4-2*eps",
+          "regulator": "eps",
+          "measure_multiplier": "exp(2*symbolica::{}::γ*eps)",
+          "powers": {
+            "0": 1,
+            "1": 1
+          }
+        },
+        "generation": {
+          "order": 3,
+          "contraction_mode": "dots"
+        }
+      },
+      "model": "model.json",
+      "files": {
+        "numerical.json": {
+          "path": "masters/P1/numerical.json",
+          "sha256": "8529e9e8135248da69f542acd65026b3fe5cf3bf33bcfab33faffd57e9749c0a"
+        },
+        "symbolic.json": {
+          "path": "masters/P1/symbolic.json",
+          "sha256": "b2be9028f762264c688e490ccbbc1d6072470e2e1e1e190457525064067494b7"
+        },
+        "graph.dot": {
+          "path": "masters/P1/graph.dot",
+          "sha256": "dcfc5f183d84d79f079773948a6b9da0d5d6d00e21440dba2841b52786accd11"
+        }
+      },
+      "acceptance_sha256": {
+        "validation": "daac179733afde2eca04c11ab41ef40dff0a2c08a4171d16bd0a43a80d8bc7c6",
+        "symbolic_evidence": "48578983e2b55b062bc157899e0b49d8e52b06ae481ce1853fce324eae52e6bd",
+        "graph_evidence": "b7cd9568eed5ad2b922e9f6bb89ebffbc8d1250561fddfb5d7d4740e7e5924c5"
+      },
+      "kind": "known-master",
+      "parent_graph": "graphs/ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1.dot",
+      "available_epsilon_powers": [
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3
+      ],
+      "producer_update": "producer-update.json",
+      "coefficients": [
+        {
+          "epsilon_power": -2,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        },
+        {
+          "epsilon_power": -1,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        },
+        {
+          "epsilon_power": 0,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        },
+        {
+          "epsilon_power": 1,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        },
+        {
+          "epsilon_power": 2,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        },
+        {
+          "epsilon_power": 3,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        }
+      ]
+    },
+    {
+      "alias": "K3",
+      "epsilon_range": [
+        -2,
+        4
+      ],
+      "exact_basis_expression": "-miT111",
+      "family_sha256": "ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1",
+      "loop_count": 2,
+      "master_id": "L2_ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1_p1_p1_p1",
+      "powers": [
+        1,
+        1,
+        1
+      ],
+      "basis_expression_namespace": "vakint",
+      "basis_expression_convention": "internal pre-normalization Minkowski MATAD at unit mass squared",
+      "exact_mapping_source": "src/rustred_evaluation/artifact.rs",
+      "name": "P2",
+      "directory": "masters/P2",
+      "status": "accepted",
+      "significant_digits": 20000,
+      "symbolic_powers": [
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "graph_definition": {
+        "dimension": "4-2*epsilon",
+        "denominators": [
+          "-1*UFO::{}::mUV^2+spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor}::K(0,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)),gammalooprs::{spenso::rank1,spenso::tensor}::K(0,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)))",
+          "-1*UFO::{}::mUV^2+spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor}::K(1,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)),gammalooprs::{spenso::rank1,spenso::tensor}::K(1,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)))",
+          "-1*UFO::{}::mUV^2+2*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor}::K(0,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)),gammalooprs::{spenso::rank1,spenso::tensor}::K(1,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)))+spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor}::K(0,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)),gammalooprs::{spenso::rank1,spenso::tensor}::K(0,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)))+spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor}::K(1,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)),gammalooprs::{spenso::rank1,spenso::tensor}::K(1,spenso::{spenso::representation,spenso::self_dual}::mink(feynkit_graph::{}::D)))"
+        ],
+        "edge_powers": [
+          [
+            0,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ]
+        ],
+        "family_powers": [
+          1,
+          1,
+          1
+        ],
+        "graph_edge_to_family_slot": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            2
+          ]
+        ],
+        "numerator": "1",
+        "overall_factor": "1",
+        "symmetry_factor": "1",
+        "mass_parameter": {
+          "UFO::mUV": "1"
+        },
+        "model_mass": "UFO::{}::mUV",
+        "expected_ordered_defining_edge_ids": [
+          0,
+          1
+        ],
+        "normalization": "(i*pi^(d/2)*exp(-EulerGamma*epsilon))^(-2)",
+        "negative_index_factors": [],
+        "original_loop_momentum_images": [
+          [
+            "vakint::{spenso::tensor,spenso::rank1}::k(1)",
+            "gammalooprs::{spenso::rank1,spenso::tensor}::K(0)"
+          ],
+          [
+            "vakint::{spenso::tensor,spenso::rank1}::k(2)",
+            "gammalooprs::{spenso::rank1,spenso::tensor}::K(1)"
+          ]
+        ],
+        "graph_scalar_product_dimension": "feynkit_graph::D; FastSecDec binds D=4-2*epsilon",
+        "source_scalar_product_label": "feynkit_graph::D"
+      },
+      "fastsecdec_configuration": {
+        "input": {
+          "graph": "masters/P2/graph.dot",
+          "model": "model.json"
+        },
+        "parameters": {
+          "UFO::mUV": "1"
+        },
+        "integral": {
+          "dimension": "4-2*eps",
+          "regulator": "eps",
+          "measure_multiplier": "exp(2*symbolica::{}::γ*eps)",
+          "powers": {
+            "0": 1,
+            "1": 1,
+            "2": 1
+          }
+        },
+        "generation": {
+          "order": 4,
+          "contraction_mode": "dots"
+        }
+      },
+      "model": "model.json",
+      "files": {
+        "numerical.json": {
+          "path": "masters/P2/numerical.json",
+          "sha256": "bff9cfe1d0b73ba99b152ac7062651914fb09b62965ef9eb108e6e60893c9823"
+        },
+        "symbolic.json": {
+          "path": "masters/P2/symbolic.json",
+          "sha256": "1ede90ca905444eda59549b57f642e63cf9ff88830e36f4b43ce9ca5bffb96e1"
+        },
+        "graph.dot": {
+          "path": "masters/P2/graph.dot",
+          "sha256": "8bb4b0e4fec61c324efa058e086936e5a235e22bf307cbbe1b64b1b24d96425c"
+        }
+      },
+      "acceptance_sha256": {
+        "validation": "c398560f382f33c4cf2036efe61946dc34e5231fdd42e53920747212d597314b",
+        "symbolic_evidence": "39919558aafe308f189e9b5ad89b8ff7cb30d7912a3465f517882543170d9c63",
+        "graph_evidence": "79ec0d7e254b4d76606e3236fb2e73cb8584c0456a7e4d2a9a1f439761f866c1"
+      },
+      "kind": "known-master",
+      "parent_graph": "graphs/ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1.dot",
+      "available_epsilon_powers": [
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "producer_update": "producer-update.json",
+      "coefficients": [
+        {
+          "epsilon_power": -2,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        },
+        {
+          "epsilon_power": -1,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        },
+        {
+          "epsilon_power": 0,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        },
+        {
+          "epsilon_power": 1,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        },
+        {
+          "epsilon_power": 2,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        },
+        {
+          "epsilon_power": 3,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        },
+        {
+          "epsilon_power": 4,
+          "symbolic": true,
+          "numerical": true,
+          "significant_digits": 20000
+        }
+      ],
+      "coefficient_supplement": "coefficient-supplement.json"
+    }
+  ],
+  "ibps": {
+    "kind": "closed",
+    "path": "ibps",
+    "files": [
+      "ibps/rules.rrbin"
+    ]
+  },
+  "cache": {
+    "available": false
+  },
+  "coverage": "coverage.json",
+  "provenance": {
+    "master_producer_rustred_revision": "1fca5bd0ae11b8d25c89658a9c78a476a2b76048",
+    "vakint_reference_revision": "43efced0151f00e297af4e0abb06a2115d66f61a"
+  },
+  "files": {
+    "coefficient-supplement.json": {
+      "sha256": "f453b06442500395c34043e237771b7ad02584aa2c57cd35a91236ff5cc629b8",
+      "bytes": 1615
+    },
+    "coverage.json": {
+      "sha256": "b4c0d1b616d59fda6496ae99ea91b2ec555d2f12d6ee95e98d89060476dbb246",
+      "bytes": 524
+    },
+    "graph-migration.json": {
+      "sha256": "d6352461dce46ae91c46627e44c919723ca902eae8580897c424d7669fe60261",
+      "bytes": 5875
+    },
+    "graphs/ecdff6f39047e4dae21704b4de33a15ea53d9826e823496f7bdf62c1af498db1.dot": {
+      "sha256": "8bb4b0e4fec61c324efa058e086936e5a235e22bf307cbbe1b64b1b24d96425c",
+      "bytes": 1524
+    },
+    "ibps/rules.rrbin": {
+      "sha256": "7cd52a6acbb3e58c909f705c0c5f15d0872ad609e25cc16beed7a094a0a76183",
+      "bytes": 36692
+    },
+    "masters/P1/graph.dot": {
+      "sha256": "dcfc5f183d84d79f079773948a6b9da0d5d6d00e21440dba2841b52786accd11",
+      "bytes": 1183
+    },
+    "masters/P1/numerical.json": {
+      "sha256": "8529e9e8135248da69f542acd65026b3fe5cf3bf33bcfab33faffd57e9749c0a",
+      "bytes": 120167
+    },
+    "masters/P1/symbolic.json": {
+      "sha256": "b2be9028f762264c688e490ccbbc1d6072470e2e1e1e190457525064067494b7",
+      "bytes": 343
+    },
+    "masters/P2/graph.dot": {
+      "sha256": "8bb4b0e4fec61c324efa058e086936e5a235e22bf307cbbe1b64b1b24d96425c",
+      "bytes": 1524
+    },
+    "masters/P2/numerical.json": {
+      "sha256": "bff9cfe1d0b73ba99b152ac7062651914fb09b62965ef9eb108e6e60893c9823",
+      "bytes": 140203
+    },
+    "masters/P2/symbolic.json": {
+      "sha256": "1ede90ca905444eda59549b57f642e63cf9ff88830e36f4b43ce9ca5bffb96e1",
+      "bytes": 2606
+    },
+    "model.json": {
+      "sha256": "d2628bb5672b18807039be6f9218c07701cfcb80320458277cda2b9f0ef47bd1",
+      "bytes": 6697
+    },
+    "producer-update.json": {
+      "sha256": "5b10aae3a6a767f29f0af49e3696be57df90067feb5b8f956282d9e613ec3f05",
+      "bytes": 26319
+    }
+  },
+  "producer_update": "producer-update.json"
+}

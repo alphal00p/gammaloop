@@ -1,0 +1,26 @@
+[
+  [
+    -3,
+    "0"
+  ],
+  [
+    -2,
+    "0"
+  ],
+  [
+    -1,
+    "2*symbolica::zeta(3)"
+  ],
+  [
+    0,
+    "(-17/90*𝜋^4-2/3*log(2)^2*𝜋^2+2/3*log(2)^4+16*symbolica::polylog(4,1/2)-4*vakint::cl2^2)+6*symbolica::zeta(3)"
+  ],
+  [
+    1,
+    "vakint::D6bar1+(-17/30*𝜋^4-2*log(2)^2*𝜋^2+2*log(2)^4+48*symbolica::polylog(4,1/2)-12*vakint::cl2^2)+14*symbolica::zeta(3)"
+  ],
+  [
+    2,
+    "vakint::D6bar2+3*vakint::D6bar1+(-119/90*𝜋^4-14/3*log(2)^2*𝜋^2+14/3*log(2)^4+112*symbolica::polylog(4,1/2)-28*vakint::cl2^2)+30*symbolica::zeta(3)"
+  ]
+]
