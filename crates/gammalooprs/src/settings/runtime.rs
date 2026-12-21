@@ -147,7 +147,7 @@ pub struct SmoothReferenceSettings {
     pub reference_cut_group: usize,
     /// Per-graph overrides of `reference_cut_group` keyed by graph name, used
     /// for `reference = "cut_group"`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
     pub reference_cut_groups: BTreeMap<String, usize>,
     /// Bins whose weighted sum is the primary integrand. Empty selects bin
     /// identifier 0 with coefficient 1.
@@ -1045,13 +1045,29 @@ reference_cut_group = 0
         let base: RuntimeSettings = toml::from_str(base_toml).unwrap();
         let base_smooth = base.subtraction.smooth_reference.as_ref().unwrap();
         assert!(base_smooth.reference_cut_groups.is_empty());
-        let base_exported = toml::to_string(&base).unwrap();
-        assert!(
-            !base_exported.contains("reference_cut_groups"),
-            "{base_exported}"
-        );
-        let base_json = serde_json::to_string(&base).unwrap();
-        assert!(!base_json.contains("reference_cut_groups"), "{base_json}");
+        {
+            let _guard = ShowDefaultsGuard::new(false);
+            let base_exported = toml::to_string(&base).unwrap();
+            assert!(
+                !base_exported.contains("reference_cut_groups"),
+                "{base_exported}"
+            );
+            let base_json = serde_json::to_string(&base).unwrap();
+            assert!(!base_json.contains("reference_cut_groups"), "{base_json}");
+        }
+        {
+            let _guard = ShowDefaultsGuard::new(true);
+            let base_exported = toml::to_string(&base).unwrap();
+            assert!(
+                base_exported.contains("[subtraction.smooth_reference.reference_cut_groups]"),
+                "{base_exported}"
+            );
+            assert_eq!(
+                toml::from_str::<RuntimeSettings>(&base_exported).unwrap(),
+                base,
+                "{base_exported}"
+            );
+        }
 
         let card = r#"
 [subtraction.smooth_reference]

@@ -5783,7 +5783,7 @@
       ]
     },
     "SmoothReferenceSettings": {
-      "description": "Single-pass smooth reference subtraction of a discrete LU observable.\n\nEvery bin `alpha` of `observable` defines a weight `O_k^alpha` for the event of\ncut group `k`, typically the moments `p_alpha(x)` of a `computation = \"moments\"`\nquantity. Each bin integrates `S^alpha = sum_k O_k^alpha R_k`, written as\n`O_ref^alpha sum_k R_k + sum_k (O_k^alpha - O_ref^alpha) R_k` with a reference that is\nconstant along every LU ray. Thresholds that are cuts cancel exactly in the first\nterm, so the counterterm of a cut threshold of residue `k` carries the weight\n`O_k^alpha(k*) - O_ref^alpha(k*)` at its projected point `k*`, and that of any other\nthreshold `O_k^alpha(k*)`. Every residue and counterterm is evaluated once and\nweighted for all bins together, so a histogram with full covariance records the\ndraw-level covariance of all bins.\n\nThe observable is filled from these per-bin integrands, never from the events.\nEvents keep their ordinary LU weight with unweighted counterterms, so other\nobservables are unchanged. The primary integrand is the linear combination\n`primary` of the bins. Counterterm weights are constant scalars along the\ncounterterm maps. For a raised threshold or LU pole, a weight that cannot be\ncertified constant makes the evaluation fail with an error. Smooth reference\nsubtraction needs counterterms for thresholds that are cuts, so generate with\n`skip_thresholds_that_are_cuts = false`. Active global selectors and histogram\nselections of the observable are rejected.\n\n```toml\n[subtraction.smooth_reference]\nobservable = \"top_legendre\"\nreference = \"cut_group\"\nreference_cut_group = 0\nprimary = [{ bin_id = 0, coefficient = 1.0 }, { bin_id = 2, coefficient = -0.5 }]\n```",
+      "description": "Single-pass smooth reference subtraction of a discrete LU observable.\n\nEvery bin `alpha` of `observable` defines a weight `O_k^alpha` for the event of\ncut group `k`, typically the moments `p_alpha(x)` of a `computation = \"moments\"`\nquantity. Each bin integrates `S^alpha = sum_k O_k^alpha R_k`, written as\n`O_ref^alpha sum_k R_k + sum_k (O_k^alpha - O_ref^alpha) R_k` with a reference that is\nconstant along every LU ray. Thresholds that are cuts cancel exactly in the first\nterm, so the counterterm of a cut threshold of residue `k` carries the weight\n`O_k^alpha(k*) - O_ref^alpha(k*)` at its projected point `k*`, and that of any other\nthreshold `O_k^alpha(k*)`. Every residue and counterterm is evaluated once and\nweighted for all bins together, so a histogram with full covariance records the\ndraw-level covariance of all bins.\n\nThe observable is filled from these per-bin integrands, never from the events.\nEvents keep their ordinary LU weight with unweighted counterterms, so other\nobservables are unchanged. The primary integrand is the linear combination\n`primary` of the bins. Counterterm weights are constant scalars along the\ncounterterm maps. For a raised threshold or LU pole, a weight that cannot be\ncertified constant makes the evaluation fail with an error. Smooth reference\nsubtraction needs counterterms for thresholds that are cuts, so generate with\n`skip_thresholds_that_are_cuts = false`. Active global selectors and histogram\nselections of the observable are rejected.\n\n```toml\n[subtraction.smooth_reference]\nobservable = \"top_legendre\"\nreference = \"cut_group\"\nreference_cut_group = 0\nreference_cut_groups = { GL10 = 0 }\nprimary = [{ bin_id = 0, coefficient = 1.0 }, { bin_id = 2, coefficient = -0.5 }]\n```",
       "type": "object",
       "properties": {
         "observable": {
@@ -5807,6 +5807,15 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "reference_cut_groups": {
+          "description": "Per-graph overrides of `reference_cut_group` keyed by graph name, used\nfor `reference = \"cut_group\"`.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
         }
       },
       "additionalProperties": false

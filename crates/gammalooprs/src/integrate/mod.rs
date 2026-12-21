@@ -2682,7 +2682,6 @@ fn write_interrupted_numerical_stability_outputs(
     )
 }
 
-/// Integrate function used for local runs
 /// Partition `0..cur_points` across `cores` workers as evenly as possible,
 /// returning `(start_index, point_count)` per worker. The first
 /// `cur_points % cores` workers receive one extra point so the counts differ
@@ -2704,6 +2703,7 @@ fn distribute_points_per_core(cur_points: usize, cores: usize) -> Vec<(usize, us
         .collect()
 }
 
+/// Integrate function used for local runs
 pub fn havana_integrate<S>(
     request: HavanaIntegrateRequest,
     mut status_emitter: S,
