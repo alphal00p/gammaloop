@@ -25,8 +25,7 @@ use crate::numerator::aind::Aind;
 
 use super::super::EvaluatorStack;
 use super::catalog::{
-    CallSurvey, FamilyCatalog, FormalBinding, PrivateIndexAllocator,
-    open_interface_component_count, shared_factor_families,
+    self, CallSurvey, FamilyCatalog, FamilyShadowInfo, FormalBinding, PrivateIndexAllocator,
 };
 use super::family_cache::{
     self, AliasScope, CachedFamilyBody, CanonicalFamilyKey, CollectionStats, ComponentAxis,
@@ -219,7 +218,7 @@ impl FamilySignature<'_> {
     fn inlines_raw(&self) -> bool {
         let rhs = &self.definition.rhs;
         self.captured_arguments.is_empty()
-            && open_interface_component_count(rhs)
+            && catalog::open_interface_component_count(rhs)
                 .is_none_or(|count| count > MAX_OPEN_FAMILY_INTERFACE_COMPONENTS)
             && rhs.expression().validate_chain_like_nesting().is_ok()
     }
@@ -454,13 +453,11 @@ impl<'a, 'c> FamilyLowerer<'a, 'c> {
         survey: &'a CallSurvey,
     ) -> Self {
         let cache_formals = CacheFormals::for_definitions(definitions);
-        let shared_factor_families =
-            shared_factor_families(definitions, &survey.referenced, &cache_formals);
         Self {
             ctx,
             survey,
             cache_formals,
-            shared_factor_families,
+            shared_factor_families: HashSet::new(),
             alias_symbol: family_cache::cache_alias_symbol(),
         }
     }
@@ -1000,15 +997,40 @@ pub(super) fn lower_families(
     started: Instant,
 ) -> Result<LoweredFamilies> {
     let definitions = catalog.definitions();
-    let lowerer = FamilyLowerer::new(ctx, definitions, survey);
+    let mut lowerer = FamilyLowerer::new(ctx, definitions, survey);
+    let signatures = definitions
+        .iter()
+        .enumerate()
+        .filter(|(family_index, _)| survey.referenced.contains(family_index))
+        .map(|(family_index, definition)| lowerer.signature(family_index, definition))
+        .collect::<Vec<_>>();
+    let shadow_keys = signatures
+        .iter()
+        .map(|signature| {
+            (
+                signature.index,
+                (lowerer.canonical_key(signature), signature.inlining),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    lowerer.shared_factor_families = catalog::shared_factor_families(
+        definitions,
+        &survey.referenced,
+        &lowerer.cache_formals,
+        |family_index| {
+            let (canonical_key, inlining) = &shadow_keys[&family_index];
+            FamilyShadowInfo {
+                canonical_key: canonical_key.clone(),
+                inlining: *inlining,
+                unique_call_args: survey.unique_call_args.get(&family_index),
+            }
+        },
+    );
     let cache_hits_before = family_cache.hits();
     let cache_misses_before = family_cache.misses();
     let mut output = LoweringOutput::new();
-    for (family_index, definition) in definitions.iter().enumerate() {
-        if survey.referenced.contains(&family_index) {
-            let signature = lowerer.signature(family_index, definition);
-            lowerer.lower_family(signature, family_cache, &mut output)?;
-        }
+    for signature in signatures {
+        lowerer.lower_family(signature, family_cache, &mut output)?;
     }
     let LoweringOutput { lowered, stats, .. } = output;
     stats.record_for_tests();

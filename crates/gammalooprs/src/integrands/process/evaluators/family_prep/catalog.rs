@@ -13,6 +13,7 @@ use spenso::structure::IndexedStructure;
 use spenso::structure::representation::{LibraryRep, Lorentz, Minkowski, RepName};
 use spenso::structure::slot::{IsAbstractSlot, Slot};
 use symbolica::atom::representation::FunView;
+use symbolica::evaluate::InliningPolicy;
 use symbolica::get_symbol;
 use symbolica::prelude::*;
 
@@ -421,36 +422,192 @@ pub(super) fn is_lorentz_rep(rep: LibraryRep) -> bool {
     base == LibraryRep::from(Minkowski {}) || base == LibraryRep::from(Lorentz {})
 }
 
-/// Referenced families that share a formal-dependent factor with a referenced
-/// family of a different body, such as an integrand and its local
+/// Structural fingerprint of an expression with every formal argument and
+/// private tensor index erased without running algebraic simplification.
+///
+/// Unlike symbolic substitution to a single placeholder variable, this preserves
+/// difference factors such as `s - t` and antisymmetric private-index factors
+/// instead of simplifying them to zero.
+#[derive(PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum ErasedFactorFingerprint {
+    Formal,
+    PrivateIndex(Atom),
+    Atom(Atom),
+    Pow(Box<Self>, Box<Self>),
+    Fun(u32, Vec<Self>),
+    Add(Vec<Self>),
+    Mul(Vec<Self>),
+}
+
+fn fingerprint_erased(
+    view: AtomView<'_>,
+    formal_vars: &HashSet<Symbol>,
+    interface: &[Atom],
+    in_scalar_fn: bool,
+) -> ErasedFactorFingerprint {
+    if !in_scalar_fn && let Ok(slot) = Slot::<LibraryRep, Aind>::try_from(view) {
+        return if interface.contains(&view.to_owned()) {
+            ErasedFactorFingerprint::Atom(view.to_owned())
+        } else {
+            ErasedFactorFingerprint::PrivateIndex(slot.rep().to_symbolic([Atom::num(0)]))
+        };
+    }
+    match view {
+        AtomView::Var(var) if formal_vars.contains(&var.get_symbol()) => {
+            ErasedFactorFingerprint::Formal
+        }
+        AtomView::Add(sum) => {
+            let mut items = sum
+                .iter()
+                .map(|term| fingerprint_erased(term, formal_vars, interface, in_scalar_fn))
+                .collect::<Vec<_>>();
+            items.sort();
+            ErasedFactorFingerprint::Add(items)
+        }
+        AtomView::Mul(product) => {
+            let mut items = product
+                .iter()
+                .map(|factor| fingerprint_erased(factor, formal_vars, interface, in_scalar_fn))
+                .collect::<Vec<_>>();
+            items.sort();
+            ErasedFactorFingerprint::Mul(items)
+        }
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            ErasedFactorFingerprint::Pow(
+                Box::new(fingerprint_erased(
+                    base,
+                    formal_vars,
+                    interface,
+                    in_scalar_fn,
+                )),
+                Box::new(fingerprint_erased(
+                    exponent,
+                    formal_vars,
+                    interface,
+                    in_scalar_fn,
+                )),
+            )
+        }
+        AtomView::Fun(function) => {
+            let symbol = function.get_symbol();
+            let child_in_scalar_fn = in_scalar_fn
+                || (!view.is_tensorial(StrictTensorFilter::Tagged)
+                    && ![*SYM, *ANTISYM, *CYCLIC].contains(&symbol));
+            let mut args = function
+                .iter()
+                .map(|arg| fingerprint_erased(arg, formal_vars, interface, child_in_scalar_fn))
+                .collect::<Vec<_>>();
+            if symbol.is_symmetric() || symbol.is_antisymmetric() {
+                args.sort();
+            }
+            ErasedFactorFingerprint::Fun(symbol.get_id(), args)
+        }
+        _ => ErasedFactorFingerprint::Atom(view.to_owned()),
+    }
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum SharedFactorKey {
+    /// Body with distinct positional formals and sequentially renamed private
+    /// indices after stripping pure-scalar formal-free prefactors.
+    PositionalCore(Atom),
+    /// Non-bare formal-dependent top-level factor (or power base) fingerprinted
+    /// structurally with formals and private indices erased without algebraic
+    /// simplification.
+    ErasedFactor(ErasedFactorFingerprint),
+}
+
+/// Shadow-reuse metadata for one referenced family.
+pub(crate) struct FamilyShadowInfo<'a, K> {
+    /// Exact canonical shadow key (`None` if the family cannot share a shadow,
+    /// for example because it captures an outer parameter alias).
+    pub(crate) canonical_key: Option<K>,
+    /// Effective inlining policy of the lowered family.
+    pub(crate) inlining: InliningPolicy,
+    /// Distinct formal-argument tuples at which this family is called.
+    pub(crate) unique_call_args: Option<&'a HashSet<Vec<Atom>>>,
+}
+
+#[derive(PartialEq, Eq)]
+struct StructuralShadowIdentity {
+    body: Atom,
+    arity: usize,
+    inlining: InliningPolicy,
+    interface: Vec<Atom>,
+}
+
+fn members_may_diverge<K: Eq>(
+    a: usize,
+    b: usize,
+    identities: &HashMap<usize, StructuralShadowIdentity>,
+    shadow_infos: &HashMap<usize, FamilyShadowInfo<'_, K>>,
+) -> bool {
+    let info_a = &shadow_infos[&a];
+    let info_b = &shadow_infos[&b];
+    if let (Some(key_a), Some(key_b)) = (&info_a.canonical_key, &info_b.canonical_key)
+        && key_a == key_b
+    {
+        return false;
+    }
+    if identities[&a] != identities[&b] {
+        return true;
+    }
+    if info_a.canonical_key.is_none() || info_b.canonical_key.is_none() {
+        return true;
+    }
+    match (info_a.unique_call_args, info_b.unique_call_args) {
+        (Some(calls_a), Some(calls_b)) => !calls_a.is_disjoint(calls_b),
+        _ => true,
+    }
+}
+
+/// Referenced families that share a formal-dependent factor or positional
+/// non-prefactor core with a referenced family whose lowered representation may
+/// diverge at a shared evaluation point, such as an integrand and its local
 /// counterterms, or families differing only by a coupling power.
 ///
 /// Such families cancel against each other through their common factored sums,
 /// for example the Minkowski products outside a UV subgraph, and this
 /// cancellation may be exact. Monomial-basis slices multiply these sums out
 /// separately per family, so the cancellation is lost to rounding; these
-/// families keep their joint-component lowering. Families with equal bodies
-/// share their lowered shadow and stay eligible. `cache_formals` must cover
-/// every referenced formal position.
+/// families keep their joint-component lowering.
 ///
-/// Factors are the top-level multiplicative factors, or the bases of their
-/// powers, that depend on a formal argument beyond being a bare formal. They
-/// are compared after replacing every formal argument by one placeholder and
-/// every private tensor index by another, so argument order and the private
-/// index names of combined families do not hide a shared factor. Overmatching
+/// Two families in the same group do not trigger protection when:
+/// - both produce equal `Some(canonical_key)` (they reuse one lowered shadow),
+///   or
+/// - they have identical `(body, arity, effective inlining, interface)`, both
+///   have `Some(canonical_key)` (differing only in inferred call-argument
+///   domains), and their observed call-argument sets are disjoint.
+///
+/// Two complementary keys are indexed for each family:
+/// - `PositionalCore`: the body with distinct positional formals and
+///   sequentially renamed private indices (never colliding distinct formals or
+///   private indices), after stripping function-free formal-free scalar
+///   prefactors.
+/// - `ErasedFactor`: top-level multiplicative factors (or power bases) that
+///   depend on a formal argument beyond being a bare formal, fingerprinted
+///   structurally without algebraic simplification so reordered difference
+///   factors like `s - t` and antisymmetric private-index tensors cannot
+///   annihilate.
+///
+/// `cache_formals` must cover every referenced formal position. Overmatching
 /// only disables an optimization.
-pub(crate) fn shared_factor_families(
+pub(crate) fn shared_factor_families<'a, K: Eq>(
     definitions: &[Arc<NumeratorDefinition>],
     referenced: &HashSet<usize>,
     cache_formals: &CacheFormals,
+    shadow_info: impl Fn(usize) -> FamilyShadowInfo<'a, K>,
 ) -> HashSet<usize> {
-    let formal_placeholder = symbol!("gammalooprs::numerator_shared_factor_formal");
-    let index_placeholder = Atom::var(symbol!("gammalooprs::numerator_shared_factor_index"));
-    let mut bodies = HashMap::new();
-    let mut families_by_factor = HashMap::<Atom, Vec<usize>>::new();
+    let mut private_index_pool = Vec::<Atom>::new();
+    let mut identities = HashMap::<usize, StructuralShadowIdentity>::new();
+    let mut shadow_infos = HashMap::<usize, FamilyShadowInfo<'a, K>>::new();
+    let mut families_by_key = HashMap::<SharedFactorKey, Vec<usize>>::new();
     for &family_index in referenced {
         let definition = &definitions[family_index];
         let formal_count = definition.args.len();
+        let formal_vars = cache_formals.vars(formal_count);
+        let formal_var_set = formal_vars.iter().copied().collect::<HashSet<_>>();
         let formals = FormalBinding::new(
             &definition
                 .args
@@ -460,10 +617,7 @@ pub(crate) fn shared_factor_families(
                 .collect::<Vec<_>>(),
         );
         let expression = definition.rhs.expression();
-        bodies.insert(
-            family_index,
-            formals.normalize(expression, cache_formals.vars(formal_count)),
-        );
+        let body = formals.normalize(expression, formal_vars);
         let interface = definition
             .rhs
             .structure()
@@ -471,13 +625,43 @@ pub(crate) fn shared_factor_families(
             .into_iter()
             .map(|slot| slot.to_atom())
             .collect::<Vec<_>>();
-        let erased = formals.normalize(
-            &map_private_indices(expression, &interface, |_| index_placeholder.clone()),
-            &vec![formal_placeholder; formal_count],
-        );
-        let factors = match erased.as_view() {
+        let mut seen_private = HashMap::new();
+        let canonical_private = map_private_indices(&body, &interface, |slot| {
+            let next_slot = seen_private.len();
+            let position = *seen_private.entry(slot.aind()).or_insert(next_slot);
+            if position == private_index_pool.len() {
+                private_index_pool.push(Atom::var(symbol!(&format!(
+                    "gammalooprs::numerator_shared_factor_private_{position}"
+                ))));
+            }
+            private_index_pool[position].clone()
+        });
+        let is_prefactor = |factor: AtomView<'_>| {
+            let mut prefactor = true;
+            factor.visitor(&mut |part| {
+                prefactor &= match part {
+                    AtomView::Fun(_) => false,
+                    AtomView::Var(var) => !formal_var_set.contains(&var.get_symbol()),
+                    _ => true,
+                };
+                prefactor
+            });
+            prefactor
+        };
+        let positional_core = match canonical_private.as_view() {
+            AtomView::Mul(product) => {
+                Atom::product(product.iter().filter(|factor| !is_prefactor(*factor)))
+            }
+            _ => canonical_private,
+        };
+        families_by_key
+            .entry(SharedFactorKey::PositionalCore(positional_core))
+            .or_default()
+            .push(family_index);
+
+        let factors = match body.as_view() {
             AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
-            body => vec![body],
+            factor => vec![factor],
         };
         for factor in factors {
             let base = match factor {
@@ -485,21 +669,38 @@ pub(crate) fn shared_factor_families(
                 _ => factor,
             };
             let is_bare_formal =
-                matches!(base, AtomView::Var(var) if var.get_symbol() == formal_placeholder);
-            if !is_bare_formal && base.contains_symbol(formal_placeholder) {
-                families_by_factor
-                    .entry(base.to_owned())
+                matches!(base, AtomView::Var(var) if formal_var_set.contains(&var.get_symbol()));
+            let depends_on_formal = formal_var_set
+                .iter()
+                .any(|&formal| base.contains_symbol(formal));
+            if !is_bare_formal && depends_on_formal {
+                let fingerprint = fingerprint_erased(base, &formal_var_set, &interface, false);
+                families_by_key
+                    .entry(SharedFactorKey::ErasedFactor(fingerprint))
                     .or_default()
                     .push(family_index);
             }
         }
+        let info = shadow_info(family_index);
+        identities.insert(
+            family_index,
+            StructuralShadowIdentity {
+                body,
+                arity: formal_count,
+                inlining: info.inlining,
+                interface,
+            },
+        );
+        shadow_infos.insert(family_index, info);
     }
-    families_by_factor
+    families_by_key
         .into_values()
         .filter(|members| {
-            members
-                .iter()
-                .any(|member| bodies[member] != bodies[&members[0]])
+            members.iter().enumerate().any(|(i, &a)| {
+                members[i + 1..]
+                    .iter()
+                    .any(|&b| members_may_diverge(a, b, &identities, &shadow_infos))
+            })
         })
         .flatten()
         .collect()

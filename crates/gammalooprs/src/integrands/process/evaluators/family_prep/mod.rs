@@ -41,7 +41,7 @@ pub(super) use catalog::FamilyCatalog;
 use catalog::FamilyKey;
 
 #[cfg(test)]
-pub(super) use catalog::shared_factor_families;
+pub(super) use catalog::{FamilyShadowInfo, shared_factor_families};
 #[cfg(test)]
 pub(super) use combination::{CombinedFamilies, combine_numerator_families};
 #[cfg(test)]

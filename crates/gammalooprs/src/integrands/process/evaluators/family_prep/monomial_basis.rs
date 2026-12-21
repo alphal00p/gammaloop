@@ -771,6 +771,12 @@ pub(super) fn collect_monomial_basis_sums(
 
 #[cfg(test)]
 mod tests {
+    use spenso::network::library::symbolic::ETS;
+    use spenso::structure::representation::{Minkowski, RepName};
+    use spenso::structure::slot::IsAbstractSlot;
+
+    use crate::numerator::aind::Aind;
+
     use super::*;
 
     /// Slice calls of family 0 and the collected sum of a root with
@@ -839,5 +845,77 @@ mod tests {
             collected.as_view().get_byte_size(),
             root.as_view().get_byte_size()
         );
+    }
+
+    #[test]
+    fn mixed_heavy_and_light_weights_preserve_tensor_cofactors_and_sum() {
+        let shadow = symbol!("monomial_basis_test::mixed_shadow");
+        let component = symbol!("monomial_basis_test::mixed_component");
+        let x = Atom::var(symbol!("monomial_basis_test::mixed_x"));
+        let y = Atom::var(symbol!("monomial_basis_test::mixed_y"));
+        let terms = [1_000_000, 1_000_001, 1_000_002];
+        let slices = terms
+            .iter()
+            .map(|&term| ComponentFamilyId { family: 0, term })
+            .collect::<HashSet<_>>();
+        let bases = terms.map(|term| function!(component, 0, term, 0));
+        let mink = Minkowski {}.new_rep(4);
+        let cofactor_a = function!(
+            ETS.metric,
+            mink.slot::<Aind, _>(1).to_atom(),
+            mink.slot::<Aind, _>(2).to_atom()
+        );
+        let cofactor_b = function!(
+            ETS.metric,
+            mink.slot::<Aind, _>(3).to_atom(),
+            mink.slot::<Aind, _>(4).to_atom()
+        );
+        assert!(
+            cofactor_a
+                .as_view()
+                .is_tensorial(StrictTensorFilter::Tagged)
+        );
+        assert!(
+            cofactor_b
+                .as_view()
+                .is_tensorial(StrictTensorFilter::Tagged)
+        );
+        let heavy_weight = |shift: i64| {
+            Atom::product(
+                (1..=200i64)
+                    .map(|n| &x + Atom::num(n + shift))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let heavy_a0 = heavy_weight(0);
+        let heavy_a1 = heavy_weight(1);
+        let heavy_b0 = heavy_weight(2);
+        assert!(2 * heavy_a0.as_view().get_byte_size() > MAX_DISTRIBUTED_WEIGHT_BYTES);
+
+        let combo_0 = &x * &bases[0] + &y * &bases[1] + &bases[2];
+        let combo_1 = -(&x * &bases[0]) + Atom::num(2) * &y * &bases[1] + Atom::num(3) * &bases[2];
+        let root = Atom::num(2) * &cofactor_a * &combo_0
+            + Atom::num(5) * &cofactor_a * &combo_1
+            + &heavy_a0 * &cofactor_a * &combo_0
+            + &heavy_a1 * &cofactor_a * &combo_1
+            + Atom::num(-3) * &cofactor_b * &combo_0
+            + &heavy_b0 * &cofactor_b * &combo_1;
+
+        let collected = collect_monomial_basis_sums(root.as_view(), &slices, shadow, component);
+
+        // Light terms merge per slice and cofactor (`2*combo_0 + 5*combo_1` for
+        // `cofactor_a`, `-3*combo_0` for `cofactor_b`), while heavy terms stay
+        // factored over their whole combinations per cofactor.
+        let expected = Atom::num(-3) * &x * &bases[0] * &cofactor_a
+            + Atom::num(12) * &y * &bases[1] * &cofactor_a
+            + Atom::num(17) * &bases[2] * &cofactor_a
+            + (&heavy_a0 * &combo_0 + &heavy_a1 * &combo_1) * &cofactor_a
+            + Atom::num(-3) * &x * &bases[0] * &cofactor_b
+            + Atom::num(-3) * &y * &bases[1] * &cofactor_b
+            + Atom::num(-3) * &bases[2] * &cofactor_b
+            + (&heavy_b0 * &combo_1) * &cofactor_b;
+        assert_eq!(collected, expected);
+        assert_eq!(collected.expand(), root.expand());
+        assert_ne!(collected, root);
     }
 }

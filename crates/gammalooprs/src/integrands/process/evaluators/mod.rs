@@ -106,7 +106,7 @@ use compact_factors::COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES;
 use family_prep::{
     COMPONENT_COLLECTION_TEST_STATE, CacheFormals, CombinedFamilies, FamilyCatalog, FamilySymbols,
     FormalSupportFactors, MONOMIAL_BASIS_MAX_COMPONENT_BYTES, OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES,
-    combine_numerator_families, factor_disconnected_tensor_families, shared_factor_families,
+    combine_numerator_families, factor_disconnected_tensor_families,
 };
 #[cfg(test)]
 use subexpr_sharing::{SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES, SharedComponentSubexpressions};
@@ -2916,6 +2916,8 @@ mod tests {
         settings::global::CompilationOptimizationLevel,
     };
 
+    use spenso::shadowing;
+
     use super::*;
 
     fn scalar_value(result: Vec<DualOrNot<Complex<F<f64>>>>) -> Complex<F<f64>> {
@@ -5447,13 +5449,172 @@ mod tests {
             definition(4, &[&r4], &w * (&g + &r4 * &w)),
             definition(5, &[&r5], &w * (&g + &r5 * &w)),
         ];
+        let cache_formals = CacheFormals::for_definitions(&definitions);
         assert_eq!(
-            shared_factor_families(
+            family_prep::shared_factor_families(
+                &definitions,
+                &(0..definitions.len()).collect::<HashSet<_>>(),
+                &cache_formals,
+                |index| {
+                    let def = &definitions[index];
+                    let vars = cache_formals.vars(def.args.len());
+                    let formals = def.args.iter().cloned().map(Atom::from).collect::<Vec<_>>();
+                    let normalized = def.rhs.expression().replace_map(|view, _, out| {
+                        if let Some(pos) = formals.iter().position(|f| f.as_view() == view) {
+                            **out = Atom::var(vars[pos]);
+                        }
+                    });
+                    family_prep::FamilyShadowInfo {
+                        canonical_key: Some(normalized),
+                        inlining: def.inlining,
+                        unique_call_args: None,
+                    }
+                },
+            ),
+            HashSet::from([0, 1, 2])
+        );
+    }
+
+    #[test]
+    fn shared_factor_families_preserve_positional_differences_and_antisymmetric_indices() {
+        test_initialise().unwrap();
+        let family = symbol!("evaluator_test::positional_diff_family");
+        let vec_fn = SPENSO_TAG.tensor_symbol("evaluator_test::positional_diff_vec");
+        let [
+            x,
+            y,
+            z,
+            w,
+            u,
+            v,
+            g,
+            s0,
+            t0,
+            s1,
+            t1,
+            s2,
+            t2,
+            s3,
+            t3,
+            s4,
+            t4,
+            s5,
+            t5,
+            r6,
+            r7,
+            r8,
+            r9,
+            r10,
+            r11,
+            r12,
+            r13,
+        ] = [
+            "x", "y", "z", "w", "u", "v", "g", "s0", "t0", "s1", "t1", "s2", "t2", "s3", "t3",
+            "s4", "t4", "s5", "t5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13",
+        ]
+        .map(|name| Atom::var(symbol!(&format!("evaluator_test::positional_diff_{name}"))));
+        let mu = parse_lit!(spenso::mink(4, 10));
+        let nu = parse_lit!(spenso::mink(4, 11));
+        let rho = [
+            parse_lit!(spenso::mink(4, 1)),
+            parse_lit!(spenso::mink(4, 2)),
+            parse_lit!(spenso::mink(4, 3)),
+            parse_lit!(spenso::mink(4, 4)),
+        ];
+        let definition = |index: usize, formals: &[&Atom], rhs: Atom| {
+            Arc::new(
+                NumeratorDefinition::try_from(FnMapEntry {
+                    inlining: InliningPolicy::Always,
+                    is_alias: false,
+                    lhs: FunctionBuilder::new(family)
+                        .add_arg(Atom::num(index as i64))
+                        .add_args(formals.iter().copied())
+                        .finish(),
+                    rhs,
+                    tags: vec![Atom::num(index as i64)],
+                    args: formals
+                        .iter()
+                        .map(|formal| Indeterminate::try_from((*formal).clone()).unwrap())
+                        .collect(),
+                })
+                .unwrap(),
+            )
+        };
+        let definitions = [
+            // Same-order proportional pair whose difference `(s - t)` would
+            // algebraically vanish if both formals collapsed to one placeholder.
+            definition(0, &[&s0, &t0], g.pow(6) * (&x + (&s0 - &t0) * &y)),
+            definition(1, &[&s1, &t1], -g.pow(4) * (&x + (&s1 - &t1) * &y)),
+            // Reordered formal order `[s, t]` vs `[t, s]` with a distinct
+            // difference factor `(z + (s - t) * w)`: positional cores differ and
+            // algebraic erasure would annihilate `s - t`.
+            definition(2, &[&s2, &t2], g.pow(6) * (&z + (&s2 - &t2) * &w)),
+            definition(3, &[&t3, &s3], -g.pow(4) * (&z + (&s3 - &t3) * &w)),
+            // Reordered formals with renamed antisymmetric private indices that
+            // would annihilate to zero if private indices collapsed to one symbol.
+            definition(
+                4,
+                &[&s4, &t4],
+                g.pow(6)
+                    * function!(ETS.metric, &mu, &rho[0])
+                    * function!(ETS.metric, &nu, &rho[1])
+                    * shadowing::antisym([function!(vec_fn, &rho[0]), function!(vec_fn, &rho[1])])
+                    * (&u + (&s4 - &t4) * &v),
+            ),
+            definition(
+                5,
+                &[&t5, &s5],
+                -g.pow(4)
+                    * function!(ETS.metric, &mu, &rho[2])
+                    * function!(ETS.metric, &nu, &rho[3])
+                    * shadowing::antisym([function!(vec_fn, &rho[2]), function!(vec_fn, &rho[3])])
+                    * (&u + (&s5 - &t5) * &v),
+            ),
+            // Identical bodies with distinct canonical shadow keys (e.g. different
+            // argument domains `{-1, 0, 1}` vs `{1}`) whose call sets overlap at `1`
+            // must be protected.
+            definition(6, &[&r6], &x + &r6 * &z),
+            definition(7, &[&r7], &x + &r7 * &z),
+            // Identical bodies whose shadow cannot be shared (`None`, e.g. captured
+            // arguments) must be conservatively protected.
+            definition(8, &[&r8], &y + &r8 * &w),
+            definition(9, &[&r9], &y + &r9 * &w),
+            // Identical bodies with equal canonical shadow keys share one lowered
+            // shadow and stay eligible.
+            definition(10, &[&r10], &u + &r10 * &g),
+            definition(11, &[&r11], &u + &r11 * &g),
+            // Identical bodies with distinct argument domains (`{-1, 1}` vs `{2}`)
+            // whose call sets are completely disjoint stay eligible.
+            definition(12, &[&r12], &v + &r12 * &g),
+            definition(13, &[&r13], &v + &r13 * &g),
+        ];
+        let calls_sign =
+            HashSet::from([vec![Atom::num(-1)], vec![Atom::num(0)], vec![Atom::num(1)]]);
+        let calls_unit = HashSet::from([vec![Atom::num(1)]]);
+        let calls_two = HashSet::from([vec![Atom::num(2)]]);
+        assert_eq!(
+            family_prep::shared_factor_families(
                 &definitions,
                 &(0..definitions.len()).collect::<HashSet<_>>(),
                 &CacheFormals::for_definitions(&definitions),
+                |index| {
+                    let (canonical_key, unique_call_args) = match index {
+                        6 => (Some((0usize, "domain_sign_zero")), Some(&calls_sign)),
+                        7 => (Some((0usize, "domain_unit")), Some(&calls_unit)),
+                        8 | 9 => (None, Some(&calls_unit)),
+                        10 | 11 => (Some((10usize, "shared_shadow")), Some(&calls_sign)),
+                        12 => (Some((12usize, "domain_sign")), Some(&calls_sign)),
+                        13 => (Some((12usize, "domain_general")), Some(&calls_two)),
+                        other => (Some((other, "distinct")), None),
+                    };
+                    family_prep::FamilyShadowInfo {
+                        canonical_key,
+                        inlining: InliningPolicy::Always,
+                        unique_call_args,
+                    }
+                },
             ),
-            HashSet::from([0, 1, 2])
+            HashSet::from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
         );
     }
 
@@ -5529,10 +5690,15 @@ mod tests {
         ));
         let referenced = (0..definitions.len()).collect::<HashSet<_>>();
         assert_eq!(
-            shared_factor_families(
+            family_prep::shared_factor_families(
                 &definitions,
                 &referenced,
                 &CacheFormals::for_definitions(&definitions),
+                |index| family_prep::FamilyShadowInfo {
+                    canonical_key: Some(index),
+                    inlining: definitions[index].inlining,
+                    unique_call_args: None,
+                },
             ),
             HashSet::from([0, 1])
         );
