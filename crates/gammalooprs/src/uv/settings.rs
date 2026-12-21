@@ -345,6 +345,8 @@ pub enum VakintTensorReductionMethod {
     /// Native, FORM-less FeynKit tensor projector.
     #[default]
     FeynKit,
+    /// Exact vacuum projector for the monomials it accepts, FeynKit for the rest.
+    FastVacuum,
 }
 
 impl Display for VakintTensorReductionMethod {
@@ -352,6 +354,7 @@ impl Display for VakintTensorReductionMethod {
         match self {
             Self::AlphaLoop => write!(f, "alphaloop"),
             Self::FeynKit => write!(f, "feynkit"),
+            Self::FastVacuum => write!(f, "fastvacuum"),
         }
     }
 }
@@ -361,6 +364,7 @@ impl From<VakintTensorReductionMethod> for TensorReductionMethod {
         match value {
             VakintTensorReductionMethod::AlphaLoop => Self::AlphaLoop,
             VakintTensorReductionMethod::FeynKit => Self::FeynKit,
+            VakintTensorReductionMethod::FastVacuum => Self::FastVacuum,
         }
     }
 }
@@ -378,7 +382,7 @@ pub struct VakintSettings {
     /// Ordered Vakint evaluation backends tried for each matched vacuum integral.
     #[serde(skip_serializing_if = "is_default_vakint_evaluation_methods")]
     pub evaluation_methods: Vec<String>,
-    /// Numerator tensor reduction: native FeynKit by default, or the FORM-based AlphaLoop projector.
+    /// Numerator tensor reduction: native FeynKit by default, the opt-in FastVacuum projector, or the FORM-based AlphaLoop projector.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub tensor_reduction_method: VakintTensorReductionMethod,
     /// MATAD-specific master-integral and substitution controls.
@@ -850,6 +854,29 @@ mod tests {
 
         let serialized = toml::to_string(&settings).unwrap();
         assert!(serialized.contains(r#"tensor_reduction_method = "alphaloop""#));
+        assert_eq!(
+            toml::from_str::<VakintSettings>(&serialized).unwrap(),
+            settings
+        );
+    }
+
+    #[test]
+    fn vakint_tensor_reduction_round_trips_fastvacuum_and_maps_to_core() {
+        let settings: VakintSettings =
+            toml::from_str(r#"tensor_reduction_method = "fastvacuum""#).unwrap();
+
+        assert_eq!(
+            settings.tensor_reduction_method,
+            VakintTensorReductionMethod::FastVacuum
+        );
+        assert_eq!(settings.tensor_reduction_method.to_string(), "fastvacuum");
+        assert_eq!(
+            TensorReductionMethod::from(settings.tensor_reduction_method),
+            TensorReductionMethod::FastVacuum
+        );
+
+        let serialized = toml::to_string(&settings).unwrap();
+        assert!(serialized.contains(r#"tensor_reduction_method = "fastvacuum""#));
         assert_eq!(
             toml::from_str::<VakintSettings>(&serialized).unwrap(),
             settings
