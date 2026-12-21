@@ -20,7 +20,7 @@ use symbolica::{
     id::Replacement,
     symbol,
 };
-use three_dimensional_reps::CffGenerationContext;
+use three_dimensional_reps::{CffGenerationContext, MediumMode};
 
 use crate::{
     cff::{
@@ -50,6 +50,7 @@ use crate::{
     },
 };
 
+use super::kernel;
 use super::{
     branches::{DirectResidueBranches, DirectResidueKey},
     kernel::{DirectCoordinateFrame, LOCAL_3D_MASS_SCOPE, apply_taylor, coordinate_lmb, start},
@@ -512,6 +513,9 @@ impl<'a> Direct3dApproximation<'a> {
         // and the frozen localization kernels held outside `active`.
         let active = active.resolved_scalars()?;
         let ctx = UVCtx::new(self.graph, &self.graph.model, self.settings);
+        let reduced = current.reduced_subgraph(given);
+        let active =
+            kernel::vacuum_project_reduced(&ctx, self.localizer.orientation, &reduced, &active)?;
         let mut completed = Vec::with_capacity(2);
         for (sigma, numerator) in [1, -1].into_iter().zip(&prepared.branches) {
             let numerator = prepared.original_source_numerator(numerator)?;
@@ -639,6 +643,8 @@ impl<'a> Direct3dApproximation<'a> {
             })
         };
         let mut options = self.localizer.orientation.cff_options()?.clone();
+        // On-shell UV coefficients live in vacuum; only the outer cograph keeps the medium.
+        options.medium_mode = MediumMode::Vacuum;
         options.cff_generation_context = CffGenerationContext::EmbeddedCffFactor;
         let child_cutset = CutSet::empty(self.graph.n_hedges());
         let mut context = Local4dProjectionContext::default();
@@ -896,6 +902,9 @@ impl<'a> Direct3dApproximation<'a> {
             })
         };
         let mut options = self.localizer.orientation.cff_options()?.clone();
+        // Proper component replays construct inner UV contours in vacuum before
+        // attaching the live outer cograph in the active medium.
+        options.medium_mode = MediumMode::Vacuum;
         options.cff_generation_context = CffGenerationContext::EmbeddedCffFactor;
         let cutset = CutSet::empty(self.graph.n_hedges());
         let (cff, _) = self.graph.cff_from_4d_denominators_in_uv_sub_lmb(
@@ -1638,3 +1647,7 @@ mod source_owner_tests;
 #[cfg(test)]
 #[path = "nested_source_tests.rs"]
 mod nested_source_tests;
+
+#[cfg(test)]
+#[path = "on_shell_medium_tests.rs"]
+mod on_shell_medium_tests;

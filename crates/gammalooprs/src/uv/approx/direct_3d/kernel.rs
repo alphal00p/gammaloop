@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use color_eyre::Result;
@@ -331,6 +332,29 @@ enum Local3DDeformation {
 pub(crate) static LOCAL_3D_MASS_SCOPE: LazyLock<Symbol> =
     LazyLock::new(|| symbol!("gammalooprs::local_3d_mass_scope"; Scalar));
 
+/// Project reduced-subgraph thermal distributions to their vacuum limit so
+/// local UV kernels carry no medium dependence inside the subtracted subgraph.
+/// Replacements recurse into `thermal_weight(...)` while leaving outer cograph
+/// edge-ID distribution calls untouched and independent of the Taylor variable.
+pub(super) fn vacuum_project_reduced<'a>(
+    ctx: &UVCtx<'_>,
+    orientation: OrientationProjection<'_>,
+    reduced: &SuBitGraph,
+    branches: &'a DirectResidueBranches,
+) -> Result<Cow<'a, DirectResidueBranches>> {
+    if orientation.cff_options()?.medium_mode == MediumMode::Vacuum {
+        return Ok(Cow::Borrowed(branches));
+    }
+    Ok(Cow::Owned(branches.map_expressions(|atom| {
+        ctx.graph.make_thermal_distributions_explicit(
+            ctx.model,
+            atom,
+            MediumMode::Vacuum,
+            ctx.graph.iter_edges_of(reduced).map(|(_, edge, _)| edge),
+        )
+    })?))
+}
+
 /// Apply one local-3D Taylor operation to a complete residue-map family.
 /// Selectors remain outside the atoms. Newly attached factors share one
 /// coefficient-parametric body and retain each complete key's argument row.
@@ -401,22 +425,7 @@ pub(super) fn apply_taylor<S: ForestNodeLike>(
     }
     // Every local UV kernel starts from the vacuum-explicit reduced graph, including
     // thermal runs; the medium dependence lives in the unreduced observable.
-    // Replacements recurse into thermal_weight(...). Keep surviving N calls in
-    // edge-ID form so the retained wrapper stays independent of the Taylor variable.
-    let vacuum_integrands;
-    let integrands = if orientation.cff_options()?.medium_mode == MediumMode::Vacuum {
-        integrands
-    } else {
-        vacuum_integrands = integrands.map_expressions(|atom| {
-            ctx.graph.make_thermal_distributions_explicit(
-                ctx.model,
-                atom,
-                MediumMode::Vacuum,
-                ctx.graph.iter_edges_of(&reduced).map(|(_, edge, _)| edge),
-            )
-        })?;
-        &vacuum_integrands
-    };
+    let integrands = vacuum_project_reduced(ctx, orientation, &reduced, integrands)?;
     let scope = DirectResidueBranches::numerator_scope();
     let integrands = integrands.multiply_key_mapped(orientation, ctx.graph, &numerator, scope)?;
     debug_tags!(#generation, #profile, #uv, #local, #direct, #trace;
