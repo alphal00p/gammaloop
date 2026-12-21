@@ -2128,7 +2128,7 @@ impl EdgeColorCompletionExt for FeynmanDiagram {
             if let Some(identity) = self.edge_color_completion(edge, endpoints, data)? {
                 let numerator = data
                     .numerator
-                    .multiply(&identity)
+                    .try_mul(&identity)
                     .map_err(DiagramError::from)?
                     .canonicalize_named_interface();
                 completed.push((edge, Arc::new(numerator)));
@@ -5456,7 +5456,6 @@ mod tests {
     use idenso::representations::ColorAdjoint;
     use idenso::tensor::AlgebraSettings;
     use idenso::tensor::SymbolicTensor;
-    use idenso::tensor::composition::TensorCompositionError;
     use idenso::tensor::inference::TensorInferenceError;
     use linnet::half_edge::generate::batch::{Hook, HookMask};
     use serde_json::json;
@@ -12298,20 +12297,18 @@ mod tests {
                 )
                 .unwrap()
             };
+            // The cancelled numerator binds nothing: its dead dummy pair is
+            // retired, so a later use of that index is a nominal port.
+            let other = AbstractIndex::Named(symbols::vertex_index().into(), owner + 1, 1);
             for numerator in [zero, cached] {
-                assert!(matches!(
-                    numerator.multiply(&probe(index)),
-                    Err(TensorCompositionError::InvalidExplicitMultiplicity {
-                        index: collision,
-                        occurrences: 3,
-                    }) if collision == index
-                ));
-                let other = AbstractIndex::Named(symbols::vertex_index().into(), owner + 1, 1);
-                let product = numerator.multiply(&probe(other)).unwrap();
-                assert!(product.is_zero());
-                assert_eq!(product.rank(), 2);
+                for index in [index, other] {
+                    let product = numerator.try_mul(&probe(index)).unwrap();
+                    assert!(product.is_zero());
+                    assert_eq!(product.rank(), 2);
+                }
             }
         }
+        // The cached template still keeps its hidden dummy label.
         let templates = generator.numerators.interaction_templates.read().unwrap();
         assert_eq!(templates.len(), 2);
         let dummy = AbstractIndex::Named(symbols::vertex_index().into(), 0, 1);
@@ -12378,7 +12375,7 @@ mod tests {
                 owner_indices[0].is_disjoint(&owner_indices[1]),
                 "{expression}"
             );
-            let product = numerators[0].multiply(&numerators[1]).unwrap();
+            let product = numerators[0].try_mul(&numerators[1]).unwrap();
             assert_eq!(product.rank(), 0);
             SymbolicTensor::validate_interface(product.expression(), product.structure()).unwrap();
             assert!(
@@ -12563,13 +12560,13 @@ mod tests {
     }
 
     #[test]
-    fn interaction_momentum_reduction_retains_complete_cancellation_metadata() {
+    fn interaction_momentum_reduction_retires_completely_cancelled_pairs() {
         let _ = tensor_symbol!("UFO::generation_complete_color_left");
         let _ = tensor_symbol!("UFO::generation_complete_color_right");
         for color in [
             "1",
-            // This closed pair is outside the Lorentz sum, so its construction
-            // history must survive even though conservation erases all payload.
+            // This closed pair is outside the Lorentz sum. Conservation erases
+            // the whole payload, so the pair dies with it and frees its name.
             "generation_complete_color_left(spenso::coad(8,dummy(1))) \
              *generation_complete_color_right(spenso::coad(8,dummy(1)))",
         ] {
@@ -12614,7 +12611,7 @@ mod tests {
                 assert!(retained.contains(&public));
                 if color != "1" {
                     let dummy = AbstractIndex::Named(symbols::vertex_index().into(), owner, 1);
-                    assert!(retained.contains(&dummy));
+                    assert!(!retained.contains(&dummy));
                     let probe = |index: AbstractIndex| {
                         SymbolicTensor::infer(
                             FunctionBuilder::new(head)
@@ -12623,18 +12620,13 @@ mod tests {
                         )
                         .unwrap()
                     };
+                    let other = AbstractIndex::Named(symbols::vertex_index().into(), owner + 1, 1);
                     for numerator in [&zero, &cached] {
-                        assert!(matches!(
-                            numerator.multiply(&probe(dummy)),
-                            Err(TensorCompositionError::InvalidExplicitMultiplicity {
-                                index, occurrences: 3,
-                            }) if index == dummy
-                        ));
-                        let other =
-                            AbstractIndex::Named(symbols::vertex_index().into(), owner + 1, 1);
-                        let product = numerator.multiply(&probe(other)).unwrap();
-                        assert!(product.is_zero());
-                        assert_eq!(product.rank(), 2);
+                        for index in [dummy, other] {
+                            let product = numerator.try_mul(&probe(index)).unwrap();
+                            assert!(product.is_zero());
+                            assert_eq!(product.rank(), 2);
+                        }
                     }
                 }
                 let templates = generator.numerators.interaction_templates.read().unwrap();
@@ -12687,27 +12679,26 @@ mod tests {
                     .finish(),
             )
             .unwrap();
-            assert!(matches!(
-                numerator.multiply(&probe),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity {
-                    index: collision,
-                    occurrences: 3,
-                }) if collision == index
-            ));
+            // The retained dummy pair is renamed apart from a third, free use.
+            let keeps_probe_free = |numerator: &SymbolicTensor<PartialStructure>| {
+                let product = numerator.try_mul(&probe).unwrap();
+                assert_eq!(product.rank(), numerator.rank() + 1);
+                assert!(SymbolicTensor::infer(product.expression().clone()).is_ok());
+            };
+            keeps_probe_free(&numerator);
             // Consuming a returned clone must not establish metadata which the
             // retained cache entry lacks and would have to rediscover later.
             let cached = generator
                 .interaction_numerator(rule, &instantiation)
                 .unwrap();
             assert!(numerator.same_reduction_state(&cached));
-            assert!(matches!(
-                cached.multiply(&probe),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            ));
+            keeps_probe_free(&cached);
             numerators.push(cached);
         }
-        assert!(numerators[0].multiply(&numerators[1]).is_ok());
-        assert!(numerators[0].multiply(&numerators[0]).is_err());
+        assert!(numerators[0].try_mul(&numerators[1]).is_ok());
+        // A repeated numerator owns a renamed copy of its dummy pair.
+        let square = numerators[0].try_mul(&numerators[0]).unwrap();
+        assert!(SymbolicTensor::infer(square.expression().clone()).is_ok());
         assert_eq!(
             generator
                 .numerators
@@ -13138,50 +13129,50 @@ mod tests {
     }
 
     #[test]
-    fn zero_template_and_direct_transport_retain_hidden_index_history() {
+    fn scalar_template_and_direct_transport_drop_erased_index_history() {
         let index = AbstractIndex::Named(symbols::hedge_index().into(), 0, 2);
         let port = Minkowski {}
             .new_rep(4)
             .cast::<LibraryRep>()
             .slot::<AbstractIndex, _>(index)
             .to_atom();
-        let source = NumeratorInterface::admit(
+        let traced = NumeratorInterface::admit(
             FunctionBuilder::new(tensor_symbol!("generation_template_hidden_pair"))
                 .add_arg(&port)
                 .add_arg(&port)
                 .finish(),
             None,
         )
-        .unwrap()
-        .with_algebra_result(Atom::Zero)
         .unwrap();
-        assert_eq!(source.rank(), 0);
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
             owner: NumeratorOwner::Vertex(7),
             legs: &legs[..2],
         };
-        let direct =
-            NumeratorInterface::translate(&source, |atom| instantiation.bind_template(atom))
+        let live_index = AbstractIndex::Named(symbols::hedge_index().into(), legs[0].hedge, 2);
+        // Live pairs transport to the target index, while erased constants and
+        // zeros retain no dead history.
+        for (source, expected) in [
+            (traced.clone(), vec![live_index]),
+            (traced.with_algebra_result(Atom::num(4)).unwrap(), vec![]),
+            (traced.with_algebra_result(Atom::Zero).unwrap(), vec![]),
+        ] {
+            assert_eq!(source.rank(), 0);
+            let direct =
+                NumeratorInterface::translate(&source, |atom| instantiation.bind_template(atom))
+                    .unwrap();
+            let mapped = NumeratorTemplate::admitted(source)
+                .unwrap()
+                .instantiate(&instantiation)
                 .unwrap();
-        let mapped = NumeratorTemplate::admitted(source)
-            .unwrap()
-            .instantiate(&instantiation)
-            .unwrap();
-        let expected = vec![AbstractIndex::Named(
-            symbols::hedge_index().into(),
-            legs[0].hedge,
-            2,
-        )];
-        assert_eq!(
-            direct.explicit_indices().unwrap().collect::<Vec<_>>(),
-            expected
-        );
-        assert_eq!(
-            mapped.explicit_indices().unwrap().collect::<Vec<_>>(),
-            expected
-        );
-        assert!(mapped.is_zero());
+            for result in [&direct, &mapped] {
+                assert_eq!(result.expression(), direct.expression());
+                assert_eq!(
+                    result.explicit_indices().unwrap().collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        }
     }
 
     #[test]

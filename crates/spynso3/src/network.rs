@@ -812,11 +812,11 @@ impl SpensoNet {
         .map_err(TensorExpression::inference_error)?;
         let structure = self
             .structure
-            .pow(&exponent)
+            .try_pow(&exponent)
             .map_err(TensorExpression::inference_error)?;
         let materialized = self
             .materialized
-            .pow(&exponent)
+            .try_pow(&exponent)
             .map_err(TensorExpression::inference_error)?;
         Self::finish(self.network.pow(-1), structure, materialized)
     }

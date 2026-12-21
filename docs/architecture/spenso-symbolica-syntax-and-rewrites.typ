@@ -103,8 +103,8 @@ their full representation, dimension, variance and index, so a change in
 normalized factor order need not change logical axis order. Anonymous ports are
 occurrence-local ordered axes; equal rank and representation do not make them
 interchangeable. A ranked zero has no payload slots and therefore requires its
-retained interface. Scoped index-usage metadata also survives cancellation in
-typed algebra; a printed scalar alone cannot recover that construction history.
+retained interface. Only live explicit-index bindings participate in composition;
+erased pairs retire with their payload rather than persisting dead collision history.
 
 `feynkit_graph::NumeratorInterface` is the shared source codec for diagrams and
 runtime graph import. Expression strings remain ordinary Spenso notation;
@@ -113,15 +113,15 @@ optional `num_interface`, `numerator_prefactor_interface` and
 cannot recover. `from_declared_parts` validates such declarations. A declaration
 does not authorize a mismatched nonzero payload.
 
-Native tensor operations transport the interface and scoped index history with
+Native tensor operations transport the interface and admitted proofs with
 the payload. Raw payload or interface mutation invalidates publication; callers
 must use `finish_parts` before further typed algebra. Adjunction and other algebra
-entry points require published index history rather than admitting mutated parts
+entry points require published parts rather than admitting mutated parts
 implicitly. The checked `rename_symbols` operation uses one simultaneous
 injective map, permits swaps,
-and rejects collisions with unmapped existing names, including names retained
-only by zero metadata. `map_representation_dimensions` changes representation
-dimensions in the payload, interface and scoped usage, decoding portable
+and rejects collisions with unmapped existing names, including ports retained
+only by ranked zero metadata. `map_representation_dimensions` changes representation
+dimensions in the payload, interface and admitted proofs, decoding portable
 dimension payloads individually.
 Ordinary Atom substitution cannot update dimensions hidden inside encoded
 symbols or ports stored only in metadata. These operations derive their result

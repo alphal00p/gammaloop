@@ -393,15 +393,12 @@ impl SymbolicTensor<PartialStructure> {
             },
             map_interface,
         )?;
-        let occurrences = self
-            .explicit_index_occurrences()?
-            .mapped(|slot| Ok::<_, TensorInferenceError>(map_slot(slot)))?;
-        let result = Self::from_validated_parts(
-            expression,
-            map_interface(&self.structure)?,
-            Arc::new(occurrences),
-        );
-        self.finish_mapped_result("Dirac endpoint substitution", result, mapped)
+        self.proofs.require_admitted()?;
+        let result = Self::from_validated_parts(expression, map_interface(&self.structure)?);
+        let result = self.finish_mapped_result("Dirac endpoint substitution", result, mapped)?;
+        // A substitution can map a live slot onto a key the payload uses.
+        result.live_index_counts()?.validate()?;
+        Ok(result)
     }
 
     /// Dirac adjunction with the source's ordered logical axes. The external
@@ -409,7 +406,7 @@ impl SymbolicTensor<PartialStructure> {
     /// As for axis permutation, unresolved axes acquire independent graph labels
     /// before the operation; their public logical order remains unchanged.
     pub fn dirac_adjoint(&self, preserve_indices: bool) -> Result<Self, AdjointError> {
-        self.explicit_index_occurrences()?;
+        self.proofs.require_admitted()?;
         let materialized;
         let source = if self.structure().open_positions().is_empty() {
             self
@@ -434,17 +431,7 @@ impl SymbolicTensor<PartialStructure> {
             Some((source, &proofs)),
         )?;
         let value = typed.expect("typed adjoint input retains its producer metadata");
-        let mut ordered = Self::from_validated_parts(
-            value.expression,
-            interface,
-            Arc::clone(
-                value
-                    .proofs
-                    .occurrences
-                    .get()
-                    .expect("adjoint carries index history"),
-            ),
-        );
+        let mut ordered = Self::from_validated_parts(value.expression, interface);
         ordered.proofs.inherit_interfaces([&value.proofs]);
         if has_spinor_edges {
             Ok(ordered
@@ -636,7 +623,7 @@ impl SymbolicTensor<PartialStructure> {
                         to.rep().slot(PartialIndex::Explicit(to.aind())),
                     ]),
                 )?;
-                typed = Some(mapped.multiply(&gamma)?);
+                typed = Some(mapped.try_mul(&gamma)?);
                 continue;
             }
             a = a

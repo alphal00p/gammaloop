@@ -147,12 +147,12 @@ impl Evaluate {
                     },
                 )?;
                 complete_evaluation_for_this_graph =
-                    complete_evaluation_for_this_graph.multiply(component)?;
+                    complete_evaluation_for_this_graph.try_mul(&component)?;
             }
             let overall_factor = SymbolicTensor::infer_indexed(g.overall_factor.clone())?;
             let complete = complete_evaluation_for_this_graph
-                .multiply(g.global_prefactor.scoped_projector()?)?
-                .multiply(overall_factor)?;
+                .try_mul(&g.global_prefactor.scoped_projector()?)?
+                .try_mul(&overall_factor)?;
             full_evaluation = Some(match full_evaluation {
                 Some(sum) => sum.try_add(&complete)?,
                 None => complete,
@@ -305,7 +305,7 @@ mod tests {
             assert_eq!(slot.rep(), Minkowski {}.new_rep(GS.dim).to_lib());
         }
         assert!(!component.is_zero());
-        let closed = component.multiply(graph.graph.global_prefactor.scoped_projector()?)?;
+        let closed = component.try_mul(&graph.graph.global_prefactor.scoped_projector()?)?;
         assert!(
             closed.is_scalar(),
             "the declared projector must close both ports"
@@ -353,7 +353,7 @@ mod tests {
         )?;
         assert_eq!(
             source_metric
-                .multiply(&source_metric)?
+                .try_mul(&source_metric)?
                 .contract(ContractSettings::default())?
                 .expression(),
             &Atom::var(GS.dim)

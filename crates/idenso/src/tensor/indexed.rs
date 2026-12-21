@@ -41,7 +41,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::Hasher;
 use std::result::Result as StdResult;
-use std::sync::Arc;
 use symbolica::atom::{Atom, AtomView, Symbol};
 use symbolica::id::ConditionResult;
 #[cfg(feature = "bincode")]
@@ -68,7 +67,7 @@ impl PartialTensor {
     /// Sources must already be published. Their established facts survive this
     /// representation-only conversion without observing the payload again.
     pub fn try_into_indexed(self) -> Result<IndexedTensor> {
-        self.explicit_index_occurrences()?;
+        self.proofs.require_admitted()?;
         let Self {
             structure,
             expression,
@@ -153,7 +152,7 @@ impl IndexedTensor {
         }
     }
 
-    fn partial_engine(&self) -> PartialTensor {
+    pub(super) fn partial_engine(&self) -> PartialTensor {
         self.clone().into_partial_engine()
     }
 
@@ -198,7 +197,7 @@ impl IndexedTensor {
     }
 
     /// Publish a built-in free-index-preserving result using the source's
-    /// authoritative interface and history. Arbitrary user maps remain checked.
+    /// authoritative interface. Arbitrary user maps remain checked.
     /// Debug builds independently verify the producer's interface contract.
     pub fn with_produced_expression(&self, expression: Atom) -> Result<Self> {
         let structure = self.structure.clone().into_partial();
@@ -249,15 +248,13 @@ impl IndexedTensor {
             ));
         }
         let source = self.into_partial_engine();
-        let history = source.proofs.occurrences.get().ok_or_else(|| {
-            TensorInferenceError::Invalid("momentum routing requires an admitted source".into())
-        })?;
+        if !source.proofs.is_admitted() {
+            return Err(TensorInferenceError::Invalid(
+                "momentum routing requires an admitted source".into(),
+            ));
+        }
         let (expression, mapped) = source.map_vector_nodes(head, route)?;
-        let mut result = PartialTensor::from_validated_parts(
-            expression,
-            source.structure.clone(),
-            Arc::clone(history),
-        );
+        let mut result = PartialTensor::from_validated_parts(expression, source.structure.clone());
         result.proofs.normalized_product = source.proofs.normalized_product.clone();
         source
             .finish_mapped_result("map_produced_vector_components", result, mapped)?
@@ -402,34 +399,45 @@ impl IndexedTensor {
             .try_into_indexed()
     }
 
-    pub fn pow(&self, exponent: &Self) -> Result<Self> {
+    pub fn try_neg(&self) -> Result<Self> {
+        self.proofs.require_admitted()?;
+        Ok(-self)
+    }
+
+    pub fn try_pow(&self, exponent: &Self) -> Result<Self> {
         self.partial_engine()
-            .pow(&exponent.partial_engine())?
+            .try_pow(&exponent.partial_engine())?
             .try_into_indexed()
     }
 
-    pub fn divide(&self, denominator: &Self) -> Result<Self> {
+    pub fn try_pow_int(&self, exponent: i64) -> Result<Self> {
         self.partial_engine()
-            .divide(&denominator.partial_engine())?
+            .try_pow_int(exponent)?
+            .try_into_indexed()
+    }
+
+    pub fn try_div(&self, denominator: &Self) -> Result<Self> {
+        self.partial_engine()
+            .try_div(&denominator.partial_engine())?
             .try_into_indexed()
     }
 
     /// Multiply by an independently scoped scalar, reporting invalid inputs.
-    /// See [`SymbolicTensor::<PartialStructure>::try_scalar_mul`] for the contract.
-    pub fn try_scalar_mul(&self, rhs: &Atom) -> Result<Self> {
-        self.partial_engine()
-            .try_scalar_mul(rhs)?
-            .try_into_indexed()
+    /// See [`SymbolicTensor::<PartialStructure>::try_scale`] for the contract.
+    pub fn try_scale(&self, rhs: &Atom) -> Result<Self> {
+        self.partial_engine().try_scale(rhs)?.try_into_indexed()
     }
 
-    /// Consume both operands through the shared composition engine and strict
-    /// indexed result validation. Clone an operand explicitly when retaining it.
-    pub fn multiply(self, right: Self) -> std::result::Result<Self, TensorCompositionError> {
-        let left = self.into_partial_engine();
-        let right = right.into_partial_engine();
-        left.multiply(&right)?
+    /// Multiply two admitted indexed tensors through the shared composition
+    /// engine and strict indexed result validation.
+    ///
+    /// Each operand owns its live private dummies, which are renamed apart
+    /// from the other operand's names; parenthesization therefore scopes a
+    /// reused name. See [`SymbolicTensor::<PartialStructure>::try_mul`].
+    pub fn try_mul(&self, right: &Self) -> Result<Self> {
+        self.partial_engine()
+            .try_mul(&right.partial_engine())?
             .try_into_indexed()
-            .map_err(composition_error)
     }
 
     pub fn reindex_interface_ports(
@@ -438,25 +446,6 @@ impl IndexedTensor {
     ) -> std::result::Result<Self, TensorCompositionError> {
         self.partial_engine()
             .reindex_interface_ports(replacements)?
-            .try_into_indexed()
-            .map_err(composition_error)
-    }
-
-    /// Multiply an ordered sequence of explicitly indexed tensor factors in one
-    /// batch pass; see [`SymbolicTensor::<PartialStructure>::multiply_many`].
-    ///
-    /// # Errors
-    ///
-    /// Rejects incompatible explicit-index contractions or non-explicit result ports.
-    pub fn multiply_many_indexed<I>(factors: I) -> StdResult<Self, TensorCompositionError>
-    where
-        I: IntoIterator<Item = Self>,
-    {
-        let partials = factors
-            .into_iter()
-            .map(Self::into_partial_engine)
-            .collect::<Vec<_>>();
-        PartialTensor::multiply_many(&partials)?
             .try_into_indexed()
             .map_err(composition_error)
     }
@@ -475,6 +464,38 @@ impl IndexedTensor {
 
     pub fn canonize(&self) -> std::result::Result<Self, CanonicalizationError> {
         Ok(self.partial_engine().canonize()?.try_into_indexed()?)
+    }
+
+    /// Merge the summands which are equal up to renaming their private
+    /// dummy indices, keeping the written labels of merged and untouched
+    /// summands; see [`SymbolicTensor::<PartialStructure>::collect_dummies`].
+    /// Use [`Self::canonize`] for labels which must agree across inputs.
+    ///
+    /// # Errors
+    ///
+    /// Returns the canonicalization errors of summands which a renaming
+    /// cannot merge directly, or an admission error if the retained metadata
+    /// is invalid.
+    ///
+    /// # Example
+    /// ```
+    /// use idenso::tensor::SymbolicTensor;
+    /// use spenso::{mink, tensor_symbol};
+    /// use symbolica::function;
+    ///
+    /// let (t, v) = (tensor_symbol!("docs::collect_t"), tensor_symbol!("docs::collect_v"));
+    /// let term = |dummy| function!(t, mink!(4, 0), mink!(4, dummy)) * function!(v, mink!(4, dummy));
+    /// let sum = SymbolicTensor::infer_indexed(term(1) + term(2))?;
+    /// let collected = sum.collect_dummies()?;
+    /// assert!([term(1) * 2, term(2) * 2].contains(collected.expression()));
+    /// assert_eq!(collected.rank(), 1);
+    /// # Ok::<_, Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn collect_dummies(&self) -> StdResult<Self, CanonicalizationError> {
+        Ok(self
+            .partial_engine()
+            .collect_dummies()?
+            .try_into_indexed()?)
     }
 
     pub fn to_dots(&self) -> Result<Self> {
@@ -610,8 +631,6 @@ impl<C: HasStateMap> Decode<C> for IndexedTensor {
 mod tests {
 
     #[cfg(feature = "bincode")]
-    use super::super::composition::ExplicitIndexOccurrences;
-    #[cfg(feature = "bincode")]
     use super::super::inference::tests::{
         INFERENCE_CALLS, OCCURRENCE_FUNCTION_VISITS, SCOPE_VALIDATIONS,
     };
@@ -642,7 +661,7 @@ mod tests {
 
     #[test]
     fn indexed_admission_keeps_layout_and_rejects_all_unresolved_ports() {
-        crate::test_support::test_initialize();
+        test_support::test_initialize();
         let rep = Minkowski {}.new_rep(4).to_lib();
         let slots = [
             rep.slot(AbstractIndex::Normal(19)),
@@ -655,9 +674,11 @@ mod tests {
         assert_eq!(zero.rank(), 2);
         assert!(!zero.is_scalar());
         assert!(zero.is_zero());
-        let history = zero.proofs.occurrences.get().unwrap();
-        assert_eq!(history.count(slots[0]), 1);
-        assert_eq!(history.count(slots[1]), 1);
+        let live = PartialTensor::from(zero.clone())
+            .live_index_counts()
+            .unwrap();
+        assert_eq!(live.count(slots[0]), 1);
+        assert_eq!(live.count(slots[1]), 1);
         let restored = zero
             .clone()
             .into_partial_engine()
@@ -699,7 +720,7 @@ mod tests {
 
     #[test]
     fn indexed_metadata_projection_keeps_completed_proofs_and_graph_identity() {
-        crate::test_support::test_initialize();
+        test_support::test_initialize();
         let source = PartialTensor::infer(symbolica::parse!("indexed_proof_x + 1"))
             .unwrap()
             .simplify_algebra(&AlgebraSettings::default())
@@ -726,7 +747,7 @@ mod tests {
 
     #[test]
     fn owned_completed_reduction_retains_payload_allocation_and_cached_graph() {
-        crate::test_support::test_initialize();
+        test_support::test_initialize();
         let settings = AlgebraSettings::default();
         let source = PartialTensor::infer(symbolica::parse!(
             "(owned_reduction_x+owned_reduction_y)^17"
@@ -759,7 +780,7 @@ mod tests {
 
     #[test]
     fn indexed_checked_publication_borrows_source_proof_cells_and_consumes_result() {
-        crate::test_support::test_initialize();
+        test_support::test_initialize();
         let slot = Euclidean {}
             .new_rep(2)
             .to_lib()
@@ -773,10 +794,7 @@ mod tests {
             .with_algebra_result(Atom::num(2) * source.expression())
             .unwrap();
         // A proven algebra result uses the admitted source directly.
-        assert!(Arc::ptr_eq(
-            source.proofs.occurrences.get().unwrap(),
-            result.proofs.occurrences.get().unwrap(),
-        ));
+        assert!(result.proofs.is_admitted());
         assert_eq!(result.structure.logical_slots(), vec![slot]);
         let structure = source.structure.clone().into_partial();
         let borrowed = source.borrowed_parts(&structure);
@@ -799,7 +817,7 @@ mod tests {
     #[test]
     fn indexed_dummy_reservation_reuses_borrowed_observations_and_public_ports() {
         use super::super::composition::DUMMY_RESERVATION_WALKS;
-        crate::test_support::test_initialize();
+        test_support::test_initialize();
         let rep = Minkowski {}.new_rep(4).to_lib();
         let public = AbstractIndex::Normal(223);
         let hidden = AbstractIndex::Normal(227);
@@ -942,7 +960,7 @@ mod tests {
             Arc,
             atomic::{AtomicUsize, Ordering},
         };
-        crate::test_support::test_initialize();
+        test_support::test_initialize();
         let calls = Arc::new(AtomicUsize::new(0));
         let observed = Arc::clone(&calls);
         let head = spenso::tensor_symbol!(
@@ -995,7 +1013,7 @@ mod tests {
 
     #[test]
     fn indexed_algebra_and_dimension_mapping_keep_the_declared_boundary() {
-        crate::test_support::test_initialize();
+        test_support::test_initialize();
         let dimension = symbol!("indexed_dimension_D");
         let rep = Minkowski {}.new_rep(dimension).to_lib();
         let slots = [
@@ -1036,7 +1054,7 @@ mod tests {
 
     #[test]
     fn indexed_component_lowering_retains_nonsymmetric_logical_axes_and_ranked_zero() {
-        crate::test_support::test_initialize();
+        test_support::test_initialize();
         type Structure = ShadowedStructure<AbstractIndex>;
         type Tensor = ParamTensor<Structure>;
         type Lib = TensorLibrary<ParamTensor<ExplicitKey<AbstractIndex>>, AbstractIndex>;
@@ -1162,15 +1180,11 @@ mod tests {
         ] {
             let structure = slots
                 .iter()
-                .map(|slot| slot.rep().slot(PartialIndex::Explicit(slot.aind)))
+                .map(|slot| {
+                    slot.rep()
+                        .slot::<PartialIndex<AbstractIndex>, _>(PartialIndex::Explicit(slot.aind))
+                })
                 .collect::<Vec<_>>();
-            let metadata = if expression.is_zero() {
-                ExplicitIndexOccurrences::from_interface(&PartialStructure::from_logical_slots(
-                    structure.iter().copied(),
-                ))
-            } else {
-                ExplicitIndexOccurrences::default()
-            };
             let bytes = bincode::encode_to_vec(
                 (
                     TENSOR_ARCHIVE_VERSION,
@@ -1179,7 +1193,6 @@ mod tests {
                     false,
                     true,
                     None::<bool>,
-                    metadata,
                 ),
                 config::standard(),
             )
@@ -1197,31 +1210,35 @@ mod tests {
 
     #[cfg(feature = "bincode")]
     #[test]
-    fn indexed_archive_retains_cancelled_dummy_history_without_raw_readmission() {
+    fn indexed_archive_forgets_erased_pairs_without_raw_readmission() {
         test_support::test_initialize();
         let slot = Euclidean {}
             .new_rep(3)
             .to_lib()
-            .slot(AbstractIndex::Normal(97121));
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(97121));
         let x = Atom::var(symbol!("indexed_archive_cancel_x"));
-        let polynomial = (&x + 1).pow(2) - &x * &x - Atom::num(2) * &x - 1;
-        let source = PartialTensor::infer(
-            function!(
-                tensor_symbol!("indexed_archive_cancel_pair"),
-                slot.to_atom(),
-                slot.to_atom()
-            ) * polynomial,
-        )
+        // An algebra result keeps no record of the pair which its payload
+        // erased.
+        let source = PartialTensor::infer(function!(
+            tensor_symbol!("indexed_archive_cancel_pair"),
+            slot.to_atom(),
+            slot.to_atom()
+        ))
         .unwrap()
-        .expanded(None, false)
+        .with_algebra_result(x)
         .unwrap()
         .try_into_indexed()
         .unwrap();
-        assert!(source.is_zero());
+        assert!(!source.is_zero());
         let fresh =
             IndexedTensor::from_indexed_parts(source.expression.clone(), source.structure.clone())
                 .unwrap();
-        assert!(fresh.proofs.occurrences.get().unwrap().is_empty());
+        assert!(
+            PartialTensor::from(fresh)
+                .live_index_counts()
+                .unwrap()
+                .is_empty()
+        );
         let extra = IndexedTensor::infer_indexed(function!(
             tensor_symbol!("indexed_archive_cancel_extra"),
             slot.to_atom()
@@ -1240,22 +1257,20 @@ mod tests {
         assert_eq!(used, bytes.len());
         assert!(restored.same_value(&source));
         let cloned = restored.clone();
-        assert!(Arc::ptr_eq(
-            restored.proofs.occurrences.get().unwrap(),
-            cloned.proofs.occurrences.get().unwrap(),
-        ));
         let partial: PartialTensor = cloned.into();
         let converted = partial.try_into_indexed().unwrap();
-        for value in [source, restored, converted] {
-            assert_eq!(value.proofs.occurrences.get().unwrap().count(slot), 2);
-            assert!(matches!(
-                value.multiply(extra.clone()),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            ));
-        }
         assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
         assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(|count| count.get()), 0);
         assert_eq!(SCOPE_VALIDATIONS.with(|count| count.get()), 0);
+        for value in [source, restored, converted] {
+            assert!(
+                PartialTensor::from(value.clone())
+                    .live_index_counts()
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(value.try_mul(&extra).unwrap().rank(), 1);
+        }
     }
 
     #[cfg(feature = "bincode")]
@@ -1328,5 +1343,38 @@ mod tests {
             restored.structure.logical_slots(),
             expected.structure.logical_slots()
         );
+    }
+
+    #[test]
+    fn indexed_collection_merges_renamed_summands_and_keeps_the_interface() {
+        test_support::test_initialize();
+        let rep = Minkowski {}.new_rep(4).to_lib();
+        let slot = |index| {
+            rep.slot::<AbstractIndex, _>(AbstractIndex::Normal(index))
+                .to_atom()
+        };
+        let (t, v) = (
+            tensor_symbol!("indexed_collect_t"),
+            tensor_symbol!("indexed_collect_v"),
+        );
+        let term = |dummy| function!(t, slot(0), slot(dummy)) * function!(v, slot(dummy));
+        let sum = IndexedTensor::infer_indexed(term(1) + term(2)).unwrap();
+        let collected = sum.collect_dummies().unwrap();
+        assert!(
+            [term(1) * 2, term(2) * 2].contains(&collected.expression),
+            "{}",
+            collected.expression
+        );
+        assert_eq!(collected.structure, sum.structure);
+        assert_eq!(
+            collected.canonize().unwrap().expression,
+            sum.canonize().unwrap().expression
+        );
+        // A cancelled sum keeps its indexed port.
+        let difference = IndexedTensor::infer_indexed(term(1) - term(2)).unwrap();
+        let cancelled = difference.collect_dummies().unwrap();
+        assert!(cancelled.is_zero());
+        assert_eq!(cancelled.structure, difference.structure);
+        assert_eq!(cancelled.rank(), 1);
     }
 }

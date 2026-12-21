@@ -2,7 +2,10 @@
 //! Only changed regions are reconsidered. Arithmetic expansion and explicit
 //! notation undo remain separate APIs.
 
-use super::inference::{FactorIndexKeys, InterfaceInference, TensorInferenceError};
+use super::composition::{ExplicitIndexCounts, IndexBindings, OuterBindings};
+use super::inference::{
+    FactorIndexKeys, InterfaceInference, ScopedPortSummary, TensorInferenceError,
+};
 use super::planning::PlanningNetwork;
 use super::{ContractSettings, SymbolicTensor};
 use crate::color::ColorSimplifySettings;
@@ -141,7 +144,19 @@ type CachedGraph = Result<Arc<PlanningNetwork<Atom>>, String>;
 pub(crate) struct ReductionCache {
     pub(crate) intrinsic: OnceLock<bool>,
     pub(crate) rewrite: OnceLock<bool>,
+    /// Product normalization leaves the payload unchanged, as
+    /// [`SymbolicTensor::product_spelling_is_finished`] reads it. This holds
+    /// for unresolved ports too, which the product readiness certificate
+    /// excludes. It is a function of the payload alone, so it is not part
+    /// of [`Self::same_state`].
+    pub(crate) finished_spelling: OnceLock<bool>,
     pub(crate) factor_keys: OnceLock<Arc<FactorIndexKeys>>,
+    pub(crate) index_bindings: OnceLock<Arc<IndexBindings>>,
+    /// Live bindings that a surrounding product sees; see [`OuterBindings`].
+    pub(crate) outer_bindings: OnceLock<Arc<OuterBindings>>,
+    /// Live index counts cached across `OrderedStructure` network contractions.
+    pub(crate) network_counts: OnceLock<Arc<ExplicitIndexCounts>>,
+    pub(crate) scoped_ports: OnceLock<Arc<ScopedPortSummary>>,
     state: OnceLock<Box<ReductionState>>,
 }
 
@@ -382,7 +397,7 @@ impl SymbolicTensor<PartialStructure> {
             ReductionRequest::Contract(_) => "contract",
             ReductionRequest::Algebra(_) => "simplify_algebra",
         };
-        source.explicit_index_occurrences()?;
+        source.proofs.require_admitted()?;
         let policy = request.policy();
         if let Some(record) = source.work.record()
             && record.completed.contains(&policy)
@@ -1456,7 +1471,7 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
             assert_eq!(result.structure, source.structure, "{name}");
             assert!(
-                result.explicit_index_occurrences().is_ok(),
+                result.proofs.is_admitted(),
                 "{name}: the result remains validated"
             );
         }

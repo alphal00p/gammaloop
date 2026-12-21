@@ -886,3 +886,34 @@ assert escape not in html and "[0m" not in html, ascii(html)
         py.run(source.as_c_str(), Some(&globals), None)
     })
 }
+
+#[test]
+fn collect_dummies_merges_renamed_summands_and_keeps_written_labels() {
+    Python::initialize();
+    Python::attach(|py| -> PyResult<()> {
+        let globals = PyDict::new(py);
+        globals.set_item("spenso", spenso_module(py)?)?;
+        py.run(
+            c"
+euc = spenso.Representation.euc(2)
+M = spenso.TensorName('collect_dummies_m')(euc, euc)
+v = spenso.TensorName('collect_dummies_v')(euc)
+total = M('i', 'j') * v('j') + M('i', 'k') * v('k')
+collected = total.collect_dummies()
+assert collected.rank == 1
+assert collected.canonize() == total.canonize()
+# The merged summand keeps one of its written dummy labels.
+written = (2 * M('i', 'j') * v('j'), 2 * M('i', 'k') * v('k'))
+assert any(collected == term for term in written), collected
+# A cancelled sum keeps its free port.
+zero = (M('i', 'j') * v('j') - M('i', 'k') * v('k')).collect_dummies()
+assert zero.rank == 1
+assert zero.to_expression() == 0
+",
+            Some(&globals),
+            None,
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}

@@ -755,7 +755,7 @@ impl Amplitude {
         let coherent = || -> Result<SymbolicTensor<PartialStructure>, AmplitudeError> {
             Ok(amplitude
                 .expression()?
-                .multiply(&bra(adjoint.expression()?)?)?)
+                .try_mul(&bra(adjoint.expression()?)?)?)
         };
         let expression = if let Some(pairing) = &amplitude.pairing {
             // Terms already include their overall factors. Sum each class before multiplying,
@@ -769,7 +769,7 @@ impl Amplitude {
             let mut products = pairing
                 .allowed
                 .iter()
-                .filter_map(|(left, right)| Some(ket.get(left)?.multiply(bra.get(right)?)));
+                .filter_map(|(left, right)| Some(ket.get(left)?.try_mul(bra.get(right)?)));
             match products.next() {
                 Some(first) => products.try_fold(first?, |sum, product| {
                     Ok::<_, AmplitudeError>(sum.try_add(&product?)?)
@@ -871,17 +871,13 @@ impl Amplitude {
     ) -> Result<Cow<'_, SymbolicTensor<PartialStructure>>, AmplitudeError> {
         let numerator = diagram.numerator()?;
         let prefactor = diagram.numerator_prefactor();
-        // A unit which normalized from contracted indices still owns their history,
-        // so only the literal unit leaves the numerator unchanged.
-        if prefactor.is_scalar()
-            && prefactor.expression() == &Atom::one()
-            && prefactor.same_collision_history(&SymbolicTensor::infer(Atom::one())?)?
-        {
+        // A scalar unit carries no live bindings, so it leaves the numerator unchanged.
+        if prefactor.is_scalar() && prefactor.expression() == &Atom::one() {
             return Ok(Cow::Borrowed(numerator));
         }
         // The prefactor is written independently of the numerator fragments.
         let prefactor = prefactor.claim_private_indices(symbols::numerator_prefactor_scope())?;
-        Ok(Cow::Owned(numerator.multiply(&prefactor)?))
+        Ok(Cow::Owned(numerator.try_mul(&prefactor)?))
     }
 
     fn diagram_term(
@@ -1117,7 +1113,7 @@ impl SquaredAmplitude {
                         PartialStructure::from_logical_slots(ports),
                     )?
                 };
-            result.expression = result.expression.multiply(&completeness)?;
+            result.expression = result.expression.try_mul(&completeness)?;
         }
         if result.covariant_colored.len() > 1 {
             return Err(AmplitudeError::CovariantColoredVectors(
@@ -1156,7 +1152,7 @@ impl SquaredAmplitude {
                             .map(|slot| slot.rep().slot(PartialIndex::Explicit(slot.aind))),
                     ),
                 )?;
-                result.expression = result.expression.multiply(&completeness)?;
+                result.expression = result.expression.try_mul(&completeness)?;
                 if average_initial && leg.state == ExternalState::Incoming {
                     result.expression = result.expression.with_produced_expression(
                         result.expression.expression() / Atom::num(particle.color.unsigned_abs()),
@@ -1565,12 +1561,13 @@ mod deferred_tests {
 
         assert_same_terms(&deferred, &eager);
         assert_eq!(shared.materialized_count(), 3);
-        // Adjoints mint private indices on every evaluation, so only terms built from
-        // diagrams can also be compared by collision history.
         for (index, expected) in eager.terms().iter().enumerate() {
             let term = deferred.term(index).unwrap().unwrap();
             assert_eq!(term, expected);
-            assert!(term.same_collision_history(expected).unwrap());
+            assert_eq!(
+                term.explicit_indices().unwrap().collect::<Vec<_>>(),
+                expected.explicit_indices().unwrap().collect::<Vec<_>>()
+            );
         }
         assert_eq!(
             pair().0.squared().unwrap().expression(),
@@ -1750,7 +1747,7 @@ mod deferred_tests {
         for diagram in compton(&standard_model()) {
             let numerator = diagram.numerator().unwrap();
             let product = numerator
-                .multiply(
+                .try_mul(
                     &diagram
                         .numerator_prefactor()
                         .claim_private_indices(symbols::numerator_prefactor_scope())
@@ -1760,7 +1757,10 @@ mod deferred_tests {
             let weighted = Amplitude::weighted_numerator(&diagram).unwrap();
             assert!(matches!(weighted, Cow::Borrowed(_)));
             assert_eq!(weighted.expression(), product.expression());
-            assert!(weighted.same_collision_history(&product).unwrap());
+            assert_eq!(
+                weighted.explicit_indices().unwrap().collect::<Vec<_>>(),
+                product.explicit_indices().unwrap().collect::<Vec<_>>()
+            );
             // The physical interface is imposed on the final term.
             let options = AmplitudeOptions::default();
             let mut ports =
@@ -1783,8 +1783,8 @@ mod deferred_tests {
                     .is_zero()
             );
 
-            // A scalar-1 prefactor carrying hidden contracted-index history must
-            // take the owned multiplication path instead of being skipped.
+            // Both checked and algebraic rewrites of a contraction to one carry
+            // no live explicit indices, so the scalar unit prefactor is skipped.
             let port =
                 Minkowski {}
                     .new_rep(4)
@@ -1794,29 +1794,37 @@ mod deferred_tests {
                     * function!(kinematics_symbols::momentum(), 0, &port),
             )
             .unwrap();
-            let hidden_unit = carrier.with_checked_expression(Atom::one()).unwrap();
-            let with_hidden = (*diagram)
-                .clone()
-                .with_numerator_prefactor(hidden_unit.clone());
-            let weighted_hidden = Amplitude::weighted_numerator(&with_hidden).unwrap();
-            assert!(matches!(weighted_hidden, Cow::Owned(_)));
-            let explicit_hidden = numerator
-                .multiply(
-                    &hidden_unit
-                        .claim_private_indices(symbols::numerator_prefactor_scope())
-                        .unwrap(),
-                )
-                .unwrap();
-            assert!(
-                weighted_hidden
-                    .same_collision_history(&explicit_hidden)
-                    .unwrap()
-            );
+            for unit in [
+                carrier.with_checked_expression(Atom::one()).unwrap(),
+                carrier.with_algebra_result(Atom::one()).unwrap(),
+            ] {
+                let with_unit = (*diagram).clone().with_numerator_prefactor(unit.clone());
+                let weighted_unit = Amplitude::weighted_numerator(&with_unit).unwrap();
+                assert!(matches!(weighted_unit, Cow::Borrowed(_)));
+                let explicit_unit = numerator
+                    .try_mul(
+                        &unit
+                            .claim_private_indices(symbols::numerator_prefactor_scope())
+                            .unwrap(),
+                    )
+                    .unwrap();
+                assert_eq!(weighted_unit.expression(), explicit_unit.expression());
+                assert_eq!(
+                    weighted_unit
+                        .explicit_indices()
+                        .unwrap()
+                        .collect::<Vec<_>>(),
+                    explicit_unit
+                        .explicit_indices()
+                        .unwrap()
+                        .collect::<Vec<_>>()
+                );
+            }
         }
     }
 
     #[test]
-    fn concurrent_individual_and_bulk_conjugate_reads_share_collision_history() {
+    fn concurrent_individual_and_bulk_conjugate_reads_share_live_indices() {
         let model = standard_model();
         let diagrams = compton(&model);
         for _ in 0..8 {
@@ -1829,14 +1837,20 @@ mod deferred_tests {
                 let right = scope.spawn(|| deferred.try_terms().unwrap()[1].clone());
                 (left.join().unwrap(), right.join().unwrap())
             });
-            assert!(single.same_collision_history(&bulk).unwrap());
-            assert!(
+            assert_eq!(single, bulk);
+            assert_eq!(
+                single.explicit_indices().unwrap().collect::<Vec<_>>(),
+                bulk.explicit_indices().unwrap().collect::<Vec<_>>()
+            );
+            assert_eq!(
                 deferred
                     .term(1)
                     .unwrap()
                     .unwrap()
-                    .same_collision_history(&bulk)
+                    .explicit_indices()
                     .unwrap()
+                    .collect::<Vec<_>>(),
+                bulk.explicit_indices().unwrap().collect::<Vec<_>>()
             );
         }
     }

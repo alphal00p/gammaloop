@@ -2048,12 +2048,13 @@ mod tests {
     }
 
     #[test]
-    fn finalization_transports_hidden_scalar_history_in_every_tensor_destination() {
+    fn finalization_transports_live_scalar_pairs_in_every_tensor_destination() {
         // Both owner maps are nonidentity: internal provisional edge/half-edge 0
-        // follows the external legs. Scalar rank and a literal zero/one payload do
-        // not expose the contracted index retained by checked rewriting.
+        // follows the external legs. Live contracted scalar pairs must be
+        // transported in every destination, while erased constant results carry
+        // no dead history and compose freely.
         for owner in [symbols::edge_index(), symbols::hedge_index()] {
-            for expression in [Atom::Zero, Atom::one()] {
+            for live in [true, false] {
                 for destination in 0..6 {
                     let mut builder = generated(
                         scalar_model(),
@@ -2086,21 +2087,39 @@ mod tests {
                     )
                     .unwrap();
                     assert!(contracted.is_scalar());
-                    let scalar = contracted
-                        .with_checked_expression(expression.clone())
-                        .unwrap();
-                    assert_eq!(scalar.explicit_indices().unwrap().count(), 1);
+                    let scalar = if live {
+                        contracted
+                    } else {
+                        contracted.with_algebra_result(Atom::num(3)).unwrap()
+                    };
+                    assert_eq!(
+                        scalar.explicit_indices().unwrap().count(),
+                        usize::from(live)
+                    );
                     let expected = NumeratorInterface::translate::<DiagramError>(&scalar, |atom| {
-                        Ok(atom
+                        let moved = atom
                             .replace(label.to_pattern())
-                            .with(final_label.to_pattern()))
+                            .with(final_label.to_pattern());
+                        Ok(moved
+                            .replace(
+                                function!(kinematics_symbols::momentum(), 0, &port)
+                                    .replace(label.to_pattern())
+                                    .with(final_label.to_pattern())
+                                    .to_pattern(),
+                            )
+                            .with(
+                                function!(
+                                    kinematics_symbols::momentum(),
+                                    frame.edges[0],
+                                    Minkowski {}.new_rep(4).to_symbolic([final_label.clone()])
+                                )
+                                .to_pattern(),
+                            ))
                     })
                     .unwrap();
                     let deferred = (destination == 5).then(|| scalar.clone());
                     match destination {
                         0 => {
-                            // Copy-on-write must lose canonical identity and take
-                            // the normal transport path, even when still one.
                             let fragment = &mut builder.vertices[0].numerator;
                             assert!(Arc::ptr_eq(fragment, &ONE));
                             assert!(Arc::get_mut(fragment).is_none());
@@ -2109,10 +2128,8 @@ mod tests {
                         }
                         1 => builder.edges[0].1.numerator = scalar.into(),
                         2 => {
-                            // Keep the explicit aggregate consistent with its
-                            // fragments; the aggregate alone carries the history.
                             builder.vertices[0].numerator =
-                                NumeratorInterface::admit(expression.clone(), None)
+                                NumeratorInterface::admit(scalar.expression().clone(), None)
                                     .unwrap()
                                     .into();
                             builder.numerator = Some(scalar);
@@ -2138,11 +2155,11 @@ mod tests {
                         _ => unreachable!(),
                     };
                     assert!(actual.is_scalar());
-                    assert_eq!(actual.expression(), &expression);
+                    assert_eq!(actual.expression(), expected.expression());
                     assert_eq!(
                         actual.explicit_indices().unwrap().collect::<HashSet<_>>(),
                         expected.explicit_indices().unwrap().collect::<HashSet<_>>(),
-                        "owner {owner:?}, destination {destination}",
+                        "owner {owner:?}, live {live}, destination {destination}",
                     );
                     let probe = |label| {
                         NumeratorInterface::admit(
@@ -2155,12 +2172,13 @@ mod tests {
                         )
                         .unwrap()
                     };
-                    // Reject a third occurrence, but retain a new free port in a
-                    // legitimate multiplication by an unrelated vector.
-                    assert!(actual.multiply(&probe(final_label)).is_err());
+                    // Hygienic multiplication succeeds both when the live pair is
+                    // freshened apart and when the erased constant has no indices.
+                    let same_label = actual.try_mul(&probe(final_label)).unwrap();
+                    assert_eq!(same_label.rank(), 1);
                     let free = probe(function!(owner, 99, 1));
-                    let product = actual.multiply(&free).unwrap();
-                    assert_eq!(product.is_zero(), expression.is_zero());
+                    let product = actual.try_mul(&free).unwrap();
+                    assert!(!product.is_zero());
                     assert!(!product.is_scalar());
                 }
             }

@@ -308,7 +308,7 @@ impl FeynmanDiagram {
             |edge_id, edge| edge.scoped_numerator(edge_id),
             |edge| edge.is_dummy,
         )?;
-        Ok(SymbolicTensor::multiply_many(&fragments)?)
+        Ok(SymbolicTensor::try_mul_many(&fragments)?)
     }
 
     pub fn denominator_of<S: SubGraphLike>(

@@ -1083,7 +1083,7 @@ impl DirectForestFixture {
                 Atom::i() * coefficient * identity * &kernel,
             )?
             .expr
-            .multiply(graph.global_numerator()?)?;
+            .try_mul(&graph.global_numerator()?)?;
             let standalone = Projected4dApproximation::new(localizer, &mut graph, &settings)
                 .project_local_4d(
                     parent_local
@@ -1146,7 +1146,7 @@ impl DirectForestFixture {
                             // so reuse its exact routing owner here. There is no
                             // active outer contour after the bridge has pinched.
                             use crate::utils::symbols::UvMomentumProvenanceRole;
-                            let product = atom.clone().multiply(pinched_factor.clone())?;
+                            let product = atom.try_mul(&pinched_factor)?;
                             let mut inventory = std::collections::BTreeSet::new();
                             product.expression().visitor(&mut |view| {
                                 if let AtomView::Fun(momentum) = view
@@ -2068,7 +2068,7 @@ impl ForestTensorEvaluator {
             .numerator(&reduced, &graph.empty_subgraph())?
             .state
             .expr
-            .multiply(graph.global_numerator()?)?;
+            .try_mul(&graph.global_numerator()?)?;
         let physical_tag = DirectResidueBranches::numerator_scope().1;
         let physical_lhs = function!(symbol!("gammalooprs::uv::numerator_family"), &physical_tag);
         let physical: crate::uv::Integrands = [(
@@ -2849,7 +2849,7 @@ fn shared_forest_oracle_preserves_factored_matrix_functions() -> Result<()> {
         .numerator(&reduced, &graph.empty_subgraph())?
         .state
         .expr
-        .multiply(graph.global_numerator()?)?;
+        .try_mul(&graph.global_numerator()?)?;
     let physical_tag = DirectResidueBranches::numerator_scope().1;
     let physical_lhs = function!(symbol!("gammalooprs::uv::numerator_family"), &physical_tag);
     let physical: crate::uv::Integrands = [(
@@ -2984,7 +2984,7 @@ fn shared_forest_oracle_preserves_kinematic_parameter_order() -> Result<()> {
         .numerator(&reduced, &graph.empty_subgraph())?
         .state
         .expr
-        .multiply(graph.global_numerator()?)?;
+        .try_mul(&graph.global_numerator()?)?;
     let physical_tag = DirectResidueBranches::numerator_scope().1;
     let physical_lhs = function!(symbol!("gammalooprs::uv::numerator_family"), &physical_tag);
     let physical: crate::uv::Integrands = [(

@@ -34,13 +34,17 @@ fn callback_contraction(
     );
     // Parsed operands and StructureContract already establish these encoded
     // occurrence owners; final callback output still receives interface checks.
-    let mut history = metric.proofs.occurrences.get().unwrap().as_ref().clone();
-    history.append(tensor.proofs.occurrences.get().unwrap());
-    history.validate()?;
+    let live = |value: &SymbolicTensor| {
+        value
+            .live_index_counts()
+            .map_err(|error| TensorInferenceError::invalid(error.to_string()))
+    };
+    let mut uses = (*live(metric)?).clone();
+    uses.append(live(tensor)?.as_ref());
+    uses.validate()?;
     let source = SymbolicTensor::from_validated_parts(
         Atom::product([&metric.expression, &tensor.expression]),
         interface,
-        Arc::new(history),
     );
     let contracted = source.contract(ContractSettings {
         collect_chains: false,
@@ -74,12 +78,13 @@ fn scalar_field_intake_retains_internal_pairs_and_closes_power_scopes() {
     let scalar: SymbolicTensor = SymbolicTensor::new_scalar(expression);
     assert!(scalar.structure.is_scalar());
     assert!(scalar.proofs.is_admitted());
-    assert_eq!(scalar.proofs.occurrences.get().unwrap().count(slot), 2);
+    assert_eq!(scalar.live_index_counts().unwrap().count(slot), 2);
     let base = scalar.clone().scalar_power_base().unwrap();
     let powered: SymbolicTensor = SymbolicTensor::new_scalar(base.pow(2));
-    assert!(powered.proofs.occurrences.get().unwrap().is_empty());
+    assert!(powered.proofs.is_admitted());
+    assert!(powered.live_index_counts().unwrap().is_empty());
     let number: SymbolicTensor = SymbolicTensor::new_scalar(Atom::num(3));
-    assert!(number.proofs.occurrences.get().unwrap().is_empty());
+    assert!(number.live_index_counts().unwrap().is_empty());
 }
 
 #[test]

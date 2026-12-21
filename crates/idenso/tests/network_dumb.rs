@@ -888,9 +888,15 @@ mod colour_wildcards {
             assert_eq!(capped.reduction_status(), ReductionStatus::Capped);
             assert_eq!(result.reduction_status(), ReductionStatus::Complete);
             assert_eq!(result.structure(), source.structure());
+            // The zero keeps its nominal ports; the closed pair is gone.
+            let contracted = AbstractIndex::Symbol(symbol!("test_colour_metric::u_").into());
             assert_eq!(
                 result.explicit_indices().unwrap().collect::<Vec<_>>(),
-                source.explicit_indices().unwrap().collect::<Vec<_>>(),
+                source
+                    .explicit_indices()
+                    .unwrap()
+                    .filter(|&index| index != contracted)
+                    .collect::<Vec<_>>(),
             );
         }
     }
@@ -942,7 +948,7 @@ mod colour_wildcards {
     }
 
     #[test]
-    fn colour_wildcard_contraction_keeps_hidden_history() {
+    fn colour_wildcard_contraction_keeps_live_indices() {
         initialize();
         let wildcard = symbol!("test_colour_history::c_");
         // The former temporary name remains a legitimate user index.
@@ -964,8 +970,10 @@ mod colour_wildcards {
             .with_checked_expression(color_f!(&a, &b, &c) * color_f!(&a, &b, &d) * &lorentz)
             .unwrap();
         assert!(!specialized.expression().contains_symbol(hidden));
+        // The checked rewrite observes its payload, so the contraction it
+        // removed no longer reserves the former temporary name.
         assert!(
-            specialized
+            !specialized
                 .explicit_indices()
                 .unwrap()
                 .any(|index| index == AbstractIndex::Symbol(hidden.into()))
@@ -987,9 +995,14 @@ mod colour_wildcards {
             assert_eq!(result.expression(), &expected);
             assert_eq!(result.structure(), specialized.structure());
             assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+            // Only the live indices of the reduced payload remain.
             assert_eq!(
                 result.explicit_indices().unwrap().collect::<Vec<_>>(),
-                specialized.explicit_indices().unwrap().collect::<Vec<_>>(),
+                SymbolicTensor::infer(expected.clone())
+                    .unwrap()
+                    .explicit_indices()
+                    .unwrap()
+                    .collect::<Vec<_>>(),
             );
         }
     }

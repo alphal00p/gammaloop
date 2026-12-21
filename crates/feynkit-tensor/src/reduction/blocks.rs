@@ -237,8 +237,8 @@ impl TensorReducer {
                 let projector =
                     SymbolicTensor::from_produced_parts(projector, projector_interface)?;
                 let tensor = renamed
-                    .multiply(&outside)?
-                    .multiply(&projector)?
+                    .try_mul(&outside)?
+                    .try_mul(&projector)?
                     .contract(ContractSettings {
                         expand: false,
                         collect_chains: false,

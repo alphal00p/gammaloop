@@ -4,7 +4,7 @@ use super::{BmhvError, BmhvSpaces, LorentzSpace};
 use crate::dirac::AGS;
 use crate::epsilon::EPSILON_SYMBOL;
 use crate::tensor::SymbolicTensor;
-use crate::tensor::composition::ExplicitIndexOccurrences;
+use crate::tensor::composition;
 use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::ParseState;
 use spenso::network::tags::SPENSO_TAG;
@@ -133,7 +133,7 @@ impl<'a> MomentumEmbedding<'a> {
                 let rewritten = self.rewrite(base)?;
                 let exponent = self.rewrite(exponent)?;
                 if rewritten.as_view() != base {
-                    Ok(ExplicitIndexOccurrences::rewritten_power(
+                    Ok(composition::rewritten_power(
                         base,
                         rewritten,
                         exponent.as_view(),

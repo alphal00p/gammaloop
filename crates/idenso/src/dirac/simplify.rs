@@ -1,11 +1,10 @@
 #[cfg(test)]
 use crate::shorthands::schoonschip::Schoonschip;
-use crate::tensor::composition::ExplicitIndexOccurrences;
+use crate::tensor::composition::{self, ExplicitIndexCounts};
 use crate::tensor::{CollectedOutput, CollectionMode};
 #[cfg(test)]
 use spenso::g;
 use std::cell::RefCell;
-use std::sync::Arc;
 use std::{collections::HashMap, sync::LazyLock};
 
 use spenso::{
@@ -404,12 +403,9 @@ impl DiracSimplifier<'_> {
                 **out = if rewritten.as_view() == base {
                     rewritten.pow(exponent)
                 } else {
-                    ExplicitIndexOccurrences::rewritten_power(
-                        base,
-                        rewritten,
-                        exponent.as_view(),
-                        &mut || dummies.fresh_index(),
-                    )
+                    composition::rewritten_power(base, rewritten, exponent.as_view(), &mut || {
+                        dummies.fresh_index()
+                    })
                     .unwrap_or_else(|_| node.to_owned())
                 };
                 return;
@@ -738,7 +734,7 @@ impl SymbolicTensor<PartialStructure> {
         let _phase = crate::reference_cases::timing::scope(
             crate::reference_cases::timing::Phase::GammaKernel,
         );
-        self.explicit_index_occurrences()?;
+        self.proofs.require_admitted()?;
         let representation = Bispinor {}.into();
         let dummies = Self::reserved_dummies([self]);
         let mut paired_metrics = HashMap::new();
@@ -919,7 +915,6 @@ impl SymbolicTensor<PartialStructure> {
                 &mut Self::from_validated_parts(
                     Atom::one(),
                     PartialStructure::from_logical_slots([]),
-                    Arc::default(),
                 ),
             )
         } else {
@@ -1327,7 +1322,7 @@ impl<'settings> DiracSimplifier<'settings> {
         let mut factors = Vec::with_capacity(nodes.len());
         let mut bindings = Vec::new();
         for node in nodes {
-            let (body, interface, history, proofs) = match &network.graph.graph[node] {
+            let (body, interface, proofs) = match &network.graph.graph[node] {
                 NetworkNode::Leaf(NetworkLeaf::LocalTensor(index)) => {
                     let tensor = &network.store.tensors[*index];
                     let external = tensor.structure.external_structure();
@@ -1341,7 +1336,6 @@ impl<'settings> DiracSimplifier<'settings> {
                             let port = external[position];
                             port.rep().slot(PartialIndex::Explicit(port.aind()))
                         })),
-                        Arc::clone(&tensor.history),
                         network.evidence(tensor),
                     )
                 }
@@ -1350,7 +1344,6 @@ impl<'settings> DiracSimplifier<'settings> {
                     (
                         network.store.get_scalar_ref(*index),
                         PartialStructure::from_logical_slots([]),
-                        Arc::new(ExplicitIndexOccurrences::default()),
                         &coefficient.proofs,
                     )
                 }
@@ -1359,13 +1352,6 @@ impl<'settings> DiracSimplifier<'settings> {
                 _ if node == root => (
                     &coefficient.expression,
                     coefficient.structure.clone(),
-                    Arc::clone(
-                        coefficient
-                            .proofs
-                            .occurrences
-                            .get()
-                            .expect("published index history"),
-                    ),
                     &coefficient.proofs,
                 ),
                 _ => return Ok(None),
@@ -1380,7 +1366,7 @@ impl<'settings> DiracSimplifier<'settings> {
             {
                 bindings.push((argument, factors.len(), *port));
             }
-            let mut factor = SymbolicTensor::from_validated_parts(body.clone(), interface, history);
+            let mut factor = SymbolicTensor::from_validated_parts(body.clone(), interface);
             factor.proofs.inherit_interfaces([proofs]);
             factor.observe_replacement(coefficient);
             factors.push(factor);
@@ -1480,10 +1466,10 @@ impl<'settings> DiracSimplifier<'settings> {
             }
             let contract = (|| {
                 let metric_interface = selected.proofs.metric_interface(original)?;
-                let mut occurrences = ExplicitIndexOccurrences::from_interface(&metric_interface);
+                let mut occurrences = ExplicitIndexCounts::from_interface(&metric_interface);
                 let mut interfaces = vec![metric_interface];
                 for &position in &bound {
-                    occurrences.append(factors[position].explicit_index_occurrences()?);
+                    occurrences.append(&factors[position].outer_index_counts()?);
                 }
                 occurrences.validate()?;
                 interfaces.extend(
@@ -1492,11 +1478,7 @@ impl<'settings> DiracSimplifier<'settings> {
                         .map(|&position| factors[position].structure.clone()),
                 );
                 let interface = InterfaceInference::merge_explicit_interface_sequence(&interfaces)?;
-                let mut input = SymbolicTensor::from_validated_parts(
-                    body.clone(),
-                    interface,
-                    Arc::new(occurrences),
-                );
+                let mut input = SymbolicTensor::from_validated_parts(body.clone(), interface);
                 input
                     .proofs
                     .inherit_interfaces(bound.iter().map(|&position| &factors[position].proofs));
@@ -1572,9 +1554,8 @@ impl<'settings> DiracSimplifier<'settings> {
         }
         let mut sources = vec![selected];
         sources.extend(bindings.iter().map(|(_, position, _)| &factors[*position]));
-        let occurrences = ExplicitIndexOccurrences::product(&sources)?;
-        let mut rewritten =
-            SymbolicTensor::from_validated_parts(expression, interface, Arc::new(occurrences));
+        SymbolicTensor::validate_outer_product(&sources)?;
+        let mut rewritten = SymbolicTensor::from_validated_parts(expression, interface);
         rewritten.proofs.inherit_interfaces(
             sources
                 .iter()
@@ -1613,12 +1594,8 @@ impl<'settings> DiracSimplifier<'settings> {
                 .then_some(factor)
             })
             .collect::<Vec<_>>();
-        let occurrences = ExplicitIndexOccurrences::product(&sources)?;
-        let mut remaining = SymbolicTensor::from_validated_parts(
-            remaining,
-            remaining_interface,
-            Arc::new(occurrences),
-        );
+        SymbolicTensor::validate_outer_product(&sources)?;
+        let mut remaining = SymbolicTensor::from_validated_parts(remaining, remaining_interface);
         remaining
             .proofs
             .inherit_interfaces(sources.iter().map(|source| &source.proofs));

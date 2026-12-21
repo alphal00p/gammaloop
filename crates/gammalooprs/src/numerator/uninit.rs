@@ -45,7 +45,7 @@ impl Numerator<UnInit> {
             |edge_id, edge| edge.scoped_num(edge_id),
             |edge| edge.is_dummy,
         )?;
-        let num = SymbolicTensor::multiply_many_indexed(fragments)?;
+        let num = SymbolicTensor::try_mul_many(&fragments)?;
 
         debug!( numerator = %num.expression().to_bare_ordered_string(),"Numerator constructed",);
 

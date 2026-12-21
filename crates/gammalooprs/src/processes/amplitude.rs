@@ -1394,7 +1394,7 @@ impl AmplitudeGraph {
             num.state.expr = num
                 .state
                 .expr
-                .multiply(self.graph.global_prefactor.scoped_num()?)?;
+                .try_mul(&self.graph.global_prefactor.scoped_num()?)?;
         }
 
         let numerator = num.to_d_dim(GS.dim)?;
@@ -1435,7 +1435,7 @@ impl AmplitudeGraph {
             config.model,
             |e: &crate::graph::Edge| e.extra_data.vakint_edge_power.unwrap_or(1),
         ))?;
-        let mut four_dimensional_integrand = simplified.divide(&denominator.expr)?;
+        let mut four_dimensional_integrand = simplified.try_div(&denominator.expr)?;
 
         // println!("Four-dimensional integrand: {}", four_dimensional_integrand);
 

@@ -6,8 +6,9 @@
 //! in `idenso`, assigning dummy labels and rebuilding expressions without
 //! delegating to Graphica or Symbolica's `canonize_tensors`. Typed callers
 //! carry source leaf facts through those known dummy substitutions.
-use super::composition::{self, ExplicitIndexOccurrences};
+use super::composition::{self, ExplicitIndexCounts};
 use super::inference::{InterfaceInference, LeafInference, TensorInferenceError};
+use super::regions;
 use super::{PrivateIndexOwners, SymbolicNet, SymbolicNetExt, SymbolicTensor, TensorProofs};
 use crate::{CanonicalizationError, IndexTooling, NetworkToolingError};
 use ahash::{AHashMap, AHashSet, AHasher};
@@ -35,7 +36,7 @@ use spenso::structure::slot::{
 };
 use spenso::structure::{HasName, OrderedStructure, TensorStructure};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -111,16 +112,7 @@ impl SymbolicTensor<PartialStructure> {
         structure: PartialStructure,
         proofs: &TensorProofs,
     ) -> Self {
-        let mut stage = Self::from_validated_parts(
-            expression,
-            structure,
-            Arc::clone(
-                proofs
-                    .occurrences
-                    .get()
-                    .expect("canonical source carries index history"),
-            ),
-        );
+        let mut stage = Self::from_validated_parts(expression, structure);
         stage.proofs.inherit_interfaces([proofs]);
         stage
     }
@@ -264,12 +256,11 @@ impl SymbolicTensor<PartialStructure> {
                             Some((_, proofs)) => proofs
                                 .admitted_interface(base)
                                 .is_some_and(|interface| interface.logical_slots().is_empty()),
-                            None => ExplicitIndexOccurrences::from_atom(
-                                base,
-                                &mut SlotMatcher::default(),
-                            )
-                            .entries()
-                            .all(|(_, count)| count != 1),
+                            None => {
+                                ExplicitIndexCounts::from_atom(base, &mut SlotMatcher::default())
+                                    .entries()
+                                    .all(|(_, count)| count != 1)
+                            }
                         })
                 {
                     return None;
@@ -359,6 +350,7 @@ impl SymbolicTensor<PartialStructure> {
             .map(|(_, proofs)| {
                 CanonicalLeafTemplates::new(
                     proofs,
+                    [expr.as_view()],
                     dummies.keys().filter(|slot| !reserved.contains(*slot)),
                 )
             })
@@ -745,6 +737,10 @@ fn try_canonize_network_direct<Aind: AbsInd + ParseableAind + DummyAind>(
         .map(|(_, proofs)| {
             CanonicalLeafTemplates::new(
                 proofs,
+                net.store
+                    .tensors
+                    .iter()
+                    .map(|tensor| tensor.expression.as_view()),
                 dummies.keys().filter(|slot| !reserved.contains(*slot)),
             )
         })
@@ -1972,6 +1968,9 @@ fn reconstruct_canonical<G: Eq>(
 /// source fact establishes it.
 struct CanonicalLeafTemplates {
     source: LeafInterfaceCache,
+    /// Written ports of source leaves without a fact; see
+    /// [`Self::written_templates`].
+    restored: Vec<(Atom, Vec<Atom>)>,
     pool: AHashMap<Atom, Representation<LibraryRep>>,
     user_normalizers: bool,
 }
@@ -2033,22 +2032,23 @@ impl<'a, 'b> LeafBinding<'a, 'b> {
 }
 
 impl CanonicalLeafTemplates {
-    fn new<'a>(
+    /// Templates of the leaves within `inputs`, with the facts of `proofs`.
+    fn new<'a, 'b>(
         proofs: &TensorProofs,
+        inputs: impl IntoIterator<Item = AtomView<'b>>,
         dummies: impl IntoIterator<Item = &'a Atom>,
     ) -> Result<Self, TensorInferenceError> {
         let source = proofs.leaf_interfaces.read_cache().unwrap_or_default();
-        let user_normalizers = source
-            .lock()
-            .expect("leaf interface cache is not poisoned")
-            .keys()
-            .any(|atom| {
-                atom.get_all_symbols(true)
-                    .into_iter()
-                    .any(|head| !InterfaceInference::intrinsic_normalization_head(head))
-            });
+        let (user_normalizers, restored) = {
+            let facts = source.lock().expect("leaf interface cache is not poisoned");
+            let user_normalizers = facts
+                .keys()
+                .any(|atom| InterfaceInference::invokes_user_normalizer(atom.as_view()));
+            (user_normalizers, Self::written_templates(&facts, inputs))
+        };
         let mut result = Self {
             source,
+            restored,
             pool: AHashMap::new(),
             user_normalizers,
         };
@@ -2058,6 +2058,52 @@ impl CanonicalLeafTemplates {
             result.add_slot(slot);
         }
         Ok(result)
+    }
+
+    /// A binary product keeps no fact of a leaf which its written ports read
+    /// back; see [`TensorProofs::inherit_product_interfaces`]. Matching relies
+    /// on every template of a head with a template that syntax cannot derive,
+    /// such as a self-loop or a declared order: an unmatched or ambiguously
+    /// matched leaf may be an image of that template. Returns the written
+    /// ports of such heads' structural leaves in `inputs` which have no fact
+    /// in `facts`. A leaf written only inside opaque scalar metadata is no
+    /// template; see [`regions::visit_structural_functions`].
+    fn written_templates<'a>(
+        facts: &HashMap<Atom, (bool, Vec<Atom>)>,
+        inputs: impl IntoIterator<Item = AtomView<'a>>,
+    ) -> Vec<(Atom, Vec<Atom>)> {
+        let mut slots = SlotMatcher::default();
+        let underivable = facts
+            .iter()
+            .filter_map(|(atom, (tensorial, ports))| match atom.as_view() {
+                AtomView::Fun(template)
+                    if *tensorial
+                        && !Self::is_syntactically_derivable(template, ports, &mut slots) =>
+                {
+                    Some(template.get_symbol())
+                }
+                _ => None,
+            })
+            .collect::<AHashSet<_>>();
+        let mut restored = Vec::new();
+        if underivable.is_empty() {
+            return restored;
+        }
+        for input in inputs {
+            regions::visit_structural_functions(input, &mut slots, |function, slots| {
+                let node = function.as_view();
+                if underivable.contains(&function.get_symbol())
+                    && !facts.contains_key(node.get_data())
+                    && let Some(ports) = regions::written_leaf_ports(node, slots)
+                {
+                    restored.push((
+                        node.to_owned(),
+                        ports.iter().map(AtomView::to_owned).collect(),
+                    ));
+                }
+            });
+        }
+        restored
     }
 
     fn add_slot(&mut self, slot: Slot<LibraryRep, AbstractIndex>) {
@@ -2238,6 +2284,7 @@ impl CanonicalLeafTemplates {
                 .iter()
                 .filter(|(_, (tensorial, _))| *tensorial)
                 .map(|(atom, (_, ports))| (atom.clone(), ports.clone()))
+                .chain(self.restored.iter().cloned())
                 .collect::<Vec<_>>()
         };
         let mut candidates = AHashMap::<_, Vec<_>>::new();
@@ -2525,14 +2572,17 @@ impl CanonicalLeafTemplates {
 impl TensorProofs {
     /// Carry constructor roles through the dummy permutations of a local
     /// identity. The identity supplies the slots it renamed and separately
-    /// owns any builtin constructors it creates.
+    /// owns any builtin constructors it creates. These facts belong to
+    /// `source`, the identity's input.
     pub(crate) fn retain_permuted_leaf_ports<'a>(
         &self,
+        source: AtomView<'_>,
         expression: &Atom,
         slots: impl IntoIterator<Item = &'a Atom>,
         output: &TensorProofs,
     ) -> Result<(), TensorInferenceError> {
-        CanonicalLeafTemplates::new(self, slots)?.retain_matching(expression, output, false)
+        CanonicalLeafTemplates::new(self, [source], slots)?
+            .retain_matching(expression, output, false)
     }
 }
 
@@ -3813,6 +3863,65 @@ mod typed_tests {
         assert_eq!(result.structure(), source.structure());
         assert!(result.expression().contains(&spectator));
         assert_eq!(result.canonize().unwrap(), result);
+    }
+
+    #[test]
+    fn typed_canonize_ignores_written_templates_inside_scalar_metadata() {
+        crate::test_support::test_initialize();
+        let rep = LibraryRep::from(Minkowski {}).new_rep(4);
+        let [i, j, k] = [86111, 86112, 86113]
+            .map(|index| rep.slot::<AbstractIndex, _>(AbstractIndex::Normal(index)));
+        let head = tensor_symbol!("typed_canonize_metadata_T");
+        let leaf = function!(head, i.to_atom(), j.to_atom());
+        // The outer leaf declares the reversed raw order `[j, i]`.
+        let declared = [j, i];
+        let outer = SymbolicTensor::from_declared_parts(
+            leaf.clone(),
+            PartialStructure::from_logical_slots(
+                declared.map(|slot| slot.rep().slot(PartialIndex::Explicit(slot.aind()))),
+            ),
+        )
+        .unwrap();
+        let declared_ports = declared.map(|slot| slot.to_atom()).to_vec();
+        outer
+            .proofs
+            .retain_leaf_ports(leaf.as_view(), declared_ports.clone())
+            .unwrap();
+        // Opaque metadata writes the same head in the opposite order.
+        let metadata = symbol!("typed_canonize_metadata_scalar"; Scalar);
+        let opaque = function!(metadata, function!(head, j.to_atom(), i.to_atom()));
+        let infer = |expression: Atom| SymbolicTensor::infer(expression).unwrap();
+        let operands = [
+            outer,
+            infer(function!(
+                vector_symbol!("typed_canonize_metadata_P"),
+                i.to_atom()
+            )),
+            infer(function!(
+                vector_symbol!("typed_canonize_metadata_Q"),
+                j.to_atom()
+            )),
+            infer(function!(
+                tensor_symbol!("typed_canonize_metadata_R"),
+                opaque,
+                k.to_atom()
+            )),
+        ];
+        let binary = operands[1..]
+            .iter()
+            .try_fold(operands[0].clone(), |product, operand| {
+                product.try_mul(operand)
+            })
+            .unwrap();
+        assert_eq!(
+            binary.proofs.leaf_interfaces.fact(leaf.as_view()),
+            Some((true, declared_ports))
+        );
+        let batched = SymbolicTensor::try_mul_many(&operands).unwrap();
+        for product in [binary, batched] {
+            let canonical = product.canonize().unwrap();
+            assert_eq!(canonical.structure(), product.structure());
+        }
     }
 
     #[test]

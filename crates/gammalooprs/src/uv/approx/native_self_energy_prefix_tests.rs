@@ -1020,7 +1020,7 @@ impl QcdMassReference {
                     .expr;
                 ensure!(
                     uncontracted_child
-                        .multiply(cograph.clone())?
+                        .try_mul(&cograph)?
                         .try_sub(&full)?
                         .is_zero(),
                     "native source/cograph factor ownership"
@@ -1098,8 +1098,7 @@ impl QcdMassReference {
                 // The normalized mass trace calibrates both independently
                 // constructed matrices, but is not used to infer their equality.
                 for matrix in [&open_identity, &open_kinetic] {
-                    let trace =
-                        super::super::simplify(&projector.clone().multiply(matrix.clone())?)?;
+                    let trace = super::super::simplify(&projector.try_mul(matrix)?)?;
                     ensure!(trace.is_scalar());
                     let trace = Kinematics::in_dimension(&d)?
                         .with_mass_squared(&external, Atom::one())?
@@ -1307,7 +1306,7 @@ impl QcdMassReference {
                     // fixed kk/pk family. It does not certify the dimensional
                     // angular lift of physical-four loop momenta: that lift
                     // must separately retain projected 4/D and mixed moments.
-                    let attached = specialize(&child_value.clone().multiply(cograph.clone())?)?;
+                    let attached = specialize(&child_value.try_mul(&cograph)?)?;
                     if input_index < 2 {
                         let open = if spin_dimension == &four {
                             attached.map_representation_dimensions(|rep, dimension| {
@@ -1378,7 +1377,7 @@ impl QcdMassReference {
                             open.with_checked_expression(cooking.try_cook(expression.as_view())?)?;
                         actual_open_inputs.push(truncate_open(&normalized, spin_dimension)?);
                     }
-                    let closed = attached.multiply(projector.clone())?;
+                    let closed = attached.try_mul(&projector)?;
                     let tensor = if spin_dimension == &four {
                         closed.map_representation_dimensions(|rep, dimension| {
                             if rep == (Minkowski {}).into() {
@@ -1726,7 +1725,7 @@ impl QcdMassReference {
                 // direction even though the normalized mass projector cannot.
                 let control_dual = closing_identity.try_sub(&closing_kinetic)?;
                 let dual_trace =
-                    super::super::simplify(&control_dual.multiply(invisible_control.clone())?)?;
+                    super::super::simplify(&control_dual.try_mul(&invisible_control)?)?;
                 ensure!(dual_trace.is_scalar());
                 let dual_trace = Kinematics::in_dimension(&d)?
                     .with_mass_squared(&external, Atom::one())?
@@ -1741,9 +1740,8 @@ impl QcdMassReference {
                         .is_zero(),
                     "the normalized independent open-control dual trace must equal -2"
                 );
-                let invisible_trace = super::super::simplify(
-                    &projector.clone().multiply(invisible_control.clone())?,
-                )?;
+                let invisible_trace =
+                    super::super::simplify(&projector.try_mul(&invisible_control)?)?;
                 let invisible_trace = Kinematics::in_dimension(&d)?
                     .with_mass_squared(&external, Atom::one())?
                     .apply(&cooking.uncook(invisible_trace.expression().as_view()));
@@ -2064,15 +2062,12 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
                 .state
                 .expr;
             ensure!(
-                raw_numerator
-                    .multiply(cograph.clone())?
-                    .try_sub(&full)?
-                    .is_zero(),
+                raw_numerator.try_mul(&cograph)?.try_sub(&full)?.is_zero(),
                 "retain actual source/cograph factors"
             );
             let cograph_denominator = graph.denominator(&reduced, model, |_| -1);
             let insertion = |child: SymbolicTensor<IndexedStructure>| -> Result<_> {
-                let numerator = child.multiply(cograph.clone())?;
+                let numerator = child.try_mul(&cograph)?;
                 Ok(numerator
                     .with_checked_expression(numerator.expression() * &cograph_denominator)?)
             };

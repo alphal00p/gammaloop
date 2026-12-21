@@ -345,7 +345,7 @@ status; cancellation cannot silently publish a complete amplitude.
 
 Python diagram, edge, and vertex numerators use Spenso's `TensorExpression`
 directly, wrapping their retained tensors without re-inferring their interfaces
-or discarding scoped index history. Diagram
+or discarding admitted regional facts. Diagram
 denominators use the same scalar tensor interface and Spenso Minkowski products,
 with symbolic masses owned by the canonical particle model. They contain one
 quadratic factor per internal edge, excluding widths and the imaginary prescription.
@@ -529,7 +529,7 @@ all indices and additive tensor interfaces. Only then does vertex momentum
 conservation shorten its Lorentz structures
 (`LorentzStructure::reduced_by_momentum_conservation`): the FeynRules ghost rule
 `P(3,2) + P(3,3)` becomes `-P(3,1)`, while the model keeps the literal UFO
-expression. The checked rewrite retains the admitted interface and index history,
+expression. The checked rewrite retains the admitted interface and regional facts,
 including when a complete momentum sum becomes zero. Static templates retain the
 unreduced rule's label universe before this rewrite and localize it through the
 existing shared transport owner. Dynamic rules keep one unreduced actual-owner
@@ -606,7 +606,7 @@ the earlier convention would make its `hedge(h,1)` model slot two. Annotated DOT
 keeps its native slots. The finalization source map transports fragments and
 attributes. The graph owner shares immutable fragments and exports the finalization map
 for deferred tensor transport. During finalization only the exact crate-static `ONE`
-skips fragment translation; independent scalar ones and hidden index history are still
+skips fragment translation; non-static fragments with live indices are still
 translated. DOT import borrows vertex and edge tensors and keeps their interface checks. Runtime operations resolve particle and rule identifiers through the
 canonical model rather than retaining a second model representation.
 Process-level projector owners are external-leg labels. The generator retains
@@ -640,7 +640,7 @@ Model recipes and DOT/JSON expression strings remain source boundaries. Live
 `FeynmanDiagram` fragments, aggregate numerators, prefactors and projectors
 retain `SymbolicTensor<PartialStructure>`, as do the generator's localized
 factor caches and prepared grouping values. Diagram fragment products use
-`SymbolicTensor::multiply_many`: consecutive named interfaces share a metadata
+`SymbolicTensor::try_mul_many`: consecutive named interfaces share a metadata
 merge with canonical free-axis order, while positional factors use the existing
 tensor multiplication operation. Fragments are written independently, so each
 vertex and edge fragment claims its private contractions under its owner scope,
@@ -656,7 +656,7 @@ written. An explicit aggregate that agrees only with the unscoped or eagerly
 scoped product of its retained fragments, as in earlier serialized artifacts, is
 replaced by the collision-scoped product when the diagram is built; any other
 disagreement still fails validation. Live typed reconstruction retains logical ports,
-including those of ranked zero, and scoped index history. JSON/DOT serialization
+including those of ranked zero, and admitted regional facts. JSON/DOT serialization
 retains the expression and logical ports. Grouping samples which still carry
 color ports retain tensors; only completed scalar components and ratios are
 Atoms. Runtime `Graph` checks that every public port is explicitly indexed and
@@ -674,31 +674,27 @@ it directly. `get_single_atom` is an explicit decoded expression view for
 exports, diagnostics and external algebra consumers, rather than the handoff
 between typed generation stages.
 
-JSON and DOT export reject source notation that would lose retained explicit-index
-collision history across aggregate, prefactor, projector, vertex and edge carriers: exact
-collision keys, totals and independent base and dual bounds must match, while the
-first-observed variance alone is ignored. This is not a full tensor identity check.
-Reversible index aliases are normalized through the source codec and the checked index
-transport before the comparison. Injectivity, exact collision counts and independent bounds
-are still required, and hidden history and alias collapse are rejected. DOT export reuses
+JSON and DOT export reject source notation whose reversible index aliases would
+collapse across aggregate, prefactor, projector, vertex and edge carriers: live
+explicit indices must map injectively into the source index frame and match the
+reconstructed carrier's live explicit indices. DOT export reuses
 the checked snapshot's local notation in the same iteration order.
 
 JSON and annotated DOT record `numerator_source = derived | explicit`. Derived imports
-reconstruct the checked local edges, then the vertices. Export compares the exact collision
-history of the complete reconstructed local product and checks alias injectivity across it,
-including unchanged and hidden index identities; the aggregate expression and interface are
-an independently checked value and port summary. Explicit aggregates and every local
-factor, prefactor and projector keep independent source-reconstruction checks and
-hidden-history rejection, and global factors are checked independently. Both formats
-require the aggregate numerator and its provenance.
+reconstruct the checked local edges, then the vertices. Export checks alias injectivity
+and live explicit-index agreement across the complete reconstructed local product;
+the aggregate expression and interface are an independently checked value and port
+summary. Explicit aggregates and every local factor, prefactor and projector keep
+independent source-reconstruction checks, and global factors are checked independently.
+Both formats require the aggregate numerator and its provenance.
 
 The generator's model-bound numerator cache retains admitted templates for rules
 whose explicit index identities can be localized injectively. Instantiation
-transports their logical ports and scoped index history, including identities
-absent from a normalized zero. Raw rules declare no axis order: interaction and
+transports their logical ports and live explicit indices, including nominal ports
+of a normalized zero. Raw rules declare no axis order: interaction and
 edge constructors canonicalize named interfaces after template transport or
 actual-owner admission. `NumeratorInterface::translate` separately preserves an
-established declared logical port order, including zero and hidden-history ports,
+established declared logical port order, including ranked zero ports,
 when transporting templates and existing graph factors. It retains checked
 callback boundaries and uses Idenso's metadata-preserving index renaming.
 Rules with unresolved ports, callback-sensitive notation or
@@ -744,7 +740,7 @@ adds ordered interface metadata only when the expression cannot recover it.
 Without a declared interface, admission orders explicit ports by decoded source
 notation rather than Symbolica's registration-dependent term order. Aggregate
 fragment products use the same inferred order. The native permutation owner
-retains index history and typed zeros; anonymous axes keep their positions.
+retains admitted regional facts and typed zeros; anonymous axes keep their positions.
 Translation preserves the established axis correspondence for both inferred and
 declared carriers, including canonical-looking declarations. A declaration's
 provenance cannot be inferred from its current sort order. Aggregate validation
@@ -1167,7 +1163,7 @@ Local Taylor construction retains spinor products, chains and traces after metri
 
 Diagram numerators requested with `in_lmb=True` use the stored loop-momentum basis before tensor simplification. Network parsing lowers a self-dual tensor square to a product so the selected contraction strategy also handles squares of routed momentum sums. With contracted-sum expansion enabled, Schoonschip distributes numerical coefficients after each local contraction, exposing cancellations without distributing symbolic spectator factors. Recursive parsing with no depth limit reaches contractions nested inside scalar coefficients; this does not request a global polynomial expansion.
 
-Idenso builds a depth-limited Spenso network to plan contractions. The network shares the enclosing tensor’s admitted interfaces. A tensor’s public interface lists its surviving axes. For a self-contraction such as `T(i, i)`, the public interface is scalar and the constructor still supplies two ordered incidences to the network. Each symbolic leaf carries its expression, ordered slots and checked index history. A leaf with a distinct boundary keeps its own declaration. The stored index history includes dummies that cancelled from the expression, so reopening a leaf or composing another tensor can still detect collisions. The tensor allocates its graph and reduction state on demand.
+Idenso builds a depth-limited Spenso network to plan contractions. The network shares the enclosing tensor’s admitted interfaces. A tensor’s public interface lists its surviving axes. For a self-contraction such as `T(i, i)`, the public interface is scalar and the constructor still supplies two ordered incidences to the network. Each symbolic leaf carries its expression, ordered slots and admitted regional facts. A leaf with a distinct boundary keeps its own declaration. Live private contractions are tracked on demand by `IndexBindings`/`OuterBindings` rather than persisted as dead collision history. The tensor allocates its graph and reduction state on demand.
 
 Typed tensor collection uses the shared graph/tape representation to select tensor sectors and preserve unrelated scalar coefficient subtrees. Selected payloads retain their complete slots, powers and shorthand structure; collection does not promise polynomial simplification of opaque coefficients. Structural cancellations and enabled tensor identities remain available without distributing a graph numerator. Algebra reduction and contraction share a regional scheduler, with independent permissions for identity families and structural connections. A color-only request therefore reduces color payloads while retaining unrelated spin and momentum structure. Callbacks validate their resulting interfaces through that same typed boundary. Chain-projector structure inference combines the exposed slots of its factor sequence when no direct slot or index-bundle arguments are present. Enabled chain and trace materialization expands the projector through its existing owner before constructing links, so symmetric, antisymmetric and cyclic sequences retain their external indices.
 
@@ -2105,7 +2101,8 @@ human-editable for settings/run cards, mixed with binary artifacts for
 performance-heavy data.
 
 Runtime graph fragments and retained numerator definitions encode the symbolic
-expression, its logical indexed interface, and its index history. This preserves
+expression, its logical indexed interface, and its retained regional and raw-leaf
+interface facts. This preserves
 axis order and the rank of a zero tensor, native composite slot dimensions and
 the producer scopes of private contractions. The same format covers the global
 numerator and projector. Runtime numerators require fully resolved ports.
@@ -2123,14 +2120,19 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 28` currently).
-- Version 28 adds `os_soft_carrier_edges` to `LmbMultiChannelingSetup` on top of
-  version 27's tensor archive v3, fixed on-shell graph layout, staged generation
-  requests, checked graph numerator data, and amplitude left/right
-  symmetrization (process layout 5). Field-class search belongs to
-  execution-only `Run` settings. States through version 27 are incompatible
-  predecessors and are rejected before model parsing, Symbolica import or
-  process decoding; regenerate states from their run cards or source recipes.
+- State format is versioned with `state_manifest.toml` (`version = 29` currently).
+- Version 29 moves to Idenso tensor archive v4 (dropping persisted
+  `ExplicitIndexOccurrences` index history in favor of live public/private
+  bindings and regional/raw leaf facts) on top of version 28's
+  `os_soft_carrier_edges` in `LmbMultiChannelingSetup`, fixed on-shell graph
+  layout, staged generation requests, checked graph numerator data, and
+  amplitude left/right symmetrization (process layout 5). Field-class search
+  belongs to execution-only `Run` settings. States through version 28 are
+  incompatible predecessors and are rejected before model parsing, Symbolica
+  import or process decoding; regenerate states from their run cards or source
+  recipes.
+- Version 28 added `os_soft_carrier_edges` to `LmbMultiChannelingSetup` on top
+  of version 27's tensor archive v3.
 - Version 26 kept the version-25 tensor proofs and moved to Idenso tensor
   archive v3 with native composite tensor dimensions and producer-scoped private
   indices.

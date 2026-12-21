@@ -388,7 +388,7 @@ impl Graph {
             factor.is_scalar(),
             "the overall graph factor must be scalar"
         );
-        Ok(self.global_prefactor.scoped_product()?.multiply(factor)?)
+        Ok(self.global_prefactor.scoped_product()?.try_mul(&factor)?)
     }
 
     pub(crate) fn production_numerator_tensor_for_full_3d_expression(
@@ -399,8 +399,9 @@ impl Graph {
             .expect("validated graph numerator must have a compatible tensor interface")
             .state
             .expr
-            .multiply(
-                self.global_numerator()
+            .try_mul(
+                &self
+                    .global_numerator()
                     .expect("validated global numerator must be a tensor"),
             )
             .expect("the complete production numerator must have compatible ports")

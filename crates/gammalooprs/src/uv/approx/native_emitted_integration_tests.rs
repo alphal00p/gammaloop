@@ -221,7 +221,7 @@ impl EmittedVectorIntegral {
             .collect::<Result<Vec<_>>>()?;
         for (row, dual) in duals.iter().enumerate() {
             for (column, basis) in open_basis.iter().enumerate() {
-                let trace = dual.clone().multiply(basis.clone())?;
+                let trace = dual.try_mul(basis)?;
                 ensure!(trace.is_scalar());
                 // Execute only this constant 4x4/3x3 closing word. No physical
                 // numerator, Taylor coefficient or denominator enters the Gram.

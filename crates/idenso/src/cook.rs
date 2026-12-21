@@ -1769,7 +1769,7 @@ mod tests {
         let component =
             SymbolicTensor::<PartialStructure>::infer(function!(tensor, &metadata, outer)).unwrap();
         let source = component
-            .pow(&SymbolicTensor::infer(Atom::num(2)).unwrap())
+            .try_pow(&SymbolicTensor::infer(Atom::num(2)).unwrap())
             .unwrap();
         assert!(!source.expression().is_zero());
         assert_eq!(bad_calls.load(Ordering::Relaxed), 0);

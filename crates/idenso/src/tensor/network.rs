@@ -324,7 +324,8 @@ impl SymbolicTensor<PartialStructure> {
                 "component lowering only decodes reversibly encoded index payloads".into(),
             ));
         }
-        self.explicit_index_occurrences()
+        self.proofs
+            .require_admitted()
             .map_err(|error| invalid(error.to_string()))?;
         let mut source = if self.structure.open_positions().is_empty() {
             self
@@ -730,7 +731,7 @@ mod tests {
             logical_reps[1].to_symbolic([])
         ))
         .unwrap()
-        .multiply(&SymbolicTensor::infer(Atom::num(2)).unwrap())
+        .try_mul(&SymbolicTensor::infer(Atom::num(2)).unwrap())
         .unwrap();
         let mut library = Lib::new();
         library

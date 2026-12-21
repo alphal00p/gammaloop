@@ -27,12 +27,12 @@ fn compare(atom: Atom) {
     );
     assert_eq!(
         candidate
-            .explicit_index_occurrences()
+            .live_index_counts()
             .unwrap()
             .oriented_entries()
             .collect::<Vec<_>>(),
         baseline
-            .explicit_index_occurrences()
+            .live_index_counts()
             .unwrap()
             .oriented_entries()
             .collect::<Vec<_>>()
@@ -82,7 +82,7 @@ fn tensor_free_admission_is_opaque_and_proofs_remain_lazy() {
         let value = SymbolicTensor::infer(atom.clone()).unwrap();
         assert_eq!(value.expression, atom);
         assert!(value.is_scalar());
-        assert!(value.explicit_index_occurrences().unwrap().is_empty());
+        assert!(value.live_index_counts().unwrap().is_empty());
         for proof in [
             &value.work.intrinsic,
             &value.proofs.normalized_product,
@@ -119,7 +119,7 @@ fn opaque_scalar_scoping_preserves_callback_contract() {
             assert!(!InterfaceInference::contains_tensor_symbol(
                 wrapped.expression.as_view()
             ));
-            assert!(wrapped.explicit_index_occurrences().unwrap().is_empty());
+            assert!(wrapped.live_index_counts().unwrap().is_empty());
         }
         // Arbitrary checked results still use strict observation.
         assert!(
@@ -186,12 +186,12 @@ fn scalar_typed_algebra_retains_history_without_inference() {
     let expression = parse!("(x+y)^2/z", default_namespace = "scalar_admission");
     let value = SymbolicTensor::infer(expression).unwrap();
     INFERENCE_CALLS.with(|count| count.set(0));
-    let product = value.multiply(&value).unwrap();
+    let product = value.try_mul(&value).unwrap();
     let simplified = product
         .simplify_algebra(&AlgebraSettings::default())
         .unwrap();
     assert!(simplified.is_scalar());
-    assert!(simplified.explicit_index_occurrences().unwrap().is_empty());
+    assert!(simplified.live_index_counts().unwrap().is_empty());
     assert_eq!(INFERENCE_CALLS.with(|count| count.get()), 0);
     let vector = vector_symbol!("scalar_admission::replacement");
     let slot = Minkowski {}
@@ -203,11 +203,7 @@ fn scalar_typed_algebra_retains_history_without_inference() {
     let (transformed, _) = value.with_transformed_expression(expression).unwrap();
     assert_eq!(transformed.rank(), 1);
     assert_eq!(
-        transformed
-            .explicit_index_occurrences()
-            .unwrap()
-            .entries()
-            .count(),
+        transformed.live_index_counts().unwrap().entries().count(),
         1
     );
     assert!(

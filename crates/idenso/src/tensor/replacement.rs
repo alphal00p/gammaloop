@@ -1,6 +1,6 @@
 //! Whole tensor-leaf substitutions with locally checked interfaces.
 
-use super::composition::ExplicitIndexOccurrences;
+use super::composition::ExplicitIndexCounts;
 use super::inference::{InterfaceInference, TensorInferenceError};
 use super::{SymbolicTensor, composition};
 use spenso::structure::partial::PartialStructure;
@@ -204,7 +204,7 @@ impl SymbolicTensor<PartialStructure> {
                 "tensor-safe replacement requires normalized intrinsic tensor leaves with explicit ports and supported powers",
             ));
         }
-        self.explicit_index_occurrences()?;
+        self.proofs.require_admitted()?;
         let mut replacement = TensorReplacement {
             rules: rules.iter().map(RuleApplication::new).collect(),
             source_signatures: HashMap::new(),
@@ -213,20 +213,15 @@ impl SymbolicTensor<PartialStructure> {
         match replacement.apply(self.expression.as_view())? {
             AtomOrView::View(_) => Ok(self.clone()),
             expression => {
-                let mut result = Self::from_validated_parts(
-                    expression.into_owned(),
-                    self.structure.clone(),
-                    Arc::clone(
-                        self.proofs
-                            .occurrences
-                            .get()
-                            .expect("published index history"),
-                    ),
-                );
+                let mut result =
+                    Self::from_validated_parts(expression.into_owned(), self.structure.clone());
                 // Every binding preserves ports and bounds its explicit indices
-                // by the source. Retain that conservative metadata even when
-                // normalization cancels leaves or coalesces them into powers.
+                // by the source. Retain admitted proofs, retire private owners
+                // if replacement cancelled to zero, and check that collapsing a
+                // sum did not expose a third explicit-index use in the product.
                 result.replace_admission(self.proofs.clone());
+                result.retire_zero_owners();
+                result.live_index_counts()?.validate()?;
                 Ok(result)
             }
         }
@@ -237,7 +232,7 @@ impl SymbolicTensor<PartialStructure> {
 // Free ports alone cannot detect an internal pair colliding with the context.
 struct Signature {
     interface: PartialStructure,
-    occurrences: ExplicitIndexOccurrences,
+    occurrences: ExplicitIndexCounts,
 }
 
 impl Signature {
@@ -431,7 +426,6 @@ impl<'source> TensorReplacement<'source, '_, '_> {
 #[cfg(test)]
 mod tests {
 
-    use super::super::composition::TensorCompositionError;
     use super::super::inference::tests::{
         INFERENCE_CALLS, OCCURRENCE_FUNCTION_VISITS, SCOPE_VALIDATIONS,
     };
@@ -758,7 +752,7 @@ mod tests {
     }
 
     #[test]
-    fn tensor_replacement_cancellation_retains_source_dummy_history_without_output_observation() {
+    fn tensor_replacement_cancellation_forgets_erased_pairs_without_output_observation() {
         test_support::test_initialize();
         let f = tensor_symbol!("rule_cancellation_f");
         let g = tensor_symbol!("rule_cancellation_g");
@@ -770,11 +764,8 @@ mod tests {
         let diagonal = leaf(f, &[a.clone(), a.clone()]);
         let x = Atom::var(symbol!("rule_cancellation_x"));
         let admitted = typed(&diagonal * &x);
-        // Publication must carry history before replacement can erase its payload.
-        let history = Arc::clone(admitted.proofs.occurrences.get().unwrap());
-        let source =
-            SymbolicTensor::from_validated_parts(admitted.expression, admitted.structure, history);
-        assert!(source.proofs.occurrences.get().is_some());
+        let source = SymbolicTensor::from_validated_parts(admitted.expression, admitted.structure);
+        assert_eq!(source.live_index_counts().unwrap().count(port), 2);
         let collision = typed(leaf(g, &[a]));
         let rule = TensorRule::new(diagonal.to_pattern(), x.pow(-1).into(), None, 0).unwrap();
         assert!(rule.literal_rhs.is_some());
@@ -787,26 +778,17 @@ mod tests {
         assert_eq!(result.expression, Atom::one());
         assert_eq!(result.structure, source.structure);
         // Only the matched leaf requires a signature; the normalized output
-        // inherits admission and shares the completed source metadata.
+        // inherits admission without observing the output.
         assert_eq!(SIGNATURE_OBSERVATIONS.with(Cell::get), 1);
         assert_eq!(SCOPE_VALIDATIONS.with(Cell::get), 1);
         assert_eq!(INFERENCE_CALLS.with(Cell::get), 0);
-        let visits = OCCURRENCE_FUNCTION_VISITS.with(Cell::get);
         let cloned = result.clone();
+        assert!(cloned.proofs.is_admitted());
+        // The erased pair is no longer a live use, so it cannot collide.
         for value in [&result, &cloned] {
-            assert!(Arc::ptr_eq(
-                source.proofs.occurrences.get().unwrap(),
-                value.proofs.occurrences.get().unwrap(),
-            ));
-            assert_eq!(value.explicit_index_occurrences().unwrap().count(port), 2);
-            assert!(matches!(
-                value.multiply(&collision),
-                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
-            ));
+            assert_eq!(value.live_index_counts().unwrap().count(port), 0);
+            assert_eq!(value.try_mul(&collision).unwrap().rank(), 1);
         }
-        assert_eq!(SCOPE_VALIDATIONS.with(Cell::get), 1);
-        assert_eq!(OCCURRENCE_FUNCTION_VISITS.with(Cell::get), visits);
-        assert_eq!(INFERENCE_CALLS.with(Cell::get), 0);
     }
 
     #[test]
@@ -824,10 +806,7 @@ mod tests {
         let result = source.replace(&rule).unwrap();
         assert_eq!(result.expression, ga.clone().pow(2));
         assert!(result.is_scalar());
-        assert!(Arc::ptr_eq(
-            source.proofs.occurrences.get().unwrap(),
-            result.proofs.occurrences.get().unwrap(),
-        ));
+        assert!(result.proofs.is_admitted());
         assert_eq!(SCOPE_VALIDATIONS.with(Cell::get), 1);
         assert_eq!(INFERENCE_CALLS.with(Cell::get), 0);
         assert!(result.work.rewrite.get().is_none());
@@ -1528,5 +1507,30 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn replacement_rejects_sum_collapse_that_exposes_third_explicit_index_use() {
+        use spenso::structure::representation::{Minkowski, RepName};
+
+        let rep = Minkowski {}.new_rep(4).to_lib();
+        let i = rep
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(901))
+            .to_atom();
+        let v = FunctionBuilder::new(tensor_symbol!("replacement::collapse_v"))
+            .add_arg(&i)
+            .finish();
+        let f = FunctionBuilder::new(tensor_symbol!("replacement::collapse_f"))
+            .add_arg(&i)
+            .add_arg(&i)
+            .finish();
+        let g = FunctionBuilder::new(tensor_symbol!("replacement::collapse_g"))
+            .add_arg(&i)
+            .add_arg(&i)
+            .finish();
+        let source = SymbolicTensor::<PartialStructure>::infer(&v * (&f + &g)).unwrap();
+        let zero = Atom::Zero;
+        let rule = TensorRule::new(g.to_pattern(), zero.to_pattern().into(), None, 8).unwrap();
+        assert!(source.replace(&rule).is_err());
     }
 }

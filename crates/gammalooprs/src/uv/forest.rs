@@ -396,7 +396,7 @@ impl Forest {
             if retained_prefactor.is_none() {
                 let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
                 retained_prefactor =
-                    Some(graph.global_prefactor.scoped_product()?.multiply(overall)?);
+                    Some(graph.global_prefactor.scoped_product()?.try_mul(&overall)?);
             }
             let prefactor = retained_prefactor
                 .as_ref()
@@ -405,7 +405,7 @@ impl Forest {
             let cooking = CookSettings::indices()
                 .with_mode(CookMode::ReversibleEncoding)
                 .with_representation_payloads(true, true);
-            let physical = physical.multiply(prefactor)?;
+            let physical = physical.try_mul(&prefactor)?;
             debug_tags!(#generation, #uv, #inspect, #dump;
                 log.expression = physical.expression(),
                 dod = n.data.spinney.dod,

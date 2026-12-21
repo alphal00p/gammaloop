@@ -9,6 +9,13 @@ use spenso::{
 use symbolica::atom::Atom;
 
 use crate::representations::{Bispinor, ColorAdjoint, ColorFundamental};
+use crate::tensor::SymbolicTensor;
+use crate::tensor::composition::ExplicitIndexCounts;
+use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
+use spenso::structure::representation::LibraryRep;
+use spenso::structure::slot::{IsAbstractSlot, Slot, SlotMatcher};
+use symbolica::atom::AtomCore;
 
 #[derive(Clone)]
 pub(crate) struct TestReps {
@@ -245,7 +252,6 @@ fn factored_snapshot_equality_keeps_opaque_leaves_and_degree_bounds() {
     assert!(std::panic::catch_unwind(|| assert_factored_snapshot_eq("f(a)", "f(b)")).is_err());
     assert!(std::panic::catch_unwind(|| assert_factored_snapshot_eq("d^(-1)", "d^(-1)")).is_err());
 }
-
 /// A Minkowski space of symbolic dimension with its physical slice
 /// `slice(d,0,4)`, whose metric has one positive sign, and the purely spacelike
 /// slices `slice(d,4,dh)` and `slice(d,4,4)`.
@@ -274,4 +280,68 @@ impl SlicedReps {
             dh: Atom::var(dh),
         }
     }
+}
+
+/// The written uses of `slot`'s base key in the payload of `value`, in either
+/// orientation and including bare slots and scalar metadata.
+pub(crate) fn written_uses(
+    value: &SymbolicTensor<PartialStructure>,
+    slot: Slot<LibraryRep, AbstractIndex>,
+) -> usize {
+    let key = slot.rep().base().slot::<AbstractIndex, _>(slot.aind());
+    let mut slots = SlotMatcher::default();
+    let mut uses = 0;
+    value.expression().as_view().visitor(&mut |node| {
+        if let Ok(written) = slots.parse::<LibraryRep, AbstractIndex>(node) {
+            uses += usize::from(written.rep().base().slot(written.aind()) == key);
+            return false;
+        }
+        true
+    });
+    uses
+}
+
+/// Assert that `product` keeps `port` as a free port written once: a live
+/// private pair of the same name in another factor was renamed apart instead
+/// of capturing it, so the pair was recorded where the product could see it.
+pub(crate) fn assert_port_kept_beside_renamed_pair(
+    product: &SymbolicTensor<PartialStructure>,
+    port: Slot<LibraryRep, AbstractIndex>,
+) {
+    assert!(
+        product
+            .structure()
+            .logical_slots()
+            .contains(&port.rep().slot(PartialIndex::Explicit(port.aind()))),
+        "{port} is not a free port of {}",
+        product.expression()
+    );
+    assert_eq!(
+        written_uses(product, port),
+        1,
+        "{port} is not written once in {}",
+        product.expression()
+    );
+}
+
+/// Live explicit-index uses of `value`, as `(key, total, base, dual)` in key
+/// order.
+pub(crate) fn live_counts(
+    value: &SymbolicTensor<PartialStructure>,
+) -> Vec<(Slot<LibraryRep, AbstractIndex>, usize, usize, usize)> {
+    value
+        .live_index_counts()
+        .unwrap()
+        .oriented_entries()
+        .collect()
+}
+
+/// Explicit-index uses of the public ports of `interface`, as
+/// [`live_counts`] reports them.
+pub(crate) fn interface_counts(
+    interface: &PartialStructure,
+) -> Vec<(Slot<LibraryRep, AbstractIndex>, usize, usize, usize)> {
+    ExplicitIndexCounts::from_interface(interface)
+        .oriented_entries()
+        .collect()
 }

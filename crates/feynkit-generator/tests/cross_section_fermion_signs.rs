@@ -164,9 +164,9 @@ impl Decay {
         let integrand = diagram
             .numerator()
             .unwrap()
-            .multiply(diagram.numerator_prefactor())
+            .try_mul(diagram.numerator_prefactor())
             .unwrap()
-            .multiply(&SymbolicTensor::infer(projector).unwrap())
+            .try_mul(&SymbolicTensor::infer(projector).unwrap())
             .unwrap()
             .with_lorentz_dimension(Dimension::Concrete(4))
             .unwrap();

@@ -286,7 +286,7 @@ fn ordered_trace_simplifies_through_algebra_preserving_reading_point() {
     let line = word_factors
         .iter()
         .skip(1)
-        .try_fold(word_factors[0].clone(), |acc, factor| acc.multiply(factor))
+        .try_fold(word_factors[0].clone(), |acc, factor| acc.try_mul(factor))
         .unwrap();
     assert_eq!(line.trace_unique_ordered(2).unwrap(), at_two);
 

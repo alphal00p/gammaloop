@@ -53,7 +53,7 @@ Tensor metadata is authoritative after initial admission. Inferred raw Atom inpu
 any `spenso::tensor`-tagged symbol is checked against
 the tensor grammar, declared or inferred interface, placeholder scopes and index multiplicities
 at that boundary. Tensor-free input is admitted as an opaque scalar with an empty
-interface and construction history, including malformed tensor-free Spenso operator syntax.
+interface and no live bindings, including malformed tensor-free Spenso operator syntax.
 The presence scan includes function heads, variables, exponents and scalar metadata;
 other tags, namespaces and callbacks do not exclude scalar admission. Intrinsic normalization,
 product readiness and algebra/rewrite guarantees remain separate lazy proofs.
@@ -61,15 +61,15 @@ Declared-interface intake and checked-result boundaries retain their existing st
 Debug callback-contract assertions accept tensor-free results for an empty expected interface,
 using the same opaque scalar policy as admission; tensor-containing results remain checked.
 Ordinary typed algebra derives its result from admitted operands and carries
-their structure and scoped index usage. Release fast paths do not reconstruct or revalidate
+their structure and live private bindings. Release fast paths do not reconstruct or revalidate
 the resulting Atom to recover facts already established by the operation. Symbolica normalization may erase
-visible factors without erasing their construction history. Callbacks used by ordinary algebra
+visible factors and retire their dead private bindings; only live bindings and the declared interface remain authoritative. Callbacks used by ordinary algebra
 must preserve the admitted tensor meaning; arbitrary interface-changing transformations belong
 at a checked raw-expression boundary.
 
 Raw mutable access invalidates publication. Before further typed algebra,
 callers must explicitly call `finish_parts`; algebra entry points reject
-unpublished parts or missing index history instead of re-admitting the payload.
+unpublished parts instead of re-admitting the payload.
 
 `SymbolicTensor<S, E = Atom>` owns the tensor interface and symbolic payload:
 
@@ -78,24 +78,22 @@ unpublished parts or missing index history instead of re-admitting the payload.
 - `is_metric` and `is_composite`, retaining operation classification independently of the
   current Atom's outer syntax; these flags participate in equality and serialization,
   and are not interface certificates;
-- authoritative scoped explicit-index usage, with entries retaining their original `Slot`
-  orientation while usage keys match representation base, dimension and index. An aligned
-  dummy mask records multiplicity: one use has an unset bit, two uses have a set bit, and a
-  third use is rejected. Two uses commonly form a contracted pair, but can also be two free
-  ports with the same orientation; the logical free interface determines their actual role;
-- compact per-variance maxima alongside that total-use mask. These retain both orientations
-  when a dimension mapping separates a hidden use from a public port. Alternatives combine
-  maxima; products add uses. Their sum can exceed the alternative's maximum total;
-- private admission, observation and completion facts. Construction metadata travels with
-  certified operations; payload-specific graphs, observations and completion facts are retained
-  only when the operation justifies carrying them to its result.
+- cached live explicit-index bindings (`IndexBindings` / `OuterBindings`), classifying the
+  current payload's public ports, flat private contractions, scoped private bindings,
+  shadowed port bindings and outer bare slots. Multiplication freshens colliding live
+  private bindings automatically while rejecting invalid public-port or bare-slot
+  multiplicities (`> 2`);
+- private admission, observation and completion facts (including deferred `private_owners`,
+  regional `admitted_interfaces` and raw `leaf_interfaces`). Construction metadata travels
+  with certified operations; payload-specific graphs, observations and completion facts are
+  retained only when the operation justifies carrying them to its result.
 
-The usage metadata is conservative within its multiplicative scope. A product that normalizes
-to `1` or `0` can still retain a contracted pair, so a later factor using the same index cannot
-silently become a third occurrence. Raw admission of the printed `1` has no such history and is
-a different construction. Addition exports its shared external interface while each summand
-binds its internal pairs; a closed scalar power likewise owns its internal scope. Logical
-structure separately retains orientation, axis order and the declared shape of zero.
+Only live bindings participate in composition: a product or cancellation that erases a
+contracted pair (for example normalizing to `1`, `0`, or a compact `dot`) retires that dead
+binding rather than retaining phantom collision history. Addition exports its shared external
+interface while each summand binds its internal pairs; a closed scalar power likewise owns its
+internal scope. Logical structure separately retains orientation, axis order and the declared
+shape of zero.
 
 An exponent has its own scalar scope. Its closed contractions remain visible to
 explicit-pair queries through nested powers without adding uses to the surrounding
@@ -110,7 +108,7 @@ merges their structures; domain-specific cleanup follows separately. `HasStructu
 structure types implementing `TensorStructure`, and mapping the structure retains the
 expression and classification flags.
 Fresh ordered-structure and scalar intake validate explicit-index multiplicities
-and retain that history. The infallible `ScalarTensor::new_scalar` constructor
+at admission. The infallible `ScalarTensor::new_scalar` constructor
 panics if its supplied scalar has invalid multiplicities.
 
 The same symbolic tensor with `PartialStructure` retains canonical-to-logical layout and
@@ -131,8 +129,8 @@ alone would discard the outer layout needed by ranked zeros and component axes.
 Model recipes and genuinely scalar coefficients remain
 Atoms. Borrowing `expression()` for
 a scalar algorithm leaves the source interface available; rebuilding an unrelated
-tensor from the returned Atom would lose that interface, conservative index history
-and reduction facts.
+tensor from the returned Atom would lose that interface, regional facts
+and reduction caches.
 Mathematical equality alone cannot decide whether an old shared carrier may be
 reused: `same_reduction_state` also compares its validation and completion state.
 
@@ -146,7 +144,7 @@ Strict admission also follows reversible cooked index payloads through the
 existing cooking owner: an encoded Open or scoped Open cannot become an explicit
 port merely by being stored as a Symbol. Only public index metadata is inspected;
 opaque named labels and closed compact contractions retain their meaning.
-Use receiver syntax for shared methods such as `tensor.multiply(...)`.
+Use receiver syntax for shared methods such as `tensor.try_mul(...)`.
 Unqualified associated-call syntax can be ambiguous between the indexed and
 partial specializations; static operations require the explicit structure type.
 
@@ -171,8 +169,8 @@ or identity rules. Completion-policy metadata is retained separately.
 Indexed `multiply(self, right: Self)` consumes both operands and moves them into
 the existing partial multiplication owner. This avoids copying an already owned
 graph-fold accumulator and preserves the same product planning. Compatibility and
-multiplicity checks use the operands' retained metadata before Atom normalization;
-the product receives the derived structure, sorted usage and dummy mask without
+multiplicity checks use the operands' public ports and live outer bindings before Atom normalization;
+the product receives the derived structure and incrementally propagated outer bindings without
 result-payload admission. Callers clone only inputs whose owning graph, shared definition or
 Cartesian product needs them again. The partial-interface multiplication method
 retains its borrowed API. New products receive new result facts; input reduction
@@ -191,18 +189,18 @@ oracles may use it without changing GammaLoop's runtime storage contract.
 External declared interfaces enter through `from_declared_parts`, which checks
 the payload against the logical slots once, rejecting a nonzero payload with an
 unrelated declared interface. Bincode instead transports an admitted tensor:
-it stores the payload, logical slots, operation flags, sorted explicit-index
-usage, dummy mask and optional product-readiness fact. Decode remaps symbols and
-checks metadata consistency, then restores construction history, including pairs
-absent from the normalized payload. Future products reuse established readiness
+it stores the payload, logical slots, operation flags, retained regional interfaces,
+raw leaf ports and optional product-readiness fact. Decode remaps symbols and
+checks metadata consistency, then restores admitted proofs without re-inferring the
+payload. Future products reuse established readiness
 instead of classifying the payload again. Planner graphs, observations and
 reduction-completion caches are not serialized. Ranked zero and unresolved
 logical axis order survive both boundaries.
 
 Opening dot or chain notation and canonicalizing dummy names establishes new index identities.
-Those materialization owners record the new uses and retain conservative source history; they
-do not re-infer the free interface or reject a valid typed product because its normalized Atom
-has coalesced into a power. Ordinary scalar algebra carries the established history directly.
+Those materialization owners keep the established interface without re-inferring it or
+rejecting a valid typed product because its normalized Atom has coalesced into a power.
+Ordinary scalar algebra carries the established proofs directly.
 
 The shared `feynkit_graph::NumeratorInterface` codec owns source admission and
 export. Diagram DTOs and DOT use ordinary expression strings with optional
@@ -490,21 +488,19 @@ are checked locally. Addition, multiplication and powers use fallible tensor
 operations: they check operand metadata and derive result metadata before payload
 normalization. `with_algebra_result` and certified identity finishers instead
 require the producer's source-attached algebraic invariant. They carry the admitted
-structure and conservative index history when that invariant applies; they do not
+structure and proofs when that invariant applies; they do not
 certify unrelated replacement Atoms. Producer-certified simultaneous index
-relabeling maps retained usage as well as public ports, so injectivity also covers
-identities absent from the simplified payload.
+relabeling checks injectivity across all live explicit indices (public ports and
+live written slots).
 There is no typed Taylor-series or general derivative API yet, so GammaLoop
 restores scalar-engine results against the retained interface. `expand_dots`
 returns the tensor carrier, preserving untouched open ports while checking
 transformations that could change them.
 
 An identity dimension mapping retains completed reductions and cached
-observations when the admitted payload, logical layout and oriented index-usage
-metadata remain unchanged. Mapping requires published input before invoking the
-mapper. Raw or mutated parts must first pass explicit `finish_parts` admission;
-an unchanged zero expression or free interface alone cannot establish unchanged
-hidden index history.
+observations when the admitted payload and logical layout remain unchanged.
+Mapping requires published input before invoking the mapper. Raw or mutated parts
+must first pass explicit `finish_parts` admission.
 The color-construction macros have a separate syntax trap: a bare `object.field`
 is representation-pattern shorthand. Literal chain placeholder symbols must use
 `Atom::var`, rather than that field shorthand.
@@ -619,9 +615,9 @@ average can combine ordered traces directly before calling `simplify_algebra`.
 
 Collection gives parser-lowered power arms independent internal labels in both
 monomial and factored modes before tape coalescence. Public boundary labels still
-connect across arms, and emitted subgraphs retain their index-use history. A
-coalesced scalar power keeps its dummy history local; a non-scalar power repeats
-its public-use metadata and rejects excess multiplicities. In monomial mode,
+connect across arms, and emitted subgraphs retain their admitted regional interfaces. A
+coalesced scalar power keeps its dummy scope local; a non-scalar power repeats
+its public-port multiplicity checks and rejects excess multiplicities. In monomial mode,
 when distributing a selected composite factor would place a closed internal
 dummy into a sibling factor's row, collection freshens only those colliding
 closed labels—carrying raw leaf ports through the renamed factor and keeping
@@ -810,6 +806,28 @@ For a different declared order, canonicalization rejects ambiguity across
 dummy substitutions or matching source leaves. A power of a closed indexed
 leaf brackets the contraction so that the copy has its own scope.
 
+A binary product keeps its root interface and every fact that written syntax
+cannot recover: declared port orders, self-loops, positional, compact and
+built-in leaves, and boundaries of regions other than leaves. It keeps no fact
+for a generic leaf whose written explicit ports give the same boundary, which
+lookup reads back from the arguments instead, so a growing chain of products
+does not copy the facts of every earlier factor. Batched products and sums keep
+those facts as well. Release follows source precedence: the first factor's fact
+for a leaf decides it, so a later factor cannot supply a different port order
+for a leaf whose fact the first factor released. A leaf whose head or arguments
+can run a user normalizer always keeps its fact, since canonicalization detects
+that callback through the retained fact and observes its output.
+
+Producers which rewrite a released leaf recover its ports from the written
+arguments. A mapping, such as a dimension change or an index renaming, retains
+the mapped ports as a fact whenever the mapped leaf no longer reads them back,
+for example when $T^(mu_4 mu_6)$ becomes the self-loop $T^(mu_6 mu_6)$.
+Canonicalization matches each output leaf against the source templates of its
+head. When a head also has a template that written syntax cannot derive, such as
+a self-loop or a declared order, it restores the written templates of that
+head's released leaves from the input, so matching and its ambiguity checks see
+the same templates as when every fact is retained.
+
 Callers can read cached facts through `is_certified_closed_scalar()` and
 `is_certified_terminal_polynomial()` on both partial and fully indexed tensors.
 A missing observation gives `false` without starting a scan. A scalar boundary
@@ -826,7 +844,7 @@ paths, and transformation budgets remain unchanged.
 
 == One symbolic contraction path
 
-Prerequisite regions carry the enclosing carrier's conservative index history
+Prerequisite regions carry the enclosing carrier's admitted proofs
 through their local contraction. They return their payload through
 `with_identity_result`, retaining its release-time checks for callback-sensitive
 publication; region construction does not re-admit the enclosing tensor.
@@ -948,11 +966,11 @@ existing shorthand materializer. Scalar dot coefficients and unrelated sectors
 remain opaque.
 
 Index wrapping is an ownership operation. `list_dangling` discovers external slots through the
-shared parser's structure-only construction; `wrap_indices(scope, dummies_only=True)` eagerly scopes non-external explicit indices, while `claim_private_indices(scope)` records deferred ownership of non-external indices (including closed names retained only in index history) without rewriting the expression until a product brings an owned slot key into collision with another factor; `wrap_indices`'s default scopes all explicit indices while leaving unresolved
-open-port markers intact. Deferred private ownership propagates through scalar algebra, index/symbol remapping and additive sums, so non-colliding summands combine and cancel while multi-stage products still wrap colliding private contractions under their original producer scopes. The tensor operands of `spenso::dot` write an
-explicit contraction: index history counts it, and wrapping, deferred collision scoping, renaming and scalar multiplication
+shared parser's structure-only construction; `wrap_indices(scope, dummies_only=True)` eagerly scopes non-external explicit indices, while `claim_private_indices(scope)` records deferred ownership of non-external indices without rewriting the expression until a product brings an owned slot key into collision with another factor; `wrap_indices`'s default scopes all explicit indices while leaving unresolved
+open-port markers intact. Deferred private ownership propagates through scalar algebra, index/symbol remapping and additive sums, so non-colliding summands combine and cancel while multi-stage products still wrap colliding private contractions under their original producer scopes. Ownership is keyed by slot, so one tensor attributes each raw private key to a single producer: a sum scopes the summands of distinct producers binding one key under their producers, except summands equal up to a coefficient, which still combine and cancel ($A_a - A_b = 0$). A raw summand matching one already scoped under a producer takes that spelling, so $(A_a + B_b) - A$ keeps $B$ under $b$ and $(A_a + B_b) - B$ keeps $A$ under $a$. Only tensor ports bind: a bare slot such as `mink(4, i)` stays opaque even inside a claimed exponent. The tensor operands of `spenso::dot` write an
+explicit contraction: live outer bindings count it, and wrapping, deferred collision scoping, renaming and scalar multiplication
 scope or rename it like any other pair, while Scalar metadata keeps its index-shaped data.
-Wrapping that would change no index, interface or history entry returns the tensor with its
+Wrapping that would change no index, interface or private owner returns the tensor with its
 established regional and raw-port proofs shared rather than projected again.
 Unbound chain endpoints do not yet have named indices, so `list_dangling`
 rejects them. Scalar metadata stays opaque to that check.
@@ -1035,21 +1053,21 @@ The optional `bincode` implementations for partial and indexed symbolic tensors
 encode admitted tensor metadata together with the payload, operation flags and
 optional product-readiness fact. Restored readiness lets future products reuse
 that fact without classifying the decoded payload again. Decode uses the caller's
-state map, restores sorted index usage after symbol remapping, and checks archive
-magic and version, unique index keys, mask alignment and
-agreement between retained index roles and the logical interface. Indexed
+state map, checks archive magic and version, and verifies that explicit ports in the
+logical interface obey valid multiplicities. Indexed
 archives additionally reject unresolved public ports. This is a transfer of
-authoritative construction metadata, not raw-expression admission: cancelled
-pairs survive cloning and archive round trips even when the payload is `0` or
-`1`. Disposable planner, observation and reduction-completion caches are not
+authoritative admitted metadata, not raw-expression admission. Disposable planner,
+observation, live-binding and reduction-completion caches are not
 serialized. These are trusted GammaLoop state files: decode trusts the stored
 metadata without observing the payload again, consistently with Symbolica's Atom
 decoder, which is not safe for untrusted bytes. A fixed eight-byte magic
 (`d9 49 44 45 4e 53 4f 00`) precedes the format version. Version 2 added the
-retained regional interfaces and raw leaf ports. Version 3, the current format,
-keeps that layout and adds native composite slot dimensions (`Dimension::Expr`),
-producer-scoped private indices, and factored branch occurrence histories. Legacy or unknown formats, including
-versions 1 and 2, are rejected before their bytes can become an Atom allocation
+retained regional interfaces and raw leaf ports. Version 3 added native composite
+slot dimensions (`Dimension::Expr`), producer-scoped private indices, and factored
+branch occurrence histories. Version 4, the current format, removes the persisted
+occurrence-history section while retaining interfaces, regional facts, raw leaf ports
+and product readiness. Legacy or unknown formats, including
+versions 1, 2 and 3, are rejected before their bytes can become an Atom allocation
 length. Explicit indexed
 slots were introduced in GammaLoop full-state version 21. Other runtime fields
 can require later state versions;
@@ -1101,9 +1119,8 @@ index errors as typed sources. Python bindings translate those errors at the
 presentation boundary. The Bincode custom-error interface accepts a diagnostic
 string, so formatting is confined to that serialization boundary.
 
-Admission establishes the logical interface and scoped index metadata once.
-Typed algebra uses those facts as the tensor's meaning, even when the resulting
-Atom no longer displays the same index occurrences. Raw admission containing tensor-tagged symbols still rejects
+Admission establishes the logical interface and regional facts once.
+Typed algebra uses those facts together with live private bindings as the tensor's meaning. Raw admission containing tensor-tagged symbols still rejects
 malformed signatures, incompatible sum interfaces, invalid placeholder scopes,
 excess index multiplicities and mismatched declared ports; cancellation in a
 generated payload is not permission to weaken those checks. A new arbitrary Atom
@@ -1148,10 +1165,11 @@ representation-bearing factors when completeness matters.
 - Tensor structure is inferred from tagged representation arguments, including dimension and
   dual orientation; function spelling alone is insufficient.
 - Initial admission establishes agreement between the payload and its declared or inferred
-  interface. Thereafter structure, sorted scoped index usage and the dummy mask are authoritative;
-  ordinary typed operations derive them from operands without re-admitting the result Atom.
-  Cancellation can remove visible index occurrences while their collision history remains.
-  Ranked zero retains its declared interface. Permutations preserve logical axis correspondence.
+  interface. Thereafter structure and regional/leaf interface facts are authoritative;
+  ordinary typed operations derive result interfaces and live bindings without re-admitting
+  the result Atom. Erased pairs retire with their payload rather than persisting dead
+  collision history. Ranked zero retains its declared interface. Permutations preserve
+  logical axis correspondence.
 - Dummy indices introduced by parsing or shorthand expansion are fresh only within that parse
   state. Cross-expression hygiene remains explicit through wrapping or canonicalization.
 - Dimension-specific identities fire only when the required representation dimension can be

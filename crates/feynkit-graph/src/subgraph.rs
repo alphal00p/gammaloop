@@ -453,7 +453,7 @@ mod tests {
         parent.numerator = DiagramNumerator::Explicit(
             SymbolicTensor::infer(Atom::num(2))
                 .unwrap()
-                .multiply(&parent.graph[NodeIndex(1)].numerator)
+                .try_mul(&parent.graph[NodeIndex(1)].numerator)
                 .unwrap(),
         );
         let result = parent.excise(&selected, &[]).unwrap();

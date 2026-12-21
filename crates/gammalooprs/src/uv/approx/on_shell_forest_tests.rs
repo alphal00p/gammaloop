@@ -363,7 +363,7 @@ impl ForestOracle {
                 &NumeratorInterface::admit(self.source(node, given_node), None)?
                     .try_into_indexed()?,
             )?
-            .multiply(prefix_tensor)?,
+            .try_mul(&prefix_tensor)?,
         )?;
         let source = NumeratorInterface::export(&source).0;
         let lmb = compatible_lmb(ctx, node, given_node, prefix)?;
@@ -825,7 +825,7 @@ impl ForestOracle {
         let child_insertion = grow(&completed_child, &ctx, &parent, &child)?;
         assert_eq!(
             child_insertion,
-            finalize(child_local.atom().clone().multiply(production_cograph)?)?,
+            finalize(child_local.atom().try_mul(&production_cograph)?)?,
             "the child forest family inserts the complete signed child exactly once",
         );
         assert_rational_zero(
@@ -1466,7 +1466,7 @@ fn proper_two_loop_os_forest_in_three_loop_graph_keeps_owned_points_and_uv_limit
     let completed_parent = Full4dCts::from_factorized_local(&nested);
     assert_eq!(
         grow(&completed_parent, &ctx, &whole, &parent)?,
-        finalize(nested.atom().clone().multiply(production_cograph)?)?,
+        finalize(nested.atom().try_mul(&production_cograph)?)?,
         "the completed proper parent attaches once to the untouched three-loop cograph",
     );
     Ok(())
@@ -1571,7 +1571,7 @@ fn full_three_loop_os_forests_match_independent_component_jets() -> Result<()> {
         )?;
         assert_eq!(
             families[2 * index],
-            NumeratorInterface::export(&finalize(prefix.atom().clone().multiply(cograph)?)?).0
+            NumeratorInterface::export(&finalize(prefix.atom().try_mul(&cograph)?)?).0
         );
         let certified = oracle.assert_operator_branches(
             label,
@@ -1693,7 +1693,7 @@ fn fig10_logarithmic_box_forest_families_cancel_at_the_parent_soft_point() -> Re
     let completed = child_local
         .atom()
         .clone()
-        .multiply(NumeratorInterface::admit(cograph.clone(), None)?.try_into_indexed()?)?;
+        .try_mul(&NumeratorInterface::admit(cograph.clone(), None)?.try_into_indexed()?)?;
     let completed_source = NumeratorInterface::export(&completed).0;
     let soft_parameter = symbol!("os_forest_reference::box_soft");
     assert!(
@@ -1813,7 +1813,7 @@ fn disjoint_os_quark_components_keep_the_live_bridge_momentum() -> Result<()> {
         &left_local
             .atom()
             .clone()
-            .multiply(right_local.atom().clone())?,
+            .try_mul(&right_local.atom().clone())?,
         "the disjoint forest is the product of both complete signed components",
     );
     assert_rational_zero(

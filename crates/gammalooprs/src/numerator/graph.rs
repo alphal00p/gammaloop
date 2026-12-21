@@ -397,7 +397,7 @@ mod test {
             let numerator = numerator
                 .state
                 .expr
-                .multiply(prefactor)
+                .try_mul(&prefactor)
                 .unwrap()
                 .simplify_algebra(&idenso::tensor::AlgebraSettings {
                     color: Some(idenso::color::ColorSimplifySettings::default()),

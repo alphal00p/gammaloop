@@ -946,10 +946,10 @@ pub(crate) fn group_diagrams_with_beam_images(
                 diagram: diagram.name().map(str::to_owned),
                 message: error.to_string(),
             })?
-            .multiply(&prefactor)
-            .map_err(|error| color_error(error.into()))?
-            .multiply(&projector)
-            .map_err(|error| color_error(error.into()))?;
+            .try_mul(&prefactor)
+            .map_err(&color_error)?
+            .try_mul(&projector)
+            .map_err(&color_error)?;
         let complete = complete
             .with_checked_expression(model.expand_couplings(complete.expression()))
             .map_err(&color_error)?;
@@ -5873,7 +5873,7 @@ mod tests {
             let projected = diagram
                 .numerator()
                 .unwrap()
-                .multiply(diagram.projector())
+                .try_mul(diagram.projector())
                 .unwrap();
             super::normalize_momentum_routing(diagram, &projected).unwrap()
         };
@@ -6048,7 +6048,7 @@ mod tests {
         let projected = diagram
             .numerator()
             .unwrap()
-            .multiply(diagram.projector())
+            .try_mul(diagram.projector())
             .unwrap();
         let routed = super::normalize_momentum_routing(&diagram, &projected).unwrap();
         assert!(!routed.expression().contains_symbol(spatial));
@@ -6621,7 +6621,7 @@ mod tests {
         let spin = feynkit_graph::NumeratorInterface::admit(test_atom(
             "spenso::charge_conjugation(spenso::bis(4,1),spenso::bis(4,2))*spenso::charge_conjugation(spenso::bis(4,2),spenso::bis(4,1))",
         ), None).unwrap();
-        let source = color.multiply(&spin).unwrap();
+        let source = color.try_mul(&spin).unwrap();
         let sampled = super::evaluate_tensor_sample(&source, &diagram, &options, 0).unwrap();
         assert_eq!(sampled.rank(), 2);
         assert_eq!(sampled.structure(), color.structure());
@@ -7802,7 +7802,7 @@ mod tests {
         let projected = through_n
             .numerator()
             .unwrap()
-            .multiply(through_n.projector())
+            .try_mul(through_n.projector())
             .unwrap();
         // A momentum contracted with a polarization; temporal and spatial components of a
         // momentum and of its spatial part; a complex conjugate; a component in a denominator,
@@ -8420,7 +8420,7 @@ mod tests {
             let numerator = diagram
                 .numerator()
                 .unwrap()
-                .multiply(diagram.projector())
+                .try_mul(diagram.projector())
                 .unwrap();
             let routed = super::normalize_momentum_routing(diagram, &numerator).unwrap();
             let symbolic = has_momentum_components(&routed, true);
@@ -8554,7 +8554,7 @@ mod tests {
             let numerator = diagram
                 .numerator()
                 .unwrap()
-                .multiply(diagram.projector())
+                .try_mul(diagram.projector())
                 .unwrap();
             let routed = super::normalize_momentum_routing(diagram, &numerator).unwrap();
             PreparedNumerator {
@@ -8721,7 +8721,7 @@ mod tests {
             let numerator = diagram
                 .numerator()
                 .unwrap()
-                .multiply(diagram.projector())
+                .try_mul(diagram.projector())
                 .unwrap();
             super::normalize_momentum_routing(diagram, &numerator).unwrap()
         };
@@ -8738,11 +8738,8 @@ mod tests {
         let numerators = [
             (bubble.clone(), routed(&bubble)),
             (sunset.clone(), routed(&sunset)),
-            (sunset.clone(), routed(&sunset).multiply(&color).unwrap()),
-            (
-                bubble.clone(),
-                routed(&bubble).multiply(&spectator).unwrap(),
-            ),
+            (sunset.clone(), routed(&sunset).try_mul(&color).unwrap()),
+            (bubble.clone(), routed(&bubble).try_mul(&spectator).unwrap()),
         ];
         for fully_numerical in [false, true] {
             let options = GraphGroupingOptions {
@@ -8798,7 +8795,7 @@ mod tests {
             let numerator = diagram
                 .numerator()
                 .unwrap()
-                .multiply(diagram.projector())
+                .try_mul(diagram.projector())
                 .unwrap();
             super::normalize_momentum_routing(diagram, &numerator).unwrap()
         };
@@ -8828,14 +8825,11 @@ mod tests {
             (distributed.clone(), routed(&distributed)),
             (
                 distributed.clone(),
-                routed(&distributed).multiply(&color).unwrap(),
+                routed(&distributed).try_mul(&color).unwrap(),
             ),
             (bubble.clone(), routed(&bubble)),
-            (sunset.clone(), routed(&sunset).multiply(&color).unwrap()),
-            (
-                bubble.clone(),
-                routed(&bubble).multiply(&spectator).unwrap(),
-            ),
+            (sunset.clone(), routed(&sunset).try_mul(&color).unwrap()),
+            (bubble.clone(), routed(&bubble).try_mul(&spectator).unwrap()),
         ];
         let nodes = |evaluator: &SampleEvaluator| {
             evaluator
@@ -8910,7 +8904,7 @@ mod tests {
         let numerator = probe
             .numerator()
             .unwrap()
-            .multiply(probe.projector())
+            .try_mul(probe.projector())
             .unwrap();
         let routed = super::normalize_momentum_routing(&probe, &numerator).unwrap();
         evaluate_tensor_sample_at(&routed, &probe, options, 0, Some(moved))
@@ -12510,7 +12504,8 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(closed.multiply(&closed).is_err());
+        // Typed composition renames the repeated closed pair apart as well.
+        assert!(closed.try_mul(&closed).unwrap().is_scalar());
 
         let build = |name: &str| {
             let interaction = model.vertex_rule_id("V").unwrap();
