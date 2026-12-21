@@ -9,6 +9,7 @@ use crate::utils::serde_utils::{
     is_default_python_path, is_default_vakint_evaluation_methods, is_default_vakint_normalization,
     is_false, is_one_string, is_true, is_usize, show_defaults_helper,
 };
+use crate::uv::lorentz::UvLorentzScheme;
 use crate::uv::{ComponentTopology, DivergenceBucket};
 use bincode_trait_derive::{Decode, Encode};
 use eyre::{Result, ensure, eyre};
@@ -704,6 +705,10 @@ pub struct UVgenerationSettings {
     /// Vakint backend configuration for integrated ultraviolet counterterms.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub vakint: VakintSettings,
+    /// Dirac scheme of analytically integrated UV subgraphs: `conventional`
+    /// refuses gamma5 inside them, `bmhv` admits one-loop non-singlet axial insertions.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub lorentz_scheme: UvLorentzScheme,
 }
 
 impl Default for UVgenerationSettings {
@@ -721,6 +726,7 @@ impl Default for UVgenerationSettings {
             renormalization_prescription: RenormalizationPrescriptionSettings::default(),
             on_shell_subtraction_velocity: ["1", "0", "0", "0"].map(str::to_owned),
             vakint: VakintSettings::default(),
+            lorentz_scheme: UvLorentzScheme::default(),
         }
     }
 }

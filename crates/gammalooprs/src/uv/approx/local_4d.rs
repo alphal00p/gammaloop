@@ -27,6 +27,7 @@ use crate::utils::{GS, W_};
 use crate::uv::approx::integrated::IntegratedCts;
 use crate::uv::approx::{ForestNodeLike, Rooted, UVCtx};
 use crate::uv::classification::OnShellQuarkPorts;
+use crate::uv::lorentz::LorentzCtx;
 use crate::uv::marker::{UvMarker, UvOperation};
 use crate::uv::uv_graph::UVE;
 use crate::uv::{ApproximationType, PrivateIndexOwner, UltravioletGraph};
@@ -3302,14 +3303,10 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
         | ApproximationType::PolePart
         | ApproximationType::IR
         | ApproximationType::OS => {
-            if ctx.settings.generate_integrated
-                && let Some(chiral) = ctx.graph.chiral_numerator(current.subgraph())
-            {
-                return Err(eyre!(
-                    "Cannot analytically integrate UV subgraph {} of graph '{}': {chiral}. Gamma5 and chiral projectors are unsupported in d-dimensional analytic UV numerator algebra; no gamma5 prescription is implemented.",
-                    current.subgraph().string_label(),
-                    ctx.graph.name,
-                ));
+            if ctx.settings.generate_integrated {
+                // Refuse an unqualified chiral subgraph before any local work;
+                // the analytic addback is the only scheme-dependent step.
+                LorentzCtx::resolve(ctx.settings.lorentz_scheme, ctx.graph, current.subgraph())?;
             }
             let marker = UvMarker::new(ctx.settings);
             let reduced_subgraph = current.reduced_subgraph(given);
@@ -3705,6 +3702,7 @@ mod tests {
     use crate::uv::approx::integrated::Integrated;
     use crate::uv::approx::projected_4d::Local4dProjectionContext;
     use crate::uv::hedge_poset::OwnedForestNode;
+    use crate::uv::lorentz::{BmhvRefusal, LorentzError, UvLorentzScheme};
     use crate::uv::uv_graph::UVE;
     use crate::uv::{Spinney, UVgenerationSettings};
     use idenso::dirac::AGS;
@@ -10469,6 +10467,56 @@ mod tests {
                 }
             }
         }
+
+        // The single chiral vertex of this scalar one-loop subgraph has a
+        // current leaving it, but BMHV qualifies only a fermion line with a
+        // vector exchange (the real Z vertex is admitted in the NLO acceptance).
+        // A chiral propagator is refused before that.
+        let bmhv = UVgenerationSettings {
+            lorentz_scheme: UvLorentzScheme::Bmhv,
+            ..settings.clone()
+        };
+        current.spinney.renormalization_scheme = ApproximationType::MUV;
+        graph.underlying[vertex].num.value = AppliedFeynmanRule::new(open.clone())?.expr;
+        let refusal = run(&graph, &current, &bmhv).unwrap_err();
+        assert!(
+            matches!(
+                refusal.downcast_ref::<LorentzError>(),
+                Some(LorentzError::UnsupportedBmhvInsertion {
+                    reason: BmhvRefusal::NonVectorExchange,
+                    ..
+                })
+            ),
+            "{refusal}"
+        );
+        graph.underlying[vertex].num.value = AppliedFeynmanRule::new(Atom::one())?.expr;
+        graph.underlying[EdgeIndex(1)].num.value = AppliedFeynmanRule::new(open.clone())?.expr;
+        let refusal = run(&graph, &current, &bmhv).unwrap_err();
+        assert!(
+            matches!(
+                refusal.downcast_ref::<LorentzError>(),
+                Some(LorentzError::UnsupportedBmhvInsertion {
+                    reason: BmhvRefusal::ChiralPropagator,
+                    ..
+                })
+            ),
+            "{refusal}"
+        );
+        graph.underlying[EdgeIndex(1)].num.value = AppliedFeynmanRule::new(Atom::one())?.expr;
+        // Both chiral vertices of the two-loop union are refused as multiloop.
+        let union = current.subgraph().clone().union(&sibling);
+        let multiloop = LorentzCtx::resolve(UvLorentzScheme::Bmhv, &graph, &union);
+        assert!(multiloop.is_ok());
+        graph.underlying[vertex].num.value = AppliedFeynmanRule::new(open.clone())?.expr;
+        assert_eq!(
+            LorentzCtx::resolve(UvLorentzScheme::Bmhv, &graph, &union),
+            Err(LorentzError::UnsupportedBmhvInsertion {
+                subgraph: union.string_label(),
+                graph: graph.name.clone(),
+                reason: BmhvRefusal::Multiloop(2),
+            })
+        );
+        graph.underlying[vertex].num.value = AppliedFeynmanRule::new(Atom::one())?.expr;
 
         current.spinney.renormalization_scheme = ApproximationType::PolePart;
         let expected = run(&graph, &current, &settings)?;
