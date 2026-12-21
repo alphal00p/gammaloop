@@ -2961,18 +2961,11 @@ mod tests {
     use super::*;
 
     fn exact_one_loop_constants(atom: &Atom) -> Atom {
-        // MATAD's symbolic mode retains Gamma/PolyGamma atoms, whereas AlphaLoop
-        // uses z3. Its numerical constant substitution would approximate zeta(3),
-        // so compare the two backends using only these exact identities. They
-        // cover the Gamma(1+epsilon) expansion needed through epsilon^2 of I2.
-        atom.replace(function!(vakint_symbol!("Gamma"), 1))
-            .with(Atom::one())
-            .replace(function!(vakint_symbol!("PolyGamma"), 0, 1))
-            .with(-Atom::var(vakint_symbol!("EulerGamma")))
-            .replace(function!(vakint_symbol!("PolyGamma"), 1, 1))
-            .with(Atom::var(symbolica::atom::Symbol::PI).pow(2) / Atom::num(6))
-            .replace(function!(vakint_symbol!("PolyGamma"), 2, 1))
-            .with(-Atom::num(2) * Atom::var(vakint_symbol!("z3")))
+        // MATAD's symbolic mode writes zeta(3) as Symbolica's constant, whereas
+        // AlphaLoop uses z3. Compare the two backends using only this exact
+        // identity, never a numerical constant substitution.
+        atom.replace(function!(symbolica::transcendental::zeta(), 3))
+            .with(Atom::var(vakint_symbol!("z3")))
     }
 
     #[test]

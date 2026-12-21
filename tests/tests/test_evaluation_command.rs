@@ -72,7 +72,7 @@ fn evaluate_1l_scalar_vacuum() -> Result<()> {
         (1, ("0.0".into(), "5.56266525336352304035680257963623222447793296679948450388669066192714938626082105298641985966817556".into())),
         (2, ("0.0".into(), "-6.99738383886178490341873784327636031576356895962030139357161896913681610683215425206713129095599914".into())),
         (3, ("0.0".into(), "7.98563411114514294560056936573344248116767960794442757461392872305402199431688012106743992195327359".into())),
-    ], &settings);
+    ], &settings)?;
     let tolerance = 10.0_f64.powi(-((settings.run_time_decimal_precision - 4) as i32));
     let (matches, message) =
         historical_target.does_approx_match(&historical_numerical, None, tolerance, 1.0);
@@ -155,7 +155,8 @@ fn evaluate_1l_scalar_vacuum() -> Result<()> {
         }
     }
     // Keep the symbolic MATAD branch: its special functions must encode the
-    // same coefficients before their numerical substitution is enabled.
+    // same coefficients. They stay unevaluated in the MATAD result, so only
+    // `numerical_evaluation` gives them a value.
     cli.run_command("set global kv global.generation.uv.vakint.matad.substitute_hpls=false global.generation.uv.vakint.matad.direct_numerical_substition=false")?;
     let Commands::Evaluate(evaluate) = Commands::from_str("evaluate --n-epsilon-terms 5")? else {
         unreachable!();
@@ -170,8 +171,6 @@ fn evaluate_1l_scalar_vacuum() -> Result<()> {
         .with(Atom::num(2))
         .replace(GS.mu_r_sq)
         .with(Atom::num(144));
-    let physical = vakint::matad::MATAD::with_settings(settings.clone())
-        .substitute_poly_gamma(physical.as_view())?;
     let (numerical_result, _) = vakint.numerical_evaluation(
         &settings,
         physical.as_view(),
