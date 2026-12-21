@@ -22,7 +22,7 @@ use symbolica::{
 };
 use vakint::{
     AlphaLoopOptions, EvaluationMethod, FMFTOptions, MATADOptions, PySecDecOptions,
-    TensorReductionMethod,
+    RustRedEvaluationOptions, RustRedMasterMode, TensorReductionMethod,
 };
 
 #[derive(
@@ -394,7 +394,7 @@ pub struct VakintSettings {
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub pysecdec: PySecDecSettings,
     /// Decimal precision used when substituting backend results at run time.
-    #[serde(skip_serializing_if = "is_usize::<16>")]
+    #[serde(skip_serializing_if = "is_usize::<100>")]
     pub run_time_decimal_precision: usize,
     /// Remove Vakint's temporary backend directory after a successful evaluation.
     #[serde(skip_serializing_if = "is_true")]
@@ -438,6 +438,11 @@ impl VakintSettings {
                             expand_masters: self.fmft.expand_masters,
                             susbstitute_masters: self.fmft.susbstitute_masters,
                         }),
+                        // Exact symbolic masters serve the scalar fast path and leave
+                        // numerical substitution to the requested working precision.
+                        "rustred" => EvaluationMethod::RustRed(RustRedEvaluationOptions {
+                            master_mode: RustRedMasterMode::Symbolic,
+                        }),
                         "pysecdec" => EvaluationMethod::PySecDec(PySecDecOptions {
                             quiet: self.pysecdec.quiet,
                             relative_precision: self.pysecdec.relative_precision,
@@ -464,6 +469,11 @@ impl VakintSettings {
             //Custom("1".to_string()),
             number_of_terms_in_epsilon_expansion: 5,
             project_onto_tensor_integrals: true,
+            // Generation already parallelizes over graphs; one Vakint worker per
+            // call keeps within that budget.
+            n_cores: 1,
+            // Unknown master orders are an error, independent of the environment.
+            allow_unknown_master_coefficients: false,
             ..Default::default()
         }
     }
@@ -474,7 +484,7 @@ impl Default for VakintSettings {
         Self {
             form_exe_path: "form".to_string(),
             python_exe_path: "python3".to_string(),
-            // Supported evaluation methods: "alphaloop", "matad", "fmft" and "pysecdec"
+            // Supported evaluation methods: "alphaloop", "matad", "fmft", "rustred" and "pysecdec"
             evaluation_methods: vec![
                 "alphaloop".to_string(),
                 "matad".to_string(),
@@ -679,7 +689,9 @@ mod tests {
     };
     use crate::utils::serde_utils::ShowDefaultsGuard;
     use std::collections::BTreeSet;
-    use vakint::TensorReductionMethod;
+    use vakint::{
+        EvaluationMethod, RustRedEvaluationOptions, RustRedMasterMode, TensorReductionMethod,
+    };
 
     fn pdg_set(values: impl IntoIterator<Item = isize>) -> BTreeSet<isize> {
         values.into_iter().collect()
@@ -854,6 +866,47 @@ mod tests {
             toml::from_str::<VakintSettings>(&serialized).unwrap(),
             settings
         );
+    }
+
+    #[test]
+    fn vakint_run_time_decimal_precision_default_is_omitted_and_roundtrips() {
+        let defaults = VakintSettings::default();
+        let guard = ShowDefaultsGuard::new(false);
+        let omitted: toml::Table = toml::from_str(&toml::to_string(&defaults).unwrap()).unwrap();
+        assert!(!omitted.contains_key("run_time_decimal_precision"));
+        let explicit: VakintSettings = toml::from_str("run_time_decimal_precision = 16").unwrap();
+        let serialized = toml::to_string(&explicit).unwrap();
+        assert!(serialized.contains("run_time_decimal_precision = 16"));
+        assert_eq!(
+            toml::from_str::<VakintSettings>(&serialized)
+                .unwrap()
+                .run_time_decimal_precision,
+            16
+        );
+        drop(guard);
+        let _guard = ShowDefaultsGuard::new(true);
+        let visible = toml::to_string(&defaults).unwrap();
+        assert!(visible.contains("run_time_decimal_precision = 100"));
+        assert_eq!(
+            toml::from_str::<VakintSettings>(&visible).unwrap(),
+            defaults
+        );
+    }
+
+    #[test]
+    fn vakint_rustred_method_selects_symbolic_masters_on_one_core() {
+        let settings: VakintSettings =
+            toml::from_str(r#"evaluation_methods = ["rustred"]"#).unwrap();
+        let true_settings = settings.true_settings();
+
+        assert!(matches!(
+            true_settings.evaluation_order.0.as_slice(),
+            [EvaluationMethod::RustRed(RustRedEvaluationOptions {
+                master_mode: RustRedMasterMode::Symbolic,
+            })]
+        ));
+        assert_eq!(true_settings.n_cores, 1);
+        assert!(!true_settings.allow_unknown_master_coefficients);
     }
 
     #[test]

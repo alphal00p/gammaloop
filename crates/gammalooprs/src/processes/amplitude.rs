@@ -73,7 +73,7 @@ use spenso::shadowing::symbolica_utils::LogPrint;
 use symbolica::atom::Var;
 use symbolica::prelude::*;
 use three_dimensional_reps::GeneratedThreeDExpression;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 use typed_index_collections::{TiVec, ti_vec};
 
 use super::generation_progress;
@@ -1505,20 +1505,29 @@ impl AmplitudeGraph {
         let evaluation = if !config.evaluate_numerically {
             analytical_evaluation
         } else {
-            let (numerical_evaluation, _error) = config
-                .vakint
-                .numerical_evaluation(
-                    &true_settings,
-                    analytical_evaluation.as_view(),
-                    &HashMap::default(),
-                    &complex_params_vakint,
-                    None,
-                )
-                .unwrap();
+            let (numerical_evaluation, _error) = config.vakint.numerical_evaluation(
+                &true_settings,
+                analytical_evaluation.as_view(),
+                &HashMap::default(),
+                &complex_params_vakint,
+                None,
+            )?;
+            // Lower-precision master data keeps the requested working precision
+            // without adding accurate digits; report it instead of dropping it.
+            for warning in numerical_evaluation.warnings() {
+                warn!(
+                    graph = %self.graph.name,
+                    epsilon_power = ?warning.epsilon_power,
+                    requested_decimal_precision = warning.requested_decimal_precision,
+                    achieved_decimal_precision = ?warning.achieved_decimal_precision,
+                    "Vakint numerical evaluation of the integrated UV counterterm: {}",
+                    warning.message
+                );
+            }
 
             // println!("\nVakint numerical evaluation:\n{:#}", numerical_evaluation);
 
-            numerical_evaluation.to_atom(vakint_symbol!(true_settings.epsilon_symbol.clone()))?
+            numerical_evaluation.to_atom(vakint_symbol!(&true_settings.epsilon_symbol))?
         };
         let restored = Integrated::restore_numerator(evaluation)?;
         let result = backend_integrand.with_materialized_expression(

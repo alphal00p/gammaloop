@@ -2950,8 +2950,9 @@ pub struct VakintSettings {
     /// [`MissingMasterOrders`]. Retain mode never substitutes master values.
     /// Default: [`allow_unknown_master_coefficients_default`] (off unless the
     /// environment variable [`ALLOW_UNKNOWN_MASTER_COEFFICIENTS_VARIABLE`] is
-    /// set), so callers that build their settings elsewhere (gammaloop's R*,
-    /// the beta-function driver) can allow them without a code change.
+    /// set), so callers that build their settings elsewhere (the beta-function
+    /// driver) can allow them without a code change. GammaLoop's integrated UV
+    /// settings turn it off explicitly.
     pub allow_unknown_master_coefficients: bool,
     /// Numerator tensor reduction: native FeynKit by default, or the FORM-based AlphaLoop projector.
     pub tensor_reduction_method: TensorReductionMethod,

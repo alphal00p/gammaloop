@@ -1071,7 +1071,9 @@ end_anchor = "    /// Optional parent directory for uniquely named external-back
 # cache, application and numerator limits, unknown master coefficients)
 # next to the evaluation order. Tensor backend, coefficient-one projection, dot notation and epsilon depth
 # remain distinct policies.
-digest = "f829517d0ef46b31463206740b0c0d48061364a6"
+# No-impact attestation 2026-12-21: the unknown-master-coefficient documentation records that
+# GammaLoop's integrated UV settings turn the option off explicitly; behavior is unchanged.
+digest = "4d6c082b441ddfa3ba1df6c8b5bf91d87277934c"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
@@ -2109,7 +2111,9 @@ anchor = "pub struct Vakint {"
 # yet: owner update required.
 # No-impact attestation 2026-12-21: stub collection and the display-form tests share one run-time
 # package root that honors the relocated workspace root. Evaluation is unchanged.
-digest = "2f8709c29f94f7ecd316ba51f5d810522382a1c9"
+# No-impact attestation 2026-12-21: the unknown-master-coefficient documentation records that
+# GammaLoop's integrated UV settings turn the option off explicitly; behavior is unchanged.
+digest = "566683bc7fad8447f502d7326a45bca8c24ed9e2"
 
 [[section.note.scope]]
 path = "crates/vakint/src/topologies.rs"
