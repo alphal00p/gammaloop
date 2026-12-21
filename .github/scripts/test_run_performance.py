@@ -679,6 +679,7 @@ class ProducerTests(unittest.TestCase):
                 "gl1-evaluator-guards",
                 "gl1-thermal",
                 "gamma-star-ddbar-top-bubble",
+                "gl638-overlap-subspace",
                 "paper-massless-soft-cff4d-arb",
                 "bmhv-settled-summands",
                 "gl04-q1-squared-ltd-vs-cff-4d",
@@ -835,6 +836,38 @@ class ProducerTests(unittest.TestCase):
         )
         self.assertEqual(fixture.corpus["continuous_dimension"], 6)
         self.assertEqual(len(fixture.corpus["points"]), 2)
+
+    def test_threshold_probe_keeps_overlapping_cross_section_counterterms(self):
+        fixture = producer.Fixture.from_suite(
+            self.suite, "gl638-overlap-subspace", self.repository
+        )
+        card = producer.tomllib.loads(fixture.card)
+        generation = card["cli_settings"]["global"]["generation"]
+        runtime = card["default_runtime_settings"]
+        self.assertEqual(
+            generation["threshold_subtraction"],
+            {"enable_thresholds": True, "check_esurface_at_generation": True},
+        )
+        self.assertEqual(
+            generation["orientation_pattern"],
+            {"pat": "(+,+,+,-,-,-,-,+,-,0,+,0,+,+,+)"},
+        )
+        # An overriding center setting would bypass the overlap SOCPs.
+        self.assertEqual(
+            runtime["subtraction"], {"disable_threshold_subtraction": False}
+        )
+        # The guarded canonical pass serves only the default first Double level.
+        self.assertEqual(runtime["stability"], {"rotation_axis": []})
+        self.assertEqual(
+            fixture.corpus["inputs"], ["benchmarks/performance/epem-ttxh-gl638.dot"]
+        )
+        # The embedded two-loop subspace groups several threshold surfaces.
+        graph = (self.repository / fixture.corpus["inputs"][0]).read_text()
+        self.assertIn("subspace = [3, 7]", graph)
+        self.assertEqual(fixture.corpus["continuous_dimension"], 12)
+        self.assertEqual(fixture.corpus["discrete_dim"], [0, 1])
+        self.assertEqual(len(fixture.corpus["points"]), 4)
+        self.assertEqual(fixture.methods, ["SingleParametric"])
 
     @staticmethod
     def write_groups(directory, groups):
@@ -1309,7 +1342,7 @@ else:
             for name, value in producer.Fixture.cases(self.suite).items()
             if value[0]["family"] != "precise" and not value[0].get("comparison")
         }
-        self.assertEqual(len(main_cases), 19)
+        self.assertEqual(len(main_cases), 20)
         with (
             patch.object(sys, "argv", arguments),
             patch.object(producer.Fixture, "cases", return_value=main_cases),
@@ -1349,7 +1382,7 @@ else:
             for name, (workload, _) in producer.Fixture.cases(self.suite).items()
             if workload["family"] != "precise"
         ]
-        self.assertEqual(len(names), 20)
+        self.assertEqual(len(names), 21)
         for failing_index in (0, len(names) // 2, len(names) - 1):
             for failure in (1, 2):
                 with self.subTest(case=failing_index, failure=failure):
@@ -2276,7 +2309,7 @@ disable_threshold_subtraction = false
 
     def test_explicit_lane_selection_never_counts_the_slow_case_as_fast_coverage(self):
         cases = producer.Fixture.cases(self.suite)
-        for lane, count in (("fast", 20), ("slow", 1), ("all", 21)):
+        for lane, count in (("fast", 21), ("slow", 1), ("all", 22)):
             directory = self.directory / lane
             arguments = [
                 "run_performance.py",
