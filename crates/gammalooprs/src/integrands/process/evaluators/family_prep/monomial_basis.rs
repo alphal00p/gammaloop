@@ -24,6 +24,11 @@ pub(super) const MONOMIAL_BASIS_MAX_SCALAR_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MONOMIAL_DEGREE: u32 = 64;
 /// Largest power of a non-variable polynomial base that is expanded.
 const MAX_EXPANDED_POWER: i64 = 8;
+/// Largest number of extra scalar-weight bytes that collecting one linear
+/// combination of slice calls may add by copying its weight into every slice.
+/// Heavier weights, such as per-orientation energy denominators, stay factored
+/// over their combination instead.
+const MAX_DISTRIBUTED_WEIGHT_BYTES: usize = 4 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum FormalArgDomain {
@@ -680,6 +685,8 @@ impl MonomialBasisCollector<'_> {
 
     fn collect_sum<'v>(&self, terms: impl IntoIterator<Item = AtomView<'v>>) -> Atom {
         let mut grouped = BTreeMap::<(Atom, Vec<Atom>), Vec<Atom>>::new();
+        // Heavy weights times their whole combination, by co-factors.
+        let mut factored = BTreeMap::<Vec<Atom>, Vec<Atom>>::new();
         let mut passthrough = Vec::new();
         for term in terms {
             let term = self.collect(term);
@@ -689,7 +696,12 @@ impl MonomialBasisCollector<'_> {
                     pairs,
                     cofactors,
                     weight,
-                }) => {
+                }) if weight
+                    .as_view()
+                    .get_byte_size()
+                    .saturating_mul(pairs.len() - 1)
+                    <= MAX_DISTRIBUTED_WEIGHT_BYTES =>
+                {
                     for (coeff, basis) in pairs {
                         grouped
                             .entry((basis, cofactors.clone()))
@@ -697,8 +709,30 @@ impl MonomialBasisCollector<'_> {
                             .push(&weight * &coeff);
                     }
                 }
+                Some(BasisTerm {
+                    pairs,
+                    cofactors,
+                    weight,
+                }) => {
+                    let combination = Atom::sum(
+                        pairs
+                            .into_iter()
+                            .map(|(coeff, basis)| coeff * basis)
+                            .collect::<Vec<_>>(),
+                    );
+                    factored
+                        .entry(cofactors)
+                        .or_default()
+                        .push(weight * combination);
+                }
                 None => passthrough.push(term),
             }
+        }
+        for (cofactors, terms) in factored {
+            let mut product = Vec::with_capacity(1 + cofactors.len());
+            product.push(Atom::sum(terms));
+            product.extend(cofactors);
+            passthrough.push(Atom::product(product));
         }
         for ((basis, cofactors), weight_terms) in grouped {
             let weight = Atom::sum(weight_terms);
@@ -716,6 +750,8 @@ impl MonomialBasisCollector<'_> {
 
 /// Group linear combinations of monomial-basis slice calls by their tensor
 /// co-factors, so each slice basis appears once per distinct co-factor.
+/// Scalar weights too heavy to copy into every slice multiply their whole
+/// combination instead.
 pub(super) fn collect_monomial_basis_sums(
     root: AtomView<'_>,
     monomial_slices: &HashSet<ComponentFamilyId>,
@@ -731,4 +767,77 @@ pub(super) fn collect_monomial_basis_sums(
         component_symbol,
     }
     .collect(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Slice calls of family 0 and the collected sum of a root with
+    /// per-term `weights` over the combination `x^o b0 + y b1 + b2`.
+    fn collect_weighted_combinations(weights: &[Atom]) -> (Atom, Atom, [Atom; 3]) {
+        let shadow = symbol!("monomial_basis_test::shadow");
+        let component = symbol!("monomial_basis_test::component");
+        let x = Atom::var(symbol!("monomial_basis_test::x"));
+        let y = Atom::var(symbol!("monomial_basis_test::y"));
+        let terms = [1_000_000, 1_000_001, 1_000_002];
+        let slices = terms
+            .iter()
+            .map(|&term| ComponentFamilyId { family: 0, term })
+            .collect::<HashSet<_>>();
+        let bases = terms.map(|term| function!(component, 0, term, 0));
+        let root = Atom::sum(
+            weights
+                .iter()
+                .zip(0i64..)
+                .map(|(weight, power)| {
+                    weight * (x.pow(power) * &bases[0] + &y * &bases[1] + &bases[2])
+                })
+                .collect::<Vec<_>>(),
+        );
+        let collected = collect_monomial_basis_sums(root.as_view(), &slices, shadow, component);
+        (root, collected, bases)
+    }
+
+    #[test]
+    fn light_weights_are_collected_per_slice() {
+        let weights = (1..=4).map(Atom::num).collect::<Vec<_>>();
+        let (_, collected, [b0, b1, b2]) = collect_weighted_combinations(&weights);
+        let x = Atom::var(symbol!("monomial_basis_test::x"));
+        let y = Atom::var(symbol!("monomial_basis_test::y"));
+        let b0_weight = Atom::sum(
+            (0i64..4)
+                .map(|power| Atom::num(power + 1) * x.pow(power))
+                .collect::<Vec<_>>(),
+        );
+        let expected = b0_weight * b0 + Atom::num(10) * y * b1 + Atom::num(10) * b2;
+        assert_eq!(collected, expected);
+    }
+
+    #[test]
+    fn heavy_weights_stay_factored_over_their_combination() {
+        let x = Atom::var(symbol!("monomial_basis_test::x"));
+        let weights = (0..4i64)
+            .map(|shift| {
+                Atom::product(
+                    (1..=200i64)
+                        .map(|n| &x + Atom::num(n + shift))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            weights
+                .iter()
+                .all(|weight| 2 * weight.as_view().get_byte_size() > MAX_DISTRIBUTED_WEIGHT_BYTES)
+        );
+        // Distributing would copy every weight into each of the three slices.
+        let (root, collected, _) = collect_weighted_combinations(&weights);
+        assert!(
+            collected == root,
+            "collected {} bytes, root {} bytes",
+            collected.as_view().get_byte_size(),
+            root.as_view().get_byte_size()
+        );
+    }
 }
