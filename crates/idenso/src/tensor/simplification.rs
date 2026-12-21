@@ -20,6 +20,7 @@ use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::partial::PartialStructure;
 use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use spenso::structure::{Canonicalized, TensorStructure};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use symbolica::atom::{Atom, AtomView};
@@ -367,7 +368,8 @@ impl SymbolicTensor<PartialStructure> {
     /// `trace(...)` nodes and explicit-spinor closed loops) to a fixed point
     /// under the Dirac scheme in `settings`, without touching open fermion
     /// chains, external projections, or Levi-Civita tensors outside the
-    /// evaluated traces.
+    /// evaluated traces. The arguments of scalar functions are opaque data and
+    /// stay verbatim.
     ///
     /// Useful ahead of downstream expansions (such as Taylor expansion or
     /// tensor reduction) so closed fermion loops are reduced once rather than
@@ -440,14 +442,14 @@ impl SymbolicTensor<PartialStructure> {
         &self,
         request: ReductionRequest<'_>,
     ) -> Result<Self, TensorInferenceError> {
-        Self::plan_reduction_source(std::borrow::Cow::Borrowed(self), request, true)
+        Self::plan_reduction_source(Cow::Borrowed(self), request, true)
     }
 
     pub(crate) fn into_plan_reduction(
         self,
         request: ReductionRequest<'_>,
     ) -> Result<Self, TensorInferenceError> {
-        Self::plan_reduction_source(std::borrow::Cow::Owned(self), request, true)
+        Self::plan_reduction_source(Cow::Owned(self), request, true)
     }
 
     /// Evaluate a single isolated Dirac word under `settings` without re-entering
@@ -457,14 +459,14 @@ impl SymbolicTensor<PartialStructure> {
         settings: &AlgebraSettings,
     ) -> Result<Self, TensorInferenceError> {
         Self::plan_reduction_source(
-            std::borrow::Cow::Borrowed(self),
+            Cow::Borrowed(self),
             ReductionRequest::Algebra(settings),
             false,
         )
     }
 
     fn plan_reduction_source(
-        source: std::borrow::Cow<'_, Self>,
+        source: Cow<'_, Self>,
         request: ReductionRequest<'_>,
         allow_bmhv_word_memo: bool,
     ) -> Result<Self, TensorInferenceError> {

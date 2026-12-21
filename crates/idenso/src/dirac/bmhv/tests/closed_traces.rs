@@ -1,14 +1,16 @@
 use std::collections::HashSet;
 use std::slice;
 
+use spenso::shadowing;
 use spenso::structure::abstract_index::AIND_SYMBOLS;
 use spenso::structure::slot::{SlotMatch, SlotMatcher};
 use symbolica::function;
 
 use super::*;
-use crate::dirac::simplify::global_word_memo_count_for;
-use crate::epsilon::EpsilonConvention;
-use spenso::mink;
+use crate::dirac::Larin;
+use crate::dirac::simplify::{WordMemo, global_word_memo_count_for};
+use crate::epsilon::{EPSILON_SYMBOL, EpsilonConvention};
+use spenso::{mink, tensor_symbol};
 
 fn spin_slot(name: &str) -> Atom {
     bis!(4, symbol!(&format!("bmhv_ct::{name}")))
@@ -392,8 +394,8 @@ fn infer_word_free_indices_hardening_guards() {
     let a = Atom::var(symbol!("bmhv_ct_scope::a"));
     let b = Atom::var(symbol!("bmhv_ct_scope::b"));
     let ext = Atom::var(symbol!("bmhv_ct_scope::ext"));
-    let p = symbol!("bmhv_ct_scope::p");
-    let q = symbol!("bmhv_ct_scope::q");
+    let p = tensor_symbol!("bmhv_ct_scope::p");
+    let q = tensor_symbol!("bmhv_ct_scope::q");
 
     // 1. Nested Add local dummy reused by a spectator factor -> declined.
     let nested = function!(p, bar4.to_symbolic([a.clone()]))
@@ -423,7 +425,10 @@ fn infer_word_free_indices_hardening_guards() {
     // 5. Multiplicity > 2 -> declined.
     let triple = function!(p, bar4.to_symbolic([a.clone()]))
         * function!(q, bar4.to_symbolic([a.clone()]))
-        * function!(symbol!("bmhv_ct_scope::r"), bar4.to_symbolic([a.clone()]));
+        * function!(
+            tensor_symbol!("bmhv_ct_scope::r"),
+            bar4.to_symbolic([a.clone()])
+        );
     assert!(BmhvSpaces::infer_word_free_indices(triple.as_view()).is_none());
 
     // 6. Explicit slot inside Pow -> declined.
@@ -431,7 +436,7 @@ fn infer_word_free_indices_hardening_guards() {
     assert!(BmhvSpaces::infer_word_free_indices(in_pow.as_view()).is_none());
 
     // 7. Compatible sum with matching free slot `ext` and independent local dummies -> accepted.
-    let r = symbol!("bmhv_ct_scope::r");
+    let r = tensor_symbol!("bmhv_ct_scope::r");
     let valid = function!(p, bar4.to_symbolic([ext.clone()]))
         * function!(q, bar4.to_symbolic([a.clone()]))
         * function!(r, bar4.to_symbolic([a]))
@@ -476,7 +481,7 @@ fn symbolic_tensor_evaluate_closed_traces_supports_all_schemes() {
     let a = mink!(4, symbol!("st_4d::a"));
     let b = mink!(4, symbol!("st_4d::b"));
     let open_chain = separate_gamma("o1", "o2", mink!(4, symbol!("st_4d::o")));
-    let outer_eps = FunctionBuilder::new(*crate::epsilon::EPSILON_SYMBOL)
+    let outer_eps = FunctionBuilder::new(*EPSILON_SYMBOL)
         .add_arg(mink!(4, symbol!("st_4d::e1")))
         .add_arg(mink!(4, symbol!("st_4d::e2")))
         .add_arg(mink!(4, symbol!("st_4d::e3")))
@@ -496,7 +501,7 @@ fn symbolic_tensor_evaluate_closed_traces_supports_all_schemes() {
     assert!(contains_head(reduced.expression().as_view(), AGS.gamma));
     assert!(contains_head(
         reduced.expression().as_view(),
-        *crate::epsilon::EPSILON_SYMBOL
+        *EPSILON_SYMBOL
     ));
     let expected_4d =
         &open_chain * &outer_eps * (Atom::num(8) * ETS.metric_literal(a.clone(), b.clone()));
@@ -552,7 +557,7 @@ fn symbolic_tensor_evaluate_closed_traces_supports_all_schemes() {
     let lnu = larin_rep.to_symbolic([Atom::var(symbol!("st_larin::nu"))]);
     let lrho = larin_rep.to_symbolic([Atom::var(symbol!("st_larin::rho"))]);
     let lsig = larin_rep.to_symbolic([Atom::var(symbol!("st_larin::sig"))]);
-    let axial = FunctionBuilder::new(crate::dirac::Larin::axial_symbol())
+    let axial = FunctionBuilder::new(Larin::axial_symbol())
         .add_arg(spin_slot("la1"))
         .add_arg(spin_slot("la2"))
         .add_arg(lmu.clone())
@@ -582,4 +587,386 @@ fn symbolic_tensor_evaluate_closed_traces_supports_all_schemes() {
         SPENSO_TAG.trace
     ));
     assert_eq!(larin_reduced.expression().expand(), larin_expected.expand());
+}
+
+/// Evaluated traces keep hygienic private bindings: typed products keep
+/// equal generated dummies apart, a scoped binding may reuse the label of a
+/// loop's summed index, and `collect_dummies` merges values which differ only
+/// by their generated dummies.
+#[test]
+fn evaluated_traces_compose_through_live_private_bindings() {
+    test_initialize();
+    let settings = bmhv_settings();
+    let evaluate = |expression: &Atom, reserved: Option<AtomView<'_>>| {
+        SymbolicTensor::infer(expression.clone())
+            .unwrap()
+            .evaluate_closed_traces(&settings, reserved)
+            .unwrap()
+    };
+    let canonical_tensor = |tensor: &SymbolicTensor<PartialStructure>| {
+        tensor
+            .expanded(None, false)
+            .unwrap()
+            .canonize()
+            .unwrap()
+            .into_expression()
+    };
+
+    // The same value under other ports repeats the generated dummies. The
+    // typed product still equals the product of traces evaluated at once.
+    let open_loop = |start: &str, end: &str, left: &str, right: &str| {
+        separate_gamma(start, end, slot(Full, left)) * separate_gamma(end, start, slot(Full, right))
+    };
+    let first_loop = open_loop("b0", "b1", "mu", "nu");
+    let second_loop = open_loop("b2", "b3", "rho", "sigma");
+    let first = evaluate(&first_loop, None);
+    let relabelled = [("mu", "rho"), ("nu", "sigma")]
+        .into_iter()
+        .fold(first.expression().clone(), |value, (from, to)| {
+            value.replace(index(from)).with(index(to))
+        });
+    let second = SymbolicTensor::infer(relabelled).unwrap();
+    let product = first.try_mul(&second).unwrap();
+    let at_once = evaluate(&(&first_loop * &second_loop), None);
+    assert_same(&canonical_tensor(&product), &canonical_tensor(&at_once));
+
+    // A typed product leaves a pair closed inside a sum its own scope, so the
+    // sum may bind the label which the loop sums. The loop is still evaluated.
+    let summed_loop = |name: &str| {
+        separate_gamma("c0", "c1", slot(Bar, name))
+            * separate_gamma("c1", "c2", vector("p0", Bar))
+            * separate_gamma("c2", "c3", slot(Bar, name))
+            * separate_gamma("c3", "c0", vector("p1", Bar))
+    };
+    let scoped = {
+        let at = |head: &str| function!(vector_symbol(head), slot(Bar, "a"));
+        SymbolicTensor::infer(at("p2") * at("p3") + index("x")).unwrap()
+    };
+    let [shadowed, separate] = ["a", "b"].map(|name| {
+        let product = SymbolicTensor::infer(summed_loop(name))
+            .unwrap()
+            .try_mul(&scoped)
+            .unwrap();
+        let evaluated = product.evaluate_closed_traces(&settings, None).unwrap();
+        assert!(
+            !contains_head(evaluated.expression().as_view(), AGS.gamma),
+            "closed loop kept beside a scope binding `a`: {} from {}",
+            evaluated.expression(),
+            product.expression()
+        );
+        canonical_tensor(&evaluated)
+    });
+    assert_same(&shadowed, &separate);
+
+    // Another evaluation chooses other dummies, which are collected explicitly.
+    let renamed = evaluate(&first_loop, Some(first.expression().as_view()));
+    assert_ne!(first.expression(), renamed.expression());
+    let collected = first
+        .try_add(&renamed)
+        .unwrap()
+        .expanded(None, false)
+        .unwrap()
+        .collect_dummies()
+        .unwrap();
+    assert_same(
+        &collected.into_expression(),
+        &(Atom::num(2) * first.expression()),
+    );
+}
+
+/// Compact and concrete spinor ports are independent matrix axes: two of them
+/// written alike are not a contraction, so no closed loop joins them.
+#[test]
+fn compact_and_concrete_spinor_ports_never_close_a_trace() {
+    test_initialize();
+    let settings = bmhv_settings();
+    let component = FunctionBuilder::new(AIND_SYMBOLS.cind)
+        .add_arg(Atom::num(1))
+        .finish();
+    let named = spin_slot("compact_inner");
+    let matrix = |start: &Atom, end: &Atom, argument: Atom| {
+        FunctionBuilder::new(AGS.gamma)
+            .add_arg(start)
+            .add_arg(end)
+            .add_arg(argument)
+            .finish()
+    };
+    let concrete = Bispinor {}.new_rep(4).to_symbolic([component]);
+    for port in [bis!(4), concrete] {
+        let words = [
+            matrix(&port, &port, slot(Full, "mu")),
+            matrix(&port, &port, vector("p0", Full)),
+            matrix(&port, &port, slot(Bar, "mu")),
+            FunctionBuilder::new(AGS.projp)
+                .add_arg(&port)
+                .add_arg(&port)
+                .finish(),
+            matrix(&port, &named, vector("p0", Full)) * matrix(&named, &port, vector("p1", Full)),
+            matrix(&port, &named, vector("p0", Bar)) * matrix(&named, &port, vector("p1", Bar)),
+        ];
+        for word in words {
+            let factors: Vec<_> = match word.as_view() {
+                AtomView::Mul(product) => product.iter().collect(),
+                factor => vec![factor],
+            };
+            let memo = WordMemo::new(&settings);
+            let dummies = ParseState::<AbstractIndex>::default();
+            let labels = SplitLabels::private(&dummies);
+            assert_eq!(spaces().full_cycles(&factors, &labels), None, "{word}");
+            assert_eq!(
+                spaces().evaluate_dirac_words(&factors, &labels, true, &memo),
+                None,
+                "{word}"
+            );
+        }
+    }
+
+    let gamma = matrix(&bis!(4), &bis!(4), slot(Full, "mu"));
+    let tensor = SymbolicTensor::infer(gamma.clone()).unwrap();
+    assert_eq!(tensor.rank(), 3);
+    for scheme in [GammaScheme::Bmhv(spaces()), GammaScheme::FourDimensional] {
+        let settings = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default().with_scheme(scheme)),
+            ..Default::default()
+        };
+        let evaluated = tensor.evaluate_closed_traces(&settings, None).unwrap();
+        assert_eq!(evaluated.expression(), &gamma);
+        assert_eq!(evaluated.rank(), 3);
+    }
+    // The barred and hatted parts of a full matrix cannot name a common compact
+    // port, so the algebra may decline such a matrix, but never drops it.
+    if let Ok(reduced) = tensor.simplify_algebra(&settings) {
+        assert!(!reduced.expression().is_zero(), "an open gamma vanished");
+    }
+}
+
+/// A contraction closed inside an exponent is private to it, so it may share
+/// its label with a pair which a loop beside the power sums.
+#[test]
+fn exponent_bindings_do_not_block_a_loop_with_the_same_label() {
+    test_initialize();
+    let settings = bmhv_settings();
+    let exponential = |name: &str| {
+        let at = |head: &str| function!(vector_symbol(head), slot(Bar, name));
+        index("E").pow(at("p2") * at("p3"))
+    };
+    let summed_loop = separate_gamma("e0", "e1", slot(Bar, "a"))
+        * separate_gamma("e1", "e2", vector("p0", Bar))
+        * separate_gamma("e2", "e3", slot(Bar, "a"))
+        * separate_gamma("e3", "e0", vector("p1", Bar));
+    let bare_loop = SymbolicTensor::infer(summed_loop.clone())
+        .unwrap()
+        .evaluate_closed_traces(&settings, None)
+        .unwrap();
+    for name in ["a", "b"] {
+        let power = exponential(name);
+        let evaluated = SymbolicTensor::infer(&summed_loop * &power)
+            .unwrap()
+            .evaluate_closed_traces(&settings, None)
+            .unwrap();
+        assert!(
+            !contains_head(evaluated.expression().as_view(), AGS.gamma),
+            "loop kept beside {power}: {}",
+            evaluated.expression()
+        );
+        assert_same(evaluated.expression(), &(bare_loop.expression() * &power));
+    }
+}
+
+/// Closed-trace evaluation leaves a projection `Π` which shares an index with
+/// the loop outside the evaluated trace, and the remaining algebra still
+/// agrees with direct simplification.
+#[test]
+fn evaluate_closed_traces_keeps_projections_connected_to_the_loop() {
+    test_initialize();
+    let settings = bmhv_settings();
+    let mixed_loop =
+        separate_gamma("j0", "j1", slot(Full, "mu")) * separate_gamma("j1", "j0", slot(Bar, "nu"));
+    let sub_loop =
+        separate_gamma("j0", "j1", slot(Bar, "x")) * separate_gamma("j1", "j0", vector("p0", Bar));
+    let cases = [
+        (&mixed_loop, vec![embedding(Bar, "mu", "x")]),
+        (&mixed_loop, vec![embedding(Hat, "mu", "y")]),
+        (
+            &sub_loop,
+            vec![embedding(Bar, "rho", "x"), embedding(Bar, "rho", "z")],
+        ),
+    ];
+    for (closed_loop, projections) in cases {
+        let input = projections
+            .iter()
+            .fold(closed_loop.clone(), |product, factor| product * factor);
+        let traced = SymbolicTensor::infer(input.clone())
+            .unwrap()
+            .evaluate_closed_traces(&settings, None)
+            .unwrap();
+        let expression = traced.expression();
+        assert!(!contains_head(expression.as_view(), AGS.gamma));
+        for projection in &projections {
+            assert!(
+                expression.contains(projection),
+                "{projection} was absorbed in {expression}"
+            );
+        }
+        let finished = traced
+            .simplify_algebra(&settings)
+            .unwrap()
+            .into_expression();
+        assert_same(&canonical(&finished), &canonical(&simplify(&input)));
+    }
+}
+
+/// The arguments of a scalar head, and of a function which is no tensor, are
+/// opaque data. They are neither evaluated, renamed nor counted as uses of the
+/// indices beside them.
+#[test]
+fn evaluate_closed_traces_keeps_opaque_metadata() {
+    test_initialize();
+    let word = |space| {
+        closed(vec![
+            gamma!(slot(space, "a")),
+            gamma!(vector("p0", Bar)),
+            gamma!(slot(space, "a")),
+            gamma!(vector("p1", Bar)),
+        ])
+    };
+    let summed_loop = separate_gamma("s0", "s1", slot(Bar, "a"))
+        * separate_gamma("s1", "s2", vector("p0", Bar))
+        * separate_gamma("s2", "s3", slot(Bar, "a"))
+        * separate_gamma("s3", "s0", vector("p1", Bar));
+    let evaluate = |expression: &Atom, settings: &AlgebraSettings| {
+        SymbolicTensor::infer(expression.clone())
+            .unwrap()
+            .evaluate_closed_traces(settings, None)
+            .unwrap()
+            .into_expression()
+    };
+    let scalar = symbol!("bmhv_ct::opaque_scalar"; Scalar);
+    let payloads = [word(Full), word(Bar), summed_loop.clone(), slot(Bar, "a")];
+    let mut metadata: Vec<Atom> = [scalar, SPENSO_TAG.pure_scalar]
+        .into_iter()
+        .flat_map(|head| payloads.iter().map(move |payload| function!(head, payload)))
+        .collect();
+    metadata.push(function!(symbol!("bmhv_ct::opaque_untagged"), word(Full)));
+    for settings in [bmhv_settings(), default_settings()] {
+        let bare = evaluate(&summed_loop, &settings);
+        assert!(!contains_head(bare.as_view(), AGS.gamma));
+        for metadata in &metadata {
+            assert_eq!(&evaluate(metadata, &settings), metadata);
+            // The same label beside the metadata is an independent use.
+            assert_same(
+                &evaluate(&(&summed_loop * metadata), &settings),
+                &(&bare * metadata),
+            );
+        }
+    }
+}
+
+/// Opaque data inside a word, an argument of a slashed vector or the weight of a
+/// matrix, keeps its index-shaped payload through canonicalization, restoration and the
+/// renaming of generated dummies, also for a label which is free in the word.
+#[test]
+fn memoised_words_restore_opaque_metadata_verbatim() {
+    test_initialize();
+    let settings = bmhv_settings();
+    let scalar = symbol!("bmhv_ct::word_metadata"; Scalar);
+    // A payload label in the range reserved for canonical free labels.
+    let reserved = spaces().slot(Full, Atom::num((1i64 << 40) + (1i64 << 30)));
+    let bar = spaces().bar_rep().to_symbolic([]);
+    let full_trace = closed(vec![gamma!(slot(Full, "a")), gamma!(slot(Full, "a"))]);
+    let free = slot(Full, "mu");
+    for payload in [free.clone(), slot(Bar, "hidden"), reserved, full_trace] {
+        let metadata = function!(scalar, payload);
+        let marked = function!(vector_symbol("p0"), &metadata, &bar);
+        let plain = function!(vector_symbol("p0"), &bar);
+        let words = [
+            (gamma!(free.clone()), marked, Atom::one()),
+            (&metadata * gamma!(free.clone()), plain, metadata.clone()),
+        ];
+        for (matrix, vector, weight) in words {
+            let evaluated = SymbolicTensor::infer(closed(vec![matrix, gamma!(vector.clone())]))
+                .unwrap()
+                .evaluate_closed_traces(&settings, None)
+                .unwrap();
+            let expected = Atom::num(4) * weight * BmhvSpaces::embedding(free.clone(), vector);
+            assert_same(evaluated.expression(), &expected);
+        }
+    }
+
+    // Outside BMHV: a payload label equal to the free index of the word.
+    let free = mink!(4, index("mu"));
+    let marked = |port| {
+        function!(
+            vector_symbol("p0"),
+            function!(scalar, mink!(4, index("mu"))),
+            port
+        )
+    };
+    let evaluated =
+        SymbolicTensor::infer(closed(vec![gamma!(free.clone()), gamma!(marked(mink!(4)))]))
+            .unwrap()
+            .evaluate_closed_traces(&default_settings(), None)
+            .unwrap();
+    assert_same(evaluated.expression(), &(Atom::num(4) * marked(free)));
+}
+
+/// `evaluate_closed_traces` keeps the reading cut of an ordered KKS trace and
+/// closes a loop through a separate Larin pseudoscalar.
+#[test]
+fn evaluate_closed_traces_reads_ordered_kks_and_larin_pseudoscalar_words() {
+    test_initialize();
+    let rep = Minkowski {}.new_rep(symbol!("st_axial::d"));
+    let port = |name: &str| rep.to_symbolic([Atom::var(symbol!(&format!("st_axial::{name}")))]);
+    let names = ["m1", "m2", "m3", "m4"];
+    let settings = |scheme| AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default().with_scheme(scheme)),
+        ..Default::default()
+    };
+    let check = |input: &Atom, settings: &AlgebraSettings| {
+        let open_line = separate_gamma("ax_i", "ax_j", port("o"));
+        let evaluated = SymbolicTensor::infer(input * &open_line)
+            .unwrap()
+            .evaluate_closed_traces(settings, None)
+            .unwrap();
+        let expression = evaluated.expression();
+        assert!(
+            !contains_head(expression.as_view(), SPENSO_TAG.trace)
+                && !contains_head(expression.as_view(), Larin::pseudoscalar_symbol()),
+            "unevaluated trace in {expression}"
+        );
+        assert!(expression.contains(&open_line));
+        let expected = simplify_with(input, settings);
+        assert!(!expected.is_zero());
+        assert_same(&canonical(expression), &canonical(&(expected * &open_line)));
+    };
+
+    let mut factors = vec![gamma5!()];
+    factors.extend(names.map(|name| gamma!(port(name))));
+    let kks = settings(GammaScheme::Kks);
+    check(
+        &shadowing::trace_ordered(bis!(4), factors.iter().cloned()),
+        &kks,
+    );
+    // Without the reading cut the same word is ambiguous and stays.
+    let cyclic = closed(factors);
+    let kept = SymbolicTensor::infer(cyclic.clone())
+        .unwrap()
+        .evaluate_closed_traces(&kks, None)
+        .unwrap();
+    assert_eq!(kept.expression(), &cyclic);
+
+    let pseudoscalar = FunctionBuilder::new(Larin::pseudoscalar_symbol())
+        .add_arg(symbol!("st_axial::d"))
+        .add_arg(spin_slot("ps0"))
+        .add_arg(spin_slot("ps1"))
+        .finish();
+    let larin_loop = names
+        .iter()
+        .enumerate()
+        .fold(pseudoscalar, |product, (position, name)| {
+            let start = format!("ps{}", position + 1);
+            let end = format!("ps{}", (position + 2) % 5);
+            product * separate_gamma(&start, &end, port(name))
+        });
+    check(&larin_loop, &settings(GammaScheme::Larin));
 }

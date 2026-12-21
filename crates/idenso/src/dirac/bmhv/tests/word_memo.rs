@@ -1,4 +1,8 @@
 use std::slice;
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use spenso::structure::abstract_index::AIND_SYMBOLS;
 use symbolica::atom::{NamespacedSymbol, SymbolAttribute, SymbolBuilder};
@@ -810,4 +814,73 @@ fn word_memo_respects_evaluate_traces_chains_and_pass_budget() {
         })
         .unwrap();
     assert_eq!(capped.reduction_status(), ReductionStatus::Capped);
+}
+
+/// Concurrent misses of one word: the threads which lose the insertion restore
+/// their value outside the memo lock, so a normalization callback of a
+/// restored vector may use the memo itself.
+#[test]
+fn concurrent_global_memo_misses_restore_values_outside_the_lock() {
+    static HELD: AtomicUsize = AtomicUsize::new(0);
+    static PROBES: AtomicUsize = AtomicUsize::new(0);
+    const THREADS: usize = 8;
+
+    test_initialize();
+    let iso = BmhvSpaces::new(symbol!("bmhv_race::d"), symbol!("bmhv_race::dh")).unwrap();
+    let probing = SymbolBuilder::new(NamespacedSymbol::parse("bmhv_race::probing_vector"))
+        .with_tags(&[SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()])
+        .with_normalization_function(|_, _| {
+            PROBES.fetch_add(1, Ordering::Relaxed);
+            // One failed probe is enough.
+            if HELD.load(Ordering::Relaxed) == 0
+                && !word_memo_test_switch::global_memo_is_free(Duration::from_secs(2))
+            {
+                HELD.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+        .build()
+        .unwrap();
+    let settings = AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(iso))),
+        ..Default::default()
+    };
+    for round in 0..4 {
+        let slashed = |n: i64| {
+            gamma!(
+                FunctionBuilder::new(probing)
+                    .add_arg(Atom::num(10 * round + n))
+                    .add_arg(iso.full_rep().to_symbolic([]))
+                    .finish()
+            )
+        };
+        let mut factors: Vec<Atom> = (0..6 + 2 * (round % 2)).map(slashed).collect();
+        factors.push(gamma5!());
+        let word = closed(factors);
+        let barrier = Barrier::new(THREADS);
+        let values: Vec<_> = thread::scope(|scope| {
+            let workers: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        iso.evaluate_single_trace(&word, &settings)
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().unwrap())
+                .collect()
+        });
+        assert!(
+            values
+                .iter()
+                .all(|value| value.is_some() && *value == values[0])
+        );
+    }
+    assert!(PROBES.load(Ordering::Relaxed) > 0);
+    assert_eq!(
+        HELD.load(Ordering::Relaxed),
+        0,
+        "a value was restored while its thread held the memo lock"
+    );
 }

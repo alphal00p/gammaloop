@@ -63,7 +63,7 @@ initialize!(|| {
         let _ = ETS.force_in_initializer().metric;
         // Register opt-in scheme heads after the original algebra symbols.
         Larin::initialize();
-        crate::dirac::initialize_word_memo();
+        dirac::initialize_word_memo();
     });
 });
 

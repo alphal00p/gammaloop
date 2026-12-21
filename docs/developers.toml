@@ -1353,7 +1353,9 @@ anchor = "pub trait IndexTooling {"
 # Reviewed 2026-12-20: retired persisted `ExplicitIndexOccurrences` history in favor of live public/private bindings and transient multiplicity validation, and updated `multiply` calls to `try_mul`; documented in spenso-symbolica-syntax-and-rewrites.typ.
 # No-impact attestation 2026-12-18: the private BMHV word-memo canonical vector
 # symbol registers after Larin; IndexTooling syntax and rewrites are unchanged.
-digest = "d1cbacacbc40f2ee104958169e8721ec35c34b57"
+# No-impact attestation 2026-12-21: `initialize_word_memo` is called through its
+# module path; IndexTooling is unchanged.
+digest = "5cf4b8cbd9880520be782413a76d1c700b9483bc"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1546,7 +1548,9 @@ anchor = "pub trait IndexTooling {"
 # Reviewed 2026-12-20: retired persisted `ExplicitIndexOccurrences` history in favor of live public/private bindings and transient multiplicity validation, and updated `multiply` calls to `try_mul`; documented in idenso-architecture.typ.
 # No-impact attestation 2026-12-18: the private BMHV word-memo canonical vector
 # symbol registers after Larin; IndexTooling ownership and API are unchanged.
-digest = "d1cbacacbc40f2ee104958169e8721ec35c34b57"
+# No-impact attestation 2026-12-21: `initialize_word_memo` is called through its
+# module path; IndexTooling is unchanged.
+digest = "5cf4b8cbd9880520be782413a76d1c700b9483bc"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1786,7 +1790,12 @@ anchor = "pub struct AlgebraSettings {"
 # No-impact attestation 2026-12-20: SymbolicTensor::evaluate_closed_traces adds a
 # pre-expansion closed-trace helper delegating to dirac::evaluate_closed_traces;
 # AlgebraSettings, planner scheduling, budgets, and ReductionPolicy are unchanged.
-digest = "11b788aa90ce225c2b6ae95176d0d1bfcabc1684"
+# No-impact attestation 2026-12-21: `Cow` is imported at module scope;
+# AlgebraSettings and the planner are unchanged.
+# No-impact attestation 2026-12-21: the evaluate_closed_traces documentation states
+# that arguments of scalar functions stay verbatim; AlgebraSettings and the planner
+# are unchanged.
+digest = "fd762aeb2c3455b2a927b7c7a2a51a65925e74b6"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
