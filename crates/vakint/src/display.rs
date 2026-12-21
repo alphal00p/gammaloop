@@ -27,6 +27,7 @@
 //! `spenso::dot(p(i, mink(D)), q(j, mink(D)))`, the form gammaloop uses, and
 //! [`from_spenso_dot_notation`] converts back (round trip tested).
 
+use std::fmt::Write;
 use std::sync::LazyLock;
 
 use serde::Deserialize;
@@ -161,6 +162,53 @@ impl Mode {
             Self::Typst => format!("{base}_({sub})"),
         }
     }
+
+    /// [`Self::subscript`] of an arbitrary name, written as literal text:
+    /// `\text{…}` in LaTeX, a string in Typst and `<mi>` text in MathML, with
+    /// every character that is special there escaped. `<`, `>` and `&` are
+    /// never written raw in any target, so the source carries no HTML markup
+    /// even where it is embedded in a page unescaped. Braces need no escape
+    /// inside a Typst string.
+    fn literal_subscript(self, base: &str, sub: &str) -> String {
+        let mut text = String::with_capacity(base.len());
+        for character in base.chars() {
+            match (self, character) {
+                (Self::Latex, '\\') => text.push_str(r"\textbackslash "),
+                (Self::Latex, '^') => text.push_str(r"\textasciicircum "),
+                (Self::Latex, '~') => text.push_str(r"\textasciitilde "),
+                (Self::Latex, '<') => text.push_str(r"\textless "),
+                (Self::Latex, '>') => text.push_str(r"\textgreater "),
+                (Self::Latex, '{' | '}' | '$' | '&' | '%' | '#' | '_') => {
+                    text.push('\\');
+                    text.push(character);
+                }
+                (Self::MathMl, '&') => text.push_str("&amp;"),
+                (Self::MathMl, '<') => text.push_str("&lt;"),
+                (Self::MathMl, '>') => text.push_str("&gt;"),
+                (Self::MathMl, '"') => text.push_str("&quot;"),
+                (Self::MathMl, '\'') => text.push_str("&#39;"),
+                (Self::Typst, '\\' | '"') => {
+                    text.push('\\');
+                    text.push(character);
+                }
+                // Line breaks and other controls are never written raw: Typst
+                // spells them as escapes, the other targets as a replacement.
+                (Self::Typst, character)
+                    if character.is_control() || matches!(character, '<' | '>' | '&') =>
+                {
+                    write!(text, r"\u{{{:x}}}", u32::from(character))
+                        .expect("writing to a String cannot fail");
+                }
+                (_, character) if character.is_control() => text.push('\u{fffd}'),
+                (_, character) => text.push(character),
+            }
+        }
+        match self {
+            Self::Latex => format!(r"\text{{{text}}}_{{{sub}}}"),
+            Self::MathMl => format!("<msub><mi>{text}</mi>{sub}</msub>"),
+            Self::Typst => format!("\"{text}\"_({sub})"),
+        }
+    }
 }
 
 fn render(atom: AtomView<'_>, options: &PrintOptions, mode: Mode) -> Option<String> {
@@ -228,18 +276,22 @@ fn parenthesised(atom: AtomView<'_>, options: &PrintOptions, mode: Mode) -> Opti
 /// A one-argument vector `p(0)` as `p_0`; anything else as [`parenthesised`].
 ///
 /// The head's name enters the markup verbatim only when [`is_markup_safe_name`]
-/// accepts it; any other head (a quoted or imported name) is left to
-/// Symbolica's own formatter.
+/// accepts it. Any other head (a quoted or imported name) is written as
+/// escaped literal text ([`Mode::literal_subscript`]), never through
+/// Symbolica's formatter, which copies symbol names into LaTeX and Typst
+/// source unescaped.
 fn vector(atom: AtomView<'_>, options: &PrintOptions, mode: Mode) -> Option<String> {
     if let AtomView::Fun(function) = atom
         && function.get_nargs() == 1
     {
         let symbol = function.get_symbol();
         let base = symbol.get_stripped_name();
-        if is_markup_safe_name(base) {
-            let label = render(function.iter().next()?, options, mode)?;
-            return Some(mode.subscript(base, &label));
-        }
+        let label = render(function.iter().next()?, options, mode)?;
+        return Some(if is_markup_safe_name(base) {
+            mode.subscript(base, &label)
+        } else {
+            mode.literal_subscript(base, &label)
+        });
     }
     parenthesised(atom, options, mode)
 }
@@ -532,7 +584,6 @@ mod tests {
     use crate::package_root;
     use crate::utils::vakint_macros::vk_parse;
     use std::collections::BTreeSet;
-    use std::fmt::Write;
 
     const GOLDEN: &str = include_str!("display_forms.golden");
 
@@ -872,29 +923,105 @@ mod tests {
             Some("p_{0}")
         );
 
+        // Any other name is literal text, escaped for each target.
+        let name = "p<script>&\\{}\"'^~$%#_\n";
+        assert_eq!(
+            Mode::Latex.literal_subscript(name, "0"),
+            concat!(
+                r#"\text{p\textless script\textgreater \&\textbackslash \{\}"'"#,
+                r"\textasciicircum \textasciitilde \$\%\#\_",
+                "\u{fffd}}_{0}"
+            )
+        );
+        assert_eq!(
+            Mode::MathMl.literal_subscript(name, "<mn>0</mn>"),
+            "<msub><mi>p&lt;script&gt;&amp;\\{}&quot;&#39;^~$%#_\u{fffd}</mi><mn>0</mn></msub>"
+        );
+        assert_eq!(
+            Mode::Typst.literal_subscript(name, "0"),
+            r#""p\u{3c}script\u{3e}\u{26}\\{}\"'^~$%#_\u{a}"_(0)"#
+        );
+
         let hostile = symbolica::function!(
             symbolica::symbol!(r#"vakint_display_test::"p<script>&\\{}""#),
             0
+        );
+        let base = hostile_base(&hostile);
+        assert!(
+            ["<script>", "&", "\\", "{", "}", "\""]
+                .iter()
+                .all(|part| base.contains(part)),
+            "{base}"
         );
         for (options, mode) in [
             (PrintOptions::latex(), Mode::Latex),
             (PrintOptions::mathml(), Mode::MathMl),
             (PrintOptions::typst(), Mode::Typst),
         ] {
-            // The name is left to Symbolica's own printer instead of being
-            // spliced into vakint's subscript markup.
+            let label = render(Atom::num(0).as_view(), &options, mode).unwrap();
+            let label = label.as_str();
             let text = vector(hostile.as_view(), &options, mode).unwrap();
-            assert_eq!(
-                Some(text.as_str()),
-                parenthesised(hostile.as_view(), &options, mode).as_deref(),
-                "{mode:?}"
-            );
-            assert!(
-                !text.contains("_{0}") && !text.contains("_(0)"),
-                "{mode:?}: {text}"
-            );
-            assert!(!text.contains("<msub>"), "{mode:?}: {text}");
+            assert_eq!(text, mode.literal_subscript(&base, label), "{mode:?}");
+            let inner = match mode {
+                Mode::MathMl => text
+                    .strip_prefix("<msub><mi>")
+                    .and_then(|text| text.strip_suffix(&format!("</mi>{label}</msub>"))),
+                Mode::Latex => text
+                    .strip_prefix(r"\text{")
+                    .and_then(|text| text.strip_suffix(&format!("}}_{{{label}}}"))),
+                Mode::Typst => text
+                    .strip_prefix('"')
+                    .and_then(|text| text.strip_suffix(&format!("\"_({label})"))),
+            }
+            .unwrap();
+            // No raw markup, and every `&`, brace, quote or backslash of the
+            // name is part of an escape.
+            assert!(!inner.contains(['<', '>']), "{mode:?}: {text}");
+            let mut characters = inner.chars();
+            while let Some(character) = characters.next() {
+                match (mode, character) {
+                    (Mode::MathMl, '&') => {
+                        let entity = characters.as_str();
+                        assert!(
+                            ["amp;", "lt;", "gt;", "quot;", "#39;"]
+                                .iter()
+                                .any(|tail| entity.starts_with(tail)),
+                            "{text}"
+                        );
+                    }
+                    (Mode::MathMl, '"') | (Mode::Typst, '"' | '&') => panic!("{mode:?}: {text}"),
+                    (Mode::Latex, '{' | '}' | '&') => panic!("{text}"),
+                    (Mode::Latex, '\\') => {
+                        let escape = characters.as_str();
+                        assert!(
+                            ["{", "}", "&", "textbackslash ", "textless ", "textgreater "]
+                                .iter()
+                                .any(|tail| escape.starts_with(tail)),
+                            "{text}"
+                        );
+                        characters.next();
+                    }
+                    (Mode::Typst, '\\') => {
+                        let escape = characters.as_str();
+                        assert!(
+                            ["\\", "\"", "u{3c}", "u{3e}", "u{26}"]
+                                .iter()
+                                .any(|tail| escape.starts_with(tail)),
+                            "{text}"
+                        );
+                        characters.next();
+                    }
+                    _ => {}
+                }
+            }
         }
+    }
+
+    fn hostile_base(atom: &Atom) -> String {
+        let AtomView::Fun(function) = atom.as_view() else {
+            panic!("{atom} is not a function");
+        };
+        function.get_symbol().get_stripped_name().to_owned()
     }
 
     #[test]
