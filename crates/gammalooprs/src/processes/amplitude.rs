@@ -1369,10 +1369,24 @@ impl AmplitudeGraph {
                     _ = complex_params.remove(&atom.to_string());
                 }
 
-                // Make sure to properly do the upcasting to required precision in vakint settings
-                config
-                    .vakint
-                    .params_from_complex_f64(&true_settings, &complex_params)
+                // Model values and scales define the evaluation point exactly. Embed them
+                // at the requested precision; Vakint's own `f64` conversion instead treats
+                // them as measurements and limits the result to 15 digits.
+                let precision = true_settings.get_binary_precision();
+                let to_float =
+                    |value: f64| symbolica::domains::float::Float::with_val(precision, value);
+                complex_params
+                    .into_iter()
+                    .map(|(name, value)| {
+                        (
+                            name,
+                            symbolica::domains::float::Complex::new(
+                                to_float(value.re),
+                                to_float(value.im),
+                            ),
+                        )
+                    })
+                    .collect()
             } else {
                 HashMap::default()
             };
