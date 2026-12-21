@@ -15,6 +15,7 @@ use symbolica::domains::{
 use tracing::{debug, warn};
 use typed_index_collections::{TiVec, ti_vec};
 
+use crate::uv::{Integrands, ParametricIntegrands};
 use crate::{
     GammaLoopContext,
     cff::{
@@ -76,7 +77,6 @@ use crate::{
         },
         newton_solver::{NewtonIterationResult, RadialRootIdentity},
     },
-    uv::{Integrands, forest::ParametricIntegrands},
 };
 
 fn zero_dual_or_not_complex<T: FloatLike>(order: usize, zero: &F<T>) -> DualOrNot<Complex<F<T>>> {

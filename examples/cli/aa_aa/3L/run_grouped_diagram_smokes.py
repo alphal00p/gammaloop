@@ -98,7 +98,6 @@ final_integrand = "ThreeD"
 add_marker = false
 keep_marker = true
 inner_products = true
-orchestrator = "legacy_dag_forest"
 
 [cli_settings.global.generation.tropical_subgraph_table]
 panic_on_fail = true

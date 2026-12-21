@@ -4,6 +4,7 @@
 use super::*;
 use crate::momentum::SignOrZero;
 use crate::utils::{FUN_LIB, TENSORLIB};
+use crate::uv::ComponentTopology;
 use crate::{
     graph::Graph,
     numerator::{AppliedFeynmanRule, aind::Aind},
@@ -347,10 +348,8 @@ impl QcdMassReference {
                 }
                 ensure!(
                     graph.ct_identifier(spinney.filter(), model)
-                        == CTIdentifier::new(
-                            BTreeSet::from([-6, 6]),
-                            Some(BTreeSet::from([6, 21]))
-                        )
+                        == CTIdentifier::new(vec![-6, 6], Some(BTreeSet::from([6, 21])))
+                            .with_topology(ComponentTopology::SelfEnergy)
                 );
                 ensure!(
                     diagram.name() == Some("D09"),
@@ -1894,12 +1893,9 @@ fn native_gluon_tadpole_ir_child_cancels_locally_before_its_scaleless_integral()
             };
             let tadpole_id = graph.ct_identifier(child.subgraph(), model);
             ensure!(
-                !tadpole_id.external_pdg_set.is_empty()
-                    && tadpole_id
-                        .external_pdg_set
-                        .iter()
-                        .all(|pdg| pdg.abs() == 21)
-                    && tadpole_id.internal_pdg_set == Some(BTreeSet::from([21]))
+                tadpole_id
+                    == CTIdentifier::new(vec![21, 21], Some(BTreeSet::from([21])))
+                        .with_topology(ComponentTopology::Tadpole)
             );
             let edges = graph.paired_edges(child.subgraph());
             let [tadpole] = edges.as_slice() else {

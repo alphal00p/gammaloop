@@ -17938,18 +17938,6 @@
       "possible_values": []
     },
     {
-      "path": "cli.global.generation.uv.orchestrator",
-      "value_type": "UVOrchestrator",
-      "description": "Algorithm used to enumerate and combine nested ultraviolet counterterms.",
-      "required": false,
-      "default": "hedge_poset",
-      "possible_values": [
-        "compare",
-        "hedge_poset",
-        "legacy_dag_forest"
-      ]
-    },
-    {
       "path": "cli.global.generation.uv.project_integrated_uv_cts_onto_tensor_integrals",
       "value_type": "boolean",
       "description": "Reduce universal tensor kernels; false sends each complete numerator to Vakint.",
@@ -18000,6 +17988,14 @@
       ]
     },
     {
+      "path": "cli.global.generation.uv.renormalization_prescription.on_shell_quarks",
+      "value_type": "array | null",
+      "description": "Positive PDG codes of the massive quarks that `qcd_hybrid` renormalizes on shell. Omit it to\nselect every massive quark; the others use `massive_power_divergent`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
       "path": "cli.global.generation.uv.renormalization_prescription.overrides",
       "value_type": "array<CTRenormalizationRule>",
       "description": "Counterterm-specific prescription rules evaluated before the divergence-class defaults.",
@@ -18010,7 +18006,7 @@
     {
       "path": "cli.global.generation.uv.renormalization_prescription.overrides[].ct_identifier.external_pdg_set",
       "value_type": "array<integer>",
-      "description": "Signed PDG identifiers on the counterterm's external boundary.",
+      "description": "PDG codes of every boundary leg with all particles incoming: an outgoing particle counts\nas its antiparticle. Repeat a code for each leg, e.g. `[21, 21]` for a gluon self-energy\nand `[-6, 6]` for a top self-energy. Order is irrelevant. Omitting it selects components\nwithout legs.",
       "required": false,
       "default": null,
       "possible_values": []
@@ -18024,6 +18020,18 @@
       "possible_values": []
     },
     {
+      "path": "cli.global.generation.uv.renormalization_prescription.overrides[].ct_identifier.topology",
+      "value_type": "null | string",
+      "description": "Optional attachment of the boundary legs: `vacuum`, `tadpole`, `self_energy` or `vertex(n)`.\nOmitting it makes the rule match any topology.",
+      "required": false,
+      "default": null,
+      "possible_values": [
+        "self_energy",
+        "tadpole",
+        "vacuum"
+      ]
+    },
+    {
       "path": "cli.global.generation.uv.renormalization_prescription.overrides[].prescription",
       "value_type": "ApproximationType",
       "description": "Approximation that replaces the default prescription for matching counterterms.",
@@ -18035,6 +18043,17 @@
         "OS",
         "PolePart",
         "Unsubtracted"
+      ]
+    },
+    {
+      "path": "cli.global.generation.uv.renormalization_prescription.preset",
+      "value_type": "string",
+      "description": "Derive schemes from the physical role of each component. `qcd_hybrid` applies the hybrid\nMSbar and on-shell operator for QCD corrections of arXiv:2203.11038, Eq. 4.26. Overrides take\nprecedence; components the preset does not cover keep the defaults below.",
+      "required": false,
+      "default": "custom",
+      "possible_values": [
+        "custom",
+        "qcd_hybrid"
       ]
     },
     {

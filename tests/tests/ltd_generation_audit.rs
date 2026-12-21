@@ -10,7 +10,7 @@ use gammaloop_api::state::SyncSettings;
 use gammaloop_integration_tests::{
     clean_test, get_test_cli, get_tests_workspace_path, run_commands, workspace_root,
 };
-use gammalooprs::{processes::ProcessCollection, uv::UVOrchestrator};
+use gammalooprs::processes::ProcessCollection;
 use three_dimensional_reps::{
     CffGenerationContext, Generate3DExpressionOptions, MomentumSignature, ParsedGraph,
     RepresentationMode, generate_3d_expression,
@@ -53,18 +53,12 @@ fn ltd_disconnected_raised_sources_never_build_cff() -> Result<()> {
 
 #[test]
 fn ltd_uv_and_threshold_generation_never_build_cff() -> Result<()> {
-    for case in ["legacy", "hedge"] {
-        run_isolated(case)?;
-    }
-    Ok(())
+    run_isolated("uncut")
 }
 
 #[test]
 fn ltd_cut_and_threshold_generation_never_build_cff() -> Result<()> {
-    for case in ["cuts_legacy", "cuts_hedge"] {
-        run_isolated(case)?;
-    }
-    Ok(())
+    run_isolated("cuts")
 }
 
 #[test]
@@ -77,14 +71,9 @@ fn generation_audit_child() -> Result<()> {
     }
     let root = get_tests_workspace_path().join(format!("ltd_generation_audit_{case}"));
     let mut cli = get_test_cli(None, &root, Some(format!("ltd_audit_{case}")), true)?;
-    let cuts = case.starts_with("cuts_");
+    let cuts = case == "cuts";
     let generation = &mut cli.cli_settings.global.generation;
     generation.three_dimensional_representations = vec![RepresentationMode::Ltd];
-    generation.uv.orchestrator = if case.ends_with("legacy") {
-        UVOrchestrator::LegacyDagForest
-    } else {
-        UVOrchestrator::HedgePoset
-    };
     generation.uv.local_uv_cts_from_expanded_4d_integrands = true;
     generation.uv.subtract_uv = true;
     generation.uv.generate_integrated = true;

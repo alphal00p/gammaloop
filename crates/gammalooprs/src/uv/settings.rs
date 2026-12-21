@@ -1,25 +1,24 @@
-use std::{
-    collections::BTreeSet,
-    fmt::{Display, Formatter},
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Display, Formatter};
+use std::num::NonZeroU32;
 
-use crate::utils::{
-    GS,
-    serde_utils::{
-        IsDefault, is_default_form_path, is_default_pysecdec_relative_precision,
-        is_default_python_path, is_default_vakint_evaluation_methods,
-        is_default_vakint_normalization, is_false, is_one_string, is_true, is_usize,
-        show_defaults_helper,
-    },
+use crate::model::Model;
+use crate::utils::GS;
+use crate::utils::serde_utils::{
+    IsDefault, is_default_form_path, is_default_pysecdec_relative_precision,
+    is_default_python_path, is_default_vakint_evaluation_methods, is_default_vakint_normalization,
+    is_false, is_one_string, is_true, is_usize, show_defaults_helper,
 };
+use crate::uv::{ComponentTopology, DivergenceBucket};
 use bincode_trait_derive::{Decode, Encode};
 use eyre::{Result, ensure, eyre};
+#[cfg(feature = "python")]
+use pyo3::pymethods;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use symbolica::{
-    atom::{Atom, AtomCore},
-    domains::rational::Rational,
-};
+use serde::{Deserialize, Deserializer, Serialize};
+use symbolica::atom::{Atom, AtomCore};
+use symbolica::domains::rational::Rational;
+use thiserror::Error;
 use vakint::{
     AlphaLoopOptions, EvaluationMethod, FMFTOptions, MATADOptions, PySecDecOptions,
     TensorReductionMethod,
@@ -67,6 +66,16 @@ impl Display for ApproximationType {
     }
 }
 
+/// Rule set that assigns schemes to the components no override matches.
+///
+/// ```
+/// use gammalooprs::uv::{RenormalizationPrescriptionSettings, RenormalizationPreset};
+///
+/// let prescription: RenormalizationPrescriptionSettings =
+///     toml::from_str("preset = \"qcd_hybrid\"\non_shell_quarks = [6]")?;
+/// assert_eq!(prescription.preset, RenormalizationPreset::QcdHybrid);
+/// # Ok::<(), toml::de::Error>(())
+/// ```
 #[derive(
     Debug,
     Clone,
@@ -82,28 +91,33 @@ impl Display for ApproximationType {
     Default,
 )]
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
-#[serde(deny_unknown_fields)]
-pub enum UVOrchestrator {
-    #[serde(rename = "legacy_dag_forest", alias = "LegacyDagForest")]
-    LegacyDagForest,
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+// The example stays out of the settings schema.
+#[schemars(description = "Rule set that assigns schemes to the components no override matches.")]
+pub enum RenormalizationPreset {
+    /// Only the degree-and-mass defaults of the prescription.
     #[default]
-    #[serde(rename = "hedge_poset", alias = "HedgePoset")]
-    HedgePoset,
-    #[serde(rename = "compare", alias = "Compare")]
-    Compare,
+    Custom,
+    /// `T` of arXiv:2203.11038, Eq. 4.26: the soft-improved operator for
+    /// massless self-energies and linear vertices, the on-shell operator for
+    /// massive quarks and `log_divergent` for logarithmic components.
+    QcdHybrid,
 }
 
-impl Display for UVOrchestrator {
+impl Display for RenormalizationPreset {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
-            UVOrchestrator::LegacyDagForest => write!(f, "legacy_dag_forest"),
-            UVOrchestrator::HedgePoset => write!(f, "hedge_poset"),
-            UVOrchestrator::Compare => write!(f, "compare"),
+            RenormalizationPreset::Custom => write!(f, "custom"),
+            RenormalizationPreset::QcdHybrid => write!(f, "qcd_hybrid"),
         }
     }
 }
 
-#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
+/// Particle content and topology of a UV component, or a pattern for it.
+///
+/// The boundary codes form a multiset. They are kept sorted, so equality and
+/// matching never depend on the order in which they were given.
+#[cfg_attr(feature = "python", pyo3::pyclass(from_py_object))]
 #[derive(
     Debug,
     Clone,
@@ -121,31 +135,140 @@ impl Display for UVOrchestrator {
 )]
 #[serde(default, deny_unknown_fields)]
 pub struct CTIdentifier {
-    /// Signed PDG identifiers on the counterterm's external boundary.
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    pub external_pdg_set: BTreeSet<isize>,
+    /// PDG codes of every boundary leg with all particles incoming: an outgoing particle counts
+    /// as its antiparticle. Repeat a code for each leg, e.g. `[21, 21]` for a gluon self-energy
+    /// and `[-6, 6]` for a top self-energy. Order is irrelevant. Omitting it selects components
+    /// without legs.
+    // Sorted; `new` is the only writer.
+    #[serde(
+        rename = "external_pdg_set",
+        skip_serializing_if = "IsDefault::is_default",
+        deserialize_with = "CTIdentifier::deserialize_sorted"
+    )]
+    external_pdgs: Vec<isize>,
     /// Optional internal PDG identifiers; omitting them makes the rule match any internal set.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub internal_pdg_set: Option<BTreeSet<isize>>,
+    /// Optional attachment of the boundary legs: `vacuum`, `tadpole`, `self_energy` or `vertex(n)`.
+    /// Omitting it makes the rule match any topology.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub topology: Option<ComponentTopology>,
 }
 
 impl CTIdentifier {
-    pub fn new(
-        external_pdg_set: BTreeSet<isize>,
-        internal_pdg_set: Option<BTreeSet<isize>>,
-    ) -> Self {
+    /// Match this boundary multiset, given in any order, with any topology.
+    pub fn new(mut external_pdgs: Vec<isize>, internal_pdg_set: Option<BTreeSet<isize>>) -> Self {
+        external_pdgs.sort_unstable();
         Self {
-            external_pdg_set,
+            external_pdgs,
             internal_pdg_set,
+            topology: None,
         }
     }
 
+    pub fn with_topology(mut self, topology: ComponentTopology) -> Self {
+        self.topology = Some(topology);
+        self
+    }
+
+    /// Incoming PDG code of every boundary leg, sorted and with multiplicity.
+    pub fn external_pdgs(&self) -> &[isize] {
+        &self.external_pdgs
+    }
+
+    /// Replace the negated code of a self-conjugate particle, which names no
+    /// separate particle, by the particle's own code.
+    pub(super) fn canonicalized(&self, model: &Model) -> Self {
+        let canonical = |pdg: &isize| {
+            let Some(negated) = pdg.checked_neg() else {
+                return *pdg;
+            };
+            let is_negated_self_conjugate = i64::try_from(negated)
+                .ok()
+                .and_then(|pdg| model.particle_id_by_pdg(pdg).ok())
+                .is_some_and(|particle| model.particle_is_self_conjugate(particle));
+            if is_negated_self_conjugate {
+                negated
+            } else {
+                *pdg
+            }
+        };
+        Self {
+            topology: self.topology,
+            ..Self::new(
+                self.external_pdgs.iter().map(canonical).collect(),
+                self.internal_pdg_set
+                    .as_ref()
+                    .map(|internal| internal.iter().map(canonical).collect()),
+            )
+        }
+    }
+
+    /// Whether this pattern selects the canonical identifier `candidate`.
+    ///
+    /// ```
+    /// use gammalooprs::uv::{CTIdentifier, ComponentTopology};
+    ///
+    /// let pattern: CTIdentifier = toml::from_str("external_pdg_set = [6, -6]")?;
+    /// assert_eq!(pattern.external_pdgs(), [-6, 6]);
+    ///
+    /// let component = CTIdentifier::new(vec![-6, 6], Some([6, 21].into()))
+    ///     .with_topology(ComponentTopology::SelfEnergy);
+    /// assert!(pattern.matches(&component));
+    /// # Ok::<(), toml::de::Error>(())
+    /// ```
     pub fn matches(&self, candidate: &Self) -> bool {
-        self.external_pdg_set == candidate.external_pdg_set
+        self.external_pdgs == candidate.external_pdgs
             && self
                 .internal_pdg_set
                 .as_ref()
                 .is_none_or(|internal| candidate.internal_pdg_set.as_ref() == Some(internal))
+            && self
+                .topology
+                .is_none_or(|topology| candidate.topology == Some(topology))
+    }
+
+    fn deserialize_sorted<'de, D>(deserializer: D) -> Result<Vec<isize>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let pdgs = Vec::deserialize(deserializer)?;
+        Ok(Self::new(pdgs, None).external_pdgs)
+    }
+}
+
+/// Python uses the settings names and sorts the boundary on assignment.
+#[cfg(feature = "python")]
+#[pymethods]
+impl CTIdentifier {
+    #[getter]
+    fn external_pdg_set(&self) -> Vec<isize> {
+        self.external_pdgs.clone()
+    }
+
+    #[setter]
+    fn set_external_pdg_set(&mut self, external_pdgs: Vec<isize>) {
+        self.external_pdgs = Self::new(external_pdgs, None).external_pdgs;
+    }
+
+    #[getter]
+    fn internal_pdg_set(&self) -> Option<BTreeSet<isize>> {
+        self.internal_pdg_set.clone()
+    }
+
+    #[setter]
+    fn set_internal_pdg_set(&mut self, internal_pdg_set: Option<BTreeSet<isize>>) {
+        self.internal_pdg_set = internal_pdg_set;
+    }
+
+    #[getter]
+    fn topology(&self) -> Option<ComponentTopology> {
+        self.topology
+    }
+
+    #[setter]
+    fn set_topology(&mut self, topology: Option<ComponentTopology>) {
+        self.topology = topology;
     }
 }
 
@@ -172,6 +295,15 @@ impl CTRenormalizationRule {
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct RenormalizationPrescriptionSettings {
+    /// Derive schemes from the physical role of each component. `qcd_hybrid` applies the hybrid
+    /// MSbar and on-shell operator for QCD corrections of arXiv:2203.11038, Eq. 4.26. Overrides take
+    /// precedence; components the preset does not cover keep the defaults below.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub preset: RenormalizationPreset,
+    /// Positive PDG codes of the massive quarks that `qcd_hybrid` renormalizes on shell. Omit it to
+    /// select every massive quark; the others use `massive_power_divergent`.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub on_shell_quarks: Option<BTreeSet<NonZeroU32>>,
     /// Approximation applied to logarithmically divergent ultraviolet counterterms.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub log_divergent: ApproximationType,
@@ -194,6 +326,8 @@ pub struct RenormalizationPrescriptionSettings {
 impl Default for RenormalizationPrescriptionSettings {
     fn default() -> Self {
         Self {
+            preset: RenormalizationPreset::Custom,
+            on_shell_quarks: None,
             log_divergent: ApproximationType::MUV,
             massive_power_divergent: ApproximationType::MUV,
             massless_power_divergent: ApproximationType::MUV,
@@ -202,34 +336,48 @@ impl Default for RenormalizationPrescriptionSettings {
     }
 }
 
+/// Two overrides of a prescription that name the same components of a model.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error(
+    "renormalization_prescription.overrides {first} and {second} both select {identifier:?} in this model"
+)]
+pub struct DuplicateOverrideError {
+    /// Positions of the two entries of `overrides`.
+    pub first: usize,
+    pub second: usize,
+    /// Their common identifier, after self-conjugate codes were normalized.
+    pub identifier: CTIdentifier,
+}
+
 impl RenormalizationPrescriptionSettings {
-    pub fn approximation_scheme_for(
+    /// Identifiers of the overrides in the model's canonical codes, by position.
+    pub(super) fn canonical_overrides(
         &self,
-        ct_identifier: &CTIdentifier,
-        dod: i32,
-        has_massive_externals: bool,
-    ) -> ApproximationType {
-        if let Some(rule) = self
-            .overrides
+        model: &Model,
+    ) -> Result<Vec<CTIdentifier>, DuplicateOverrideError> {
+        let mut positions = BTreeMap::new();
+        self.overrides
             .iter()
-            .find(|rule| &rule.ct_identifier == ct_identifier)
-        {
-            return rule.prescription;
-        }
+            .enumerate()
+            .map(|(second, rule)| {
+                let identifier = rule.ct_identifier.canonicalized(model);
+                match positions.insert(identifier.clone(), second) {
+                    Some(first) => Err(DuplicateOverrideError {
+                        first,
+                        second,
+                        identifier,
+                    }),
+                    None => Ok(identifier),
+                }
+            })
+            .collect()
+    }
 
-        if let Some(rule) = self.overrides.iter().find(|rule| {
-            rule.ct_identifier.internal_pdg_set.is_none()
-                && rule.ct_identifier.matches(ct_identifier)
-        }) {
-            return rule.prescription;
-        }
-
-        if dod == 0 {
-            self.log_divergent
-        } else if has_massive_externals {
-            self.massive_power_divergent
-        } else {
-            self.massless_power_divergent
+    pub(super) fn default_scheme(&self, bucket: DivergenceBucket) -> ApproximationType {
+        match bucket {
+            DivergenceBucket::LogDivergent => self.log_divergent,
+            DivergenceBucket::MassivePowerDivergent => self.massive_power_divergent,
+            DivergenceBucket::MasslessPowerDivergent => self.massless_power_divergent,
         }
     }
 }
@@ -543,10 +691,7 @@ pub struct UVgenerationSettings {
     /// Rewrite Lorentz contractions into scalar inner products during ultraviolet processing.
     #[serde(skip_serializing_if = "is_true")]
     pub inner_products: bool,
-    /// Algorithm used to enumerate and combine nested ultraviolet counterterms.
-    #[serde(skip_serializing_if = "IsDefault::is_default")]
-    pub orchestrator: UVOrchestrator,
-    /// Default and counterterm-specific renormalization approximation schemes.
+    /// Preset, default and counterterm-specific renormalization approximation schemes.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub renormalization_prescription: RenormalizationPrescriptionSettings,
     /// Fixed future-directed unit four-velocity of the OS subtraction point,
@@ -569,7 +714,6 @@ impl Default for UVgenerationSettings {
             final_integrand: FinalIntegrandDimension::default(),
             local_uv_cts_from_expanded_4d_integrands: false,
             inner_products: true,
-            orchestrator: UVOrchestrator::default(),
             add_marker: false,
             keep_marker: true,
             renormalization_prescription: RenormalizationPrescriptionSettings::default(),
@@ -620,24 +764,12 @@ impl UVgenerationSettings {
         let velocity = self.on_shell_velocity()?;
         Ok(velocity[1..].iter().all(Atom::is_zero))
     }
-
-    pub fn approximation_scheme_for(
-        &self,
-        ct_identifier: &CTIdentifier,
-        dod: i32,
-        has_massive_externals: bool,
-    ) -> ApproximationType {
-        self.renormalization_prescription.approximation_scheme_for(
-            ct_identifier,
-            dod,
-            has_massive_externals,
-        )
-    }
 }
 
 mod ct_renormalization_overrides_serde {
     use super::CTRenormalizationRule;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::collections::BTreeSet;
 
     pub fn serialize<S>(
@@ -673,16 +805,288 @@ mod ct_renormalization_overrides_serde {
 #[cfg(test)]
 mod tests {
     use super::{
-        ApproximationType, CTIdentifier, CTRenormalizationRule,
-        RenormalizationPrescriptionSettings, UVOrchestrator, UVgenerationSettings, VakintSettings,
-        VakintTensorReductionMethod,
+        ApproximationType, CTIdentifier, CTRenormalizationRule, DuplicateOverrideError,
+        RenormalizationPrescriptionSettings, RenormalizationPreset, UVgenerationSettings,
+        VakintSettings, VakintTensorReductionMethod,
     };
+    use crate::initialisation;
+    use crate::utils;
     use crate::utils::serde_utils::ShowDefaultsGuard;
+    use crate::uv::{ComponentTopology, LineMasses, RenormalizationRole, SpinneyClass};
+    use bincode::config as bincode_config;
+    use schemars::schema_for;
     use std::collections::BTreeSet;
+    use std::num::NonZeroU32;
+    use symbolica::atom::Atom;
+    use toml::{Table, Value};
     use vakint::TensorReductionMethod;
 
     fn pdg_set(values: impl IntoIterator<Item = isize>) -> BTreeSet<isize> {
         values.into_iter().collect()
+    }
+
+    /// The scheme of a component with this identifier, degree and boundary mass.
+    fn scheme(
+        settings: &UVgenerationSettings,
+        identifier: &CTIdentifier,
+        dod: i32,
+        has_massive_externals: bool,
+    ) -> ApproximationType {
+        initialisation::test_initialise().unwrap();
+        let class = SpinneyClass {
+            identifier: identifier.clone(),
+            role: RenormalizationRole::Unclassified,
+            loops: 1,
+            dod,
+            boundary_masses: LineMasses::from_iter([Atom::num(i64::from(has_massive_externals))]),
+            internal_masses: LineMasses::default(),
+            chiral: false,
+            soft_taylor_order: dod - 1,
+        };
+        settings
+            .renormalization_prescription
+            .bind(&utils::load_generic_model("sm"))
+            .unwrap()
+            .resolve(&class)
+            .scheme
+    }
+
+    #[test]
+    fn overrides_select_multiplicity_and_topology() {
+        let candidate = |legs, topology| {
+            CTIdentifier::new(vec![21; legs], Some(pdg_set([21]))).with_topology(topology)
+        };
+        let gluon_bubble = candidate(2, ComponentTopology::SelfEnergy);
+        let gluon_seagull = candidate(2, ComponentTopology::Tadpole);
+        let triangle = candidate(3, ComponentTopology::Vertex(3));
+        let settings: UVgenerationSettings = toml::from_str(
+            r#"
+[[renormalization_prescription.overrides]]
+prescription = "IR"
+ct_identifier = { external_pdg_set = [21, 21] }
+
+[[renormalization_prescription.overrides]]
+prescription = "Unsubtracted"
+ct_identifier = { external_pdg_set = [21, 21], topology = "tadpole" }
+"#,
+        )
+        .unwrap();
+        for (identifier, expected) in [
+            (&gluon_bubble, ApproximationType::IR),
+            (&gluon_seagull, ApproximationType::Unsubtracted),
+            (&triangle, ApproximationType::MUV),
+        ] {
+            assert_eq!(scheme(&settings, identifier, 2, false), expected);
+        }
+    }
+
+    /// Flow-signed spellings of a self-conjugate leg keep naming it.
+    #[test]
+    fn overrides_accept_negated_self_conjugate_codes() {
+        let settings: UVgenerationSettings = toml::from_str(
+            r#"
+[[renormalization_prescription.overrides]]
+prescription = "IR"
+ct_identifier = { external_pdg_set = [21, -21] }
+
+[[renormalization_prescription.overrides]]
+prescription = "OS"
+ct_identifier = { external_pdg_set = [6, -6] }
+"#,
+        )
+        .unwrap();
+        for (boundary, expected) in [
+            (vec![21, 21], ApproximationType::IR),
+            (vec![-6, 6], ApproximationType::OS),
+            (vec![6, 6], ApproximationType::MUV),
+        ] {
+            let identifier = CTIdentifier::new(boundary, Some(pdg_set([6, 21])));
+            assert_eq!(scheme(&settings, &identifier, 1, false), expected);
+        }
+    }
+
+    /// Spellings that differ only for self-conjugate particles name the same
+    /// components, so a model cannot bind both.
+    #[test]
+    fn duplicate_overrides_are_rejected_in_model_codes() {
+        initialisation::test_initialise().unwrap();
+        let rule = |external: &[isize], internal: Option<&[isize]>| {
+            CTRenormalizationRule::new(
+                CTIdentifier::new(external.to_vec(), internal.map(|set| pdg_set(set.to_vec()))),
+                ApproximationType::IR,
+            )
+        };
+        let bind = |overrides| {
+            RenormalizationPrescriptionSettings {
+                overrides,
+                ..Default::default()
+            }
+            .canonical_overrides(&utils::load_generic_model("sm"))
+        };
+        assert_eq!(
+            bind(vec![
+                rule(&[-6, 6], None),
+                rule(&[-21, 21], None),
+                rule(&[21, 21], None),
+            ]),
+            Err(DuplicateOverrideError {
+                first: 1,
+                second: 2,
+                identifier: CTIdentifier::new(vec![21, 21], None),
+            })
+        );
+        assert!(
+            bind(vec![
+                rule(&[1, -1], Some(&[1, 21])),
+                rule(&[-1, 1], Some(&[-21, 1]))
+            ])
+            .is_err()
+        );
+        // A different internal content or a charged leg is a different rule.
+        assert!(
+            bind(vec![
+                rule(&[21, 21], None),
+                rule(&[21, 21], Some(&[1])),
+                rule(&[-6, 6], None),
+                rule(&[6, 6], None),
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn preset_and_topology_have_strict_toml_names() {
+        let settings: RenormalizationPrescriptionSettings =
+            toml::from_str("preset = \"qcd_hybrid\"\non_shell_quarks = [5]\n").unwrap();
+        assert_eq!(settings.preset, RenormalizationPreset::QcdHybrid);
+        assert_eq!(
+            settings.on_shell_quarks,
+            Some(BTreeSet::from([NonZeroU32::new(5).unwrap()]))
+        );
+        for invalid in [
+            "preset = \"qcd\"",
+            "on_shell_quarks = [-6]",
+            "on_shell_quarks = [0]",
+            "on_shell_quarks = [5, -6]",
+        ] {
+            assert!(
+                toml::from_str::<RenormalizationPrescriptionSettings>(invalid).is_err(),
+                "{invalid}"
+            );
+        }
+        // The preset belongs to the prescription only.
+        assert!(
+            toml::from_str::<UVgenerationSettings>("renormalization_preset = \"qcd_hybrid\"")
+                .is_err()
+        );
+
+        for topology in [
+            ComponentTopology::Vacuum,
+            ComponentTopology::Tadpole,
+            ComponentTopology::SelfEnergy,
+            ComponentTopology::Vertex(4),
+        ] {
+            let identifier = CTIdentifier::new(vec![21], None).with_topology(topology);
+            let serialized = toml::to_string(&identifier).unwrap();
+            assert_eq!(
+                toml::from_str::<CTIdentifier>(&serialized).unwrap(),
+                identifier
+            );
+        }
+        for invalid in ["vertex", "vertex(2)", "bubble"] {
+            assert!(invalid.parse::<ComponentTopology>().is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn prescription_defaults_follow_the_show_defaults_convention() {
+        let keys = |show_defaults| {
+            let _guard = ShowDefaultsGuard::new(show_defaults);
+            let json =
+                serde_json::to_value(RenormalizationPrescriptionSettings::default()).unwrap();
+            assert_eq!(
+                serde_json::from_value::<RenormalizationPrescriptionSettings>(json.clone())
+                    .unwrap(),
+                RenormalizationPrescriptionSettings::default()
+            );
+            json.as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>()
+        };
+        assert!(keys(false).is_empty());
+        let shown = keys(true);
+        assert!(shown.contains("preset") && shown.contains("on_shell_quarks"));
+    }
+
+    /// Every way to build an identifier sorts its boundary.
+    #[test]
+    fn boundary_codes_are_a_multiset() {
+        let sorted = CTIdentifier::new(vec![-6, 6, 21], None);
+        assert_eq!(CTIdentifier::new(vec![21, 6, -6], None), sorted);
+        assert_eq!(
+            toml::from_str::<CTIdentifier>("external_pdg_set = [6, 21, -6]").unwrap(),
+            sorted
+        );
+        let json = serde_json::to_string(&sorted).unwrap();
+        assert_eq!(serde_json::from_str::<CTIdentifier>(&json).unwrap(), sorted);
+    }
+
+    #[test]
+    fn prescription_survives_a_bincode_round_trip() {
+        let settings = UVgenerationSettings {
+            renormalization_prescription: RenormalizationPrescriptionSettings {
+                preset: RenormalizationPreset::QcdHybrid,
+                on_shell_quarks: Some(BTreeSet::from([NonZeroU32::new(6).unwrap()])),
+                overrides: vec![CTRenormalizationRule::new(
+                    CTIdentifier::new(vec![21, 21], Some(pdg_set([1])))
+                        .with_topology(ComponentTopology::Vertex(3)),
+                    ApproximationType::IR,
+                )],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let config = bincode_config::standard();
+        let bytes = bincode::encode_to_vec(&settings, config).unwrap();
+        let (decoded, read): (UVgenerationSettings, usize) =
+            bincode::decode_from_slice(&bytes, config).unwrap();
+        assert_eq!((decoded, read), (settings, bytes.len()));
+    }
+
+    #[test]
+    fn component_topology_schema_lists_the_settings_names() {
+        let schema = serde_json::to_value(schema_for!(ComponentTopology)).unwrap();
+        let names =
+            serde_json::from_value::<Vec<ComponentTopology>>(schema["anyOf"][0]["enum"].clone())
+                .unwrap();
+        assert_eq!(
+            names,
+            [
+                ComponentTopology::Vacuum,
+                ComponentTopology::Tadpole,
+                ComponentTopology::SelfEnergy,
+            ]
+        );
+        // `vertex(n)` with n >= 3 and one decimal spelling, as the parser requires.
+        assert_eq!(
+            schema["anyOf"][1]["pattern"],
+            r"^vertex\(([3-9]|[1-9][0-9]+)\)$"
+        );
+        for (name, is_valid) in [
+            ("vertex(3)", true),
+            ("vertex(12)", true),
+            ("vertex(2)", false),
+            ("vertex(03)", false),
+            ("vertex(+3)", false),
+        ] {
+            assert_eq!(
+                name.parse::<ComponentTopology>().is_ok(),
+                is_valid,
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -722,7 +1126,6 @@ mod tests {
 
     #[test]
     fn fixed_on_shell_velocity_roundtrips_with_visible_defaults() {
-        use crate::utils::serde_utils::ShowDefaultsGuard;
         let defaults = UVgenerationSettings::default();
         let guard = ShowDefaultsGuard::new(false);
         assert!(
@@ -751,8 +1154,6 @@ mod tests {
 
     #[test]
     fn tensor_integral_projection_mode_roundtrips_with_visible_defaults() {
-        use crate::utils::serde_utils::ShowDefaultsGuard;
-
         let defaults: UVgenerationSettings = toml::from_str("").unwrap();
         assert!(defaults.project_integrated_uv_cts_onto_tensor_integrals);
         let guard = ShowDefaultsGuard::new(false);
@@ -781,34 +1182,31 @@ mod tests {
 
     #[test]
     fn vakint_physical_loop_normalization_roundtrips_with_visible_defaults() {
-        use crate::utils::serde_utils::ShowDefaultsGuard;
-
-        let defaults: super::VakintSettings = toml::from_str("").unwrap();
+        let defaults: VakintSettings = toml::from_str("").unwrap();
         assert_eq!(defaults.additional_normalization, "1");
         let guard = ShowDefaultsGuard::new(false);
-        let omitted: toml::Table = toml::from_str(&toml::to_string(&defaults).unwrap()).unwrap();
+        let omitted: Table = toml::from_str(&toml::to_string(&defaults).unwrap()).unwrap();
         assert!(!omitted.contains_key("additional_normalization"));
-        let explicit: super::VakintSettings =
-            toml::from_str("additional_normalization = '-1'").unwrap();
-        let serialized: toml::Table = toml::from_str(&toml::to_string(&explicit).unwrap()).unwrap();
+        let explicit: VakintSettings = toml::from_str("additional_normalization = '-1'").unwrap();
+        let serialized: Table = toml::from_str(&toml::to_string(&explicit).unwrap()).unwrap();
         assert_eq!(
             serialized
                 .get("additional_normalization")
-                .and_then(toml::Value::as_str),
+                .and_then(Value::as_str),
             Some("-1")
         );
         drop(guard);
         let _guard = ShowDefaultsGuard::new(true);
         let serialized = toml::to_string(&defaults).unwrap();
-        let visible: toml::Table = toml::from_str(&serialized).unwrap();
+        let visible: Table = toml::from_str(&serialized).unwrap();
         assert_eq!(
             visible
                 .get("additional_normalization")
-                .and_then(toml::Value::as_str),
+                .and_then(Value::as_str),
             Some("1")
         );
         assert_eq!(
-            toml::from_str::<super::VakintSettings>(&serialized)
+            toml::from_str::<VakintSettings>(&serialized)
                 .unwrap()
                 .additional_normalization,
             "1",
@@ -866,8 +1264,8 @@ mod tests {
 
     #[test]
     fn renormalization_prescription_prefers_exact_internal_match_over_wildcard() {
-        let exact_identifier = CTIdentifier::new(pdg_set([1]), Some(pdg_set([1, 22])));
-        let wildcard_identifier = CTIdentifier::new(pdg_set([1]), None);
+        let exact_identifier = CTIdentifier::new(vec![1], Some(pdg_set([1, 22])));
+        let wildcard_identifier = CTIdentifier::new(vec![1], None);
         let settings = UVgenerationSettings {
             renormalization_prescription: RenormalizationPrescriptionSettings {
                 overrides: vec![
@@ -883,18 +1281,18 @@ mod tests {
         };
 
         assert_eq!(
-            settings.approximation_scheme_for(&exact_identifier, 0, false),
+            scheme(&settings, &exact_identifier, 0, false),
             ApproximationType::OS
         );
     }
 
     #[test]
     fn renormalization_prescription_matches_wildcard_internal_rule() {
-        let candidate_identifier = CTIdentifier::new(pdg_set([1]), Some(pdg_set([1, 22])));
+        let candidate_identifier = CTIdentifier::new(vec![1], Some(pdg_set([1, 22])));
         let settings = UVgenerationSettings {
             renormalization_prescription: RenormalizationPrescriptionSettings {
                 overrides: vec![CTRenormalizationRule::new(
-                    CTIdentifier::new(pdg_set([1]), None),
+                    CTIdentifier::new(vec![1], None),
                     ApproximationType::OS,
                 )],
                 ..Default::default()
@@ -903,18 +1301,18 @@ mod tests {
         };
 
         assert_eq!(
-            settings.approximation_scheme_for(&candidate_identifier, 0, false),
+            scheme(&settings, &candidate_identifier, 0, false),
             ApproximationType::OS
         );
     }
 
     #[test]
     fn renormalization_prescription_can_select_unsubtracted() {
-        let candidate_identifier = CTIdentifier::new(pdg_set([1]), Some(pdg_set([1, 22])));
+        let candidate_identifier = CTIdentifier::new(vec![1], Some(pdg_set([1, 22])));
         let settings = UVgenerationSettings {
             renormalization_prescription: RenormalizationPrescriptionSettings {
                 overrides: vec![CTRenormalizationRule::new(
-                    CTIdentifier::new(pdg_set([1]), None),
+                    CTIdentifier::new(vec![1], None),
                     ApproximationType::Unsubtracted,
                 )],
                 ..Default::default()
@@ -923,7 +1321,7 @@ mod tests {
         };
 
         assert_eq!(
-            settings.approximation_scheme_for(&candidate_identifier, 0, false),
+            scheme(&settings, &candidate_identifier, 0, false),
             ApproximationType::Unsubtracted
         );
     }
@@ -933,8 +1331,9 @@ mod tests {
         let settings = UVgenerationSettings::default();
 
         assert_eq!(
-            settings.approximation_scheme_for(
-                &CTIdentifier::new(pdg_set([1]), Some(pdg_set([1, 22]))),
+            scheme(
+                &settings,
+                &CTIdentifier::new(vec![1], Some(pdg_set([1, 22]))),
                 1,
                 false
             ),
@@ -977,8 +1376,9 @@ massless_power_divergent = "PolePart"
         };
 
         assert_eq!(
-            settings.approximation_scheme_for(
-                &CTIdentifier::new(pdg_set([1]), Some(pdg_set([1, 22]))),
+            scheme(
+                &settings,
+                &CTIdentifier::new(vec![1], Some(pdg_set([1, 22]))),
                 0,
                 false
             ),
@@ -998,8 +1398,9 @@ massless_power_divergent = "PolePart"
         };
 
         assert_eq!(
-            settings.approximation_scheme_for(
-                &CTIdentifier::new(pdg_set([1]), Some(pdg_set([1, 22]))),
+            scheme(
+                &settings,
+                &CTIdentifier::new(vec![1], Some(pdg_set([1, 22]))),
                 1,
                 true
             ),
@@ -1019,8 +1420,9 @@ massless_power_divergent = "PolePart"
         };
 
         assert_eq!(
-            settings.approximation_scheme_for(
-                &CTIdentifier::new(pdg_set([1]), Some(pdg_set([1, 22]))),
+            scheme(
+                &settings,
+                &CTIdentifier::new(vec![1], Some(pdg_set([1, 22]))),
                 1,
                 false
             ),
@@ -1050,38 +1452,5 @@ external_pdg_set = [1]
                 .contains("duplicate CTIdentifier in renormalization_prescription.overrides"),
             "{err}"
         );
-    }
-
-    #[test]
-    fn orchestrator_defaults_to_hedge_poset_and_accepts_explicit_modes() {
-        assert_eq!(UVOrchestrator::default(), UVOrchestrator::HedgePoset);
-        assert_eq!(
-            UVgenerationSettings::default().orchestrator,
-            UVOrchestrator::HedgePoset
-        );
-        assert_eq!(
-            toml::from_str::<UVgenerationSettings>("")
-                .unwrap()
-                .orchestrator,
-            UVOrchestrator::HedgePoset
-        );
-
-        let legacy = UVgenerationSettings {
-            orchestrator: UVOrchestrator::LegacyDagForest,
-            ..Default::default()
-        };
-        assert_eq!(legacy.orchestrator, UVOrchestrator::LegacyDagForest);
-        let legacy_toml = toml::to_string(&legacy).unwrap();
-        assert!(legacy_toml.contains("orchestrator = \"legacy_dag_forest\""));
-        assert_eq!(
-            toml::from_str::<UVgenerationSettings>(&legacy_toml).unwrap(),
-            legacy
-        );
-
-        let compare = UVgenerationSettings {
-            orchestrator: UVOrchestrator::Compare,
-            ..Default::default()
-        };
-        assert_eq!(compare.orchestrator, UVOrchestrator::Compare);
     }
 }

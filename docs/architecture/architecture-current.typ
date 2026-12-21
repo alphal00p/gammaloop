@@ -788,8 +788,8 @@ preserve ranked zeros and logical port order without changing source recipes.
 
 === 3.1 UV renormalization
 <31-uv-renormalization>
-UV generation defaults to the disconnected-capable hedge-poset backend
-and also supports a legacy DAG-forest backend and a comparison mode.
+UV generation uses the hedge-poset forest, which also represents
+disconnected UV unions.
 Scheme policy remains on each Spinney while compute nodes store typed
 local, integrated, and cut-dependent results. Four-dimensional
 disconnected counterterms factorize over complete component
@@ -1187,7 +1187,7 @@ Selection uses native `generated.expression.orientations.len()` before surface c
 
 Generation profiling includes raw physical-degree reports and the complete outer routing selection interval. Raw CFF requests separate source reconstruction, degree/preparation, native generation and postprocessing, and selection records the winner explicitly. This keeps winning generation separate while charging every losing proposal, its preparation and destruction to dispatch. Full local UV accounting uses completed nonroot forest nodes; child projection timers alone do not include the outer routing and assembly boundary.
 
-One nonserialized `Local4dProjectionContext` spans all requested representations for one graph and forest backend. Shared four-dimensional results remain on the forest nodes across projections. Its deterministic LRU caches retain canonical sectors, owned source analysis and immutable numerator templates together (48 MiB, 4,096 entries), winning CFF payloads and contender counts (64 MiB, 4,096 keys), and component-local mapped subtrees (16 MiB, 16,384 entries). Owned keys, containers and symbolic payloads are charged; oversized entries bypass retention. These are retained-payload limits, not RSS limits. Clearing or evicting entries changes computation cost only. Source preparation owns its parsed incidence and signed namespace maps, so a warm hit skips reconstruction without retaining a borrowed graph adapter. The context belongs to one graph computation and cannot be reused for another graph; its keys describe that graph's requests rather than a global graph registry. Representation-dependent generation keys retain the selected mode. Projection reuse tests compare complete coefficients with cold, warm, disabled and evicted retention, while checking only the configured byte ceiling. Hit counts, prepared entry counts and traversal order remain diagnostic observations.
+One nonserialized `Local4dProjectionContext` spans all requested representations for one graph. Shared four-dimensional results remain on the forest nodes across projections. Its deterministic LRU caches retain canonical sectors, owned source analysis and immutable numerator templates together (48 MiB, 4,096 entries), winning CFF payloads and contender counts (64 MiB, 4,096 keys), and component-local mapped subtrees (16 MiB, 16,384 entries). Owned keys, containers and symbolic payloads are charged; oversized entries bypass retention. These are retained-payload limits, not RSS limits. Clearing or evicting entries changes computation cost only. Source preparation owns its parsed incidence and signed namespace maps, so a warm hit skips reconstruction without retaining a borrowed graph adapter. The context belongs to one graph computation and cannot be reused for another graph; its keys describe that graph's requests rather than a global graph registry. Representation-dependent generation keys retain the selected mode. Projection reuse tests compare complete coefficients with cold, warm, disabled and evicted retention, while checking only the configured byte ceiling. Hit counts, prepared entry counts and traversal order remain diagnostic observations.
 
 `PlannedExactSourceNumerator` owns the assignment, prepared expression and exact signed mapping context behind an immutable `Arc`. A cache miss prepares the same generic template. Capture-free loop/occurrence parameters remain symbolic until a residue row arrives; each subtree records its exact dependencies. Mapping converts required energies once per row and memoizes only the relevant sample tuple. Constants are reused unchanged. Zero contact samples and the order of inactive-energy elimination are preserved. Mutable row caches live outside the immutable template and are cleared after each component wave. No graph-specific tables, global caches or serialized caches are involved.
 
@@ -2124,15 +2124,18 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 30` currently).
+- State format is versioned with `state_manifest.toml` (`version = 31` currently).
+- Version 31 removes the UV forest orchestrator selector and adopts the
+  per-component renormalization prescription layout in the generation settings,
+  on top of version 30's per-builder complex parameter inputs. States through
+  version 30 are incompatible predecessors and are rejected before model
+  parsing, Symbolica import or process decoding; regenerate states from their
+  run cards or source recipes.
 - Version 30 stores in each graph parameter builder which model parameters its
   evaluators accept as complex inputs, on top of version 29's tensor archive v4.
   A declared-real parameter that was complex at generation therefore stays
   complex-capable after it is set to a real value, saved and reloaded, while one
   that was real at generation still cannot become complex without regeneration.
-  States through version 29 are incompatible predecessors and are rejected
-  before model parsing, Symbolica import or process decoding; regenerate states
-  from their run cards or source recipes.
 - Version 29 moved to Idenso tensor archive v4 (dropping persisted
   `ExplicitIndexOccurrences` index history in favor of live public/private
   bindings and regional/raw leaf facts) on top of version 28's

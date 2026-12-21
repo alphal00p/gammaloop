@@ -36,7 +36,6 @@ display_directive = "info"
 generate_integrated = false
 add_marker = false
 inner_products = true
-orchestrator = "compare"
 
 [[cli_settings.global.generation.uv.renormalization_prescription.overrides]]
 prescription = "IR"

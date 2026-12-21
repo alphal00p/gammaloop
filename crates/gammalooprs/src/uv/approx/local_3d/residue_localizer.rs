@@ -53,13 +53,13 @@ impl<'a> Localizer<'a> {
         graph: &Graph,
         to_contract: &SuBitGraph,
         generation_context: CffGenerationContext,
-    ) -> Result<(SuBitGraph, Generate3DExpressionOptions)> {
+    ) -> (SuBitGraph, Generate3DExpressionOptions) {
         let contract_subgraph = to_contract
             .union(&graph.tree_edges)
             .subtract(&graph.initial_state_cut);
-        let mut options = self.orientation.cff_options()?.clone();
+        let mut options = self.orientation.cff_options().clone();
         options.cff_generation_context = generation_context;
-        Ok((contract_subgraph, options))
+        (contract_subgraph, options)
     }
 
     fn cff(
@@ -70,7 +70,7 @@ impl<'a> Localizer<'a> {
         generation_context: CffGenerationContext,
     ) -> Result<(CutCFF, SuBitGraph)> {
         let (contract_subgraph, mut options) =
-            self.cff_setup(graph, to_contract, generation_context)?;
+            self.cff_setup(graph, to_contract, generation_context);
         // Exact projection applies the user pattern to full production maps.
         // Contracted edges are undirected in the reduced CFF and cannot be
         // filtered against a pattern that still constrains those edges.
@@ -174,7 +174,7 @@ impl<'a> Localizer<'a> {
         reduced: &OrientationExpression,
         contract_subgraph: &SuBitGraph,
     ) -> Result<Vec<OrientationID>> {
-        let production = self.orientation.exact_orientations()?;
+        let production = self.orientation.exact_orientations();
         let contracted_edges = graph.paired_edges(contract_subgraph);
         // Contracted edges are undirected in the reduced CFF, so applying
         // the original full-graph pattern again is not equivalent to admitting
@@ -302,7 +302,7 @@ impl<'a> Localizer<'a> {
         reduced: &OrientationExpression,
         contract_subgraph: &SuBitGraph,
     ) -> Result<Vec<OrientationID>> {
-        let production = self.orientation.exact_orientations()?;
+        let production = self.orientation.exact_orientations();
         let contracted_edges = graph.paired_edges(contract_subgraph);
         // The reduced source map owns numerator energies. Production maps only
         // host its surviving physical graph-edge directions. Exact denominator
@@ -379,8 +379,8 @@ impl<'a> Localizer<'a> {
         valid_production_ids: Option<&BTreeSet<OrientationID>>,
         production_orientation_id: Option<OrientationID>,
     ) -> Result<Vec<(OrientationID, Atom)>> {
-        let production = self.orientation.exact_orientations()?;
-        if self.orientation.cff_options()?.representation
+        let production = self.orientation.exact_orientations();
+        if self.orientation.cff_options().representation
             == three_dimensional_reps::generation::RepresentationMode::Ltd
         {
             // Localization changes LTD's affine map. It need not extend any
@@ -389,7 +389,7 @@ impl<'a> Localizer<'a> {
             // the branch's source map continues to own its numerator arguments.
             let id = self
                 .orientation
-                .orientation_ids()?
+                .orientation_ids()
                 .into_iter()
                 .next()
                 .ok_or_else(|| eyre!("LTD projection has no production residue maps"))?;
@@ -428,7 +428,7 @@ impl<'a> Localizer<'a> {
                     // not define a complete production orientation at all;
                     // an independently summed source must keep them once
                     // under a permitted deterministic bookkeeping host.
-                    self.orientation.orientation_ids()?
+                    self.orientation.orientation_ids()
                 }
                 Ok(representatives) => representatives,
                 Err(error) => return Err(error),
@@ -450,7 +450,7 @@ impl<'a> Localizer<'a> {
             // dropping that residue-map sample.
             representatives = self
                 .orientation
-                .orientation_ids()?
+                .orientation_ids()
                 .into_iter()
                 .filter(|id| valid_production_ids.is_none_or(|valid| valid.contains(id)))
                 .collect();
@@ -520,7 +520,7 @@ impl<'a> Localizer<'a> {
             "Preparing bounded soft-momentum routing proposals"
         );
         let preparation_started = std::time::Instant::now();
-        let optimize = self.orientation.cff_options()?.representation
+        let optimize = self.orientation.cff_options().representation
             == three_dimensional_reps::generation::RepresentationMode::Cff;
         let mut proposals =
             graph.soft_momentum_routing_proposals(numerators, active_edges, optimize)?;
@@ -555,8 +555,7 @@ impl<'a> Localizer<'a> {
             )?;
             return Ok((numerator, projected));
         }
-        let (contract_subgraph, options) =
-            self.cff_setup(graph, to_contract, generation_context)?;
+        let (contract_subgraph, options) = self.cff_setup(graph, to_contract, generation_context);
         let mut contract_edges = graph.paired_edges(&contract_subgraph);
         contract_edges.sort_unstable();
         contract_edges.dedup();
@@ -654,7 +653,7 @@ impl<'a> Localizer<'a> {
         let has_selected_residue = self.cutset.residue_selector.lu.is_some()
             || self.cutset.residue_selector.left_th_cut.is_some()
             || self.cutset.residue_selector.right_th_cut.is_some();
-        let valid_production_ids = if self.orientation.cff_options()?.representation
+        let valid_production_ids = if self.orientation.cff_options().representation
             == three_dimensional_reps::RepresentationMode::Ltd
         {
             // The selected source maps already own the complete LTD residue
@@ -714,7 +713,7 @@ impl<'a> Localizer<'a> {
         // Convert this reduced CFF's energy-factor convention once. Any
         // localized finite coefficient keeps its existing forest signs.
         let production_prefactor = Atom::num(cff.production_prefactor_factor());
-        let ids = self.orientation.orientation_ids()?;
+        let ids = self.orientation.orientation_ids();
         if ids.is_empty() {
             return Err(eyre!(
                 "orientation pattern selects no production energy maps"

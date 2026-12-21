@@ -114,7 +114,11 @@ anchor = "fn load_selected_at_revision("
 # Reviewed 2026-12-18: bumped state manifest version to 28 for `os_soft_carrier_edges` in `LmbMultiChannelingSetup`; architecture-current documents rejecting states through version 27.
 # Reviewed 2026-12-20: bumped state manifest version to 29 for Idenso tensor archive v4 (removing persisted `ExplicitIndexOccurrences` history); architecture-current documents rejecting states through version 28.
 # Reviewed 2026-12-21: bumped state manifest version to 30 because graph parameter builders persist which model parameters were complex at generation; architecture-current documents rejecting states through version 29.
-digest = "fdce99d9eb7548704785d088bf64186210fc92de"
+# Reviewed 2026-12-21 (pending owner confirmation): removing the UV orchestrator selector
+# and adopting the per-component renormalization prescription layout change the positional
+# generation settings and bump the state manifest to version 31 on top of #438's version 30;
+# architecture-current documents regenerating states through version 30.
+digest = "fa3ce9221723fcb91bc8e0a25cbcef89b0490c06"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -924,7 +928,7 @@ digest = "9634cdc19aab01bf3ae3615cc830155d2d244485"
 [[section.note]]
 id = "uv-renormalization"
 title = "UV renormalization architecture"
-summary = "Orchestrator ownership, signed local and analytic scheme inputs, component-local OS and soft forest composition, and current boundaries."
+summary = "Forest ownership, signed local and analytic scheme inputs, component-local OS and soft forest composition, and current boundaries."
 source = "docs/architecture/uv-renormalization.typ"
 kind = "System architecture"
 status = "Implemented"
@@ -998,7 +1002,32 @@ anchor = "impl Graph {"
 # behavior is unchanged.
 # Reviewed 2026-12-18: added `on_shell_soft_carrier_edges` and shared `is_massive_on_shell_component` alongside `validate_local_counterterm_schemes` for OS-aware sampling channel selection; UV forest assembly and subtraction ownership are unchanged.
 # Reviewed 2026-12-20: updated `multiply`/`pow` calls to `try_mul`/`try_pow`; UV forest assembly and subtraction ownership are unchanged.
-digest = "d92114de5c2370f7869608519048ba1be5fd1455"
+# Reviewed 2026-12-15: admission classifies mixed OS relations by scheme pair and
+# route. The projected-4D route admits OS over MUV, degree-zero MUV over OS and
+# disconnected OS/MUV and OS/IR products; direct 3D rejects them with an
+# explicit diagnostic. The UV and on-shell notes record the admitted histories.
+# Reviewed 2026-12-17 (pending owner confirmation): the hedge-poset forest is the only
+# UV backend. The legacy DAG executor, the comparison mode and their selector are
+# removed, and Graph::renormalization_part joins Graph::parametric_integrands here.
+# The UV note describes the single forest; admission and operators are unchanged.
+# No-impact attestation 2026-12-17 (pending owner confirmation): only test fixtures
+# changed. They bind the prescription to the model, share one override between equal
+# components and expect the protected empty forest root. Dispatch and admission are
+# unchanged; the UV note describes component classification and scheme selection.
+# No-impact attestation 2026-12-17 (pending owner confirmation): combined both
+# changes above in one commit; the fixtures run on the sole hedge-poset forest.
+# Reviewed 2026-12-21 (pending owner confirmation): rebased onto #450;
+# `on_shell_soft_carrier_edges` classifies components through `classified_spinneys` and the
+# shared `is_massive_on_shell_component`. Scheme validation now returns a typed
+# `LocalCountertermValidationError` whose `MixedOnShellPolicy` variant carries the
+# `WoodRelation` and a `MixedOnShellPolicyRejection` reason; messages name the actual
+# nested or disconnected relation and the degree-one quark self-energy OS requirement.
+# Admitted histories are unchanged and the UV note documents the error variants.
+# No-impact attestation 2026-12-21 (pending owner confirmation): rebased onto #438
+# (with #414, #452 and #457); the legacy comparison code that #457 moved to `try_*`
+# arithmetic is removed with the legacy forest, and the remaining hedge-poset paths
+# are unchanged.
+digest = "145861abb7b7a4a5c689a2185e45ed5ddb71b5a3"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -1164,7 +1193,9 @@ anchor = "impl Localizer<'_> {"
 # Coefficient interfaces, localization, routing and numerical assertions are unchanged.
 # Reviewed 2026-11-17: UV note records CFF allowed-key localization and LTD actual source-order localization, with model-aware tree denominators.
 # Reviewed 2026-12-20: updated `multiply` calls to borrowed `try_mul`; coefficient interfaces, localization and routing are unchanged.
-digest = "154ba3eecc91614e13a70c274d242680515b2a8c"
+# No-impact attestation 2026-12-17 (pending owner confirmation): orientation accessors
+# are infallible now that every projection owns its CFF source; localization is unchanged.
+digest = "397732b3f520d2092d463b2662e239a200a682e7"
 
 [[section.note]]
 id = "spenso-parsing-flow"
@@ -2905,7 +2936,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # No-impact attestation 2026-12-19 (pending owner confirmation): add graph_showcase.py
 # to alphal00p-docs-builder's notebook source allowlist alongside layout_stream.py and
 # rendering_api.py; production and runtime source-tier ownership are unchanged.
-digest = "4a5647f0e5048007469d65213bd57b2f2386a4b4"
+# No-impact attestation 2026-12-18 (pending owner confirmation): the gammalooprs
+# compileTimeTest roots add six UV run cards read by include_str! test fixtures;
+# production and runtime source-tier ownership are unchanged.
+digest = "ba2799ea526d692455534268571707f9bf4c3a67"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

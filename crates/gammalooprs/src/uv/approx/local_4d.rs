@@ -4,11 +4,10 @@ use std::time::{Duration, Instant};
 use color_eyre::Result;
 use eyre::{WrapErr, eyre};
 use gammaloop_tracing_filter::debug_instrument;
-use idenso::dirac::AGS;
 use idenso::tensor::{ContractSettings, SymbolicTensor};
 use idenso::{CookMode, CookSettings};
 
-use linnet::half_edge::involution::{EdgeIndex, Flow};
+use linnet::half_edge::involution::EdgeIndex;
 #[cfg(test)]
 use linnet::half_edge::subgraph::SubGraphLike;
 use linnet::half_edge::subgraph::{Inclusion, InternalSubGraph, SuBitGraph, SubSetLike, SubSetOps};
@@ -23,11 +22,11 @@ use crate::graph::{FourDDenominator, Graph, LMBext, LoopMomentumBasis};
 use crate::momentum::sample::LoopIndex;
 use crate::numerator::aind::Aind;
 use crate::numerator::symbolica_ext::NumeratorAtomExt;
-use crate::numerator::ufo::UFO;
 use crate::utils::symbols::{UvDenominatorClassId, UvMomentumProvenanceRole};
 use crate::utils::{GS, W_};
 use crate::uv::approx::integrated::IntegratedCts;
 use crate::uv::approx::{ForestNodeLike, Rooted, UVCtx};
+use crate::uv::classification::OnShellQuarkPorts;
 use crate::uv::marker::{UvMarker, UvOperation};
 use crate::uv::uv_graph::UVE;
 use crate::uv::{ApproximationType, PrivateIndexOwner, UltravioletGraph};
@@ -963,9 +962,13 @@ impl CanonicalUvSector {
         // numerator products or powers. Power bases are handled at the power
         // node so fractional powers retain their branch-sensitive original form.
         let result = Self::canonicalize_additive_signs(result);
+        // Sign normalization can regroup a split shell term, e.g. cancel the
+        // projector branches of a completed OS child that an enclosing
+        // degree-zero operation evaluated at a vanishing point. Account for
+        // the child's regrouped internal contractions as a materializer.
         match error {
             Some(error) => Err(error),
-            None => Ok(atom.with_produced_expression(result)?),
+            None => Ok(atom.with_materialized_expression("canonical UV numerator", result)?),
         }
     }
 
@@ -1985,35 +1988,11 @@ impl Graph {
         lmb: &LoopMomentumBasis,
         velocity: &[Atom; 4],
     ) -> Result<[SymbolicTensor<IndexedStructure>; 2]> {
-        let crown = self.dummy_less_full_crown(component);
-        let boundary = crown.included_iter().collect::<Vec<_>>();
-        if boundary.len() != 2
-            || boundary.iter().any(|hedge| {
-                let particle = model
-                    .particle_by_id(self[self[hedge]].particle.particle())
-                    .expect("graph particle belongs to its model");
-                !particle.is_spinor() || particle.color.abs() != 3
-            })
-        {
-            return Err(eyre!("OS requires a quark two-point component"));
-        }
-        let outgoing = boundary
-            .iter()
-            .copied()
-            .find(|hedge| self.flow(*hedge) == Flow::Source)
-            .ok_or_else(|| eyre!("OS requires an outgoing fermion spinor port"))?;
-        let incoming = boundary
-            .iter()
-            .copied()
-            .find(|hedge| self.flow(*hedge) == Flow::Sink)
-            .ok_or_else(|| eyre!("OS requires an incoming fermion spinor port"))?;
+        let OnShellQuarkPorts {
+            outgoing, incoming, ..
+        } = self.on_shell_quark_ports(model, component)?;
         let owner = self[&incoming];
         let mass = self[owner].mass_atom(model);
-        if mass != self[self[&outgoing]].mass_atom(model) {
-            return Err(eyre!(
-                "OS component boundary fermions must have the same physical mass"
-            ));
-        }
         let port = self.underlying[outgoing]
             .edge_spin_slots()
             .next()
@@ -2114,7 +2093,7 @@ impl Graph {
             let mapped = node.replace_multiple(&replacements);
             (mapped.as_view() != node).then_some(mapped)
         })?;
-        let external = boundary.iter().map(|hedge| self[hedge]).collect::<Vec<_>>();
+        let external = [owner, self[&outgoing]];
         let [positive, negative] = [1, -1].map(|sigma| -> Result<_> {
             let point = GS.on_shell_momentum(owner, &(Atom::num(sigma) * &mass), velocity);
             let evaluated = routed
@@ -3029,21 +3008,21 @@ fn tilde_t_raw<S: ForestNodeLike>(
     let rescaled =
         ctx.graph
             .uv_rescaled_with_loops(current.subgraph(), 0, lmb, lmb, true, integrand)?;
-    tilde_taylor(rescaled, current.dod())
+    tilde_taylor(rescaled, current.soft_taylor_order())
 }
 
 fn tilde_taylor(
     rescaled: SymbolicTensor<IndexedStructure>,
-    dod: i32,
+    order: i32,
 ) -> Result<SymbolicTensor<IndexedStructure>> {
-    // For a logarithmic component, \widetilde T_{d-1}=\widetilde T_{-1}=0.
-    if dod == 0 {
+    // A logarithmic component has order -1, where \widetilde T vanishes.
+    if order < 0 {
         return Ok(rescaled.with_algebra_result(Atom::Zero)?);
     }
 
     let series = rescaled
         .expression()
-        .series_preserving_factors(GS.rescale, Atom::Zero.as_view(), i64::from(dod - 1), &[])
+        .series_preserving_factors(GS.rescale, Atom::Zero.as_view(), i64::from(order), &[])
         .map_err(|error| eyre!("soft Taylor expansion failed: {error}"))?;
     let evaluated = series.replace(GS.rescale).with(Atom::one());
     debug_tags!(#uv, #local, #tensor, #trace;
@@ -3251,37 +3230,14 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
         | ApproximationType::PolePart
         | ApproximationType::IR
         | ApproximationType::OS => {
-            if ctx.settings.generate_integrated {
-                // Inspect the original UV-subgraph factors before multiplication,
-                // zero-sector pruning, or Dirac simplification can hide gamma5
-                // pairs. Chiral projectors contain gamma5 implicitly. Cograph
-                // factors and external-state projectors are outside this integral.
-                let forbidden = [
-                    AGS.gamma5, AGS.projm, AGS.projp, UFO.gamma5, UFO.projm, UFO.projp,
-                ];
-                let edges = ctx
-                    .graph
-                    .underlying
-                    .iter_edges_of(current.subgraph())
-                    .filter(|(pair, _, _)| pair.is_paired())
-                    .map(|(_, edge, data)| ("edge", edge.0, &data.data.num.value));
-                let vertices = ctx
-                    .graph
-                    .underlying
-                    .iter_nodes_of(current.subgraph())
-                    .map(|(vertex, _, data)| ("vertex", vertex.0, &data.num.value));
-                for (kind, index, numerator) in edges.chain(vertices) {
-                    if let Some(symbol) = forbidden
-                        .iter()
-                        .find(|symbol| numerator.expression().contains_symbol(**symbol))
-                    {
-                        return Err(eyre!(
-                            "Cannot analytically integrate UV subgraph {} of graph '{}': {kind} {index} contains {symbol}. Gamma5 and chiral projectors are unsupported in d-dimensional analytic UV numerator algebra; no gamma5 prescription is implemented.",
-                            current.subgraph().string_label(),
-                            ctx.graph.name,
-                        ));
-                    }
-                }
+            if ctx.settings.generate_integrated
+                && let Some(chiral) = ctx.graph.chiral_numerator(current.subgraph())
+            {
+                return Err(eyre!(
+                    "Cannot analytically integrate UV subgraph {} of graph '{}': {chiral}. Gamma5 and chiral projectors are unsupported in d-dimensional analytic UV numerator algebra; no gamma5 prescription is implemented.",
+                    current.subgraph().string_label(),
+                    ctx.graph.name,
+                ));
             }
             let marker = UvMarker::new(ctx.settings);
             let reduced_subgraph = current.reduced_subgraph(given);
@@ -3672,12 +3628,14 @@ mod tests {
     use crate::numerator::AppliedFeynmanRule;
     use crate::numerator::aind::Aind;
     use crate::numerator::energy_degree::EnergyPowerAnalyzer;
+    use crate::numerator::ufo::UFO;
     use crate::utils;
     use crate::uv::approx::integrated::Integrated;
     use crate::uv::approx::projected_4d::Local4dProjectionContext;
     use crate::uv::hedge_poset::OwnedForestNode;
     use crate::uv::uv_graph::UVE;
     use crate::uv::{Spinney, UVgenerationSettings};
+    use idenso::dirac::AGS;
     use idenso::{coad, color_f};
     use spenso::{g, mink};
     use std::array;
@@ -3972,6 +3930,10 @@ mod tests {
             self.dod
         }
 
+        fn soft_taylor_order(&self) -> i32 {
+            self.dod - 1
+        }
+
         fn renormalization_scheme(&self) -> ApproximationType {
             self.scheme
         }
@@ -4230,7 +4192,10 @@ mod tests {
                         .map(|(_, edge, _)| usize::from(edge))
                         .collect::<Vec<_>>(),
                     graph.compute_dod(&spinney.filter),
-                    graph.boundary_pdg_set(&spinney.filter, &graph.model),
+                    graph
+                        .ct_identifier(&spinney.filter, &graph.model)
+                        .external_pdgs()
+                        .to_vec(),
                     graph.internal_pdg_set(&spinney.filter, &graph.model),
                 )
             })
@@ -4246,21 +4211,17 @@ mod tests {
                 (
                     vec![2, 3, 5, 6],
                     0,
-                    [-21, 21].into_iter().collect(),
+                    // Both ends of the surviving gluon e4 are legs of the box.
+                    vec![21, 21, 21, 21],
                     [6].into_iter().collect(),
                 ),
                 (
                     vec![2, 3, 4, 5, 6],
                     2,
-                    [-21, 21].into_iter().collect(),
+                    vec![21, 21],
                     [6, 21].into_iter().collect(),
                 ),
-                (
-                    vec![3, 4],
-                    1,
-                    [-6, 6].into_iter().collect(),
-                    [6, 21].into_iter().collect(),
-                ),
+                (vec![3, 4], 1, vec![-6, 6], [6, 21].into_iter().collect(),),
             ]
         );
     }
@@ -5327,7 +5288,7 @@ mod tests {
     }
 
     #[test]
-    fn tilde_taylor_has_degree_d_minus_one_and_keeps_physical_mass() {
+    fn tilde_taylor_truncates_at_its_order_and_keeps_physical_mass() {
         test_initialise().unwrap();
         let mass = Atom::var(symbol!("local_4d_test_mass"));
         let linear = Atom::var(symbol!("local_4d_test_linear"));
@@ -5335,8 +5296,8 @@ mod tests {
         let rescaled = &mass + &linear * GS.rescale + quadratic * Atom::var(GS.rescale).pow(2);
 
         let degree_zero =
-            tilde_taylor(AppliedFeynmanRule::new(rescaled.clone()).unwrap().expr, 1).unwrap();
-        let actual = tilde_taylor(AppliedFeynmanRule::new(rescaled).unwrap().expr, 2).unwrap();
+            tilde_taylor(AppliedFeynmanRule::new(rescaled.clone()).unwrap().expr, 0).unwrap();
+        let actual = tilde_taylor(AppliedFeynmanRule::new(rescaled).unwrap().expr, 1).unwrap();
 
         assert_eq!((degree_zero.expression() - &mass).expand(), Atom::Zero);
         assert_eq!((actual.expression() - mass - linear).expand(), Atom::Zero);
@@ -5429,7 +5390,7 @@ mod tests {
                 AppliedFeynmanRule::new(Atom::var(GS.m_uv_vacuum))
                     .unwrap()
                     .expr,
-                0
+                -1
             )
             .unwrap()
             .is_zero()
@@ -7757,7 +7718,7 @@ mod tests {
                 AppliedFeynmanRule::new(soft_deformation.clone())
                     .unwrap()
                     .expr,
-                degree,
+                degree - 1,
             )
             .unwrap();
             let soft = soft.expression();

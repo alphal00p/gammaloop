@@ -3,11 +3,10 @@ use gammalooprs::{
     initialisation::test_initialise,
     model::{InputParamCard, Model, ModelGammaLoopExt},
     numerator::{aind::Aind, symbolica_ext::NumeratorAtomExt},
-    processes::{Amplitude, AmplitudeGraph, DotExportSettings},
+    processes::{Amplitude, DotExportSettings},
     utils::{GS, load_generic_model},
     uv::{
-        ApproximationType, RenormalizationPart, RenormalizationPrescriptionSettings,
-        UVOrchestrator, UVgenerationSettings,
+        ApproximationType, RenormalizationPrescriptionSettings, UVgenerationSettings,
         settings::{AlphaLoopSettings, MATADSettings, VakintSettings},
     },
 };
@@ -295,12 +294,8 @@ fn scalar_pole_part() {
 
         let model = load_generic_model("scalars");
 
-        // The two forest owners can group identical scalar-master Laurent
-        // series differently. Exercise their unchanged comparison for both
-        // finite counterterms and poles, before comparing the Vakint modes.
         let settings = UVgenerationSettings {
             softct: false,
-            orchestrator: UVOrchestrator::Compare,
             project_integrated_uv_cts_onto_tensor_integrals,
             vakint: VakintSettings {
                 normalization: "MSbar".to_string(),
@@ -723,61 +718,7 @@ fn finite_part_ghost_2loop() {
 
     let mut amp = Amplitude::from_graph_list("bub", g).unwrap();
 
-    let settings = UVgenerationSettings {
-        orchestrator: UVOrchestrator::LegacyDagForest,
-        ..pole_part_uv_settings()
-    };
-
-    let new_settings = UVgenerationSettings {
-        orchestrator: UVOrchestrator::HedgePoset,
-        ..settings.clone()
-    };
-
-    fn assert_new_paths_match_legacy(
-        amp: &mut AmplitudeGraph,
-        model: &Model,
-        a: RenormalizationPart,
-        new_settings: &UVgenerationSettings,
-    ) {
-        let normalize = |atom: &Atom| {
-            let atom = atom
-                .replace(parse_lit!(gammalooprs::dim))
-                .with(parse_lit!(4));
-            let cooking = CookSettings::indices()
-                .with_mode(CookMode::ReversibleEncoding)
-                .with_representation_payloads(true, true);
-            let atom = SymbolicTensor::infer(cooking.try_cook(atom.as_view()).unwrap())
-                .unwrap()
-                .contract(ContractSettings::default())
-                .unwrap()
-                .to_dots()
-                .unwrap()
-                .simplify_algebra(&idenso::tensor::AlgebraSettings {
-                    color: Some(ColorSimplifySettings::default()),
-                    ..Default::default()
-                })
-                .unwrap()
-                .contract(idenso::tensor::ContractSettings {
-                    collect_chains: false,
-                    collect_traces: false,
-                    ..Default::default()
-                })
-                .unwrap();
-            cooking
-                .uncook(atom.expression().as_view())
-                .expand_num()
-                .collect_factors()
-        };
-        let new_part = amp.renormalization_part(model, new_settings).unwrap();
-        assert_eq!(
-            normalize(new_part.expression()),
-            normalize(a.expression()),
-            "New renormalization for graph {} gives:\n{}\n vs old\n{}",
-            amp.graph.name,
-            new_part.log_print(Some(120)),
-            a.log_print(Some(120))
-        );
-    }
+    let settings = pole_part_uv_settings();
 
     // Each F_i below follows the summand order in the corresponding RQFT
     // `Fill forest(0)` definition.
@@ -798,7 +739,6 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-2)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[0], &model, a, &new_settings);
 
     let a = amp.graphs[1]
         .renormalization_part(&model, &settings)
@@ -815,7 +755,6 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-2)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[1], &model, a, &new_settings);
 
     let a = amp.graphs[2]
         .renormalization_part(&model, &settings)
@@ -832,7 +771,6 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-2)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[2], &model, a, &new_settings);
 
     let a = amp.graphs[3]
         .renormalization_part(&model, &settings)
@@ -848,7 +786,6 @@ fn finite_part_ghost_2loop() {
          *gs^4*nf*gammalooprs::ε^(-2)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[3], &model, a, &new_settings);
 
     let a = amp.graphs[4]
         .renormalization_part(&model, &settings)
@@ -866,7 +803,6 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-2)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[4], &model, a, &new_settings);
 
     let a = amp.graphs[5]
         .renormalization_part(&model, &settings)
@@ -883,7 +819,6 @@ fn finite_part_ghost_2loop() {
          *gs^4*gammalooprs::ε^(-1)"
     );
     assert!((align_to_rqft(&a, &model) - expected).expand().is_zero());
-    assert_new_paths_match_legacy(&mut amp.graphs[5], &model, a, &new_settings);
 }
 
 #[test]
@@ -933,7 +868,6 @@ fn finit_part_ghlo() {
 fn rqft_3loop_settings() -> UVgenerationSettings {
     UVgenerationSettings {
         softct: false,
-        orchestrator: UVOrchestrator::HedgePoset,
         renormalization_prescription: RenormalizationPrescriptionSettings {
             log_divergent: ApproximationType::PolePart,
             massive_power_divergent: ApproximationType::PolePart,

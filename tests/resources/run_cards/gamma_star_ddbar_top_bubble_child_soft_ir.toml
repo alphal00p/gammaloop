@@ -43,7 +43,6 @@ display_directive = "off"
 generate_integrated = false
 add_marker = false
 inner_products = true
-orchestrator = "hedge_poset"
 
 [cli_settings.global.generation.uv.renormalization_prescription]
 log_divergent = "Unsubtracted"
@@ -54,7 +53,7 @@ massless_power_divergent = "Unsubtracted"
 prescription = "IR"
 
 [cli_settings.global.generation.uv.renormalization_prescription.overrides.ct_identifier]
-external_pdg_set = [-21, 21]
+external_pdg_set = [21, 21]
 internal_pdg_set = [6]
 
 [cli_settings.global.generation.tropical_subgraph_table]

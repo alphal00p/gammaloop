@@ -26,7 +26,6 @@ final_integrand = "ThreeD"
 add_marker = false
 keep_marker = true
 inner_products = true
-orchestrator = "legacy_dag_forest"
 
 [cli_settings.global.generation.uv.vakint]
 form_exe_path = "/nix/store/b72akpm5kyfzks88x9c1hlpwlw8v48lm-form-4.3.1/bin/form"
@@ -71,7 +70,6 @@ name = "generate_diagrams"
 commands = [
   "import model sm-default.json",
   "set global kv global.n_cores.feyngen=10",
-  # "set global kv global.generation.uv.orchestrator=legacy_dag_forest",
 
   # --select-graphs GL00 GL06 GL08 GL16
   # --select-graphs GL16
