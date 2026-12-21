@@ -230,7 +230,7 @@ fn prepare_coefficient(
     Err(failure("constant definitions did not reach a fixed point"))
 }
 
-/// One prepared coefficient of [`materialize`]: an exact rational, or its
+/// One prepared coefficient of [`materialize_coefficients`]: retained exactly, or its
 /// tracked value with the warnings and origins of its evaluation.
 enum Evaluated {
     Exact(Atom),
@@ -255,18 +255,60 @@ fn epsilon_power(monomial: AtomView, epsilon: Symbol) -> Option<i64> {
     }
 }
 
-/// Evaluate complete constant coefficients, retaining unbound symbolic factors.
+/// An exact rational or Gaussian rational number.
+fn is_exact_number(part: AtomView) -> bool {
+    matches!(part, AtomView::Num(number) if matches!(
+        number.get_coeff_view(),
+        CoefficientView::Natural(..) | CoefficientView::Large(..)
+    ))
+}
+
+/// An exact combination of numbers, 𝜋 and logarithms of such combinations. It
+/// involves no finite source or master value, and every evaluator supports it.
+fn is_elementary_constant(part: AtomView) -> bool {
+    match part {
+        AtomView::Num(_) => is_exact_number(part),
+        AtomView::Var(variable) => variable.get_symbol() == Symbol::PI,
+        AtomView::Fun(function) => {
+            function.get_symbol() == Symbol::LOG
+                && function
+                    .iter()
+                    .all(|argument| is_elementary_constant(argument))
+        }
+        AtomView::Pow(power) => {
+            get_integer_from_atom(power.get_exp()).is_some()
+                && is_elementary_constant(power.get_base())
+        }
+        AtomView::Mul(product) => product.iter().all(|factor| is_elementary_constant(factor)),
+        AtomView::Add(sum) => sum.iter().all(|term| is_elementary_constant(term)),
+    }
+}
+
+/// Materialize the master and period values of a completed backend result,
+/// retaining unbound symbolic factors.
+///
+/// Elementary coefficients ([`is_elementary_constant`]) stay exact: they are
+/// the input of enclosing forest integrations, whose poles and finite parts
+/// must cancel algebraically rather than to a finite number of digits.
 pub(crate) fn materialize(
     expression: AtomView,
     settings: &VakintSettings,
     parameters: &HashMap<Atom, Complex<Float>>,
     catalog: Option<&MasterCatalog>,
 ) -> Result<Atom, VakintError> {
-    materialize_named(expression, settings, parameters, &HashMap::new(), catalog)
+    materialize_coefficients(
+        expression,
+        settings,
+        parameters,
+        &HashMap::new(),
+        catalog,
+        is_elementary_constant,
+    )
 }
 
-/// [`materialize`] of a protected request expression: a private identity of a
-/// bound subtree that a retained symbolic factor contains is restored to the
+/// Evaluate every complete constant coefficient of a protected request
+/// expression to a number, retaining unbound symbolic factors. A private
+/// identity of a bound subtree that such a factor contains is restored to the
 /// caller's key, as a bound symbol there stays itself, and warnings name the
 /// caller's key (`caller_keys`, see [`super::ProtectedExpression`]).
 pub(crate) fn materialize_named(
@@ -275,6 +317,26 @@ pub(crate) fn materialize_named(
     parameters: &HashMap<Atom, Complex<Float>>,
     caller_keys: &HashMap<Atom, Atom>,
     catalog: Option<&MasterCatalog>,
+) -> Result<Atom, VakintError> {
+    materialize_coefficients(
+        expression,
+        settings,
+        parameters,
+        caller_keys,
+        catalog,
+        is_exact_number,
+    )
+}
+
+/// Evaluate the complete constant coefficients that `retain` does not accept
+/// as an exact result.
+fn materialize_coefficients(
+    expression: AtomView,
+    settings: &VakintSettings,
+    parameters: &HashMap<Atom, Complex<Float>>,
+    caller_keys: &HashMap<Atom, Atom>,
+    catalog: Option<&MasterCatalog>,
+    retain: fn(AtomView) -> bool,
 ) -> Result<Atom, VakintError> {
     for identity in parameters.keys() {
         crate::inspection::validate_parameter(identity.as_view(), catalog)?;
@@ -369,16 +431,10 @@ pub(crate) fn materialize_named(
         &terms,
         |_, (_, coefficient)| -> Result<Evaluated, VakintError> {
             let prepared = prepare_coefficient(coefficient.clone(), catalog, parameters)?;
-            // A resolved rational is already an exact numerical coefficient.
-            // Retain it across partial evaluation boundaries (for example nested
-            // forest integrations); only final numerical evaluation needs a Float.
-            // Staged Float literals and finite sources cannot enter this branch.
-            if let AtomView::Num(number) = prepared.expression.as_view()
-                && matches!(
-                    number.get_coeff_view(),
-                    CoefficientView::Natural(..) | CoefficientView::Large(..)
-                )
-            {
+            // Retain accepted exact coefficients across partial evaluation
+            // boundaries (for example nested forest integrations). Staged Float
+            // literals and finite sources cannot enter this branch.
+            if retain(prepared.expression.as_view()) {
                 return Ok(Evaluated::Exact(prepared.expression));
             }
             let (value, warnings) = evaluate_named_coefficient(
@@ -524,6 +580,38 @@ mod tests {
         assert!(matches!(terms[0].1.as_view(), AtomView::Num(_)));
         assert!(!result.contains_symbol(vk_symbol!("z3")));
         assert!(!result.contains_symbol(vk_symbol!("Zeta")));
+    }
+
+    #[test]
+    fn elementary_coefficients_stay_exact_only_in_backend_results() {
+        let settings = settings();
+        // A one-loop coefficient that an enclosing integration must cancel.
+        let source = vk_parse!("(𝑖/(16*𝜋^2)*log(2)-1/3)*x+z3*y").unwrap();
+        let result = materialize(source.as_view(), &settings, &HashMap::new(), None).unwrap();
+        let coefficients = result
+            .coefficient_list::<i32>(&[vk_parse!("x").unwrap(), vk_parse!("y").unwrap()])
+            .into_iter()
+            .collect::<HashMap<_, _>>();
+        assert!(
+            (&coefficients[&vk_parse!("x").unwrap()] - vk_parse!("𝑖/(16*𝜋^2)*log(2)-1/3").unwrap())
+                .expand()
+                .is_zero()
+        );
+        let is_float = |value: &Atom| {
+            matches!(value.as_view(), AtomView::Num(number)
+                if matches!(number.get_coeff_view(), CoefficientView::Float(..)))
+        };
+        assert!(is_float(&coefficients[&vk_parse!("y").unwrap()]));
+        // A numerical evaluation request still evaluates every constant.
+        let evaluated = Vakint::partial_numerical_evaluation(
+            &settings,
+            source.as_view(),
+            &Default::default(),
+            &Default::default(),
+            None,
+        )
+        .unwrap();
+        assert!(!evaluated.contains_symbol(Symbol::PI));
     }
 
     #[test]
