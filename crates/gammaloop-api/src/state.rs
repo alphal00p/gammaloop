@@ -1855,8 +1855,10 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // field-class search remains an execution policy.
 // Version 28 adds `os_soft_carrier_edges` to `LmbMultiChannelingSetup` so OSE
 // channel scoring and `auto:optimized_lmb` cover massive rest-frame OS soft
-// carriers. States through version 27 require regeneration.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 28;
+// carriers.
+// Version 29 records the representation owning each localized Fermi evaluator.
+// States through version 28 require regeneration.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 29;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -4433,7 +4435,7 @@ mod tests {
         let manifest = load_state_manifest(temp.path()).unwrap();
         // The load guard accepts only the current constant; pin its value so a
         // layout bump must revisit this replay fixture.
-        assert_eq!(manifest.version, 28);
+        assert_eq!(manifest.version, 29);
         assert!(manifest
             .ufo_print_symbols
             .contains(&"orphan_ufo_printer".to_owned()));

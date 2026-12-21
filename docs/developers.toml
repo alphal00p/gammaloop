@@ -112,7 +112,11 @@ anchor = "fn load_selected_at_revision("
 # Reviewed 2026-12-09: artifact compilation takes the exclusive lease before checking for a published manifest; State::load, version-27 persistence and load order are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration changes only test printing to render().with(RenderOptions); state persistence and load order are unchanged.
 # Reviewed 2026-12-18: bumped state manifest version to 28 for `os_soft_carrier_edges` in `LmbMultiChannelingSetup`; architecture-current documents rejecting states through version 27.
-digest = "2ad9feb29b83843b0df9f48b39741a3fb8e428d2"
+# Reviewed 2026-12-21: merging main (#450) into the
+# thermal LTD branch bumps state version 28 to 29, which persists the representation
+# owning each Fermi evaluator; architecture-current.typ records the changed layout and
+# required regeneration. Standalone formats stay unchanged.
+digest = "42a952de36120837e43ef24d9769618c30ffec77"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -832,7 +836,12 @@ anchor = "pub(super) fn build(mut self) -> Result<GeneratedThreeDExpression> {"
 # and exact affine maps without constructing CFF. Only repeated poles request
 # polynomial sampling bounds; scalar denominator derivatives and exact numerator
 # stencils retain the full physical map and source normalization described in the note.
-digest = "332be3cb8d30ffef3eee00376a29b48246d0aeeb"
+# Reviewed 2026-12-05. Medium modes reflect each vacuum residue's cut poles and
+# attach one distribution factor per cut edge; raised poles add analytic
+# distribution derivatives. architecture-current.typ records the thermal extension.
+# No-impact attestation 2026-12-05: test imports moved to module scope; the
+# builder and its residue construction are unchanged.
+digest = "28293f026d28a50112e0b6736f27578c5c5bdf61"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/expression/ltd.rs"
@@ -842,7 +851,10 @@ anchor = "    pub fn select_ltd_residue("
 # fixed, expands scalar Laurent factors and samples opaque numerator maps exactly.
 # Raised poles require bounds when numerator energies vary. This owner uses LTD
 # denominators directly; the architecture note compares complete physical residues.
-digest = "ccbd32fabd88c87ebf421dbef01d767862b88b2d"
+# Reviewed 2026-12-06. Thermal weights stay unexpanded coefficient factors and
+# rely on the consumer's radial derivative of raised coefficients; raised poles
+# reject zero-temperature occupations, as architecture-current.typ records.
+digest = "eaa82bc2a6f3c7c3cf15cbd141bb1581a8cf4f78"
 
 [[section.note]]
 id = "integration-dashboard"
@@ -988,7 +1000,15 @@ anchor = "impl Graph {"
 # only import formatting and test fixtures changed relative to main; UV orchestrator runtime
 # behavior is unchanged.
 # Reviewed 2026-12-18: added `on_shell_soft_carrier_edges` and shared `is_massive_on_shell_component` alongside `validate_local_counterterm_schemes` for OS-aware sampling channel selection; UV forest assembly and subtraction ownership are unchanged.
-digest = "9ea6950a955efed01f0d97d7d13c5794ed333694"
+# Reviewed 2026-12-05. Equilibrium media allow projected local-4D UV in either
+# representation; shared validation still rejects LTD with direct 3D UV. The UV
+# note records vacuum UV children and medium-dependent cographs.
+# No-impact attestation 2026-12-08: merging main (#389)
+# brings only its fixture and import changes; medium UV ownership is unchanged.
+# No-impact attestation 2026-12-21: merging main (#450)
+# keeps its OS soft-carrier helpers; the branch still only swaps the medium UV check for
+# the explicit-orientation-sum check.
+digest = "dfe0403388cf69bd27d4dbf817afdb73d0023294"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"

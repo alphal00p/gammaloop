@@ -8,6 +8,7 @@ use linnet::half_edge::{
 };
 use spenso::algebra::complex::Complex;
 use symbolica::atom::Atom;
+use three_dimensional_reps::RepresentationMode;
 
 use crate::{
     GammaLoopContext,
@@ -49,6 +50,7 @@ impl FermiSurfaceEvaluator {
         sector: FermiSurfaceSector,
         param_builder: &ParamBuilder,
         numerator_definitions: &[Arc<NumeratorDefinition>],
+        representation: RepresentationMode,
         orientation_catalog: Option<(&[EdgeVec<Orientation>], &[OrientationID])>,
         settings: &EvaluatorSettings,
     ) -> Result<(Self, EvaluatorBuildTimings)> {
@@ -60,11 +62,13 @@ impl FermiSurfaceEvaluator {
                     .all(|sign| matches!(sign, -1 | 1)),
             "Fermi evaluation requires one fixed energy orientation per surface"
         );
+        // The smooth coefficient keeps its originating representation, so an LTD
+        // sector compiles its complete residue sum like the LTD bulk evaluator.
         let (coefficient, mut timings) = EvaluatorStack::from_integrand_with_timings(
             &sector.coefficient,
             param_builder,
             numerator_definitions,
-            three_dimensional_reps::generation::RepresentationMode::Cff,
+            representation,
             orientation_catalog,
             Some(sector.product.shape.clone()),
             settings,
@@ -280,7 +284,9 @@ mod tests {
         let mut runtime = RuntimeSettings::default();
         runtime.lu_h_function.function = HFunction::Exponential;
         runtime.lu_h_function.sigma = 1.0;
-        for orientation in [-1, 1] {
+        for (orientation, representation) in
+            itertools::iproduct!([-1, 1], [RepresentationMode::Cff, RepresentationMode::Ltd])
+        {
             let mut builder = graph.param_builder.clone();
             let sector = FermiSurfaceSector {
                 product: FermiSurfaceProduct::new(
@@ -299,6 +305,7 @@ mod tests {
                 sector,
                 &builder,
                 &[],
+                representation,
                 None,
                 &EvaluatorSettings::default(),
             )?;
@@ -350,7 +357,7 @@ mod tests {
                     };
                     assert!(
                         (actual.re.0 - expected).abs() < 2e-13,
-                        "orientation={orientation}, mu={mu}, compiled={compile}: {actual:?} != {expected}"
+                        "{representation:?}, orientation={orientation}, mu={mu}, compiled={compile}: {actual:?} != {expected}"
                     );
                     assert_eq!(actual.im, F(0.0));
                 }
