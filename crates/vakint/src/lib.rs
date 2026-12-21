@@ -3066,6 +3066,28 @@ impl VakintSettings {
         )
     }
 
+    /// The factor `(mUV^2)^(-eps)` of one loop of a reduced master, in the
+    /// placeholders `logmUVmu` = log(mUV^2/mu_r^2) and `log_mu_sq` = log(mu_r^2).
+    ///
+    /// A loop normalization with its own scale logarithm cancels `log_mu_sq` in
+    /// a Laurent expansion only against a single exponential: expanding a power
+    /// of `exp(...)` leaves log(exp(...)), and with it log(mUV^2) and
+    /// log(mu_r^2) instead of their ratio. Without that logarithm, or without
+    /// an expansion, the power keeps the scale combined.
+    fn master_scale_factor(
+        &self,
+        normalization: &Atom,
+        expand_masters: bool,
+    ) -> Result<Atom, VakintError> {
+        let epsilon = &self.epsilon_symbol;
+        let factor = if expand_masters && normalization.contains_symbol(vk_symbol!("log_mu_sq")) {
+            format!("exp(-({epsilon})*(logmUVmu+log_mu_sq))")
+        } else {
+            format!("(exp(-logmUVmu-log_mu_sq))^({epsilon})")
+        };
+        vk_parse!(&factor).map_err(VakintError::SymbolicaError)
+    }
+
     pub fn get_binary_precision(&self) -> u32 {
         ((self.run_time_decimal_precision.max(17) as f64) * LOG2_10).floor() as u32
     }

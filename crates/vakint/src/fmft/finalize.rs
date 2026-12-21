@@ -70,8 +70,7 @@ impl FMFT {
         let normalization = vk_parse!(
             format!(
                 "((𝑖*(𝜋^((4-2*{eps})/2)))\
-                *exp(-({eps})*EulerGamma)\
-                *(exp(-logmUVmu-log_mu_sq))^({eps}))^{loop_count}",
+                *exp(-({eps})*EulerGamma))^{loop_count}",
                 eps = settings.epsilon_symbol,
             )
             .as_str()
@@ -79,9 +78,12 @@ impl FMFT {
         .unwrap();
 
         // Adjust normalization factor.
+        let loop_normalization = settings.get_staged_integral_normalization_factor_atom()?;
         let complete_normalization = (normalization
             * settings
-                .get_staged_integral_normalization_factor_atom()?
+                .master_scale_factor(&loop_normalization, options.expand_masters)?
+                .pow(Atom::num(loop_count))
+            * loop_normalization
                 .replace(S.n_loops.to_pattern())
                 .with(Atom::num(loop_count).to_pattern()))
         .replace(Atom::var(vk_symbol!(settings.epsilon_symbol.as_str())).to_pattern())
