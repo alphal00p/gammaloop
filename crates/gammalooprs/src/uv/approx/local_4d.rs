@@ -19,7 +19,7 @@ use symbolica::prelude::*;
 
 use crate::debug_tags;
 use crate::graph::{FourDDenominator, Graph, LMBext, LoopMomentumBasis};
-use crate::momentum::sample::LoopIndex;
+use crate::momentum::sample::{ExternalIndex, LoopIndex};
 use crate::numerator::aind::Aind;
 use crate::numerator::symbolica_ext::NumeratorAtomExt;
 use crate::utils::symbols::{UvDenominatorClassId, UvMomentumProvenanceRole};
@@ -188,6 +188,46 @@ pub(crate) struct OnShellProjectionPoint {
 }
 
 impl OnShellProjectionPoint {
+    /// Fail closed if an untagged component-owned edge whose routing depends on
+    /// this point's source coordinate appears bare outside `den` blocks.
+    fn find_bare_owned_point_edge(
+        &self,
+        numerator: &Atom,
+        lmb: &LoopMomentumBasis,
+        coordinate_external: ExternalIndex,
+    ) -> Option<EdgeIndex> {
+        let mut bare_owned = None;
+        let _ = numerator.replace_map(|view, _, output| {
+            if bare_owned.is_some() {
+                **output = view.to_owned();
+                return;
+            }
+            let AtomView::Fun(function) = view else {
+                return;
+            };
+            if function.get_symbol() == GS.den && function.get_nargs() == 4 {
+                **output = view.to_owned();
+                return;
+            }
+            if function.get_symbol() == GS.emr_mom && function.get_nargs() > 0 {
+                if GS.uv_momentum_provenance_data(function.get(0)).is_some() {
+                    **output = view.to_owned();
+                    return;
+                }
+                if let Ok(edge) = usize::try_from(function.get(0)) {
+                    let edge = EdgeIndex(edge);
+                    if self.source_edges.contains(&edge)
+                        && lmb.edge_signatures[edge].external[coordinate_external].is_sign()
+                    {
+                        bare_owned = Some(edge);
+                    }
+                    **output = view.to_owned();
+                }
+            }
+        });
+        bare_owned
+    }
+
     /// Rewrite only the payloads this component owns inside a complete sector
     /// numerator: provenance-tagged momenta and typed denominator blocks. The
     /// Taylor operation tags every component-owned momentum, so a bare
@@ -371,10 +411,15 @@ impl FourDTerm {
                             .iter()
                             .any(|owner| lmb.edge_signatures[*owner].external[external].is_sign())
                         && physical.equality_up_to_sign(physical_point))
-                    .then_some((*candidate, if physical == physical_point { 1 } else { -1 }))
+                    .then_some((
+                        external,
+                        *candidate,
+                        if physical == physical_point { 1 } else { -1 },
+                    ))
                 })
                 .collect::<Vec<_>>();
-            let [(coordinate, coordinate_sign)] = coordinates.as_slice() else {
+            let [(coordinate_external, coordinate, coordinate_sign)] = coordinates.as_slice()
+            else {
                 return Err(eyre!(
                     "OS point owner {edge} requires one certified active source-crown coordinate, found {coordinates:?}"
                 ));
@@ -388,6 +433,15 @@ impl FourDTerm {
                 velocity,
                 source_edges,
             };
+            if let Some(bare_edge) = point.find_bare_owned_point_edge(
+                self.numerator.expression(),
+                lmb,
+                *coordinate_external,
+            ) {
+                return Err(eyre!(
+                    "untagged OS-owned edge {bare_edge} depends on fixed source coordinate {coordinate} in component {component}"
+                ));
+            }
             let lifted = point.map_owned_payloads(self.numerator.expression(), |payload| {
                 point.lift(payload, false)
             });

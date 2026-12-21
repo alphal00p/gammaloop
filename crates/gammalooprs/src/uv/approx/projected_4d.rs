@@ -713,7 +713,7 @@ mod tests {
     use crate::graph::LMBext;
     use crate::initialisation::test_initialise;
     use crate::settings::global::OrientationPattern;
-    use crate::utils::W_;
+    use crate::utils::{self, W_};
     use crate::uv::approx::integrated::Integrated;
     use crate::uv::approx::local_4d::{FourDSector, Full4dCts, on_shell_forest_tests, uv_limit};
     use crate::uv::approx::{ForestNodeLike, OrientationProjection, Rooted, UVCtx};
@@ -729,6 +729,7 @@ mod tests {
     use symbolica::domains::rational::Rational;
     use symbolica::function;
     use symbolica::id::Replacement;
+    use vakint::VakintSettings;
 
     #[test]
     fn ordinary_ltd_taylor_projection_does_not_request_degree_reports() -> Result<()> {
@@ -956,12 +957,18 @@ mod tests {
             let seed = Full4dCts::from_factorized_local(&Local4dCts::root());
             let sibling_local = uv_limit(&seed, &ctx, &sibling, &root, &sibling, &root)?;
             let active_local = uv_limit(&seed, &ctx, &active, &root, &active, &root)?;
-            let vakint_settings = vakint::VakintSettings {
+            let vakint_settings = VakintSettings {
                 number_of_terms_in_epsilon_expansion: 4,
                 ..settings.vakint.true_settings()
             };
-            let sibling_integrated = Integrated::new(crate::utils::vakint()?, &vakint_settings)
-                .run(&sibling_local, &ctx, &sibling, &root, &sibling, &root)?;
+            let sibling_integrated = Integrated::new(utils::vakint()?, &vakint_settings).run(
+                &sibling_local,
+                &ctx,
+                &sibling,
+                &root,
+                &sibling,
+                &root,
+            )?;
             Local4dCts::from_full_product([
                 Full4dCts::recursion_input(
                     &sibling_local,

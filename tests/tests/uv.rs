@@ -5492,60 +5492,72 @@ fn run_dgse_local_ir_profiles_are_non_vacuous(
     Ok(())
 }
 
+fn assert_serial_os_top_self_energies_in_nnlo_ttbar_are_uv_and_ir_finite(
+    thresholds: &str,
+) -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    const PROCESS: &str = "epem_ttx_nnlo";
+    const INTEGRAND: &str = "gl001";
+    let state = get_tests_workspace_path().join(format!("serial_os_top_{thresholds}"));
+    let mut cli = get_test_cli(Some("epem_ttx_nnlo_gl001.toml".into()), &state, None, true)?;
+    cli.run_command(&format!("run diagrams {thresholds}"))?;
+
+    let process = Some(ProcessRef::Unqualified(PROCESS.to_string()));
+    let integrand_name = Some(INTEGRAND.to_string());
+    let output = state.join("uv_profile");
+    Profile::UltraViolet(UltraVioletProfile {
+        process: process.clone(),
+        integrand_name: integrand_name.clone(),
+        n_points: 6,
+        seed: Some(9200),
+        output_file: Some(output.clone()),
+        ..Default::default()
+    })
+    .run(&mut cli.state, &cli.cli_settings)?;
+    let uv: UVProfileAnalysis =
+        serde_json::from_str(&fs::read_to_string(output.join("uv_profile.json"))?)?;
+    let verdict = uv.pass_fail(-0.9);
+    assert_eq!(verdict.total, 3, "{thresholds}: both loops and their union");
+    assert!(verdict.failures.is_empty(), "{thresholds}: {verdict}");
+
+    let ir = Profile::InfraRed(InfraRedProfile {
+        process,
+        integrand_name,
+        seed: Some(9201),
+        ..Default::default()
+    })
+    .run(&mut cli.state, &cli.cli_settings)?
+    .unwrap_ir();
+    assert!(ir.all_passed, "{thresholds}: {ir}");
+    let limits = ir
+        .results_per_graph
+        .iter()
+        .flat_map(|graph| &graph.single_limit_reports)
+        .map(|report| report.limit_name.as_str())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        limits,
+        BTreeSet::from(["S(e4)", "S(e6)"]),
+        "{thresholds}: each self-energy has its soft gluon"
+    );
+    clean_test(&state);
+    Ok(())
+}
+
 /// Serial on-shell top self-energies share their crown coordinate with a live
 /// propagator and with each other's completed counterterm. Those factors keep the
 /// live momentum; only the component's own payloads move to its on-shell point.
 #[test]
-fn serial_os_top_self_energies_in_nnlo_ttbar_are_uv_and_ir_finite() -> Result<()> {
-    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
-    const PROCESS: &str = "epem_ttx_nnlo";
-    const INTEGRAND: &str = "gl001";
-    for thresholds in ["without_thresholds", "with_thresholds"] {
-        let state = get_tests_workspace_path().join(format!("serial_os_top_{thresholds}"));
-        let mut cli = get_test_cli(Some("epem_ttx_nnlo_gl001.toml".into()), &state, None, true)?;
-        cli.run_command(&format!("run diagrams {thresholds}"))?;
+fn serial_os_top_self_energies_in_nnlo_ttbar_without_thresholds_are_uv_and_ir_finite() -> Result<()>
+{
+    assert_serial_os_top_self_energies_in_nnlo_ttbar_are_uv_and_ir_finite("without_thresholds")
+}
 
-        let process = Some(ProcessRef::Unqualified(PROCESS.to_string()));
-        let integrand_name = Some(INTEGRAND.to_string());
-        let output = state.join("uv_profile");
-        Profile::UltraViolet(UltraVioletProfile {
-            process: process.clone(),
-            integrand_name: integrand_name.clone(),
-            n_points: 6,
-            seed: Some(9200),
-            output_file: Some(output.clone()),
-            ..Default::default()
-        })
-        .run(&mut cli.state, &cli.cli_settings)?;
-        let uv: UVProfileAnalysis =
-            serde_json::from_str(&fs::read_to_string(output.join("uv_profile.json"))?)?;
-        let verdict = uv.pass_fail(-0.9);
-        assert_eq!(verdict.total, 3, "{thresholds}: both loops and their union");
-        assert!(verdict.failures.is_empty(), "{thresholds}: {verdict}");
-
-        let ir = Profile::InfraRed(InfraRedProfile {
-            process,
-            integrand_name,
-            seed: Some(9201),
-            ..Default::default()
-        })
-        .run(&mut cli.state, &cli.cli_settings)?
-        .unwrap_ir();
-        assert!(ir.all_passed, "{thresholds}: {ir}");
-        let limits = ir
-            .results_per_graph
-            .iter()
-            .flat_map(|graph| &graph.single_limit_reports)
-            .map(|report| report.limit_name.as_str())
-            .collect::<BTreeSet<_>>();
-        assert_eq!(
-            limits,
-            BTreeSet::from(["S(e4)", "S(e6)"]),
-            "{thresholds}: each self-energy has its soft gluon"
-        );
-        clean_test(&state);
-    }
-    Ok(())
+/// Threshold-subtracted counterpart of
+/// [`serial_os_top_self_energies_in_nnlo_ttbar_without_thresholds_are_uv_and_ir_finite`].
+#[test]
+fn serial_os_top_self_energies_in_nnlo_ttbar_with_thresholds_are_uv_and_ir_finite() -> Result<()> {
+    assert_serial_os_top_self_energies_in_nnlo_ttbar_are_uv_and_ir_finite("with_thresholds")
 }
 
 #[test]

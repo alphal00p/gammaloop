@@ -336,10 +336,14 @@ pub struct SpecArgs {
     ///   --veto-graphs "GL_11 GL_15"
     #[arg(long = "loop-momentum-bases", value_name = "KEY=VALUE", num_args = 0.., value_parser = KvPair::from_str)]
     pub loop_momentum_bases: Option<Vec<KvPair>>,
-    /// Generate only graphs whose names appear in this allow-list.
+    /// Generate only graphs whose names appear in this allow-list. Runs before
+    /// numerator grouping, which can drop grouped partners and alter
+    /// `overall_factor`; use `select` after generation to keep complete groups.
     #[arg(long = "select-graphs", num_args = 0..)]
     pub select_graphs: Option<Vec<String>>,
-    /// Exclude graphs whose names appear in this deny-list.
+    /// Exclude graphs whose names appear in this deny-list. Runs before
+    /// numerator grouping, which can drop grouped partners and alter
+    /// `overall_factor`; use `select` after generation to keep complete groups.
     #[arg(long = "veto-graphs", num_args = 0..)]
     pub veto_graphs: Option<Vec<String>>,
     /// Prefix assigned to generated graph names; defaults to `GL`

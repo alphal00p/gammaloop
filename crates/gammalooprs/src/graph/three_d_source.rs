@@ -8533,13 +8533,22 @@ mod tests {
         let live = GS.emr_mom(external, GS.cind(0));
         let options = graph.denominator_only_cff_3d_expression_options();
         let mut rows = [Vec::new(), Vec::new()];
-        for (row, numerator) in rows.iter_mut().zip([pinched.clone(), &live * &pinched]) {
+        let mut expected_pinched = Vec::new();
+        for (row_index, (row, numerator)) in rows
+            .iter_mut()
+            .zip([pinched.clone(), &live * &pinched])
+            .enumerate()
+        {
             let preparation =
                 graph.prepare_3d_expression_for_4d_term(&source, &options, &numerator, &[])?;
             let (generated, _, plan, _) =
                 graph.generate_3d_expression_for_4d_term(&preparation, None)?;
             let mapper = source.exact_source_energy_mapper(&[])?;
             for orientation in &generated.expression.orientations {
+                if row_index == 0 {
+                    let retained_energy = &mapper.energy_atoms(&orientation.loop_energy_map)[0];
+                    expected_pinched.push(&mass - retained_energy);
+                }
                 row.push(mapper.map_planned_numerator(
                     &orientation.loop_energy_map,
                     &orientation.edge_energy_map,
@@ -8549,7 +8558,11 @@ mod tests {
         }
         let [pinched_values, live_values] = rows;
         assert!(!pinched_values.is_empty());
-        for (pinched, with_live) in pinched_values.iter().zip_eq(&live_values) {
+        for ((pinched, expected), with_live) in pinched_values
+            .iter()
+            .zip_eq(&expected_pinched)
+            .zip_eq(&live_values)
+        {
             // The retained loop keeps its spatial components; only the external
             // coordinate is fixed.
             assert!(
@@ -8563,6 +8576,7 @@ mod tests {
                     .is_none(),
                 "the external shift of a pinched owned carrier is the fixed point: {pinched}"
             );
+            assert_eq!(pinched, expected);
             assert_eq!(*with_live, &live * pinched);
         }
 

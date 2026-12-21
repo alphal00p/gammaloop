@@ -695,9 +695,13 @@ fn requested_orientations<I: ProcessIntegrandImpl>(
 
 /// Smallest fitted scaling, soft measure included, that counts as infrared finite.
 ///
-/// A logarithmic divergence has scaling exactly zero, but its fit over a finite
-/// range drifts by about a hundredth to either side. Finite limits have scaling
-/// one or more, and their poorly conditioned fits stay above one half.
+/// For soft limits (which include the `3 * num_soft` radial measure), a
+/// logarithmic divergence has scaling exactly zero, while pure collinear limits
+/// add no measure term and sit near `-2`. Over a finite range a zero-scaling fit
+/// can drift by about a hundredth to either side, whereas finite limits have
+/// scaling one or more (and poorly conditioned fits stay above one half).
+/// Threshold limits use a separate `> 0.0` check below because an integrable
+/// threshold subtraction is checked directly on its slope without soft measure.
 const MINIMUM_IR_SCALING: f64 = 0.25;
 
 fn build_single_limit_report(
@@ -3344,6 +3348,17 @@ mod tests {
             assert!((report.scaling - scaling).abs() < 1.0e-12);
             assert_eq!(report.passed, passes, "scaling {scaling}");
         }
+        let threshold_limit = ThresholdLimit {
+            esurface_id: RaisedEsurfaceId::from(0usize),
+            variant_id: None,
+        };
+        let threshold_fit = PowerLawFit {
+            exponent: 0.01,
+            r_squared: 0.999,
+        };
+        let threshold_report =
+            build_threshold_limit_report(&threshold_limit, None, threshold_fit, Vec::new());
+        assert!(threshold_report.passed);
     }
 
     #[test]
