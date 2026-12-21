@@ -4,9 +4,8 @@ use std::fmt::Display;
 use std::ops::Deref;
 use symbolica::printer::RenderExt;
 
-use bincode::de::Decoder;
 use bincode::enc::Encoder;
-use bincode::error::{DecodeError, EncodeError};
+use bincode::error::EncodeError;
 use bincode::{Decode, Encode};
 
 use color_eyre::Result;
@@ -133,35 +132,19 @@ pub trait ParamBuilderGraph {
 
 macro_rules! define_gamma_loop_pairs {
     ($($vis:vis $field:ident),+ $(,)?) => {
-        #[derive(Clone, Default)]
+        #[derive(Clone, bincode_trait_derive::Encode, bincode_trait_derive::Decode)]
+        #[trait_decode(trait = GammaLoopContext)]
+        #[derive(Default)]
         pub struct GammaLoopPairs {
             $($vis $field: ParamValuePairs,)+
-            /// Positions in `model_parameters` that the model declares complex:
-            /// every coupling and every complex-typed parameter. Evaluators
-            /// never treat these as real inputs, whatever value they held at
-            /// generation, so a runtime update may make them complex.
+            /// Positions in `model_parameters` that evaluators never treat as
+            /// real inputs, so a runtime update may make them complex: every
+            /// coupling and complex-typed parameter, plus each declared-real
+            /// parameter that held a complex value when an update replaced it.
             ///
-            /// Derived from the model: the encoding omits it and decoding
-            /// recomputes it from the context's model.
+            /// Persisted because neither the model nor the current values
+            /// record that a parameter was complex at generation.
             complex_model_parameters: BTreeSet<usize>,
-        }
-
-        impl Encode for GammaLoopPairs {
-            fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
-                $(self.$field.encode(encoder)?;)+
-                Ok(())
-            }
-        }
-
-        impl<C: GammaLoopContext> Decode<C> for GammaLoopPairs {
-            fn decode<D: Decoder<Context = C>>(decoder: &mut D) -> Result<Self, DecodeError> {
-                let mut pairs = Self {
-                    $($field: Decode::decode(decoder)?,)+
-                    complex_model_parameters: BTreeSet::new(),
-                };
-                pairs.refresh_complex_model_parameters(decoder.context().get_model());
-                Ok(pairs)
-            }
         }
 
         const GAMMA_LOOP_PAIR_COUNT: usize =
@@ -366,7 +349,7 @@ impl GammaLoopPairs {
         self.refresh_complex_model_parameters(model);
     }
 
-    /// Recompute which of the current `model_parameters` `model` declares complex.
+    /// Reset the complex inputs to the current `model_parameters` that `model` declares complex.
     fn refresh_complex_model_parameters(&mut self, model: &Model) {
         let real_parameters: BTreeSet<Atom> = model
             .parameters()
@@ -383,8 +366,8 @@ impl GammaLoopPairs {
     }
 
     /// Whether evaluators built from these pairs treat the model parameter at
-    /// `position` in `model_parameters`, holding `value`, as a real input: the
-    /// model must not declare it complex and its value must be real.
+    /// `position` in `model_parameters`, holding `value`, as a real input: it must
+    /// not be a known complex input and its value must be real.
     fn is_real_model_input<T: FloatLike>(&self, position: usize, value: &Complex<F<T>>) -> bool {
         !self.complex_model_parameters.contains(&position) && value.im.is_zero()
     }
@@ -476,7 +459,7 @@ impl GammaLoopPairs {
     ///
     /// Polarizations and `additional_params` are excluded so complex external states
     /// and arbitrary test inputs keep full complex arithmetic. A model parameter
-    /// is included only when the model does not declare it complex and its
+    /// is included only when it is not a known complex input and its
     /// initialized value in `base_values` has zero imaginary part: couplings and
     /// complex-typed parameters such as CKM entries may become complex at
     /// runtime. Derivative components of every model parameter are statically
@@ -1702,6 +1685,12 @@ impl<T: FloatLike> ParamBuilder<T> {
         self.checked_model_values(model).map(drop)
     }
 
+    /// Check only that `model` has a value for every model parameter this builder
+    /// reads, as [`Self::initialize_model_values`] requires.
+    pub(crate) fn ensure_model_values_present(&self, model: &Model) -> Result<()> {
+        self.required_model_values(model).map(drop)
+    }
+
     fn checked_model_values(&self, model: &Model) -> Result<Vec<Complex<F<T>>>> {
         let required_values = self.required_model_values(model)?;
         if let Some(current) = self.values.first() {
@@ -1738,7 +1727,8 @@ impl<T: FloatLike> ParamBuilder<T> {
     pub fn update_model_values(&mut self, model: &Model) -> Result<()> {
         let required_values = self.checked_model_values(model)?;
         // Remember declared-real slots that were already complex so a subsequent
-        // `complex -> real -> complex` update is not falsely rejected.
+        // `complex -> real -> complex` update is not falsely rejected, including
+        // after the builder is saved and loaded.
         if let Some(current) = self.values.first() {
             let range = self.pairs.model_parameters.value_range.clone();
             for (position, old) in current[range].iter().enumerate() {
@@ -2188,14 +2178,18 @@ mod tests {
     use std::sync::Arc;
 
     use bincode::config;
+    use symbolica::evaluate::OptimizationSettings;
     use symbolica::state::State;
 
     use super::*;
     use crate::dot;
     use crate::initialisation::test_initialise;
+    use crate::integrands::process::evaluators::{GenericEvaluator, GenericEvaluatorFloat};
     use crate::model::InputParamCard;
     use crate::momentum::FourMomentum;
     use crate::momentum::sample::{BareMomentumSample, LoopMomenta};
+    use crate::processes::EvaluatorSettings;
+    use crate::utils::test_utils::ModelFixtureExt;
     use crate::utils::{ArbPrec, SamplingFloat, load_generic_model};
     use crate::uv::uv_graph::UVE;
 
@@ -2655,6 +2649,28 @@ mod tests {
         (model, builder)
     }
 
+    /// Encode `value` and decode it in the current Symbolica state, as a saved state does.
+    fn bincode_roundtrip<T>(value: &T, model: &Model) -> T
+    where
+        T: Encode + for<'a> Decode<GammaLoopContextContainer<'a>>,
+    {
+        let encoded = bincode::encode_to_vec(value, config::standard()).unwrap();
+        let mut state = Vec::new();
+        State::export(&mut state).unwrap();
+        let state_map = State::import(&mut Cursor::new(state), None).unwrap();
+        let (decoded, consumed) = bincode::decode_from_slice_with_context(
+            &encoded,
+            config::standard(),
+            GammaLoopContextContainer {
+                state_map: &state_map,
+                model: &Arc::new(model.clone()),
+            },
+        )
+        .unwrap();
+        assert_eq!(consumed, encoded.len());
+        decoded
+    }
+
     fn model_parameter_slot(builder: &ParamBuilder<f64>, name: &str) -> usize {
         let atom = Atom::from(UFOSymbol::from(name));
         let parameters = &builder.pairs.model_parameters;
@@ -2696,42 +2712,18 @@ mod tests {
     }
 
     #[test]
-    fn bincode_roundtrip_recomputes_complex_model_parameters() {
+    fn bincode_roundtrip_keeps_complex_model_parameters() {
         let (mut model, builder) = real_ckm_model_and_builder();
         assert!(!builder.pairs.complex_model_parameters.is_empty());
 
-        // The state format holds only the parameter groups, in declaration order.
-        let encoded_groups: Vec<u8> = (&builder.pairs)
-            .into_iter()
-            .flat_map(|pair| bincode::encode_to_vec(pair, config::standard()).unwrap())
-            .collect();
-        assert_eq!(
-            bincode::encode_to_vec(&builder.pairs, config::standard()).unwrap(),
-            encoded_groups
-        );
-
-        let encoded = bincode::encode_to_vec(&builder, config::standard()).unwrap();
-        let mut state = Vec::new();
-        State::export(&mut state).unwrap();
-        let state_map = State::import(&mut Cursor::new(state), None).unwrap();
-        let (mut restored, consumed): (ParamBuilder<f64>, _) =
-            bincode::decode_from_slice_with_context(
-                &encoded,
-                config::standard(),
-                GammaLoopContextContainer {
-                    state_map: &state_map,
-                    model: &Arc::new(model.clone()),
-                },
-            )
-            .unwrap();
-        assert_eq!(consumed, encoded.len());
+        let mut restored = bincode_roundtrip(&builder, &model);
         assert_eq!(
             restored.pairs.complex_model_parameters,
             builder.pairs.complex_model_parameters
         );
         assert_eq!(
             bincode::encode_to_vec(&restored, config::standard()).unwrap(),
-            encoded
+            bincode::encode_to_vec(&builder, config::standard()).unwrap()
         );
 
         let reals = real_inputs(&restored);
@@ -2747,6 +2739,83 @@ mod tests {
             .unwrap();
         restored.update_model_values(&model).unwrap();
         assert!(!restored.values[0][ckm].im.is_zero());
+    }
+
+    #[test]
+    fn bincode_roundtrip_keeps_the_generated_input_classification() {
+        test_initialise().unwrap();
+        let model_with = |a_s: Complex<F<f64>>| {
+            let mut model = load_generic_model("sm");
+            model.set_fixture_values([("aS", a_s)]).unwrap();
+            model
+        };
+        // Values of sqrt(aS), so that the evaluated root is known exactly.
+        let real_root = Complex::new_re(F(0.5));
+        let complex_root = Complex::new(F(0.5), F(0.75));
+        let real = real_root * real_root;
+        let complex = complex_root * complex_root;
+        let a_s = Atom::from(UFOSymbol::from("aS"));
+
+        for generated in [complex, real] {
+            let generated_complex = !generated.im.is_zero();
+            let mut builder = ParamBuilder::<f64>::new_empty();
+            builder.pairs.model_parameters = [a_s.clone()].into_iter().collect();
+            let param_count = builder.pairs.update_ranges();
+            builder.values = vec![vec![Complex::new_re(F(0.0)); param_count]];
+            builder
+                .initialize_model_values(&model_with(generated))
+                .unwrap();
+            let slot = model_parameter_slot(&builder, "aS");
+            assert_eq!(real_inputs(&builder).contains(&slot), !generated_complex);
+
+            // A real input compiles sqrt(aS) to a real root, which is wrong for complex aS.
+            let evaluator = GenericEvaluator::new_from_builder(
+                [a_s.sqrt() + &a_s],
+                &builder,
+                None,
+                OptimizationSettings::default(),
+                &EvaluatorSettings::default(),
+            )
+            .unwrap();
+
+            // The saved builder holds a real value whatever it was generated with.
+            builder.update_model_values(&model_with(real)).unwrap();
+            assert_eq!(builder.values[0][slot], real);
+            let mut restored = bincode_roundtrip(&builder, &model_with(real));
+            let mut evaluator = bincode_roundtrip(&evaluator, &model_with(real));
+            assert_eq!(real_inputs(&restored).contains(&slot), !generated_complex);
+
+            let mut check = |builder: &ParamBuilder<f64>, root: Complex<F<f64>>| {
+                let value = root * root;
+                assert_eq!(builder.values[0][slot], value);
+                let result = f64::get_evaluator_single(&mut evaluator)(&builder.values[0]);
+                let expected = root + value;
+                assert!(
+                    (result - expected).norm_squared() < F(1e-28),
+                    "aS={value}: {result} != {expected}"
+                );
+            };
+            check(&restored, real_root);
+
+            let complex_model = model_with(complex);
+            if generated_complex {
+                restored.ensure_model_values(&complex_model).unwrap();
+                restored.update_model_values(&complex_model).unwrap();
+                check(&restored, complex_root);
+            } else {
+                for error in [
+                    restored.ensure_model_values(&complex_model).unwrap_err(),
+                    restored.update_model_values(&complex_model).unwrap_err(),
+                ] {
+                    let error = error.to_string();
+                    assert!(
+                        error.contains("aS") && error.contains("Regenerate"),
+                        "{error}"
+                    );
+                }
+                check(&restored, real_root);
+            }
+        }
     }
 
     #[test]

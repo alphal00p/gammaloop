@@ -407,6 +407,37 @@ impl ProcessIntegrand {
         }
     }
 
+    /// Check that `model` has every value the held graphs read and does not turn
+    /// a real-compiled evaluator input complex.
+    ///
+    /// The multi-channeling graphs feed only mass evaluators, which accept
+    /// complex values, so they need no more than the values themselves.
+    pub fn ensure_model_values(&self, model: &Model) -> Result<()> {
+        let ensure_term = |graph: &Graph, setup: &LmbMultiChannelingSetup| {
+            graph
+                .param_builder
+                .ensure_model_values(model)
+                .wrap_err_with(|| format!("graph '{}'", graph.name))?;
+            setup
+                .graph
+                .param_builder
+                .ensure_model_values_present(model)
+                .wrap_err_with(|| format!("graph '{}'", setup.graph.name))
+        };
+        match self {
+            Self::Amplitude(integrand) => integrand
+                .data
+                .graph_terms
+                .iter()
+                .try_for_each(|term| ensure_term(&term.graph, &term.multi_channeling_setup)),
+            Self::CrossSection(integrand) => integrand
+                .data
+                .graph_terms
+                .iter()
+                .try_for_each(|term| ensure_term(&term.graph, &term.multi_channeling_setup)),
+        }
+    }
+
     /// Rebind every held graph to `model` (validated by the caller) and drop
     /// the runtime caches built from the previous model, so the next warm-up
     /// rebuilds them from the current parameter card and settings overlay.

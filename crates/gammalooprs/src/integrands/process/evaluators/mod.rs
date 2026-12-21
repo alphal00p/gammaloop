@@ -97,7 +97,6 @@ mod compact_factors;
 mod family_prep;
 mod subexpr_sharing;
 
-use compact_factors::collect_compact_factors_within_budget;
 pub(crate) use family_prep::PreparedNumeratorFamilyCache;
 
 #[cfg(test)]
@@ -106,7 +105,7 @@ use compact_factors::COMPACT_FACTOR_COLLECTION_TEST_MAX_BYTES;
 use family_prep::{
     COMPONENT_COLLECTION_TEST_STATE, CacheFormals, CombinedFamilies, FamilyCatalog, FamilySymbols,
     FormalSupportFactors, MONOMIAL_BASIS_MAX_COMPONENT_BYTES, OPEN_FAMILY_KEEP_SEPARATE_MIN_BYTES,
-    OversizedOpenSums, factor_disconnected_tensor_families,
+    OversizedOpenSums,
 };
 #[cfg(test)]
 use subexpr_sharing::{SHARED_COMPONENT_SUBEXPRESSION_MIN_BYTES, SharedComponentSubexpressions};
@@ -1250,7 +1249,7 @@ impl EvaluatorStack {
                     "scalar evaluator input retains {} tensor ports",
                     layout.order(),
                 );
-                let root = collect_compact_factors_within_budget(
+                let root = compact_factors::collect_compact_factors_within_budget(
                     match net.result_scalar()? {
                         ExecutionResult::One => Atom::num(1),
                         ExecutionResult::Zero => Atom::Zero,
@@ -1302,7 +1301,9 @@ impl EvaluatorStack {
                     let body = if body == alias {
                         body
                     } else {
-                        map(collect_compact_factors_within_budget(body.as_view()))
+                        map(compact_factors::collect_compact_factors_within_budget(
+                            body.as_view(),
+                        ))
                     };
                     retained.register_alias(renames[&alias].clone(), body);
                 }
@@ -3038,16 +3039,19 @@ mod tests {
         {
             let _budget = CompactFactorBudget::set(size);
             assert_eq!(
-                collect_compact_factors_within_budget(body.as_view()),
+                compact_factors::collect_compact_factors_within_budget(body.as_view()),
                 collected
             );
         }
         {
             let _budget = CompactFactorBudget::set(size - 1);
-            assert_eq!(collect_compact_factors_within_budget(body.as_view()), body);
+            assert_eq!(
+                compact_factors::collect_compact_factors_within_budget(body.as_view()),
+                body
+            );
         }
         assert_eq!(
-            collect_compact_factors_within_budget(body.as_view()),
+            compact_factors::collect_compact_factors_within_budget(body.as_view()),
             collected
         );
         let params = [x];
@@ -9325,7 +9329,7 @@ mod tests {
             formal_support_symbol: Symbol,
         ) -> (Vec<Atom>, Vec<Arc<NumeratorDefinition>>) {
             let mut catalog = FamilyCatalog::new(std::slice::from_ref(&self.definition)).unwrap();
-            let atoms = factor_disconnected_tensor_families(
+            let atoms = family_prep::factor_disconnected_tensor_families(
                 slice::from_ref(root),
                 &mut catalog,
                 &HashSet::from([0]),
@@ -10080,7 +10084,7 @@ mod tests {
         builder.pairs.update_ranges();
 
         let mut catalog = FamilyCatalog::new(&defs).unwrap();
-        factor_disconnected_tensor_families(
+        family_prep::factor_disconnected_tensor_families(
             slice::from_ref(&root),
             &mut catalog,
             &(0..defs.len()).collect(),

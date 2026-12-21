@@ -113,7 +113,8 @@ anchor = "fn load_selected_at_revision("
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration changes only test printing to render().with(RenderOptions); state persistence and load order are unchanged.
 # Reviewed 2026-12-18: bumped state manifest version to 28 for `os_soft_carrier_edges` in `LmbMultiChannelingSetup`; architecture-current documents rejecting states through version 27.
 # Reviewed 2026-12-20: bumped state manifest version to 29 for Idenso tensor archive v4 (removing persisted `ExplicitIndexOccurrences` history); architecture-current documents rejecting states through version 28.
-digest = "cac1c9d5334fb9f4371a53b7d6894760d53ad1dc"
+# Reviewed 2026-12-21: bumped state manifest version to 30 because graph parameter builders persist which model parameters were complex at generation; architecture-current documents rejecting states through version 29.
+digest = "fdce99d9eb7548704785d088bf64186210fc92de"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/state_metadata/storage.rs"
@@ -235,7 +236,8 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-12-09: fresh integrations reset observable draws and draining pending draws returns the typed ObservableError; warm-up validation is unchanged.
 # Reviewed 2026-12-18: `LmbMultiChannelingSetup` adds `os_soft_carrier_edges` and wires it into `SamplingChannelCompileContext::zero_mass_ose_edges` at channel compile time; warm-up validation and runtime evaluation boundaries are unchanged.
 # No-impact attestation 2026-12-20: LmbMultiChannelingSetup warm-up mass helper calls initialize_model_values on its scratch parameter copy; ProcessIntegrand runtime and warm-up contracts are unchanged.
-digest = "18c206c239d6b2f3517011a287612246a3e4de64"
+# Reviewed 2026-12-21: ProcessIntegrand::ensure_model_values owns the model-replacement value check and exempts mass-only multi-channeling graphs from the real-input guard; warm-up and runtime contracts are unchanged.
+digest = "ff35b7ca0054d747ed9b32829af1388526c30c90"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"

@@ -2124,17 +2124,22 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 29` currently).
-- Version 29 moves to Idenso tensor archive v4 (dropping persisted
+- State format is versioned with `state_manifest.toml` (`version = 30` currently).
+- Version 30 stores in each graph parameter builder which model parameters its
+  evaluators accept as complex inputs, on top of version 29's tensor archive v4.
+  A declared-real parameter that was complex at generation therefore stays
+  complex-capable after it is set to a real value, saved and reloaded, while one
+  that was real at generation still cannot become complex without regeneration.
+  States through version 29 are incompatible predecessors and are rejected
+  before model parsing, Symbolica import or process decoding; regenerate states
+  from their run cards or source recipes.
+- Version 29 moved to Idenso tensor archive v4 (dropping persisted
   `ExplicitIndexOccurrences` index history in favor of live public/private
   bindings and regional/raw leaf facts) on top of version 28's
   `os_soft_carrier_edges` in `LmbMultiChannelingSetup`, fixed on-shell graph
   layout, staged generation requests, checked graph numerator data, and
   amplitude left/right symmetrization (process layout 5). Field-class search
-  belongs to execution-only `Run` settings. States through version 28 are
-  incompatible predecessors and are rejected before model parsing, Symbolica
-  import or process decoding; regenerate states from their run cards or source
-  recipes.
+  belongs to execution-only `Run` settings.
 - Version 28 added `os_soft_carrier_edges` to `LmbMultiChannelingSetup` on top
   of version 27's tensor archive v3.
 - Version 26 kept the version-25 tensor proofs and moved to Idenso tensor
