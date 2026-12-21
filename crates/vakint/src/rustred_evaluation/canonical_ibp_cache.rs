@@ -37,10 +37,11 @@
 //! Without verified witnesses every key is reduced as given.
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use symbolica::domains::rational::Rational;
 
+use super::RustRedEvaluationError;
 use super::fast_laurent::{UniPoly, UniRatEps};
 
 // ---------------------------------------------------------------------------
@@ -353,7 +354,9 @@ pub type SymmetryWitnesses = Vec<(Vec<i64>, ReducedRow)>;
 /// `Ok(None)` to decline (outside the certified domain, unsupported data).
 /// Implemented by the Vakint glue with RustRed.
 pub trait RowReducer {
-    type Error;
+    /// A poisoned cache lock is reported as
+    /// [`RustRedEvaluationError::CacheLockPoisoned`].
+    type Error: From<RustRedEvaluationError>;
     fn reduce_row(
         &self,
         family: VacuumFamily,
@@ -486,24 +489,34 @@ pub struct CanonicalIbp {
 /// rational functions).
 pub const DEFAULT_CAPACITY: usize = 1 << 16;
 
-fn state(cell: &Mutex<BTreeMap<VacuumFamily, Calibration>>, family: VacuumFamily) -> Calibration {
-    cell.lock()
-        .ok()
-        .and_then(|c| c.get(&family).copied())
-        .unwrap_or(Calibration::Unchecked)
+fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, RustRedEvaluationError> {
+    mutex
+        .lock()
+        .map_err(|_| RustRedEvaluationError::CacheLockPoisoned)
 }
 
-fn record(cell: &Mutex<BTreeMap<VacuumFamily, Calibration>>, family: VacuumFamily, ok: bool) {
-    if let Ok(mut c) = cell.lock() {
-        c.insert(
-            family,
-            if ok {
-                Calibration::Verified
-            } else {
-                Calibration::Refuted
-            },
-        );
-    }
+fn state(
+    cell: &Mutex<BTreeMap<VacuumFamily, Calibration>>,
+    family: VacuumFamily,
+) -> Result<Calibration, RustRedEvaluationError> {
+    Ok(lock(cell)?
+        .get(&family)
+        .copied()
+        .unwrap_or(Calibration::Unchecked))
+}
+
+fn record(
+    cell: &Mutex<BTreeMap<VacuumFamily, Calibration>>,
+    family: VacuumFamily,
+    ok: bool,
+) -> Result<(), RustRedEvaluationError> {
+    let calibration = if ok {
+        Calibration::Verified
+    } else {
+        Calibration::Refuted
+    };
+    lock(cell)?.insert(family, calibration);
+    Ok(())
 }
 
 impl CanonicalIbp {
@@ -515,17 +528,17 @@ impl CanonicalIbp {
         }
     }
 
-    pub fn stats(&self) -> CacheStats {
-        self.cache.lock().map(|c| c.stats()).unwrap_or_default()
+    pub fn stats(&self) -> Result<CacheStats, RustRedEvaluationError> {
+        Ok(lock(&self.cache)?.stats())
     }
 
     /// The state of the closed forms of `family`.
-    pub fn calibration(&self, family: VacuumFamily) -> Calibration {
+    pub fn calibration(&self, family: VacuumFamily) -> Result<Calibration, RustRedEvaluationError> {
         state(&self.calibration, family)
     }
 
     /// The state of the symmetry check of `family`.
-    pub fn symmetry(&self, family: VacuumFamily) -> Calibration {
+    pub fn symmetry(&self, family: VacuumFamily) -> Result<Calibration, RustRedEvaluationError> {
         state(&self.symmetry, family)
     }
 
@@ -568,7 +581,7 @@ impl CanonicalIbp {
         let Some(key) = key else {
             return Ok(None);
         };
-        if let Some(row) = self.cache.lock().ok().and_then(|mut c| c.get(&key)) {
+        if let Some(row) = lock(&self.cache)?.get(&key) {
             return Ok(Some(row));
         }
         // reduce without holding the lock
@@ -578,13 +591,10 @@ impl CanonicalIbp {
             None if canonical != powers => reducer.reduce_row(family, powers)?,
             None => None,
         };
-        Ok(row.map(|row| {
-            let row = Arc::new(row);
-            match self.cache.lock() {
-                Ok(mut cache) => cache.insert(key, row),
-                Err(_) => row,
-            }
-        }))
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        Ok(Some(lock(&self.cache)?.insert(key, Arc::new(row))))
     }
 
     /// Check once that every symmetry image of every witness reduces to the
@@ -595,13 +605,13 @@ impl CanonicalIbp {
         reducer: &R,
         family: VacuumFamily,
     ) -> Result<bool, R::Error> {
-        match self.symmetry(family) {
+        match self.symmetry(family)? {
             Calibration::Verified => return Ok(true),
             Calibration::Refuted => return Ok(false),
             Calibration::Unchecked => {}
         }
         let Some(witnesses) = reducer.symmetry_witnesses(family)? else {
-            record(&self.symmetry, family, false);
+            record(&self.symmetry, family, false)?;
             return Ok(false);
         };
         let n = family.propagators();
@@ -635,7 +645,7 @@ impl CanonicalIbp {
                 }
             }
         }
-        record(&self.symmetry, family, verified);
+        record(&self.symmetry, family, verified)?;
         Ok(verified)
     }
 
@@ -690,7 +700,7 @@ impl CanonicalIbp {
         reducer: &R,
         family: VacuumFamily,
     ) -> Result<bool, R::Error> {
-        match self.calibration(family) {
+        match self.calibration(family)? {
             Calibration::Verified => return Ok(true),
             Calibration::Refuted => return Ok(false),
             Calibration::Unchecked => {}
@@ -719,7 +729,7 @@ impl CanonicalIbp {
                 }
             }
         }
-        record(&self.calibration, family, verified);
+        record(&self.calibration, family, verified)?;
         Ok(verified)
     }
 }
@@ -744,6 +754,10 @@ pub enum LoweringError {
     Powers(usize),
     /// A power or degree overflow.
     Overflow,
+    /// More than [`MAX_LOWERED_TERMS`] terms.
+    TooManyTerms,
+    /// The lowering memo's lock is poisoned.
+    Poisoned,
 }
 
 impl std::fmt::Display for LoweringError {
@@ -752,6 +766,8 @@ impl std::fmt::Display for LoweringError {
             Self::LoopIndex(i, j) => write!(f, "scalar product ({i},{j}) outside the family"),
             Self::Powers(n) => write!(f, "{n} propagator powers for the family"),
             Self::Overflow => write!(f, "power overflow"),
+            Self::TooManyTerms => write!(f, "more than {MAX_LOWERED_TERMS} lowered terms"),
+            Self::Poisoned => write!(f, "the lowering memo lock is poisoned"),
         }
     }
 }
@@ -883,50 +899,85 @@ pub type ScalarMonomial = Vec<((usize, usize), u32)>;
 /// The largest total scalar-product degree [`lower_monomial`] expands.
 pub const MAX_SCALAR_DEGREE: u32 = 64;
 
+/// The largest number of `D_e` monomials [`lower_monomial`] builds; a larger
+/// lowering is refused rather than expanded.
+pub const MAX_LOWERED_TERMS: usize = 1 << 16;
+
 /// Entries kept by the process-wide lowering memo before it is reset.
 const LOWERING_MEMO_CAPACITY: usize = 1 << 14;
 
+type LoweringMemo = Mutex<HashMap<(VacuumFamily, ScalarMonomial), Arc<DPolynomial>>>;
+
+/// The process-wide memo of [`lower_monomial`], keyed by canonical monomials.
+static LOWERING_MEMO: OnceLock<LoweringMemo> = OnceLock::new();
+
+/// Drop every memoised lowering. A poisoned memo is discarded unread.
+pub(crate) fn clear_lowering_memo() {
+    if let Some(memo) = LOWERING_MEMO.get() {
+        match memo.lock() {
+            Ok(mut entries) => entries.clear(),
+            Err(poisoned) => {
+                poisoned.into_inner().clear();
+                memo.clear_poison();
+            }
+        }
+    }
+}
+
+/// `monomial` with every pair written `(i, j)` with `i <= j`, sorted, equal
+/// pairs merged and zero exponents dropped: one key per product.
+fn canonical_monomial(monomial: &ScalarMonomial) -> Result<ScalarMonomial, LoweringError> {
+    let mut merged: BTreeMap<(usize, usize), u32> = BTreeMap::new();
+    for ((i, j), e) in monomial {
+        let entry = merged.entry(((*i).min(*j), (*i).max(*j))).or_default();
+        *entry = entry.checked_add(*e).ok_or(LoweringError::Overflow)?;
+    }
+    Ok(merged.into_iter().filter(|(_, e)| *e > 0).collect())
+}
+
 /// `prod s_ij^e` in the `D_e` (unit mass), memoised per family. A total
-/// degree above [`MAX_SCALAR_DEGREE`] is refused.
+/// degree above [`MAX_SCALAR_DEGREE`], or more than [`MAX_LOWERED_TERMS`]
+/// terms, is refused.
 pub fn lower_monomial(
     family: VacuumFamily,
     monomial: &ScalarMonomial,
 ) -> Result<Arc<DPolynomial>, LoweringError> {
-    type LoweringMemo = Mutex<HashMap<(VacuumFamily, ScalarMonomial), Arc<DPolynomial>>>;
-    static MEMO: OnceLock<LoweringMemo> = OnceLock::new();
-    let memo = MEMO.get_or_init(Default::default);
-    let key = (family, monomial.clone());
-    if let Some(p) = memo.lock().ok().and_then(|m| m.get(&key).cloned()) {
-        return Ok(p);
-    }
+    let monomial = canonical_monomial(monomial)?;
     let mut degree: u32 = 0;
-    for (_, e) in monomial {
+    for (_, e) in &monomial {
         degree = degree
             .checked_add(*e)
             .filter(|d| *d <= MAX_SCALAR_DEGREE)
             .ok_or(LoweringError::Overflow)?;
     }
+    let memo = LOWERING_MEMO.get_or_init(Default::default);
+    let key = (family, monomial);
+    let poisoned = |_| LoweringError::Poisoned;
+    if let Some(p) = memo.lock().map_err(poisoned)?.get(&key).cloned() {
+        return Ok(p);
+    }
     let pairs = family.scalar_products();
     let table = scalar_products_in_denominators(family);
     let mut p = DPolynomial::new();
     p.insert([0; MAX_PROPAGATORS], Rational::one());
-    for ((i, j), e) in monomial {
-        let (i, j) = if i <= j { (*i, *j) } else { (*j, *i) };
+    for ((i, j), e) in &key.1 {
         let index = pairs
             .iter()
-            .position(|pair| *pair == (i, j))
-            .ok_or(LoweringError::LoopIndex(i, j))?;
+            .position(|pair| *pair == (*i, *j))
+            .ok_or(LoweringError::LoopIndex(*i, *j))?;
         for _ in 0..*e {
             p = multiply_by_affine(&p, &table[index])?;
+            if p.len() > MAX_LOWERED_TERMS {
+                return Err(LoweringError::TooManyTerms);
+            }
         }
     }
     let p = Arc::new(p);
-    if let Ok(mut m) = memo.lock() {
-        if m.len() >= LOWERING_MEMO_CAPACITY {
-            m.clear();
-        }
-        m.insert(key, Arc::clone(&p));
+    let mut entries = memo.lock().map_err(poisoned)?;
+    if entries.len() >= LOWERING_MEMO_CAPACITY {
+        entries.clear();
     }
+    entries.insert(key, Arc::clone(&p));
     Ok(p)
 }
 
@@ -995,6 +1046,9 @@ pub fn lower_numerator(
             match grouped.get_mut(&(powers.clone(), weight)) {
                 Some(existing) => *existing = existing.add(&contribution),
                 None => {
+                    if grouped.len() == MAX_LOWERED_TERMS {
+                        return Err(LoweringError::TooManyTerms);
+                    }
                     grouped.insert((powers, weight), contribution);
                 }
             }
@@ -1317,18 +1371,20 @@ mod tests {
     }
 
     impl RowReducer for ToyReducer {
-        type Error = ();
+        type Error = RustRedEvaluationError;
         fn reduce_row(
             &self,
             family: VacuumFamily,
             powers: &[i64],
-        ) -> Result<Option<ReducedRow>, ()> {
+        ) -> Result<Option<ReducedRow>, RustRedEvaluationError> {
             *self.calls.lock().unwrap() += 1;
             {
                 let mut refusals = self.refusals.lock().unwrap();
                 if *refusals > 0 {
                     *refusals -= 1;
-                    return Err(());
+                    return Err(RustRedEvaluationError::Reduction {
+                        detail: "toy refusal".into(),
+                    });
                 }
             }
             let base = |slot: u16| ReducedRow::from_terms([(slot, UniRatEps::one())]);
@@ -1360,7 +1416,7 @@ mod tests {
         fn symmetry_witnesses(
             &self,
             family: VacuumFamily,
-        ) -> Result<Option<SymmetryWitnesses>, ()> {
+        ) -> Result<Option<SymmetryWitnesses>, RustRedEvaluationError> {
             let unit = |slot: u16| ReducedRow::from_terms([(slot, UniRatEps::one())]);
             Ok(Some(match family {
                 VacuumFamily::K1 => vec![(vec![1], unit(0))],
@@ -1379,12 +1435,21 @@ mod tests {
         let ibp = CanonicalIbp::new(16);
         let row = ibp.row(&good, VacuumFamily::K1, &[5]).unwrap().unwrap();
         assert!(row.exact_eq(&ReducedRow::from_terms([(0, one_loop_ratio(5))])));
-        assert_eq!(ibp.symmetry(VacuumFamily::K1), Calibration::Verified);
-        assert_eq!(ibp.calibration(VacuumFamily::K1), Calibration::Verified);
+        assert_eq!(
+            ibp.symmetry(VacuumFamily::K1).unwrap(),
+            Calibration::Verified
+        );
+        assert_eq!(
+            ibp.calibration(VacuumFamily::K1).unwrap(),
+            Calibration::Verified
+        );
         let bad = ToyReducer::new(true, false);
         let ibp = CanonicalIbp::new(16);
         let row = ibp.row(&bad, VacuumFamily::K1, &[5]).unwrap().unwrap();
-        assert_eq!(ibp.calibration(VacuumFamily::K1), Calibration::Refuted);
+        assert_eq!(
+            ibp.calibration(VacuumFamily::K1).unwrap(),
+            Calibration::Refuted
+        );
         // the reducer's own row is served, not the refuted closed form
         assert!(row.exact_eq(&ReducedRow::from_terms([(
             0,
@@ -1403,16 +1468,28 @@ mod tests {
             let ibp = CanonicalIbp::new(16);
             *reducer.refusals.lock().unwrap() = 1;
             assert!(ibp.row(&reducer, family, &powers).is_err(), "{family:?}");
-            assert_eq!(ibp.symmetry(family), Calibration::Unchecked, "{family:?}");
             assert_eq!(
-                ibp.calibration(family),
+                ibp.symmetry(family).unwrap(),
+                Calibration::Unchecked,
+                "{family:?}"
+            );
+            assert_eq!(
+                ibp.calibration(family).unwrap(),
                 Calibration::Unchecked,
                 "{family:?}"
             );
             assert!(ibp.row(&reducer, family, &powers).unwrap().is_some());
-            assert_eq!(ibp.symmetry(family), Calibration::Verified, "{family:?}");
+            assert_eq!(
+                ibp.symmetry(family).unwrap(),
+                Calibration::Verified,
+                "{family:?}"
+            );
             if family != VacuumFamily::K6 {
-                assert_eq!(ibp.calibration(family), Calibration::Verified, "{family:?}");
+                assert_eq!(
+                    ibp.calibration(family).unwrap(),
+                    Calibration::Verified,
+                    "{family:?}"
+                );
             }
         }
     }
@@ -1432,7 +1509,10 @@ mod tests {
                 .unwrap();
             assert!(row.exact_eq(&direct), "{powers:?}");
         }
-        assert_eq!(ibp.calibration(VacuumFamily::K3), Calibration::Verified);
+        assert_eq!(
+            ibp.calibration(VacuumFamily::K3).unwrap(),
+            Calibration::Verified
+        );
     }
 
     #[test]
@@ -1442,14 +1522,17 @@ mod tests {
         let a = ibp
             .row(&reducer, VacuumFamily::K6, &[1, 1, 1, 1, 1, 0])
             .unwrap();
-        assert_eq!(ibp.symmetry(VacuumFamily::K6), Calibration::Verified);
+        assert_eq!(
+            ibp.symmetry(VacuumFamily::K6).unwrap(),
+            Calibration::Verified
+        );
         let calls = *reducer.calls.lock().unwrap();
         let b = ibp
             .row(&reducer, VacuumFamily::K6, &[0, 1, 1, 1, 1, 1])
             .unwrap();
         assert_eq!(*reducer.calls.lock().unwrap(), calls, "served by the cache");
         assert!(a.unwrap().exact_eq(&b.unwrap()));
-        assert!(ibp.stats().hits >= 1);
+        assert!(ibp.stats().unwrap().hits >= 1);
     }
 
     /// A reducer whose rows are not invariant under the group never has its
@@ -1462,7 +1545,10 @@ mod tests {
             .row(&reducer, VacuumFamily::K6, &[1, 1, 1, 1, 1, 0])
             .unwrap()
             .unwrap();
-        assert_eq!(ibp.symmetry(VacuumFamily::K6), Calibration::Refuted);
+        assert_eq!(
+            ibp.symmetry(VacuumFamily::K6).unwrap(),
+            Calibration::Refuted
+        );
         let b = ibp
             .row(&reducer, VacuumFamily::K6, &[0, 1, 1, 1, 1, 1])
             .unwrap()

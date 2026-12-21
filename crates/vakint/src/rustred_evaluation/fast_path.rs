@@ -55,7 +55,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use rustred::family::IntegralKey;
 use rustred::reduction::Reducer;
@@ -64,6 +64,7 @@ use symbolica::coefficient::CoefficientView;
 use symbolica::domains::rational::Rational;
 use symbolica::function;
 
+use crate::citations::{CitationSource, USED_CITATIONS};
 use crate::matad::MATAD;
 use crate::symbols::S;
 use crate::utils::vakint_macros::vk_symbol;
@@ -72,10 +73,11 @@ use crate::{
     VakintError, VakintExpression, VakintSettings, VakintTerm,
 };
 
+use super::RustRedEvaluationError;
 use super::artifact::ArtifactSnapshot;
 use super::canonical_ibp_cache::{
     CanonicalIbp, DEFAULT_CAPACITY, LoweredTerm, ReducedRow, RowReducer, ScalarMonomial,
-    ScalarTerm, SymmetryWitnesses, VacuumFamily, lower_numerator,
+    ScalarTerm, SymmetryWitnesses, VacuumFamily, clear_lowering_memo, lower_numerator,
 };
 use super::data::RustRedData;
 use super::fast_laurent::{
@@ -113,19 +115,39 @@ pub fn fast_path_shadow_counts() -> (u64, u64, u64) {
 
 /// The canonical cache statistics of every data scope, summed:
 /// `(hits, misses, evictions)`.
+///
+/// A scope whose cache lock is poisoned is left out (with a warning); a
+/// poisoned scope registry reports zeros. The next
+/// [`clear_fast_path_caches`] discards either.
 pub fn fast_path_cache_stats() -> (u64, u64, u64) {
     let mut out = (0, 0, 0);
-    if let Some(scopes) = SCOPES.get()
-        && let Ok(scopes) = scopes.lock()
-    {
-        for scope in scopes.values() {
-            let s = scope.ibp.stats();
-            out.0 += s.hits;
-            out.1 += s.misses;
-            out.2 += s.evictions;
+    let Some(scopes) = SCOPES.get() else {
+        return out;
+    };
+    let scopes = match lock(scopes) {
+        Ok(scopes) => scopes,
+        Err(error) => {
+            log::warn!("RustRed fast-path statistics unavailable: {error}");
+            return out;
+        }
+    };
+    for scope in scopes.values() {
+        match scope.ibp.stats() {
+            Ok(s) => {
+                out.0 += s.hits;
+                out.1 += s.misses;
+                out.2 += s.evictions;
+            }
+            Err(error) => log::warn!("RustRed fast-path scope statistics left out: {error}"),
         }
     }
     out
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, RustRedEvaluationError> {
+    mutex
+        .lock()
+        .map_err(|_| RustRedEvaluationError::CacheLockPoisoned)
 }
 
 // ---------------------------------------------------------------------------
@@ -133,8 +155,15 @@ pub fn fast_path_cache_stats() -> (u64, u64, u64) {
 // ---------------------------------------------------------------------------
 
 /// One artifact (digest), one catalogue snapshot (tag), one data version, and
-/// the reduction limits / ordered weight arithmetic governing cached IBP rows.
+/// the reduction limits / ordered weight arithmetic (without its worker
+/// count: exact rows do not depend on it) governing cached IBP rows.
 type ScopeKey = ([u8; 32], String, String, String);
+
+/// Scopes kept before the registry is reset (each holds its own caches).
+const MAX_SCOPES: usize = 64;
+
+/// Normalised rows kept by one scope before its row cache is reset.
+const MAX_SCOPE_ROWS: usize = 1 << 14;
 
 /// Rows of one representative: `order -> Vakint's normalised coefficient`,
 /// every order through `through` (absent = zero). Only exact `Some` rows are
@@ -147,8 +176,32 @@ type NormalizedRow = Arc<RowSeries>;
 /// A representative's expansion over primitive basis slots.
 type SlotExpansion = Arc<Vec<(u16, UniRatEps)>>;
 
-/// `(settings fingerprint without the depth, loop count, mass, slot, depth)`.
-type RowKey = (String, usize, String, u16, i64);
+/// The settings a normalised row depends on (the depth is part of
+/// [`RowKey`]). Every other setting (paths, workers, resources, caches,
+/// selection) leaves the legacy finalisation of a bare master unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct RowSettingsKey {
+    epsilon_symbol: String,
+    mu_r_sq_symbol: String,
+    integral_normalization_factor: LoopNormalizationFactor,
+    use_dot_product_notation: bool,
+    allow_unknown_master_coefficients: bool,
+}
+
+impl From<&VakintSettings> for RowSettingsKey {
+    fn from(settings: &VakintSettings) -> Self {
+        Self {
+            epsilon_symbol: settings.epsilon_symbol.clone(),
+            mu_r_sq_symbol: settings.mu_r_sq_symbol.clone(),
+            integral_normalization_factor: settings.integral_normalization_factor.clone(),
+            use_dot_product_notation: settings.use_dot_product_notation,
+            allow_unknown_master_coefficients: settings.allow_unknown_master_coefficients,
+        }
+    }
+}
+
+/// `(row settings, loop count, mass, slot, depth)`.
+type RowKey = (RowSettingsKey, usize, String, u16, i64);
 
 struct Scope {
     ibp: CanonicalIbp,
@@ -162,11 +215,11 @@ fn scope_for(
     data: &RustRedData,
     snapshot: &ArtifactSnapshot,
     settings: &VakintSettings,
-) -> Arc<Scope> {
+) -> Result<Arc<Scope>, RustRedEvaluationError> {
     let reducer_policy = format!(
         "{:?}|{:?}",
         settings.rustred_application_options.reduction_limits,
-        settings.rustred_ordered_weight_arithmetic()
+        settings.rustred_ordered_weight_arithmetic().with_threads(1)
     );
     let key: ScopeKey = (
         snapshot.source_digest(),
@@ -176,26 +229,33 @@ fn scope_for(
         data.version.clone(),
         reducer_policy,
     );
-    let scopes = SCOPES.get_or_init(Default::default);
-    let mut scopes = scopes
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    Arc::clone(scopes.entry(key).or_insert_with(|| {
+    let mut scopes = lock(SCOPES.get_or_init(Default::default))?;
+    if !scopes.contains_key(&key) && scopes.len() >= MAX_SCOPES {
+        scopes.clear();
+    }
+    Ok(Arc::clone(scopes.entry(key).or_insert_with(|| {
         Arc::new(Scope {
             ibp: CanonicalIbp::new(DEFAULT_CAPACITY),
             basis: Mutex::new(RepresentativeBasis::default()),
             rows: Mutex::new(HashMap::new()),
         })
-    }))
+    })))
 }
 
-/// Drop every scope (tests and memory pressure).
+/// Drop every scope and the numerator lowering memo (tests and memory
+/// pressure). A poisoned registry is discarded unread and its poisoning
+/// cleared, so the fast path recovers with empty caches.
 pub fn clear_fast_path_caches() {
-    if let Some(scopes) = SCOPES.get()
-        && let Ok(mut scopes) = scopes.lock()
-    {
-        scopes.clear();
+    if let Some(scopes) = SCOPES.get() {
+        match scopes.lock() {
+            Ok(mut scopes) => scopes.clear(),
+            Err(poisoned) => {
+                poisoned.into_inner().clear();
+                scopes.clear_poison();
+            }
+        }
     }
+    clear_lowering_memo();
 }
 
 // ---------------------------------------------------------------------------
@@ -281,7 +341,7 @@ impl RepresentativeBasis {
             return None;
         }
         let mut out = Vec::new();
-        for (monomial, coefficient) in normalized.coefficient_list::<u8>(&masters) {
+        for (monomial, coefficient) in normalized.coefficient_list::<i32>(&masters) {
             // linear in single master symbols, never a product or a constant
             if !masters.contains(&monomial) {
                 return None;
@@ -364,11 +424,7 @@ impl RowReducer for RustRedRows<'_> {
                 _ => return Ok(None),
             }
         }
-        let mut basis = self
-            .scope
-            .basis
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut basis = lock(&self.scope.basis)?;
         let mut terms = Vec::new();
         for (master, coefficient) in reduction.terms {
             let Ok(c) = UniRatEps::from_rustred_coefficient(&coefficient, self.dimension) else {
@@ -406,11 +462,7 @@ impl RowReducer for RustRedRows<'_> {
         if masters.is_empty() {
             return Ok(None);
         }
-        let mut basis = self
-            .scope
-            .basis
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut basis = lock(&self.scope.basis)?;
         let mut witnesses = Vec::with_capacity(masters.len());
         for master in masters {
             if master.powers().len() != family.propagators() {
@@ -695,7 +747,7 @@ impl Vakint {
         let shifted = (value * epsilon.pow(Atom::num(shift))).expand();
         let mut rows = BTreeMap::new();
         for (monomial, coefficient) in
-            shifted.coefficient_list::<u8>(std::slice::from_ref(&epsilon))
+            shifted.coefficient_list::<i32>(std::slice::from_ref(&epsilon))
         {
             let k = if monomial == Atom::num(1) {
                 0
@@ -732,7 +784,11 @@ impl Vakint {
     }
 
     /// The scalar vacuum integral of `term` by the fast path, or `None` to
-    /// run the legacy path (see the module documentation). Never an error.
+    /// run the legacy path (see the module documentation). Never an error:
+    /// a cancellation, an exhausted resource budget, a poisoned cache or a
+    /// refused `UNKNOWN` master coefficient declines, and the legacy path
+    /// reports it. A served value records the RustRed citation, as the
+    /// legacy RustRed evaluation does.
     pub fn evaluate_scalar_vacuum_fast(
         &self,
         settings: &VakintSettings,
@@ -742,6 +798,7 @@ impl Vakint {
         match result {
             Ok(Some(value)) => {
                 SERVED.fetch_add(1, Ordering::Relaxed);
+                USED_CITATIONS.record(CitationSource::RustRed);
                 Some(value)
             }
             Ok(None) | Err(_) => {
@@ -843,6 +900,7 @@ impl Vakint {
         let mut spectators: Vec<Atom> = Vec::with_capacity(numerator.len());
         let mut lowered: Vec<(usize, LoweredTerm)> = Vec::new();
         for (spectator, terms) in numerator {
+            crate::execution::checkpoint()?;
             let Ok(terms) = lower_numerator(family, &matched.powers, &terms) else {
                 return Ok(None);
             };
@@ -862,7 +920,7 @@ impl Vakint {
                 return Ok(None);
             }
         }
-        let scope = scope_for(&data, &snapshot, settings);
+        let scope = scope_for(&data, &snapshot, settings)?;
         let reducer = RustRedRows {
             vakint: self,
             settings,
@@ -897,10 +955,7 @@ impl Vakint {
         // the representatives met, with the leading power of their rows
         // (the catalogue's `leading_power`: the normalisation has valuation 0)
         let (representatives, leading): (BTreeMap<u16, Atom>, BTreeMap<u16, i64>) = {
-            let basis = scope
-                .basis
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let basis = lock(&scope.basis)?;
             let mut atoms = BTreeMap::new();
             let mut leading = BTreeMap::new();
             for row in &reduced {
@@ -951,11 +1006,7 @@ impl Vakint {
         drop(reduced);
 
         // the convolution with Vakint's normalised rows
-        let settings_key = {
-            let mut s = settings.clone();
-            s.number_of_terms_in_epsilon_expansion = 0;
-            format!("{s:?}")
-        };
+        let settings_key = RowSettingsKey::from(settings);
         let mass = &matched.mass_squared;
         let mass_key = mass.to_canonical_string();
         let mut constants = ConstantBasis::new();
@@ -983,14 +1034,12 @@ impl Vakint {
                 *slot,
                 through,
             );
-            let cached = scope
-                .rows
-                .lock()
-                .ok()
-                .and_then(|rows| rows.get(&row_key).cloned());
+            crate::execution::checkpoint()?;
+            let cached = lock(&scope.rows)?.get(&row_key).cloned();
             let row = match cached {
                 Some(row) => row,
                 None => {
+                    // Errors and declines are never cached.
                     let Some(computed) = self
                         .fast_path_normalized_row(
                             settings,
@@ -998,17 +1047,16 @@ impl Vakint {
                             mass,
                             &representatives[slot],
                             through,
-                        )
-                        .ok()
-                        .flatten()
+                        )?
                         .map(Arc::new)
                     else {
-                        // Do not cache transient errors or declines permanently.
                         return Ok(None);
                     };
-                    if let Ok(mut rows) = scope.rows.lock() {
-                        rows.entry(row_key).or_insert_with(|| Arc::clone(&computed));
+                    let mut rows = lock(&scope.rows)?;
+                    if !rows.contains_key(&row_key) && rows.len() >= MAX_SCOPE_ROWS {
+                        rows.clear();
                     }
+                    rows.entry(row_key).or_insert_with(|| Arc::clone(&computed));
                     computed
                 }
             };
@@ -1019,7 +1067,12 @@ impl Vakint {
             let mut parts = Vec::new();
             for order in row_start..=*row_through {
                 parts.push(match orders.get(&order) {
-                    Some(atom) => ConstantCombination::constant(constants.intern(atom.clone())),
+                    Some(atom) => {
+                        let Some(id) = constants.intern(atom.clone()) else {
+                            return Ok(None);
+                        };
+                        ConstantCombination::constant(id)
+                    }
                     None => ConstantCombination::default(),
                 });
             }
@@ -1047,6 +1100,7 @@ impl Vakint {
         // emission: sum_(s, w) spectator_s * mass^w * series_(s, w), expanded once
         let mut value = Vec::with_capacity(by_weight.len());
         for ((spectator, weight), series) in &by_weight {
+            crate::execution::checkpoint()?;
             let context = EmissionContext {
                 basis: &constants,
                 epsilon: Atom::var(epsilon),
@@ -1058,7 +1112,12 @@ impl Vakint {
             };
             value.push(part);
         }
-        Ok(Some(Atom::sum(value).expand()))
+        let value = Atom::sum(value).expand();
+        // As `evaluate_integral` does at its public boundary: an expected
+        // but unknown master coefficient is refused unless the settings
+        // allow it (the legacy path then reports it).
+        self.refuse_unknown_master_coefficients(settings, &value)?;
+        Ok(Some(value))
     }
 }
 

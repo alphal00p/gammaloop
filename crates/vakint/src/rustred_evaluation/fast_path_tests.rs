@@ -6,10 +6,12 @@
 //! a failure says which one broke.
 
 use symbolica::atom::{Atom, AtomCore};
+use symbolica::domains::float::Complex;
 
 use super::super::canonical_ibp_cache::{Calibration, VacuumFamily};
+use crate::citations::{CitationSource, USED_CITATIONS};
 use crate::{
-    AlphaLoopOptions, EvaluationMethod, EvaluationOrder, LoopNormalizationFactor,
+    AlphaLoopOptions, EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, PySecDecOptions,
     RustRedEvaluationOptions, RustRedMasterMode, Vakint, VakintExpression, VakintSettings,
     vakint_parse,
 };
@@ -203,12 +205,15 @@ fn fast_path_matches_existing_with_substituted_masters() {
 /// checked its symmetry.
 fn symmetry_states(family: VacuumFamily) -> Vec<(Calibration, Calibration)> {
     let scopes = super::SCOPES.get().expect("a fast-path scope");
-    let scopes = scopes
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let scopes = scopes.lock().unwrap();
     scopes
         .values()
-        .map(|scope| (scope.ibp.symmetry(family), scope.ibp.calibration(family)))
+        .map(|scope| {
+            (
+                scope.ibp.symmetry(family).unwrap(),
+                scope.ibp.calibration(family).unwrap(),
+            )
+        })
         .filter(|(symmetry, _)| *symmetry != Calibration::Unchecked)
         .collect()
 }
@@ -419,6 +424,71 @@ fn fast_path_declines_outside_its_domain() {
             .evaluate_scalar_vacuum_fast(&retain, &expression.0[0])
             .is_none()
     );
+}
+
+/// Settings whose `Debug` text differs between equal values (the PySecDec
+/// options' `HashMap`s iterate in a per-instance order) and whose worker count
+/// differs still share one data scope and every normalised row.
+#[test]
+fn equal_settings_share_scopes_and_rows() {
+    super::clear_fast_path_caches();
+    let engine = Vakint::new().unwrap();
+    let fresh = |n_cores: usize| {
+        let mut options = PySecDecOptions::default();
+        for i in 0..32 {
+            options
+                .numerical_parameters
+                .insert(format!("m{i}"), Complex::new(f64::from(i), 0.0));
+        }
+        let mut settings = settings(4);
+        settings
+            .evaluation_order
+            .0
+            .push(EvaluationMethod::PySecDec(options));
+        settings.n_cores = n_cores;
+        settings
+    };
+    let input = "dot(k(1),k(2))*topo(I2L(muvsq,2,1,1))";
+    let footprint = || {
+        let scopes = super::SCOPES
+            .get()
+            .expect("a fast-path scope")
+            .lock()
+            .unwrap();
+        let rows = scopes
+            .values()
+            .map(|scope| scope.rows.lock().unwrap().len())
+            .sum::<usize>();
+        (scopes.len(), rows)
+    };
+    assert_parity(&engine, &fresh(1), input);
+    let first = footprint();
+    assert!(first.1 > 0, "the first evaluation caches its rows");
+    for n_cores in [1, 2, 1] {
+        assert_parity(&engine, &fresh(n_cores), input);
+        assert_eq!(
+            footprint(),
+            first,
+            "{n_cores} cores: a scope or row was rebuilt"
+        );
+    }
+}
+
+/// A served value records the RustRed citation, as the legacy RustRed path
+/// does.
+#[test]
+fn served_values_record_the_rustred_citation() {
+    let engine = Vakint::new().unwrap();
+    let settings = settings(3);
+    let expression = canonical(&engine, &settings, "topo(I1L(muvsq,2))");
+    for term in &expression.0 {
+        assert!(
+            engine
+                .evaluate_scalar_vacuum_fast(&settings, term)
+                .is_some()
+        );
+    }
+    assert!(USED_CITATIONS.is_recorded(CitationSource::RustRed));
 }
 
 /// The shadow run returns the existing value and reports the comparison.

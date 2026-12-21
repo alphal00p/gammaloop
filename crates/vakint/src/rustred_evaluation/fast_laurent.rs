@@ -102,6 +102,11 @@ impl std::error::Error for LaurentError {}
 /// The largest exponent the parser expands (`x^n`, `|n| <= MAX_PARSED_POWER`).
 pub const MAX_PARSED_POWER: i64 = 64;
 
+/// The largest numerator or denominator degree of a [`UniRatEps`] built by
+/// [`UniRatEps::pow`] or [`UniRatEps::from_atom`]: nested powers such as
+/// `((1+eps)^64)^64` are refused instead of expanded.
+pub const MAX_RATIONAL_DEGREE: usize = 1024;
+
 // ---------------------------------------------------------------------------
 // Dense univariate polynomials over Q
 // ---------------------------------------------------------------------------
@@ -131,8 +136,11 @@ impl UniPoly {
         Self::monomial(Rational::one(), 1)
     }
 
-    /// `value * eps^power`.
+    /// `value * eps^power` (the zero polynomial for a zero `value`).
     pub fn monomial(value: Rational, power: usize) -> Self {
+        if value.is_zero() {
+            return Self::zero();
+        }
         let mut c = vec![Rational::zero(); power + 1];
         c[power] = value;
         Self::from_coefficients(c)
@@ -445,9 +453,25 @@ impl UniRatEps {
         Self::new(self.den.clone(), self.num.clone())
     }
 
+    /// `self^exponent`, refused when a degree would exceed
+    /// [`MAX_RATIONAL_DEGREE`] or a negative power divides by zero.
     pub fn pow(&self, exponent: i64) -> Result<Self, LaurentError> {
         let e = u32::try_from(exponent.unsigned_abs())
             .map_err(|_| LaurentError::UnsupportedExponent(exponent.to_string()))?;
+        if self.is_zero() {
+            return match exponent {
+                0 => Ok(Self::one()),
+                1.. => Ok(Self::zero()),
+                _ => Err(LaurentError::ZeroDenominator),
+            };
+        }
+        let degree = self.num.degree().max(self.den.degree()).unwrap_or(0);
+        if degree
+            .checked_mul(e as usize)
+            .is_none_or(|degree| degree > MAX_RATIONAL_DEGREE)
+        {
+            return Err(LaurentError::UnsupportedExponent(exponent.to_string()));
+        }
         let p = Self {
             num: self.num.pow(e),
             den: self.den.pow(e),
@@ -564,9 +588,14 @@ impl UniRatEps {
             AtomView::Mul(product) => {
                 let mut out = Self::one();
                 for factor in product.iter() {
-                    out = out.mul(&Self::from_atom(factor, epsilons)?);
+                    out = out.mul(&Self::from_atom(factor, epsilons)?).reduced();
+                    if out.num.degree().max(out.den.degree()).unwrap_or(0) > MAX_RATIONAL_DEGREE {
+                        return Err(LaurentError::UnsupportedExponent(
+                            view.to_canonical_string(),
+                        ));
+                    }
                 }
-                Ok(out.reduced())
+                Ok(out)
             }
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();
@@ -926,15 +955,16 @@ impl ConstantBasis {
     }
 
     /// The id of `atom`, interned on first use. The atom is stored as
-    /// given (the caller passes Vakint's own normalised spelling).
-    pub fn intern(&mut self, atom: Atom) -> u32 {
+    /// given (the caller passes Vakint's own normalised spelling). `None`
+    /// once the ids are exhausted.
+    pub fn intern(&mut self, atom: Atom) -> Option<u32> {
         if let Some(id) = self.index.get(&atom) {
-            return *id;
+            return Some(*id);
         }
-        let id = self.atoms.len() as u32;
+        let id = u32::try_from(self.atoms.len()).ok()?;
         self.index.insert(atom.clone(), id);
         self.atoms.push(atom);
-        id
+        Some(id)
     }
 
     pub fn atom(&self, id: u32) -> &Atom {
@@ -1242,6 +1272,35 @@ mod tests {
     }
 
     #[test]
+    fn powers_and_products_stay_below_the_degree_ceiling() {
+        let e = eps();
+        assert!(UniRatEps::zero().pow(3).unwrap().is_zero());
+        let unit = UniRatEps::zero().pow(0).unwrap();
+        assert_eq!((unit.num, unit.den), (UniPoly::one(), UniPoly::one()));
+        assert!(matches!(
+            UniRatEps::zero().pow(-2),
+            Err(LaurentError::ZeroDenominator)
+        ));
+        assert!(UniPoly::monomial(Rational::zero(), usize::MAX).is_zero());
+        let linear =
+            UniRatEps::from_atom(parse!("1+fast_laurent_test::eps").as_view(), &[e]).unwrap();
+        let wide = linear.pow(64).unwrap();
+        assert!(wide.pow(16).is_ok());
+        assert!(matches!(
+            wide.pow(17),
+            Err(LaurentError::UnsupportedExponent(_))
+        ));
+        let product = (1..=17)
+            .map(|k| format!("({k}+fast_laurent_test::eps)^64"))
+            .collect::<Vec<_>>()
+            .join("*");
+        assert!(matches!(
+            UniRatEps::from_atom(parse!(&product).as_view(), &[e]),
+            Err(LaurentError::UnsupportedExponent(_))
+        ));
+    }
+
+    #[test]
     fn polynomial_arithmetic() {
         let one_plus = UniPoly::from_coefficients(vec![q(1, 1), q(1, 1)]);
         let one_minus = UniPoly::from_coefficients(vec![q(1, 1), q(-1, 1)]);
@@ -1511,7 +1570,7 @@ mod tests {
     fn emission_is_an_expanded_sum() {
         let e = eps();
         let mut basis = ConstantBasis::new();
-        let z3 = basis.intern(parse!("fast_laurent_test::z3"));
+        let z3 = basis.intern(parse!("fast_laurent_test::z3")).unwrap();
         let mut series = LaurentSeries::<ConstantCombination>::zero(1);
         series
             .add_assign(&LaurentSeries::from_parts(

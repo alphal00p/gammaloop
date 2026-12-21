@@ -31,6 +31,11 @@ impl CitationUsage {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_recorded(&self, source: CitationSource) -> bool {
+        self.0.load(Ordering::Relaxed) & source as u8 != 0
+    }
+
     #[cfg(feature = "python")]
     pub(crate) fn get_citations(&self) -> Vec<Citation> {
         let used = self.0.load(Ordering::Relaxed);
