@@ -69,6 +69,8 @@ pub(crate) enum SmoothReferenceError {
     RepeatedPrimaryBin(isize),
     #[error("smooth reference primary coefficient {coefficient} of bin {bin_id} is not finite")]
     NonFiniteCoefficient { bin_id: isize, coefficient: f64 },
+    #[error("smooth reference cut group overrides unknown graph '{graph}'")]
+    UnknownReferenceGraph { graph: String },
     #[error("graph '{graph}' has no active reference cut group {group}")]
     InactiveReferenceGroup { graph: String, group: usize },
     #[error(
@@ -211,15 +213,49 @@ impl<'a> SmoothReferencePlan<'a> {
         self.dual.as_ref()
     }
 
-    /// The configured reference with its cut group resolved.
-    pub(crate) fn reference(&self) -> ResolvedSmoothReference {
+    /// The configured reference cut group id for `graph_name`, applying any
+    /// per-graph override in `reference_cut_groups`.
+    pub(crate) fn reference_cut_group_for(&self, graph_name: &str) -> usize {
+        self.settings
+            .reference_cut_groups
+            .get(graph_name)
+            .copied()
+            .unwrap_or(self.settings.reference_cut_group)
+    }
+
+    /// The configured reference for `graph_name` with its cut group resolved.
+    pub(crate) fn reference_for(&self, graph_name: &str) -> ResolvedSmoothReference {
         match self.settings.reference {
-            SmoothReference::CutGroup => {
-                ResolvedSmoothReference::CutGroup(CutGroupId(self.settings.reference_cut_group))
-            }
+            SmoothReference::CutGroup => ResolvedSmoothReference::CutGroup(CutGroupId(
+                self.reference_cut_group_for(graph_name),
+            )),
             SmoothReference::Mean => ResolvedSmoothReference::Mean,
             SmoothReference::Zero => ResolvedSmoothReference::Zero,
         }
+    }
+
+    /// Reject per-graph reference overrides that do not match any graph in the
+    /// integrand when `reference = "cut_group"`. Ignored for `Mean` and `Zero`.
+    ///
+    /// # Errors
+    /// Returns [`SmoothReferenceError::UnknownReferenceGraph`] for the first
+    /// unknown graph name in `reference_cut_groups`.
+    pub(crate) fn validate_graph_names<'b>(
+        &self,
+        known_graphs: impl IntoIterator<Item = &'b str>,
+    ) -> Result<(), SmoothReferenceError> {
+        if self.settings.reference != SmoothReference::CutGroup {
+            return Ok(());
+        }
+        let known: BTreeSet<&str> = known_graphs.into_iter().collect();
+        for graph in self.settings.reference_cut_groups.keys() {
+            if !known.contains(graph.as_str()) {
+                return Err(SmoothReferenceError::UnknownReferenceGraph {
+                    graph: graph.clone(),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Bins of the classified entries of one event: summed modifiers per
@@ -1057,5 +1093,56 @@ mod tests {
         let reference = reference_differences(&owner, &references[..1], None);
         assert_eq!(reference[0], bin(0.0, 0.0));
         assert!((reference[1].re.0 + 1e-3).abs() < 1e-15);
+    }
+
+    #[test]
+    fn reference_cut_group_overrides_resolve_and_validate_graph_names() {
+        fn make_plan<'a>(settings: &'a SmoothReferenceSettings) -> SmoothReferencePlan<'a> {
+            SmoothReferencePlan {
+                settings,
+                bin_count: 1,
+                primary: vec![(0, 1.0)],
+                scale_invariant: true,
+                dual: Err(SmoothDualError::UnknownObservable("test".to_string())),
+                counterterms_disabled: false,
+            }
+        }
+        let mut settings = SmoothReferenceSettings {
+            observable: "obs".to_string(),
+            reference: SmoothReference::CutGroup,
+            reference_cut_group: 3,
+            ..Default::default()
+        };
+        settings.reference_cut_groups.insert("GL10".to_string(), 0);
+        let plan = make_plan(&settings);
+        assert_eq!(plan.reference_cut_group_for("GL10"), 0);
+        assert_eq!(plan.reference_cut_group_for("GL11"), 3);
+        assert_eq!(
+            plan.reference_for("GL10"),
+            ResolvedSmoothReference::CutGroup(CutGroupId(0))
+        );
+        assert_eq!(
+            plan.reference_for("GL11"),
+            ResolvedSmoothReference::CutGroup(CutGroupId(3))
+        );
+        assert!(plan.validate_graph_names(["GL10", "GL11"]).is_ok());
+        let err = plan.validate_graph_names(["GL11"]).unwrap_err();
+        assert!(
+            matches!(err, SmoothReferenceError::UnknownReferenceGraph { ref graph } if graph == "GL10"),
+            "{err:?}"
+        );
+
+        for reference in [SmoothReference::Mean, SmoothReference::Zero] {
+            let mut non_cut = settings.clone();
+            non_cut.reference = reference;
+            let plan = make_plan(&non_cut);
+            assert!(plan.validate_graph_names(["GL11"]).is_ok());
+            let expected = match reference {
+                SmoothReference::Mean => ResolvedSmoothReference::Mean,
+                SmoothReference::Zero => ResolvedSmoothReference::Zero,
+                SmoothReference::CutGroup => unreachable!(),
+            };
+            assert_eq!(plan.reference_for("GL10"), expected);
+        }
     }
 }

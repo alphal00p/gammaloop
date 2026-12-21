@@ -129,6 +129,7 @@ impl Default for SubtractionSettings {
 /// observable = "top_legendre"
 /// reference = "cut_group"
 /// reference_cut_group = 0
+/// reference_cut_groups = { GL10 = 0 }
 /// primary = [{ bin_id = 0, coefficient = 1.0 }, { bin_id = 2, coefficient = -0.5 }]
 /// ```
 #[cfg_attr(feature = "python", pyo3::pyclass(from_py_object, get_all, set_all))]
@@ -144,6 +145,10 @@ pub struct SmoothReferenceSettings {
     /// `reference = "cut_group"`.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub reference_cut_group: usize,
+    /// Per-graph overrides of `reference_cut_group` keyed by graph name, used
+    /// for `reference = "cut_group"`.
+    #[serde(default, skip_serializing_if = "IsDefault::is_default")]
+    pub reference_cut_groups: BTreeMap<String, usize>,
     /// Bins whose weighted sum is the primary integrand. Empty selects bin
     /// identifier 0 with coefficient 1.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
@@ -1027,6 +1032,69 @@ mod tests {
             "{json}"
         );
         rotation
+    }
+
+    #[test]
+    fn smooth_reference_cut_groups_round_trip_and_omit_when_empty() {
+        let base_toml = r#"
+[subtraction.smooth_reference]
+observable = "b_legendre"
+reference = "cut_group"
+reference_cut_group = 0
+"#;
+        let base: RuntimeSettings = toml::from_str(base_toml).unwrap();
+        let base_smooth = base.subtraction.smooth_reference.as_ref().unwrap();
+        assert!(base_smooth.reference_cut_groups.is_empty());
+        {
+            let _guard = ShowDefaultsGuard::new(false);
+            let base_exported = toml::to_string(&base).unwrap();
+            assert!(
+                !base_exported.contains("reference_cut_groups"),
+                "{base_exported}"
+            );
+            let base_json = serde_json::to_string(&base).unwrap();
+            assert!(!base_json.contains("reference_cut_groups"), "{base_json}");
+        }
+        {
+            let _guard = ShowDefaultsGuard::new(true);
+            let base_exported = toml::to_string(&base).unwrap();
+            assert!(
+                base_exported.contains("[subtraction.smooth_reference.reference_cut_groups]"),
+                "{base_exported}"
+            );
+            assert_eq!(
+                toml::from_str::<RuntimeSettings>(&base_exported).unwrap(),
+                base,
+                "{base_exported}"
+            );
+        }
+
+        let card = r#"
+[subtraction.smooth_reference]
+observable = "b_legendre"
+reference = "cut_group"
+reference_cut_group = 0
+
+[subtraction.smooth_reference.reference_cut_groups]
+GL08 = 2
+GL10 = 0
+"#;
+        let settings: RuntimeSettings = toml::from_str(card).unwrap();
+        let smooth = settings.subtraction.smooth_reference.as_ref().unwrap();
+        assert_eq!(smooth.reference_cut_groups.get("GL08"), Some(&2));
+        assert_eq!(smooth.reference_cut_groups.get("GL10"), Some(&0));
+        let exported = toml::to_string(&settings).unwrap();
+        assert_eq!(
+            toml::from_str::<RuntimeSettings>(&exported).unwrap(),
+            settings,
+            "{exported}"
+        );
+        let json = serde_json::to_string(&settings).unwrap();
+        assert_eq!(
+            serde_json::from_str::<RuntimeSettings>(&json).unwrap(),
+            settings,
+            "{json}"
+        );
     }
 
     #[test]

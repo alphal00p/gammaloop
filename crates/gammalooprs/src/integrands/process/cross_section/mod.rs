@@ -564,6 +564,12 @@ impl ProcessIntegrandImpl for CrossSectionIntegrand {
         if let Some(plan) =
             SmoothReferencePlan::compile(&self.settings, self.event_processing_runtime.as_ref())?
         {
+            plan.validate_graph_names(
+                self.data
+                    .graph_terms
+                    .iter()
+                    .map(|term| term.graph.name.as_str()),
+            )?;
             for term in &self.data.graph_terms {
                 term.validate_smooth_reference(&plan)?;
             }
