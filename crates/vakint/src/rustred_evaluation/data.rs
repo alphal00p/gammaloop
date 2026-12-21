@@ -1,5 +1,6 @@
 //! Validated immutable data snapshots shared by one Vakint engine.
 
+use std::ffi::OsStr;
 use std::{
     collections::BTreeMap,
     fs,
@@ -569,6 +570,22 @@ impl RustRedData {
         Self::load(source, manifest, max_loop_count)
     }
 
+    /// The saved-application directory that `path` names: a package directory
+    /// or its `application.json`. This is a rule on names alone: a replaced
+    /// `application.json` symlink still names the package it lies in.
+    pub(super) fn application_directory(path: &Path) -> &Path {
+        match path.parent() {
+            Some(parent) if path.file_name() == Some(OsStr::new("application.json")) => {
+                if parent.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    parent
+                }
+            }
+            _ => path,
+        }
+    }
+
     /// Recognize only the already authenticated pack's exact IBP path.
     pub(super) fn directory_root_for_ibps(
         &self,
@@ -949,9 +966,45 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use resources::{ResourceBudget, ResourceLimitError, ResourceLimits};
+    use serde_json::json;
 
     use super::*;
     use crate::{RustRedMasterMode, VakintSettings, vakint_parse};
+
+    impl RustRedData {
+        /// These data with an official 5L pack at `root` that records only the
+        /// current `5L/ibps/application.json`; the pack has no masters or
+        /// native payloads and is not validated as a release.
+        pub(crate) fn with_five_loop_manifest_pack(&self, root: &Path) -> Self {
+            let root = root.canonicalize().unwrap();
+            let recorded = fs::read(root.join("5L/ibps/application.json")).unwrap();
+            let manifest = serde_json::from_value(json!({
+                "schema": LOOP_SCHEMA,
+                "version": self.version,
+                "loop_count": 5,
+                "normalization": "FMFTandMATAD",
+                "dimension": "4-2*epsilon",
+                "families": [],
+                "masters": [],
+                "coverage": "coverage.json",
+                "files": {"ibps/application.json": {
+                    "sha256": format!("{:x}", Sha256::digest(&recorded)),
+                    "bytes": recorded.len(),
+                }},
+            }))
+            .unwrap();
+            let mut data = self.clone();
+            data.loops.insert(
+                5,
+                Arc::new(LoopData {
+                    manifest,
+                    source: Source::Directory(root),
+                    manifest_sha256: String::new(),
+                }),
+            );
+            data
+        }
+    }
 
     fn vendored_directory() -> tempfile::TempDir {
         let directory = tempfile::tempdir().unwrap();

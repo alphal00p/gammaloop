@@ -1181,16 +1181,26 @@ fn read_application_manifest(path: &Path) -> Result<Vec<u8>, VakintError> {
 
 /// An application identity deliberately excludes cache inventory, release names
 /// and numerical master coefficients: none changes a raw Route/Apply record.
+///
+/// `path` is a package directory or its `application.json`. The official 5L
+/// pack's `application.json` is read through the pack, so it must still have
+/// the size and sha256 that the active release recorded: a replaced manifest
+/// is an error, never unverified rules evaluated with that release's master
+/// catalog. A bare package is identified by its current manifest (at most
+/// [`MAX_APPLICATION_MANIFEST_BYTES`]), so replacing it at the same path
+/// yields another identity.
 pub(super) fn saved_application_digest(
     data: &RustRedData,
     path: &Path,
 ) -> Result<[u8; 32], VakintError> {
-    let manifest = if path.is_dir() {
-        path.join("application.json")
-    } else {
-        path.to_owned()
+    let directory = RustRedData::application_directory(path);
+    let application = match data.loops.get(&5) {
+        Some(pack) if data.directory_root_for_ibps(5, directory).is_some() => {
+            pack.read("ibps/application.json")?
+        }
+        _ if directory.is_dir() => read_application_manifest(&directory.join("application.json"))?,
+        _ => read_application_manifest(path)?,
     };
-    let application = read_application_manifest(&manifest)?;
     let mut digest = Sha256::new();
     digest.update(b"vakint-saved-application-cache-v1\0");
     digest.update((application.len() as u64).to_le_bytes());

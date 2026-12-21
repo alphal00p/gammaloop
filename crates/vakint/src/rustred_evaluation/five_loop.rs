@@ -224,18 +224,39 @@ fn official_application_path(data: &RustRedData) -> Result<Option<PathBuf>, Vaki
         .flatten())
 }
 
-/// The canonical application path a request selects: its configured
+/// The canonical application directory a request selects: its configured
 /// `rustred_artifact_path`, otherwise the official pack's application.
+///
+/// The official application keeps its path in the pack even when a symlink
+/// replaced it there: that must fail the pack's checks, not select the
+/// symlink's target as an unrelated bare application.
 fn requested_application_path(
+    data: &RustRedData,
     settings: &VakintSettings,
-    official: Option<&Path>,
 ) -> Result<PathBuf, VakintError> {
+    let official = official_application_path(data)?;
     let path = settings
         .rustred_artifact_path
         .as_deref()
-        .or(official)
+        .or(official.as_deref())
         .ok_or(RustRedEvaluationError::SavedApplicationUnavailable)?;
-    Ok(path.canonicalize().map_err(failure)?)
+    let directory = RustRedData::application_directory(path);
+    match &official {
+        Some(official) if data.directory_root_for_ibps(5, directory).is_some() => {
+            Ok(official.clone())
+        }
+        _ => Ok(canonical_application_path(path)?),
+    }
+}
+
+/// The canonical directory of the saved application at `path`: a package
+/// directory and its `application.json`, also through a link of another name,
+/// are one application, loaded and identified once.
+fn canonical_application_path(path: &Path) -> Result<PathBuf, RustRedEvaluationError> {
+    let canonical = RustRedData::application_directory(path)
+        .canonicalize()
+        .map_err(failure)?;
+    Ok(RustRedData::application_directory(&canonical).to_owned())
 }
 
 /// A poisoned lock of the loaded application's state: a panic interrupted
@@ -904,6 +925,9 @@ impl Vakint {
 
     /// Load one authenticated application package and reuse its owned memoization.
     ///
+    /// `path` names the package directory or its `application.json`; both
+    /// select, load and serve the same package.
+    ///
     /// Master substitution uses the active external-data catalog. Uncomputed
     /// terminals remain symbolic or produce an explicit numerical-data error.
     /// Clones share this immutable package and synchronized application cache.
@@ -918,7 +942,9 @@ impl Vakint {
     ) -> Result<Self, VakintError> {
         let mut configured = settings.clone();
         let path = path.as_ref();
-        configured.rustred_artifact_path = Some(path.canonicalize().map_err(failure)?);
+        configured.rustred_artifact_path = Some(canonical_application_path(path)?);
+        // A package and its `application.json` select the same release.
+        let path = RustRedData::application_directory(path);
         configured.with_resource_budget(|| {
             let data = self.rustred_data()?;
             let root =
@@ -965,7 +991,6 @@ impl Vakint {
         /// rejects; resource limits stopping the check are the load's error.
         fn route_preparation_addon(
             data: &RustRedData,
-            official: Option<&Path>,
             path: &Path,
         ) -> Result<RouteAddonChoice, RustRedEvaluationError> {
             let Some(pack) = data.loops.get(&5) else {
@@ -974,11 +999,7 @@ impl Vakint {
             let Some(declared) = pack.manifest.route_preparation.as_ref() else {
                 return Ok(RouteAddonChoice::Undeclared);
             };
-            if official
-                .and_then(|official| official.canonicalize().ok())
-                .as_deref()
-                != Some(path)
-            {
+            if data.directory_root_for_ibps(5, path).is_none() {
                 return Ok(RouteAddonChoice::Undeclared);
             }
             let reason = if declared.format != SAVED_ROUTE_PREPARATION_SCHEMA {
@@ -1011,8 +1032,7 @@ impl Vakint {
         }
 
         let data = self.rustred_data()?;
-        let official_path = official_application_path(&data)?;
-        let path = requested_application_path(settings, official_path.as_deref())?;
+        let path = requested_application_path(&data, settings)?;
         if let Some(application) = self.serving_application(&data, &path, settings)? {
             return Ok(application);
         }
@@ -1047,7 +1067,7 @@ impl Vakint {
         let started = Instant::now();
         let identity = cache::saved_application_digest(&data, &path)?;
         log::debug!(target: "vakint::saved_application", "phase=native_load_begin");
-        let route_addon = route_preparation_addon(&data, official_path.as_deref(), &path)?;
+        let route_addon = route_preparation_addon(&data, &path)?;
         execution::checkpoint().map_err(VakintError::from)?;
         let prepared = load_saved_application_with_route_addon::<15>(
             &path,
@@ -1176,8 +1196,7 @@ impl Vakint {
         if settings.rustred_artifact_path.is_none() && !self.has_rustred_loop(5) {
             return Ok(None);
         }
-        let official_path = official_application_path(data)?;
-        let path = requested_application_path(settings, official_path.as_deref())?;
+        let path = requested_application_path(data, settings)?;
         // The request itself could not use a poisoned session.
         drop(self.rustred_application.lock().map_err(poisoned)?);
         let rule_tables = cache::saved_application_digest(data, &path)?;
@@ -2222,6 +2241,8 @@ impl SavedApplication {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs as unix_fs;
     use std::panic::{self, AssertUnwindSafe};
 
     use rustred::algebra::CoefficientContext;
@@ -2264,9 +2285,16 @@ mod tests {
                 .expect("set VAKINT_TEST_EXTERNAL_DATA to a local external-data checkout"),
         );
         let mut vakint = Vakint::new().unwrap();
-        vakint.load_external_data(artifacts, 5).unwrap();
+        vakint.load_external_data(&artifacts, 5).unwrap();
         let loaded = vakint.loaded_application().unwrap();
         let mut settings = VakintSettings::default();
+        // Naming the official package or its manifest selects the same one.
+        for path in ["5L/ibps", "5L/ibps/application.json"] {
+            settings.rustred_artifact_path = Some(artifacts.join(path));
+            let reused = vakint.saved_application(&settings).unwrap();
+            assert!(Arc::ptr_eq(&loaded, &reused), "{path} reloaded the package");
+        }
+        settings.rustred_artifact_path = None;
         for arithmetic in [
             "modular:threads=1",
             "modular:threads=2,batch=8",
@@ -2341,6 +2369,83 @@ mod tests {
         fs::remove_file(&manifest).unwrap();
         assert!(vakint.saved_application(&settings).is_err());
         assert!(vakint.scalar_memo_identity(&settings).is_err());
+    }
+
+    /// A package directory and its `application.json` request one
+    /// application, bare or official: one canonical directory, so neither
+    /// form reloads the package loaded through the other.
+    #[test]
+    fn a_package_and_its_manifest_request_one_application() {
+        let requested = |data: &RustRedData, path: &Path| {
+            let settings = VakintSettings {
+                rustred_artifact_path: Some(path.to_owned()),
+                ..Default::default()
+            };
+            requested_application_path(data, &settings).unwrap()
+        };
+        let release = tempfile::tempdir().unwrap();
+        let ibps = release.path().join("5L/ibps");
+        fs::create_dir_all(&ibps).unwrap();
+        let manifest = ibps.join("application.json");
+        fs::write(&manifest, "{}").unwrap();
+        let canonical = ibps.canonicalize().unwrap();
+
+        let vendored = RustRedData::vendored().unwrap();
+        assert_eq!(requested(&vendored, &ibps), canonical);
+        assert_eq!(requested(&vendored, &manifest), canonical);
+
+        let data = vendored.with_five_loop_manifest_pack(release.path());
+        let official = official_application_path(&data).unwrap().unwrap();
+        assert_eq!(official, canonical);
+        assert_eq!(
+            requested_application_path(&data, &VakintSettings::default()).unwrap(),
+            official
+        );
+        for path in [&ibps, &manifest] {
+            let requested = requested(&data, path);
+            assert_eq!(requested, official);
+            assert!(data.directory_root_for_ibps(5, &requested).is_some());
+        }
+    }
+
+    /// The official application replaced by a symlink, as a directory or only
+    /// its `application.json`, fails the pack's checks however it is
+    /// requested; its target is never evaluated as a bare package.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_official_application_is_refused() {
+        let release = tempfile::tempdir().unwrap();
+        let ibps = release.path().join("5L/ibps");
+        fs::create_dir_all(&ibps).unwrap();
+        let manifest = ibps.join("application.json");
+        fs::write(&manifest, "{}").unwrap();
+        let data = RustRedData::vendored()
+            .unwrap()
+            .with_five_loop_manifest_pack(release.path());
+        let refused = || {
+            for path in [None, Some(&ibps), Some(&manifest)] {
+                let settings = VakintSettings {
+                    rustred_artifact_path: path.cloned(),
+                    ..Default::default()
+                };
+                let requested = requested_application_path(&data, &settings).unwrap();
+                let error = cache::saved_application_digest(&data, &requested)
+                    .unwrap_err()
+                    .to_string();
+                assert!(error.contains("symlink in package path"), "{error}");
+            }
+        };
+
+        // The targets have the recorded content: only the link is wrong.
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("application.json");
+        fs::write(&target, "{}").unwrap();
+        fs::remove_file(&manifest).unwrap();
+        unix_fs::symlink(&target, &manifest).unwrap();
+        refused();
+        fs::remove_dir_all(&ibps).unwrap();
+        unix_fs::symlink(outside.path(), &ibps).unwrap();
+        refused();
     }
 
     /// The memo identity reads the package file whatever is loaded, but a

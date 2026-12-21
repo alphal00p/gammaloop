@@ -9,6 +9,7 @@ use std::sync::Arc;
 use symbolica::atom::Atom;
 
 use super::{MAX_APPLICATION_MANIFEST_BYTES, RustRedData};
+use crate::rustred_evaluation::cache;
 use crate::{
     EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, OrderedCacheAutosave,
     OrderedCacheMode, OrderedCacheSettings, RustRedEvaluationOptions, RustRedMasterMode, Vakint,
@@ -661,4 +662,67 @@ fn oversized_saved_application_manifest_is_refused() {
     assert!(error.to_string().contains("exceeds"), "{error}");
     file.set_len(MAX_APPLICATION_MANIFEST_BYTES).unwrap();
     super::saved_application_digest(&data, directory.path()).unwrap();
+}
+
+/// The active official 5L pack's `application.json` is the one its release
+/// recorded: replaced (larger, or of the same size) it fails both by its
+/// `5L/ibps` directory and by its own path, and restored it has its identity
+/// again. A bare package replaced at its own path is another package.
+#[test]
+fn official_saved_application_manifest_is_authenticated() {
+    let release = tempfile::tempdir().unwrap();
+    let ibps = release.path().join("5L/ibps");
+    fs::create_dir_all(&ibps).unwrap();
+    let manifest = ibps.join("application.json");
+    let recorded = br#"{"payloads":[{"blake3":"aa"}]}"#;
+    fs::write(&manifest, recorded).unwrap();
+    let data = RustRedData::vendored()
+        .unwrap()
+        .with_five_loop_manifest_pack(release.path());
+    let official = cache::saved_application_digest(&data, &ibps).unwrap();
+    assert_eq!(
+        cache::saved_application_digest(&data, &manifest).unwrap(),
+        official
+    );
+
+    let mut appended = recorded.to_vec();
+    appended.push(b'\n');
+    fs::write(&manifest, &appended).unwrap();
+    for path in [&ibps, &manifest] {
+        let error = cache::saved_application_digest(&data, path)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("incorrect size of 5L/ibps/application.json"),
+            "{error}"
+        );
+    }
+    fs::write(&manifest, br#"{"payloads":[{"blake3":"bb"}]}"#).unwrap();
+    for path in [&ibps, &manifest] {
+        let error = cache::saved_application_digest(&data, path)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("SHA256 mismatch"), "{error}");
+    }
+    fs::write(&manifest, recorded).unwrap();
+    assert_eq!(
+        cache::saved_application_digest(&data, &ibps).unwrap(),
+        official
+    );
+
+    // A bare copy has the official identity; replaced, it has another one.
+    let package = tempfile::tempdir().unwrap();
+    let bare = package.path().join("application.json");
+    fs::write(&bare, recorded).unwrap();
+    assert_eq!(
+        cache::saved_application_digest(&data, package.path()).unwrap(),
+        official
+    );
+    fs::write(&bare, &appended).unwrap();
+    let replaced = cache::saved_application_digest(&data, package.path()).unwrap();
+    assert_ne!(replaced, official);
+    assert_eq!(
+        cache::saved_application_digest(&data, &bare).unwrap(),
+        replaced
+    );
 }
