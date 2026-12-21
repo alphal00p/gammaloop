@@ -638,6 +638,11 @@ impl Vakint {
                 report.missing.push(name);
                 continue;
             }
+            // No component below the cache root may be a symlink: one could
+            // make the export read files outside the cache directory.
+            let below_root =
+                |file: &str| data::path_without_symlinks(cache_root, &Path::new(&name).join(file));
+            let manifest_path = below_root(RUSTRED_MANIFEST)?;
             let text = fs::read_to_string(&manifest_path)
                 .map_err(|error| failure(format!("{}: {error}", manifest_path.display())))?;
             let manifest = parse_manifest(&text)
@@ -663,22 +668,27 @@ impl Vakint {
                 }
                 files.push(file.clone());
             }
-            let tail_bytes = match fs::metadata(source.join(TAIL_FILE)) {
-                Ok(metadata) => {
-                    files.push(TAIL_FILE.to_owned());
-                    metadata.len()
-                }
-                Err(_) => 0,
-            };
+            if fs::symlink_metadata(source.join(TAIL_FILE)).is_ok() {
+                files.push(TAIL_FILE.to_owned());
+            }
             files.push(RUSTRED_MANIFEST.to_owned());
-            for file in &files {
+            // Every source is checked before anything is created or copied.
+            let sources = files
+                .iter()
+                .map(|file| below_root(file))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut tail_bytes = 0;
+            for (file, from) in files.iter().zip(&sources) {
                 let to = target.join(file);
                 if let Some(parent) = to.parent() {
                     fs::create_dir_all(parent)
                         .map_err(|error| failure(format!("{}: {error}", parent.display())))?;
                 }
-                fs::copy(source.join(file), &to)
+                let copied = fs::copy(from, &to)
                     .map_err(|error| failure(format!("{name}/{file}: {error}")))?;
+                if file == TAIL_FILE {
+                    tail_bytes = copied;
+                }
             }
             report
                 .packs

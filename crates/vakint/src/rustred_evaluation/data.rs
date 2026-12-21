@@ -194,6 +194,30 @@ pub(super) fn relative_path(path: &str) -> Result<&Path, RustRedEvaluationError>
     Ok(value)
 }
 
+/// `root/relative`, refused when any existing component below `root` is a
+/// symlink (one could point outside `root`) or cannot be inspected. `relative`
+/// is a [`relative_path`]; `root` itself may be a symlink.
+pub(super) fn path_without_symlinks(
+    root: &Path,
+    relative: &Path,
+) -> Result<PathBuf, RustRedEvaluationError> {
+    let mut current = root.to_path_buf();
+    for part in relative.components() {
+        current.push(part.as_os_str());
+        if fs::symlink_metadata(&current)
+            .map_err(|error| failure(format!("{}: {error}", current.display())))?
+            .file_type()
+            .is_symlink()
+        {
+            return Err(failure(format!(
+                "symlink in package path {}",
+                current.display()
+            )));
+        }
+    }
+    Ok(current)
+}
+
 pub(super) fn checked_bytes(bytes: &[u8], expected: &str) -> Result<(), RustRedEvaluationError> {
     let actual = format!("{:x}", Sha256::digest(bytes));
     if actual != expected {
@@ -232,20 +256,7 @@ impl Source {
             Self::Directory(root) => {
                 // Symlinks would allow a developer checkout to escape the same
                 // file boundary that the release extractor enforces.
-                let mut current = root.clone();
-                for part in relative.components() {
-                    current.push(part.as_os_str());
-                    if fs::symlink_metadata(&current)
-                        .map_err(|error| failure(format!("{}: {error}", current.display())))?
-                        .file_type()
-                        .is_symlink()
-                    {
-                        return Err(failure(format!(
-                            "symlink in package path {}",
-                            current.display()
-                        )));
-                    }
-                }
+                let current = path_without_symlinks(root, relative)?;
                 resources::check_allocation(
                     fs::metadata(&current)
                         .map_err(|error| failure(format!("{}: {error}", current.display())))?

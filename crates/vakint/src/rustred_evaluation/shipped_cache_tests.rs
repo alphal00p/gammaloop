@@ -654,3 +654,91 @@ fn export_refuses_shards_outside_the_shard_directory() {
         assert!(!work.path().join(format!("export-{index}")).exists());
     }
 }
+
+/// A symlink anywhere below the cache root (a shard, the tail table, the
+/// manifest or the program directory) is refused before anything is read
+/// through it or copied into the export.
+#[cfg(unix)]
+#[test]
+fn export_refuses_symlinks_below_the_cache_root() {
+    use std::os::unix::fs::symlink;
+
+    let work = tempfile::tempdir().unwrap();
+    let engine = Vakint::new().unwrap();
+    let program = engine
+        .ordered_cache_programs()
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let name = program_directory_name(&program);
+    let manifest = format!(
+        "schema s\nsemantics t\nadapter closed-artifact\nfamily f\nvariables 1 d\n\
+         unresolved none\nstamp {}\nshard integral 3 0000000000000000 shards/a.rrstep 5 17 \
+         00\nend\n",
+        hex(&program.binding.stamp())
+    );
+    let outside = work.path().join("outside");
+    fs::create_dir_all(outside.join("shards")).unwrap();
+    fs::write(outside.join("secret"), b"secret").unwrap();
+    fs::write(outside.join(RUSTRED_MANIFEST), &manifest).unwrap();
+    fs::write(outside.join("shards/a.rrstep"), b"shard").unwrap();
+    let cache = |index: usize| {
+        let directory = work.path().join(format!("root-{index}")).join(&name);
+        fs::create_dir_all(directory.join("shards")).unwrap();
+        fs::write(directory.join(RUSTRED_MANIFEST), &manifest).unwrap();
+        fs::write(directory.join("shards/a.rrstep"), b"shard").unwrap();
+        directory
+    };
+    let edits: [&dyn Fn(&Path); 4] = [
+        &|directory| {
+            fs::remove_file(directory.join("shards/a.rrstep")).unwrap();
+            symlink(outside.join("secret"), directory.join("shards/a.rrstep")).unwrap();
+        },
+        &|directory| symlink(outside.join("secret"), directory.join(TAIL_FILE)).unwrap(),
+        &|directory| {
+            fs::remove_file(directory.join(RUSTRED_MANIFEST)).unwrap();
+            symlink(
+                outside.join(RUSTRED_MANIFEST),
+                directory.join(RUSTRED_MANIFEST),
+            )
+            .unwrap();
+        },
+        &|directory| {
+            fs::remove_dir_all(directory).unwrap();
+            symlink(&outside, directory).unwrap();
+        },
+    ];
+    // The unedited layout exports.
+    let root = cache(edits.len()).parent().unwrap().to_owned();
+    let export = work.path().join("export");
+    engine
+        .export_ordered_caches(&root, &export, serde_json::Value::Null, Vec::new())
+        .unwrap();
+    assert!(
+        export
+            .join(format!("{}L", program.loop_count))
+            .join(PACK_DIRECTORY)
+            .join(&name)
+            .join("shards/a.rrstep")
+            .is_file()
+    );
+    for (index, edit) in edits.into_iter().enumerate() {
+        let directory = cache(index);
+        edit(&directory);
+        let export = work.path().join(format!("export-{index}"));
+        let error = engine
+            .export_ordered_caches(
+                directory.parent().unwrap(),
+                &export,
+                serde_json::Value::Null,
+                Vec::new(),
+            )
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("symlink in package path"),
+            "{index}: {error}"
+        );
+        assert!(!export.exists(), "{index}");
+    }
+}
